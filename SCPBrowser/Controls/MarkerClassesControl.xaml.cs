@@ -40,6 +40,9 @@ namespace SCPBrowser.Controls
             InitializeComponent();
         }
 
+        /// <summary>Forgets the diagnostics; they are recomputed when the Diagnostics tab is next shown.</summary>
+        public void InvalidateDiagnostics() => _diag = null;
+
         // Read at every pass: the negative controls can be re-applied while this tab stays open.
         private void PassBackgroundRemoval()
         {

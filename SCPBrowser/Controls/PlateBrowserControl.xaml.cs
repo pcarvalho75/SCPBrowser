@@ -38,6 +38,14 @@ namespace SCPBrowser
         /// </summary>
         public Func<ProteomicsData?>? LoadedDataSource { get; set; }
 
+        /// <summary>
+        /// What the applied negative controls did (null when none apply). Set by the host. The plot can switch to the
+        /// counts after removal and the grid adds them next to the original columns; the plate summary stays as loaded.
+        /// </summary>
+        public Func<BackgroundRemovalResult?>? AppliedRemovalSource { get; set; }
+
+        private string? _databasePath;
+
         /// <summary>Plate colors by plate id for the box plot (PlateFilterControl's, the single source).</summary>
         public Func<IReadOnlyDictionary<int, Color>?>? PlateColorSource
         {
@@ -50,6 +58,7 @@ namespace SCPBrowser
             InitializeComponent();
             IdentificationsPlot.CategoryClicked += IdentificationsPlot_CategoryClicked;
             IdentificationsPlot.RunClicked += IdentificationsPlot_RunClicked;
+            IdentificationsPlot.BarClicked += (s, e) => ShowRunProteins(e.RunName, e.RemovedPart);
             ScrollingPaneLayout.Attach(RightPaneScroller, RightPane, RequiredRightPaneHeight);
         }
 
@@ -66,6 +75,7 @@ namespace SCPBrowser
 
 
                 // Initialize services with the database path
+                _databasePath = databasePath;
                 _plateService = new PlateService(databasePath);
                 _parquetService = new ParquetDataService(databasePath);
 
@@ -106,8 +116,54 @@ namespace SCPBrowser
 
             // Identifications per run of every plate, from the data as loaded for the Explorer
             _allRawFiles = allRawFiles;
+            IdentificationsPlot.SetNegativeControls(AppliedOverlay(), rebuild: false);
             IdentificationsPlot.SetData(allRawFiles, _plates, LoadedDataSource?.Invoke(), await GetExcludedRunNamesAsync());
             IdentificationsPlot.HighlightedKey = (PlateListBox.SelectedItem as PlateInfo)?.PlateId.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The proteins of one run as the analyses see them (the applied negative controls, if any).</summary>
+        private void ShowRunProteins(string run, bool removedPart)
+        {
+            var data = LoadedDataSource?.Invoke();
+            if (data == null)
+                return;
+            var applied = AppliedRemovalSource?.Invoke();
+            var plan = applied?.Plan ?? BackgroundRemovalService.BuildPlan(data, new NegativeControlSettings(), null, null);
+            string note = applied == null ? "No negative control is applied."
+                : applied.Plan.Settings.RemovesBackground ? "As applied to the analyses." : "Background removal is not switched on.";
+            new RunProteinsWindow(run, BackgroundRemovalService.DescribeRun(data, plan, run), removedPart, note)
+            {
+                Owner = Window.GetWindow(this)
+            }.Show();
+        }
+
+        /// <summary>The applied negative controls as the plot shows them: blanks, blanks left out, and counts after removal.</summary>
+        private NegativeControlOverlay? AppliedOverlay()
+        {
+            var applied = AppliedRemovalSource?.Invoke();
+            if (applied == null || applied.Plan.BlankRuns.Count == 0)
+                return null;
+            var plan = applied.Plan;
+            return new NegativeControlOverlay
+            {
+                BlankRuns = plan.BlankRuns,
+                LeftOutBlanks = new HashSet<string>(plan.BlankRuns.Where(r => !plan.SelectedBlanks.Contains(r)), StringComparer.Ordinal),
+                Removal = plan.Settings.RemovesBackground && plan.SelectedBlanks.Count > 0 ? applied.Runs : null
+            };
+        }
+
+        /// <summary>
+        /// Reloads the plates and their runs, keeping the selected plate: after the negative controls were applied the
+        /// counts after removal changed.
+        /// </summary>
+        public async Task ReloadKeepingSelectionAsync()
+        {
+            if (string.IsNullOrEmpty(_databasePath))
+                return;
+            int? selected = (PlateListBox.SelectedItem as PlateInfo)?.PlateId;
+            await LoadDataAsync(_databasePath);
+            if (selected.HasValue)
+                PlateListBox.SelectedItem = _plates.FirstOrDefault(p => p.PlateId == selected.Value);
         }
 
         /// <summary>Manually excluded runs (excluded_runs); empty if the table cannot be read.</summary>
@@ -257,6 +313,21 @@ namespace SCPBrowser
             // Another plate may have been selected while these runs were read; its grid must not be overwritten.
             if (!ReferenceEquals(PlateListBox.SelectedItem, plate))
                 return;
+
+            // The applied negative controls: each run's counts after removal, and the blanks left out of the analyses.
+            var applied = AppliedRemovalSource?.Invoke();
+            bool removing = applied != null && applied.Plan.Settings.RemovesBackground && applied.Plan.SelectedBlanks.Count > 0;
+            foreach (var rf in rawFiles)
+            {
+                rf.ProteinsAfterRemoval = removing && applied!.Runs.TryGetValue(rf.RawFileName, out var kept) ? kept.KeptProteins : null;
+                rf.PeptidesAfterRemoval = removing && applied!.Runs.TryGetValue(rf.RawFileName, out var keptQ) ? keptQ.KeptPeptides : null;
+                rf.AnalysisNote = applied == null || !applied.Plan.BlankRuns.Contains(rf.RawFileName) ? string.Empty
+                    : applied.ExcludedBlankRuns.Contains(rf.RawFileName) ? "Blank, left out"
+                    : applied.Plan.SelectedBlanks.Contains(rf.RawFileName) ? "Blank" : "Blank, not in the estimate";
+            }
+            ProteinsAfterRemovalColumn.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
+            PeptidesAfterRemovalColumn.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
+            AnalysisNoteColumn.Visibility = applied != null && applied.Plan.BlankRuns.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             // Bind to DataGrid
             RawFilesGrid.ItemsSource = rawFiles;

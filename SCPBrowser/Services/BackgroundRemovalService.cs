@@ -117,10 +117,39 @@ namespace SCPBrowser.Services
         /// </summary>
         public Dictionary<string, HashSet<string>> RemovedProteinsPerRun { get; internal set; } = new(StringComparer.Ordinal);
 
-        /// <summary>False when the protein was removed from the run as background, or the run is a blank left out of the analyses.</summary>
-        public bool Keeps(string run, string protein) =>
-            !ExcludedBlankRuns.Contains(run)
-            && !(RemovedProteinsPerRun.TryGetValue(run, out var removed) && removed.Contains(protein));
+        /// <summary>
+        /// True when the protein is in the run in the data the analyses use: false for a protein removed as background,
+        /// for a blank left out of the analyses, and for a pair or run the loaded data never had (a database written
+        /// before the 1% FDR filter can hold such pairs, and none of them is in any analysis). Without a cleaned copy
+        /// (no blank run loaded) nothing changes and every pair is kept.
+        /// </summary>
+        public bool Keeps(string run, string protein)
+        {
+            if (ExcludedBlankRuns.Contains(run))
+                return false;
+            if (Cleaned == null)
+                return !(RemovedProteinsPerRun.TryGetValue(run, out var removed) && removed.Contains(protein));
+            lock (_keptSets)
+            {
+                if (!_keptSets.TryGetValue(run, out var kept))
+                {
+                    kept = Cleaned.ProteinsPerFile.TryGetValue(run, out var proteins)
+                        ? new HashSet<string>(proteins, StringComparer.Ordinal)
+                        : new HashSet<string>(StringComparer.Ordinal);
+                    _keptSets[run] = kept;
+                }
+                return kept.Contains(protein);
+            }
+        }
+
+        private readonly Dictionary<string, HashSet<string>> _keptSets = new(StringComparer.Ordinal);
+
+        /// <summary>One line for exports and headers that must say the data were cleaned; empty when nothing changed.</summary>
+        public string ShortNote()
+        {
+            string description = Describe();
+            return description.Length == 0 ? string.Empty : "Negative controls: " + description;
+        }
 
         /// <summary>The cleaned data; null when only the summary was asked for.</summary>
         public ProteomicsData? Cleaned { get; internal set; }
@@ -151,6 +180,25 @@ namespace SCPBrowser.Services
                 parts.Add($"{ExcludedBlankRuns.Count} blank run(s) left out of the analyses");
             return string.Join("; ", parts);
         }
+    }
+
+    /// <summary>One protein of one run, and what background removal does to it.</summary>
+    public sealed class RunProteinRow
+    {
+        public string Protein { get; internal set; } = "";
+        public string Genes { get; internal set; } = "";
+        public bool Removed { get; internal set; }
+        /// <summary>Kept, or why it was removed.</summary>
+        public string Status { get; internal set; } = "";
+        /// <summary>The protein's intensity in the run (summed precursor quantity); null without one.</summary>
+        public double? Intensity { get; internal set; }
+        /// <summary>The protein's blank level in the run's scope; null when no selected blank detects it.</summary>
+        public double? BlankLevel { get; internal set; }
+        /// <summary>Intensity over blank level.</summary>
+        public double? RunToBlank { get; internal set; }
+        /// <summary>Selected blanks of the run's scope that detect the protein, and how many there are.</summary>
+        public int BlankDetections { get; internal set; }
+        public int SelectedBlanks { get; internal set; }
     }
 
     /// <summary>One row of the negative-control proteins table.</summary>
@@ -516,6 +564,51 @@ namespace SCPBrowser.Services
                 result.Cleaned = cleaned;
             }
             return result;
+        }
+
+        /// <summary>
+        /// Every protein of one run with what the plan does to it: kept, or removed and by which rule, with its intensity
+        /// against the blank level of the run's scope. The same decision as the cleaned data.
+        /// </summary>
+        public static List<RunProteinRow> DescribeRun(ProteomicsData data, BackgroundRemovalPlan plan, string run)
+        {
+            var rows = new List<RunProteinRow>();
+            if (data == null || !data.ProteinsPerFile.TryGetValue(run, out var proteins))
+                return rows;
+            var settings = plan.Settings;
+            bool removing = settings.RemovesBackground && plan.SelectedBlanks.Count > 0;
+            plan.ScopeByRun.TryGetValue(run, out var scope);
+            if (!removing) scope = null;
+            bool requireBoth = settings.UseFrequency && settings.UseIntensity && settings.RequireBothRules;
+            string k = settings.IntensityFactor.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture);
+
+            foreach (var protein in proteins)
+            {
+                var decision = Decide(data, scope, settings, run, protein);
+                BlankProteinStats? stats = null;
+                scope?.BlankProteins.TryGetValue(protein, out stats);
+                double? intensity = TryIntensity(data, protein, run, out var v) ? v : null;
+                double? level = stats != null && !double.IsNaN(stats.Level) ? stats.Level : null;
+                rows.Add(new RunProteinRow
+                {
+                    Protein = protein,
+                    Genes = data.ProteinToGeneMap.TryGetValue(protein, out var g) ? g : "",
+                    Removed = decision != Decision.Kept,
+                    Status = decision switch
+                    {
+                        Decision.Frequency when requireBoth => $"Removed: frequent in blanks and below {k}x blank level",
+                        Decision.Frequency => "Removed: frequent in blanks",
+                        Decision.Intensity => $"Removed: below {k}x blank level",
+                        _ => stats != null ? "Kept (also in blanks)" : "Kept"
+                    },
+                    Intensity = intensity,
+                    BlankLevel = level,
+                    RunToBlank = intensity.HasValue && level.HasValue && level.Value > 0 ? intensity.Value / level.Value : null,
+                    BlankDetections = stats?.Detections ?? 0,
+                    SelectedBlanks = scope?.SelectedBlanks.Count ?? 0
+                });
+            }
+            return rows;
         }
 
         /// <summary>

@@ -1501,8 +1501,13 @@ namespace SCPBrowser
             }
             catch { method = "Quantitative"; }
 
-            var dialog = new ClassifierEvaluationDialog(data) { Owner = this };
+            // The report names the data it was run on, including the negative controls that cleaned it.
+            string note = MainControlTab.BackgroundRemoval?.ShortNote() ?? string.Empty;
+            var dialog = new ClassifierEvaluationDialog(data, note.Length > 0 ? $"{Path.GetFileNameWithoutExtension(_currentProjectPath)} ({note})" : null) { Owner = this };
             dialog.PreselectScorer(method);
+            var removal = MainControlTab.BackgroundRemoval;
+            if (removal != null)
+                dialog.UntickConditions(removal.Plan.Settings.Conditions);
             dialog.ShowDialog();
         }
 
@@ -1560,8 +1565,10 @@ namespace SCPBrowser
                 };
                 if (dlg.ShowDialog() != true) return;
 
+                string confidenceNote = MainControlTab.BackgroundRemoval?.ShortNote() ?? string.Empty;
                 string html = Services.ConfidenceMapBuilder.BuildHtml(result,
-                    System.IO.Path.GetFileNameWithoutExtension(_currentProjectPath));
+                    System.IO.Path.GetFileNameWithoutExtension(_currentProjectPath)
+                    + (confidenceNote.Length > 0 ? " (" + confidenceNote + ")" : ""));
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
                 // Sibling standalone SVG of the heatmap for vector editing / PNG conversion.
@@ -1808,9 +1815,13 @@ namespace SCPBrowser
         /// because it is the reproducibility record (what settings produced these figures) and should be findable
         /// without knowing it lives in the export tab.
         /// </summary>
-        private void ExportAnalysisReport_Click(object sender, RoutedEventArgs e)
+        private async void ExportAnalysisReport_Click(object sender, RoutedEventArgs e)
         {
             if (!_hasOpenProject) return;
+            // The report describes the data the analyses use now, so a panel never opened (or opened before a re-apply)
+            // is brought up to date first.
+            try { await InitializeExportPanelAsync(); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[ExportAnalysisReport] {ex}"); }
             ExportPLPControl.ExportAnalysisReport();
         }
 
@@ -1821,52 +1832,12 @@ namespace SCPBrowser
                 if (!_hasOpenProject)
                     return;
 
-                // Use filtered data (respects plate filter + protein cutoff)
-                var data = _dataFilterService?.FilteredData;
-                if (data == null)
+                if (!await InitializeExportPanelAsync())
                 {
                     MessageBox.Show("No data loaded. Import omic data first.", "Export",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-
-                // Gather all data needed by the export control
-                var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-                var cellTypePredictions = MainControlTab.GetCellTypePredictions();
-                var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
-                var plateIdToName = _dataFilterService?.PlateIdToName;
-
-                // Get checked conditions from PeptideTicControl
-                var checkedBioConditions = PeptideTicTab.CheckedBioConditions;
-                var checkedCellTypes = PeptideTicTab.CheckedCellTypes;
-                var checkedPlates = PeptideTicTab.CheckedPlates;
-
-                // Single source of truth: the runs currently in the Explorer selection (filters + lasso, minus manual
-                // exclusions). Supersedes the checkbox sets above so the lasso constrains the export. Null = Explorer
-                // not rendered yet → the export falls back to re-deriving from the checkboxes.
-                var selectedRunNames = PeptideTicTab.GetSelectedRunNames()?.ToList();
-
-                // Load FASTA annotations
-                Dictionary<string, FastaParserService.ProteinAnnotation> fastaAnnotations = null;
-                try
-                {
-                    var fastaService = new FastaParserService(_currentProjectPath);
-                    fastaAnnotations = await fastaService.GetAllAnnotationsAsync();
-                }
-                catch
-                {
-                    fastaAnnotations = new Dictionary<string, FastaParserService.ProteinAnnotation>();
-                }
-
-                // Persisted k-means cluster labels (run → "Cluster N") so "K-means cluster" can be chosen as an
-                // export label. Empty/absent if the user has never run k-means.
-                Dictionary<string, string> kmeansLabels = null;
-                try { kmeansLabels = _projectDatabaseService != null ? await _projectDatabaseService.LoadKMeansLabelsAsync() : null; }
-                catch { kmeansLabels = null; }
-
-                ExportPLPControl.Initialize(data, excludedRuns, cellTypePredictions,
-                    rawFileToPlateId, plateIdToName, fastaAnnotations,
-                    checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels);
                 ExportPLPControl.Show();
             }
             catch (Exception ex)
@@ -1875,6 +1846,59 @@ namespace SCPBrowser
                 MessageBox.Show($"Error opening PLP export:\n\n{ex.Message}", "Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>
+        /// Hands the export panel the data the analyses use now and the negative controls that produced it. Run when the
+        /// panel opens, before the analysis report, and after a reload or re-apply while the panel is open. False when
+        /// there is no data.
+        /// </summary>
+        private async Task<bool> InitializeExportPanelAsync()
+        {
+            // Use filtered data (respects plate filter + protein cutoff)
+            var data = _dataFilterService?.FilteredData;
+            if (data == null)
+                return false;
+
+            // Gather all data needed by the export control
+            var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
+            var cellTypePredictions = MainControlTab.GetCellTypePredictions();
+            var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
+            var plateIdToName = _dataFilterService?.PlateIdToName;
+
+            // Get checked conditions from PeptideTicControl
+            var checkedBioConditions = PeptideTicTab.CheckedBioConditions;
+            var checkedCellTypes = PeptideTicTab.CheckedCellTypes;
+            var checkedPlates = PeptideTicTab.CheckedPlates;
+
+            // Single source of truth: the runs currently in the Explorer selection (filters + lasso, minus manual
+            // exclusions). Supersedes the checkbox sets above so the lasso constrains the export. Null = Explorer
+            // not rendered yet → the export falls back to re-deriving from the checkboxes.
+            var selectedRunNames = PeptideTicTab.GetSelectedRunNames()?.ToList();
+
+            // Load FASTA annotations
+            Dictionary<string, FastaParserService.ProteinAnnotation> fastaAnnotations = null;
+            try
+            {
+                var fastaService = new FastaParserService(_currentProjectPath);
+                fastaAnnotations = await fastaService.GetAllAnnotationsAsync();
+            }
+            catch
+            {
+                fastaAnnotations = new Dictionary<string, FastaParserService.ProteinAnnotation>();
+            }
+
+            // Persisted k-means cluster labels (run → "Cluster N") so "K-means cluster" can be chosen as an
+            // export label. Empty/absent if the user has never run k-means.
+            Dictionary<string, string> kmeansLabels = null;
+            try { kmeansLabels = _projectDatabaseService != null ? await _projectDatabaseService.LoadKMeansLabelsAsync() : null; }
+            catch { kmeansLabels = null; }
+
+            ExportPLPControl.Initialize(data, excludedRuns, cellTypePredictions,
+                rawFileToPlateId, plateIdToName, fastaAnnotations,
+                checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
+                MainControlTab.BackgroundRemoval);
+            return true;
         }
 
         private void SubmitFeedback_Click(object sender, RoutedEventArgs e)
@@ -2121,6 +2145,40 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>
+        /// The project's negative controls applied to data read from a parquet outside the load (a reference built from
+        /// labelled runs): when the file holds this project's blank runs, the same plan as the analyses cleans it and
+        /// blanks left out of the analyses lose their labels. An external dataset has no blank of this project and comes
+        /// back unchanged.
+        /// </summary>
+        private async Task<(ProteomicsData Data, Dictionary<string, string> Labels, string Note)> ApplyProjectNegativeControlsAsync(
+            ProteomicsData data, Dictionary<string, string> labels)
+        {
+            if (_projectDatabaseService == null || string.IsNullOrEmpty(_projectReferenceDatabasePath))
+                return (data, labels, string.Empty);
+            var settings = await NegativeControlSettings.LoadAsync(_projectDatabaseService);
+            if (!settings.ChangesAnalysis)
+                return (data, labels, string.Empty);
+
+            var service = new ParquetDataService(_projectReferenceDatabasePath);
+            await service.PopulateBiologicalConditionsAsync(data);
+            var runToPlate = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var rf in await service.GetRawFilesAsync())
+                if (rf.PlateId.HasValue)
+                    runToPlate[rf.RawFileName] = rf.PlateId.Value;
+            var plateNames = (await new PlateService(_projectReferenceDatabasePath).GetPlatesAsync()).ToDictionary(p => p.PlateId, p => p.PlateName);
+            HashSet<string> excluded;
+            try { excluded = await service.GetExcludedRunNamesAsync(); }
+            catch { excluded = new HashSet<string>(); }
+
+            var plan = BackgroundRemovalService.BuildPlan(data, settings, runToPlate, plateNames, excluded);
+            if (plan.BlankRuns.Count == 0)
+                return (data, labels, string.Empty);
+            var result = await Task.Run(() => BackgroundRemovalService.Apply(data, plan));
+            var kept = labels.Where(kv => !result.ExcludedBlankRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            return (result.Cleaned ?? data, kept, result.ShortNote());
+        }
+
         private async Task ImportOmicProfile_FromParquet(string parquetFilePath)
         {
             var dialog = new ParquetReferenceLabelDialog(parquetFilePath)
@@ -2139,10 +2197,16 @@ namespace SCPBrowser
                 var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
                 string referenceDatabasePath = _projectReferenceDatabasePath;
 
+                // A reference built from this project's own runs gets the same negative-control background removal as
+                // the cells it will classify; otherwise the profiles would still carry the background proteins.
+                progressReporter.ReportMessage("Applying negative controls...");
+                var (referenceData, referenceLabels, removalNote) =
+                    await ApplyProjectNegativeControlsAsync(dialog.LoadedData, dialog.RunCellTypeMap);
+
                 // Build CellTypeProfiles from labeled parquet data
                 progressReporter.ReportMessage("Computing expression profiles...");
                 var referenceService = new ReferenceDataService();
-                var parsedData = referenceService.BuildProteomicReference(dialog.LoadedData, dialog.RunCellTypeMap);
+                var parsedData = referenceService.BuildProteomicReference(referenceData, referenceLabels);
 
                 // Write to project DB (same path as TSV flow)
                 progressReporter.ReportMessage("Writing reference to database...");
@@ -2160,8 +2224,9 @@ namespace SCPBrowser
                 MessageBox.Show(
                     $"Proteomic reference built successfully!\n\n" +
                     $"Cell Types: {parsedData.CellTypeProfiles.Count}\n" +
-                    $"Total Runs: {dialog.RunCellTypeMap.Count}\n" +
+                    $"Total Runs: {referenceLabels.Count}\n" +
                     $"Proteins: {totalProteins:N0}\n\n" +
+                    (removalNote.Length > 0 ? removalNote + "\n\n" : "") +
                     $"Database: {Path.GetFileName(referenceDatabasePath)}",
                     "Import Complete",
                     MessageBoxButton.OK,
@@ -2275,7 +2340,12 @@ namespace SCPBrowser
             {
                 await SetReclassifyPendingAsync(true);
                 MainControlTab.ClearCellTypePredictions();
+                // Saved k-means clusters were found on the earlier data; the reprocess recomputes them in K-means mode.
+                try { await _projectDatabaseService.SaveKMeansAssignmentsAsync(new Dictionary<string, int>(), 0, string.Empty); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[NegativeControlsApplied] k-means labels: {ex.Message}"); }
                 await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
+                await ReclassifyMarkerCellsAfterNegativeControlsAsync();
+                ProjectBrowserDialog.InvalidateMarkerDiagnostics();
                 if (ProjectBrowserDialog.Visibility == Visibility.Visible)
                 {
                     LoadingOverlay.SetProgress("Refreshing project browser...");
@@ -2314,8 +2384,17 @@ namespace SCPBrowser
 
             try
             {
-                // Store original data in filter service
-                var originalData = MainControlTab.GetCurrentData();
+                // Every Explorer view says when negative controls changed the data it shows.
+                var removal = MainControlTab.BackgroundRemoval;
+                PeptideTicTab.NegativeControlTag =
+                    removal == null ? string.Empty
+                    : removal.Plan.Settings.RemovesBackground && removal.Plan.SelectedBlanks.Count > 0 ? "negative-control background removed"
+                    : removal.ExcludedBlankRuns.Count > 0 ? "blank runs left out"
+                    : string.Empty;
+
+                // Store original data in filter service: the object the load built (a filter pass started during the
+                // load would already have replaced GetCurrentData with its plate-filtered copy of the previous data).
+                var originalData = MainControlTab.AnalysisData ?? MainControlTab.GetCurrentData();
                 _dataFilterService.SetOriginalData(originalData);
                 _dataFilterService.SelectedPlateIds = PlateFilterControl.GetSelectedPlateIds();
 
@@ -2399,6 +2478,18 @@ namespace SCPBrowser
                 await contaminantPass;
                 await PeptideTicTab.WhenChartIdleAsync();
 
+                // Views that hold their own copy are rebuilt from the new data when they are on screen (after the
+                // negative controls were re-applied, for example): a BioTessera map, and the export panel, which would
+                // otherwise export the earlier data under a settings file describing the new removal.
+                if (MainTabControl.SelectedIndex == 3)
+                {
+                    _bioTesseraNeedsUpdate = false;
+                    LoadingOverlay.SetProgress("Updating BioTessera...");
+                    await UpdateBioTesseraTabAsync();
+                }
+                if (ExportPLPControl.Visibility == Visibility.Visible)
+                    await InitializeExportPanelAsync();
+
                 await UpdatePipelineStatusAsync();
             }
             catch (Exception ex)
@@ -2427,6 +2518,12 @@ namespace SCPBrowser
 
             originalData.ContaminantIds = new HashSet<string>(contaminantIds, StringComparer.OrdinalIgnoreCase);
 
+            // The ratio is a QC of the sample as injected, so it comes from the data as loaded, for the runs the analyses
+            // keep. Negative-control background removal takes out exactly the proteins that make a cell look dirty
+            // (keratins and trypsin are frequent in blanks): from the cleaned data the ratio would fall toward 0 and the
+            // contaminant cutoff would stop removing contaminated cells.
+            var measured = MainControlTab.LoadedData ?? originalData;
+
             // Build a NEW dictionary to avoid mutating one that FilterByContaminantRatio may be iterating
             var newRatios = new Dictionary<string, double>();
             if (contaminantIds.Count > 0)
@@ -2435,7 +2532,7 @@ namespace SCPBrowser
                 {
                     double contaminantAbundance = 0;
 
-                    foreach (var kvp in originalData.ProteinQuantMatrix)
+                    foreach (var kvp in measured.ProteinQuantMatrix)
                     {
                         if (contaminantIds.Contains(kvp.Key) && kvp.Value.TryGetValue(rawFile, out double abundance))
                         {
@@ -2443,7 +2540,7 @@ namespace SCPBrowser
                         }
                     }
 
-                    double totalTic = originalData.TotalIonCurrentPerFile.TryGetValue(rawFile, out double tic) ? tic : 0;
+                    double totalTic = measured.TotalIonCurrentPerFile.TryGetValue(rawFile, out double tic) ? tic : 0;
                     newRatios[rawFile] = totalTic > 0
                         ? contaminantAbundance / totalTic
                         : 0;
@@ -2704,6 +2801,33 @@ namespace SCPBrowser
         /// main-screen "Cell Type" colour option, caches the predictions (so re-selecting it works without a profile),
         /// auto-selects Cell Type mode, and colours — fixing the "dropdown stays locked after Classify" issue.
         /// </summary>
+        /// <summary>
+        /// Marker-only classifications are stored, not recomputed on load, so after the negative controls change the
+        /// data they are classified again from the cleaned data (when the project's classifications are marker-based).
+        /// </summary>
+        private async Task ReclassifyMarkerCellsAfterNegativeControlsAsync()
+        {
+            if (string.IsNullOrEmpty(_projectReferenceDatabasePath))
+                return;
+            try
+            {
+                string? method = await new CellTypeClassificationService(_projectReferenceDatabasePath).GetStoredScorerMethodAsync();
+                if (!string.Equals(method, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase))
+                    return;
+                LoadingOverlay.SetMessage("Applying Negative Controls...");
+                LoadingOverlay.SetProgress("Classifying cells on their markers again...");
+                LoadingOverlay.Show();
+                var service = new MarkerClassificationService(_projectReferenceDatabasePath) { BackgroundRemoval = MainControlTab.BackgroundRemoval };
+                var summary = await service.ClassifyAndStoreAsync();
+                if (summary.Count > 0)
+                    ProjectBrowserDialog_MarkerCellsClassified(this, EventArgs.Empty);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[ReclassifyMarkerCellsAfterNegativeControls] {ex}");
+            }
+        }
+
         private async void ProjectBrowserDialog_MarkerCellsClassified(object? sender, EventArgs e)
         {
             try

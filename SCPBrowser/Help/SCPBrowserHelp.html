@@ -351,6 +351,11 @@ share of protein groups its runs lose. The plot's <b>After removal</b> switch sh
 (blanks stay as loaded), and the hover label shows both numbers (kept / identified). The <b>Blank Proteins</b> tab
 lists every protein of the selected blanks with how many blanks and cells detect it, its blank level, the median
 cell-to-blank intensity ratio and what the rules do to it; <b>Export CSV</b> saves every row.</p>
+<p>The identifications plot of the Conditions and Plate Data tabs also has a <b>Bars</b> view: one bar per run, the
+protein groups kept at the bottom and those removed as background on top. Click a bar to list that run's proteins,
+removed or kept, each with its intensity against the blank level and the rule that removed it (exportable to CSV).
+Once a removal is applied, the Plate Data run table adds <b>Proteins after removal</b>, <b>Peptides after removal</b>
+and <b>Analysis</b> columns next to the original ones, which stay as loaded.</p>
 <p><b>Choosing k:</b> sort the Blank Proteins table by <b>Cell / blank</b>. Proteins near 1 are background in those
 cells; proteins at 10 or more are cell signal. Pick k where the column splits.</p>
 <p><b>Apply and reprocess</b> saves the settings and rebuilds every analysis from the data already in memory (no
@@ -364,10 +369,14 @@ In deep single-cell data, blanks share many proteins with real cells, usually th
 can carry more total signal than a single cell. A rule that removes half of a condition's proteins may be honest
 (those proteins sit at blank level in those cells) or too aggressive: compare 50% with 75%, try requiring both
 rules, and leave out contaminated blanks.</div>
-<p>The Analysis Report and the PatternLab export record the blanks, the rules and their effect. Profile
-classification recomputes after a change, and marker-only classification and HeadlessEmbed honour the removal as
-well. The protein coverage viewer reads peptides straight from the parquet files, so it still shows every
-identified peptide.</p>
+<p>Every analysis uses the cleaned data and is rebuilt after Apply: the Explorer (PCA, UMAP, batch correction,
+highly variable proteins, k-means), the protein matrix, GO enrichment, BioTessera, profile and marker-only
+classification, the PatternLab export (its settings file and the Analysis Report record the blanks, the rules and
+their effect), references built from this project's parquet files, protein coverage (only the runs where the
+protein is kept) and HeadlessEmbed. The Explorer header says when the background was removed. Two things stay as
+loaded on purpose: the Plate Data tab's original columns, and the <b>contaminant ratio</b>, a QC of the sample as
+injected (removal takes out the keratins and trypsin that make a cell look contaminated, so a ratio from the
+cleaned data would switch the contaminant cutoff off).</p>
 
 <!-- ───────────────────────────── REFERENCE ───────────────────────────── -->
 <h2 id="reference">Reference profiles</h2>

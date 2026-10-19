@@ -147,6 +147,20 @@ Location: SCPBrowser/Controls/IdentificationsPanel.xaml
                           ToolTip="One box per plate inside each condition, so a plate effect within a condition shows as a shift between neighbouring boxes"
                           Checked="PlotOption_Changed"
                           Unchecked="PlotOption_Changed"/>
+                <Border x:Name="ChartKindSwitch" Style="{StaticResource SegmentTrack}" Margin="0,0,8,0"
+                        ToolTip="A box per group, or a bar per run: the part kept after negative-control background removal at the bottom and the part removed on top. Click a bar to list its proteins">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="BoxChartRadio"
+                                     Content="Box plot"
+                                     IsChecked="True"
+                                     Style="{StaticResource SegmentStyle}"
+                                     Checked="ChartKind_Checked"/>
+                        <RadioButton x:Name="BarChartRadio"
+                                     Content="Bars"
+                                     Style="{StaticResource SegmentStyle}"
+                                     Checked="ChartKind_Checked"/>
+                    </StackPanel>
+                </Border>
                 <Border x:Name="RemovalSwitch" Style="{StaticResource SegmentTrack}" Margin="0,0,8,0" Visibility="Collapsed"
                         ToolTip="Identifications as loaded, or what is left after negative-control background removal (the settings below, applied or not). The hover label shows both: kept / identified">
                     <StackPanel Orientation="Horizontal">
@@ -207,6 +221,7 @@ Location: SCPBrowser/Controls/IdentificationsPanel.xaml
 
         <!-- The plot fills the pane; the right-click menu is built in code (BuildSaveMenu), the one the Save button opens. -->
         <local:IdentificationBoxPlot x:Name="Plot" Grid.Row="1"/>
+        <local:RunBarChart x:Name="Bars" Grid.Row="1" Visibility="Collapsed"/>
 
         <!-- Wraps at the pane's width, so it is never cut off. -->
         <TextBlock x:Name="CaptionText"

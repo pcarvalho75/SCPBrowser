@@ -58,6 +58,9 @@ namespace SCPBrowser
             InitializeComponent();
         }
 
+        private BackgroundRemovalResult _backgroundRemoval;
+        private string _autoDescription = "SCPBrowser Export";
+
         /// <summary>
         /// Initializes the control with all required data from MainWindow.
         /// </summary>
@@ -72,9 +75,20 @@ namespace SCPBrowser
             HashSet<string> checkedCellTypes = null,
             HashSet<string> checkedPlates = null,
             List<string> selectedRunNames = null,
-            Dictionary<string, string> kmeansLabels = null)
+            Dictionary<string, string> kmeansLabels = null,
+            BackgroundRemovalResult backgroundRemoval = null)
         {
             _data = data;
+            // Captured with the data, so the provenance written next to an export describes the removal that produced
+            // that data, not whatever was applied later.
+            _backgroundRemoval = backgroundRemoval;
+            string note = backgroundRemoval?.ShortNote() ?? string.Empty;
+            string description = DescriptionTextBox.Text ?? string.Empty;
+            if (description == "SCPBrowser Export" || description == _autoDescription)
+            {
+                _autoDescription = note.Length > 0 ? "SCPBrowser Export (" + note + ")" : "SCPBrowser Export";
+                DescriptionTextBox.Text = _autoDescription;
+            }
             _excludedRunNames = excludedRunNames ?? new HashSet<string>();
             _cellTypePredictions = cellTypePredictions;
             _rawFileToPlateId = rawFileToPlateId;
@@ -577,7 +591,8 @@ namespace SCPBrowser
         {
             if (applied == null)
             {
-                sb.AppendLine("    None: no condition is marked as a negative control, so the data are as loaded.");
+                sb.AppendLine("    None applied: the data are as loaded (no condition is marked as a negative control, or one is");
+                sb.AppendLine("    marked with background removal off and its blank runs kept in the analyses).");
                 return;
             }
             var plan = applied.Plan;
@@ -737,7 +752,7 @@ namespace SCPBrowser
             sb.AppendLine();
             sb.AppendLine("Negative controls (background removal)");
             sb.AppendLine("--------------------------------------");
-            AppendNegativeControls(sb, (Window.GetWindow(this) as MainWindow)?.AppliedBackgroundRemoval, inv);
+            AppendNegativeControls(sb, _backgroundRemoval, inv);
 
             // --- Dimensionality reduction ---
             sb.AppendLine();

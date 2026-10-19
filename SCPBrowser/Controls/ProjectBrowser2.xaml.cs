@@ -54,6 +54,7 @@ namespace SCPBrowser
             set
             {
                 ConditionsBrowser.AppliedRemovalSource = value;
+                PlateBrowser.AppliedRemovalSource = value;
                 MarkerClassesBrowser.AppliedRemovalSource = value;
             }
         }
@@ -193,12 +194,20 @@ namespace SCPBrowser
             await LoadAllChildControlsAsync(_databasePath);
         }
 
+        /// <summary>The marker diagnostics were computed on the data before the negative controls changed it.</summary>
+        public void InvalidateMarkerDiagnostics() => MarkerClassesBrowser.InvalidateDiagnostics();
+
         /// <summary>
-        /// Reloads only the Conditions tab (its negative controls and plot), keeping its selection: after the
-        /// negative controls were applied nothing else in this dialog changed.
+        /// Reloads the Conditions and Plate Data tabs, keeping their selections, after the negative controls were
+        /// applied: both show the counts after removal. Nothing else in this dialog changed.
         /// </summary>
-        public Task RefreshConditionsAsync() =>
-            string.IsNullOrEmpty(_databasePath) ? Task.CompletedTask : ConditionsBrowser.ReloadKeepingSelectionAsync();
+        public async Task RefreshConditionsAsync()
+        {
+            if (string.IsNullOrEmpty(_databasePath))
+                return;
+            await ConditionsBrowser.ReloadKeepingSelectionAsync();
+            await PlateBrowser.ReloadKeepingSelectionAsync();
+        }
 
         private async Task LoadAllChildControlsAsync(string databasePath)
         {

@@ -133,6 +133,10 @@ namespace SCPBrowser.Controls
             _annotations = annotations;
             _getSelectedRuns = getSelectedRuns;
 
+            // A coverage drawn from the previous data (before a reload or a negative-control re-apply) must not stay up.
+            _currentResult = null;
+            if (CoveragePanel != null) CoveragePanel.Visibility = Visibility.Collapsed;
+
             PopulateProteinList();
         }
 
@@ -246,8 +250,18 @@ namespace SCPBrowser.Controls
             {
                 var selectedRuns = _getSelectedRuns?.Invoke();
 
+                // The service re-reads every run of the parquet files, so it is handed the runs where the analyses keep
+                // this protein: the selection (or all analysed runs) less those where it was removed as negative-control
+                // background, blanks left out of the analyses, and runs filtered out of the data.
+                var analysedRuns = (selectedRuns != null && selectedRuns.Count > 0 ? selectedRuns : (IEnumerable<string>)(_proteomicsData?.RawFileNames ?? new List<string>()))
+                    // A selected run this snapshot does not know (filters changed since) is kept rather than dropped.
+                    .Where(run => _proteomicsData != null && (!_proteomicsData.ProteinsPerFile.TryGetValue(run, out var proteins)
+                                  || Array.IndexOf(proteins, proteinGroup) >= 0))
+                    .ToHashSet(StringComparer.Ordinal);
+                var runsForCoverage = _proteomicsData == null ? selectedRuns : analysedRuns;
+
                 var result = await Task.Run(() =>
-                    _coverageService.ComputeCoverageAsync(_fastaPath, _parquetPaths, proteinGroup, accession, selectedRuns));
+                    _coverageService.ComputeCoverageAsync(_fastaPath, _parquetPaths, proteinGroup, accession, runsForCoverage));
 
                 if (result == null)
                 {
@@ -273,7 +287,7 @@ namespace SCPBrowser.Controls
                 }
                 ProteinInfoText.Text = annInfo;
 
-                string runInfo = selectedRuns != null ? $" from {selectedRuns.Count} cells" : " from all cells";
+                string runInfo = runsForCoverage != null ? $" from {runsForCoverage.Count} cells" : " from all cells";
                 StatsText.Text = $"{result.CoveragePercent:F1}% coverage | {result.UniquePeptideCount} peptides | {result.SequenceLength} aa{runInfo}";
                 CopyStatsButton.Visibility = Visibility.Visible;
 

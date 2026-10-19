@@ -60,6 +60,20 @@ namespace SCPBrowser
         // 470 runs).
         private readonly DispatcherTimer _numberDebounce = new() { Interval = TimeSpan.FromMilliseconds(250) };
 
+        // Proteins after removing each condition, for the tile and the chart: counted for every condition at once, on a
+        // background thread, once per loaded-data object and raw-file list (both compared by reference).
+        private Task<ConditionProteinOverlap>? _overlapTask;
+        private ProteomicsData? _overlapData;
+        private List<RawFileInfo>? _overlapRawFiles;
+        // What the chart rows show: rebuilt only when these change, so a click that selects a condition does not
+        // replace the bar under the mouse (the second click of a double-click must land on the same element).
+        private ConditionProteinOverlap? _chartOverlap;
+        private ProteomicsData? _chartData;
+        private string _chartKey = "";
+        private readonly Dictionary<string, (Border Row, TextBlock Name)> _chartRows = new(StringComparer.Ordinal);
+        // The latest stats request; an older one finishing late must not paint over it (a reload can reselect the same name).
+        private int _statsRequest;
+
         /// <summary>
         /// Lightweight DTO for the left-side conditions list.
         /// </summary>
@@ -130,6 +144,7 @@ namespace SCPBrowser
             };
             ScrollingPaneLayout.Attach(RightPaneScroller, RightPane, RequiredRightPaneHeight);
             IdentificationsPlot.CategoryClicked += (s, condition) => SelectCondition(condition);
+            IdentificationsPlot.BarClicked += (s, e) => ShowRunProteins(e.RunName, e.RemovedPart);
             IdentificationsPlot.RunClicked += (s, run) =>
             {
                 string? condition = _allRawFiles.FirstOrDefault(rf => rf.RawFileName == run)?.BiologicalCondition;
@@ -151,6 +166,22 @@ namespace SCPBrowser
                 if (!string.IsNullOrEmpty(condition))
                     SelectCondition(condition);
             };
+        }
+
+        /// <summary>The proteins of one run under the settings shown (the draft, applied or not).</summary>
+        private void ShowRunProteins(string run, bool removedPart)
+        {
+            var data = LoadedDataSource?.Invoke();
+            if (data == null)
+                return;
+            var plan = _plan ?? BackgroundRemovalService.BuildPlan(data, new NegativeControlSettings(), null, null);
+            string note = _plan == null ? "No negative control is marked."
+                : !_draft.RemovalEnabled ? "Preview: background removal is not switched on."
+                : _draft.SameAs(_savedSettings) ? "As applied to the analyses." : "Preview of the settings being edited, not applied yet.";
+            new RunProteinsWindow(run, BackgroundRemovalService.DescribeRun(data, plan, run), removedPart, note)
+            {
+                Owner = Window.GetWindow(this)
+            }.Show();
         }
 
         private void SelectCondition(string condition)
@@ -208,6 +239,9 @@ namespace SCPBrowser
 
             // Identifications per run of every condition, from the data as loaded for the Explorer
             _allRawFiles = allRawFiles;
+            // New runs or conditions: the overlap is counted again, starting now so the first selection waits less.
+            InvalidateOverlap();
+            _ = GetOverlapTask();
             _plates = await new PlateService(_databasePath).GetPlatesAsync();
             HashSet<string> excludedRuns;
             try
@@ -241,26 +275,35 @@ namespace SCPBrowser
         {
             if (_parquetService == null)
                 return;
+            int request = ++_statsRequest;
 
             try
             {
                 var stats = await _parquetService.GetConditionStatsAsync(condition);
 
-                // A protein identified in several runs is one protein, so the condition's total is a distinct count
-                // across its runs, from the data as loaded (the database's per-run rows can predate the FDR filter).
-                // The tile showed the number of protein-quant rows, one per protein per run: 95,988 for 2,744
-                // distinct proteins in KOLF_GR_6mo of SpaceProjectV3. That row count stays in the delete dialog.
-                var loadedData = LoadedDataSource?.Invoke();
-                var runNames = _allRawFiles
-                    .Where(rf => string.Equals(rf.BiologicalCondition, condition, StringComparison.Ordinal))
-                    .Select(rf => rf.RawFileName)
-                    .ToList();
-                int? distinctProteins = loadedData == null
-                    ? null
-                    : (await Task.Run(() => loadedData.CountDistinctAcrossRuns(runNames))).Proteins;
+                // What deleting the condition takes out of the project's distinct proteins, from the data as loaded (the
+                // database's per-run rows can predate the FDR filter). Distinct counts, never sums: the tile once showed
+                // protein-quant rows, one per protein per run (95,988 for 2,744 proteins in KOLF_GR_6mo of
+                // SpaceProjectV3); that row count stays in the delete dialog.
+                ConditionProteinOverlap? overlap = null;
+                var overlapTask = GetOverlapTask();
+                var overlapData = _overlapData;   // the data that task counts (genes for the protein lists)
+                if (overlapTask != null)
+                {
+                    try
+                    {
+                        overlap = await overlapTask;
+                    }
+                    catch (Exception ex)
+                    {
+                        // The rest of the blast radius is still worth showing; the protein numbers read n/a.
+                        System.Diagnostics.Debug.WriteLine($"[ConditionsBrowserControl] Protein overlap failed: {ex.Message}");
+                    }
+                }
 
-                // Another condition may have been selected while counting; its panel must not be overwritten.
-                if ((ConditionsListBox.SelectedItem as ConditionListItem)?.Name != condition)
+                // Another condition may have been selected while counting (or the list reloaded); its panel must not be
+                // overwritten.
+                if (request != _statsRequest || (ConditionsListBox.SelectedItem as ConditionListItem)?.Name != condition)
                     return;
 
                 ConditionHeaderText.Text = $"Condition: {condition}";
@@ -275,11 +318,12 @@ namespace SCPBrowser
 
                 StatRawFilesText.Text = stats.RawFileCount.ToString("N0");
                 StatPlatesText.Text = stats.PlateCount.ToString("N0");
-                StatProteinQuantText.Text = distinctProteins?.ToString("N0") ?? "n/a";
+                ShowProteinsAfterRemoval(overlap, condition);
                 StatClassificationsText.Text = stats.ClassificationCount.ToString("N0");
                 StatExclusionsText.Text = stats.ExclusionCount.ToString("N0");
                 StatOrphanImportsText.Text = stats.OrphanImportCount.ToString("N0");
 
+                BuildOverlapChart(overlap, overlapData);
                 PlateNamesList.ItemsSource = stats.PlateNames;
 
                 StatsPanel.Visibility = Visibility.Visible;
@@ -388,6 +432,252 @@ namespace SCPBrowser
         }
 
         // ------------------------------------------------------------------------------------------------------------
+        // Proteins after removal
+        // ------------------------------------------------------------------------------------------------------------
+
+        private static readonly Brush KeptBrush = Frozen(Color.FromRgb(0x10, 0xb9, 0x81));
+        private static readonly Brush LostBrush = Frozen(Color.FromRgb(0xdc, 0x26, 0x26));
+        private static readonly Brush TrackBrush = Frozen(Color.FromRgb(0xe2, 0xe8, 0xf0));
+        private static readonly Brush SelectedRowBrush = Frozen(Color.FromRgb(0xf1, 0xf5, 0xf9));
+        private static readonly Brush ChartTextBrush = Frozen(Color.FromRgb(0x33, 0x41, 0x55));
+        private static readonly Brush ChartCountBrush = Frozen(Color.FromRgb(0x47, 0x55, 0x69));
+        private static readonly Brush ChartMutedBrush = Frozen(Color.FromRgb(0x94, 0xa3, 0xb8));
+
+        private static Brush Frozen(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+
+        /// <summary>
+        /// The overlap for the data as loaded now and the current raw-file list: the cached task when both are the
+        /// ones it counted, else a new count on a background thread. Null before the data is loaded.
+        /// </summary>
+        private Task<ConditionProteinOverlap>? GetOverlapTask()
+        {
+            var data = LoadedDataSource?.Invoke();
+            if (data == null)
+                return null;
+            if (_overlapTask != null && !_overlapTask.IsFaulted && !_overlapTask.IsCanceled
+                && ReferenceEquals(data, _overlapData) && ReferenceEquals(_allRawFiles, _overlapRawFiles))
+                return _overlapTask;
+
+            // The project's runs: every run of every condition (negative controls and excluded runs too), and runs with
+            // no condition, which stay whatever is deleted. A run listed twice keeps its first condition.
+            var runToCondition = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var rf in _allRawFiles)
+                if (!string.IsNullOrEmpty(rf.RawFileName))
+                    runToCondition.TryAdd(rf.RawFileName, rf.BiologicalCondition ?? string.Empty);
+            var proteinsPerFile = data.ProteinsPerFile;
+
+            _overlapData = data;
+            _overlapRawFiles = _allRawFiles;
+            _overlapTask = Task.Run(() => ConditionProteinOverlap.Compute(proteinsPerFile, runToCondition));
+            return _overlapTask;
+        }
+
+        private void InvalidateOverlap()
+        {
+            _overlapTask = null;
+            _overlapData = null;
+            _overlapRawFiles = null;
+        }
+
+        private void ShowProteinsAfterRemoval(ConditionProteinOverlap? overlap, string condition)
+        {
+            if (overlap == null || !overlap.Conditions.TryGetValue(condition, out var s))
+            {
+                StatProteinsAfterText.Text = "n/a";
+                StatProteinsDetailText.Visibility = Visibility.Collapsed;
+                return;
+            }
+            StatProteinsAfterText.Text = $"{s.AfterRemoval:N0} / {overlap.Total:N0}";
+            StatProteinsDetailText.Text = $"{s.InCondition:N0} in this condition, {s.Lost:N0} only here";
+            StatProteinsDetailText.Visibility = Visibility.Visible;
+        }
+
+        /// <summary>
+        /// One bar per condition, in the list's order, spanning the project's proteins: kept if the condition were
+        /// deleted, then lost. The rows are rebuilt only when the overlap, the conditions or their negative-control
+        /// flags change; otherwise only the selected row's highlight moves.
+        /// </summary>
+        private void BuildOverlapChart(ConditionProteinOverlap? overlap, ProteomicsData? data)
+        {
+            var items = (ConditionsListBox.ItemsSource as IEnumerable<ConditionListItem>)?
+                .Where(i => overlap != null && overlap.Conditions.ContainsKey(i.Name))
+                .ToList();
+            if (overlap == null || data == null || items == null || items.Count == 0 || overlap.Total == 0)
+            {
+                OverlapChartSection.Visibility = Visibility.Collapsed;
+                OverlapChartPanel.Children.Clear();
+                _chartRows.Clear();
+                _chartOverlap = null;
+                _chartData = null;
+                _chartKey = "";
+                return;
+            }
+
+            string key = string.Join("\n", items.Select(i => (_draft.IsNegativeControl(i.Name) ? "1" : "0") + i.Name));
+            if (!ReferenceEquals(overlap, _chartOverlap) || key != _chartKey)
+            {
+                _chartOverlap = overlap;
+                _chartData = data;
+                _chartKey = key;
+                _chartRows.Clear();
+                OverlapChartPanel.Children.Clear();
+                OverlapTotalRun.Text = overlap.Total.ToString("N0");
+                foreach (var item in items)
+                    OverlapChartPanel.Children.Add(BuildOverlapRow(item.Name, overlap.Conditions[item.Name], overlap.Total));
+            }
+            OverlapChartSection.Visibility = Visibility.Visible;
+            HighlightOverlapRow((ConditionsListBox.SelectedItem as ConditionListItem)?.Name);
+        }
+
+        private Border BuildOverlapRow(string condition, ConditionProteinStats s, int total)
+        {
+            var grid = new Grid();
+            // Shared name and count columns line the bars up; the bar takes the rest of the width (star), so it follows
+            // every resize without a SizeChanged handler.
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "OverlapName" });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 40 });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "OverlapCounts" });
+
+            var name = new TextBlock
+            {
+                FontSize = 11.5,
+                Foreground = ChartTextBrush,
+                MaxWidth = 260,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
+                ToolTip = condition
+            };
+            name.Inlines.Add(new System.Windows.Documents.Run(condition));
+            if (_draft.IsNegativeControl(condition))
+                name.Inlines.Add(new System.Windows.Documents.Run(" (negative control)") { Foreground = ChartMutedBrush, FontWeight = FontWeights.Normal });
+            Grid.SetColumn(name, 0);
+            grid.Children.Add(name);
+
+            var bar = new Grid { Height = 14, Background = TrackBrush, VerticalAlignment = VerticalAlignment.Center };
+            // Kept and lost stack to the project total. A non-zero segment keeps 5 px so a small one can still be seen
+            // and double-clicked.
+            bar.ColumnDefinitions.Add(SegmentColumn(s.AfterRemoval));
+            bar.ColumnDefinitions.Add(SegmentColumn(s.Lost));
+            if (s.AfterRemoval > 0)
+                bar.Children.Add(Segment(condition, lost: false, s.AfterRemoval, 0,
+                    s.Lost > 0 ? new CornerRadius(2, 0, 0, 2) : new CornerRadius(2)));
+            if (s.Lost > 0)
+                bar.Children.Add(Segment(condition, lost: true, s.Lost, 1,
+                    s.AfterRemoval > 0 ? new CornerRadius(0, 2, 2, 0) : new CornerRadius(2)));
+            Grid.SetColumn(bar, 1);
+            grid.Children.Add(bar);
+
+            var counts = new TextBlock
+            {
+                Text = $"{s.AfterRemoval:N0} / {total:N0}  (-{s.Lost:N0})",
+                FontSize = 11,
+                Foreground = ChartCountBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(10, 0, 0, 0)
+            };
+            Grid.SetColumn(counts, 2);
+            grid.Children.Add(counts);
+
+            var row = new Border
+            {
+                Child = grid,
+                Background = Brushes.Transparent,   // hit-testable across the whole row
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(4, 3, 4, 3),
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            row.MouseLeftButtonDown += (s2, e) =>
+            {
+                if (e.ClickCount == 1)
+                    SelectCondition(condition);
+            };
+            _chartRows[condition] = (row, name);
+            return row;
+
+            static ColumnDefinition SegmentColumn(int proteins) => proteins > 0
+                ? new ColumnDefinition { Width = new GridLength(proteins, GridUnitType.Star), MinWidth = 5 }
+                : new ColumnDefinition { Width = new GridLength(0) };
+        }
+
+        private Border Segment(string condition, bool lost, int proteins, int column, CornerRadius corners)
+        {
+            var segment = new Border
+            {
+                Background = lost ? LostBrush : KeptBrush,
+                CornerRadius = corners,
+                ToolTip = lost
+                    ? $"Lost: {proteins:N0} proteins identified only in this condition. Double-click to list them."
+                    : $"Kept: {proteins:N0} proteins still identified in other conditions. Double-click to list them."
+            };
+            Grid.SetColumn(segment, column);
+            // A single click bubbles to the row, which selects the condition; the second click of a double-click lists.
+            segment.MouseLeftButtonDown += (s, e) =>
+            {
+                if (e.ClickCount != 2)
+                    return;
+                e.Handled = true;
+                // Opened after the click is processed, so the modal dialog does not start inside the mouse handler.
+                Dispatcher.InvokeAsync(() => ShowOverlapProteins(condition, lost), DispatcherPriority.Input);
+            };
+            return segment;
+        }
+
+        private void HighlightOverlapRow(string? selected)
+        {
+            foreach (var (condition, (row, name)) in _chartRows)
+            {
+                bool isSelected = string.Equals(condition, selected, StringComparison.Ordinal);
+                row.Background = isSelected ? SelectedRowBrush : Brushes.Transparent;
+                name.FontWeight = isSelected ? FontWeights.Bold : FontWeights.Normal;
+            }
+        }
+
+        /// <summary>Rebuilds the chart rows after a negative-control flag changed (their names say so).</summary>
+        private void RefreshOverlapChart()
+        {
+            if (_chartOverlap != null)
+                BuildOverlapChart(_chartOverlap, _chartData);
+        }
+
+        private void ShowOverlapProteins(string condition, bool lost)
+        {
+            var overlap = _chartOverlap;
+            var data = _chartData;
+            if (overlap == null || data == null || !overlap.Conditions.TryGetValue(condition, out var s))
+                return;
+
+            var geneMap = data.ProteinToGeneMap;
+            var rows = overlap.ProteinRuns(condition, lost)
+                .Select(r => new ProteinListRow
+                {
+                    Protein = r.Protein,
+                    Genes = geneMap.TryGetValue(r.Protein, out var genes) ? genes ?? string.Empty : string.Empty,
+                    Runs = r.RunsInCondition,
+                    RunsTotal = s.Runs,
+                    OtherRuns = r.RunsElsewhere
+                })
+                .ToList();
+            string title = lost
+                ? $"{condition}: {rows.Count:N0} proteins lost if removed"
+                : $"{condition}: {rows.Count:N0} proteins kept after removal";
+            string subtitle = lost
+                ? "Identified only in this condition's runs (data as loaded, after the FDR filter), so deleting the condition removes them from the project."
+                : "Identified in at least one run outside this condition (data as loaded, after the FDR filter), so they stay in the project if it is deleted. Runs in condition 0 means the condition never identified it.";
+            var dialog = new ProteinListDialog(title, subtitle, rows, idHeader: data.IsGeneMatrix ? "Gene" : "Protein")
+            {
+                Owner = Window.GetWindow(this)
+            };
+            dialog.ShowDialog();
+        }
+
+        // ------------------------------------------------------------------------------------------------------------
         // Negative controls
         // ------------------------------------------------------------------------------------------------------------
 
@@ -436,7 +726,7 @@ namespace SCPBrowser
                 BlankRuns = _plan.BlankRuns,
                 LeftOutBlanks = new HashSet<string>(_plan.BlankRuns.Where(r => !_plan.SelectedBlanks.Contains(r)), StringComparer.Ordinal),
                 Removal = _preview?.Runs
-            }, rebuildPlot);
+            }, rebuildPlot, preferAfterRemoval: _savedSettings.RemovesBackground && _draft.SameAs(_savedSettings));
 
             BuildBlankRunsList(data);
             BuildPreview(data);
@@ -706,6 +996,7 @@ namespace SCPBrowser
             ConditionsListBox.Items.Refresh();
             ConditionsListBox.SelectedItem = selected;
             RefreshNegativeControls();
+            RefreshOverlapChart();
             if (mark)
                 DetailTabs.SelectedItem = NegativeControlsTab;
         }
@@ -869,6 +1160,7 @@ namespace SCPBrowser
                 ConditionsListBox.SelectedItem = selected;
             }
             RefreshNegativeControls();
+            RefreshOverlapChart();
         }
 
         private void DetailTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)

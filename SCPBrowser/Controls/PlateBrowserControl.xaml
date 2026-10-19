@@ -409,6 +409,66 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
+                                <!-- Protein groups after negative-control background removal -->
+                                <DataGridTextColumn x:Name="ProteinsAfterRemovalColumn"
+                                                    Header="Proteins after removal"
+                                                    Binding="{Binding ProteinsAfterRemoval, StringFormat=N0}"
+                                                    Width="130"
+                                                    Visibility="Collapsed">
+                                    <DataGridTextColumn.HeaderStyle>
+                                        <Style TargetType="DataGridColumnHeader">
+                                            <Setter Property="ToolTip" Value="Protein groups left in the run after the negative-control background removal applied to the analyses"/>
+                                        </Style>
+                                    </DataGridTextColumn.HeaderStyle>
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Padding" Value="8"/>
+                                            <Setter Property="FontSize" Value="12"/>
+                                            <Setter Property="TextAlignment" Value="Right"/>
+                                            <Setter Property="Foreground" Value="#5b21b6"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <!-- Peptides after negative-control background removal -->
+                                <DataGridTextColumn x:Name="PeptidesAfterRemovalColumn"
+                                                    Header="Peptides after removal"
+                                                    Binding="{Binding PeptidesAfterRemoval, StringFormat=N0}"
+                                                    Width="130"
+                                                    Visibility="Collapsed">
+                                    <DataGridTextColumn.HeaderStyle>
+                                        <Style TargetType="DataGridColumnHeader">
+                                            <Setter Property="ToolTip" Value="Peptides left in the run after the negative-control background removal (peptides seen only under a removed protein go with it)"/>
+                                        </Style>
+                                    </DataGridTextColumn.HeaderStyle>
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Padding" Value="8"/>
+                                            <Setter Property="FontSize" Value="12"/>
+                                            <Setter Property="TextAlignment" Value="Right"/>
+                                            <Setter Property="Foreground" Value="#5b21b6"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <!-- How the analyses treat the run -->
+                                <DataGridTextColumn x:Name="AnalysisNoteColumn"
+                                                    Header="Analysis"
+                                                    Binding="{Binding AnalysisNote}"
+                                                    Width="150"
+                                                    Visibility="Collapsed">
+                                    <DataGridTextColumn.HeaderStyle>
+                                        <Style TargetType="DataGridColumnHeader">
+                                            <Setter Property="ToolTip" Value="Blank runs of a negative-control condition are left out of the cell analyses unless that option is unticked"/>
+                                        </Style>
+                                    </DataGridTextColumn.HeaderStyle>
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Padding" Value="8"/>
+                                            <Setter Property="FontSize" Value="12"/>
+                                            <Setter Property="TextAlignment" Value="Left"/>
+                                            <Setter Property="Foreground" Value="#5b21b6"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
                             </DataGrid.Columns>
                         </DataGrid>
                     </Grid>

@@ -302,19 +302,24 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                         </StackPanel>
                                     </Border>
 
-                                    <!-- Distinct proteins (the quant rows a delete removes are listed in the delete dialog) -->
+                                    <!-- The project's proteins left if this condition were deleted (the quant rows a delete
+                                         removes are listed in the delete dialog) -->
                                     <Border Grid.Row="0" Grid.Column="2"
                                             Background="White"
                                             CornerRadius="4"
                                             Padding="10"
                                             Margin="0,0,0,5"
                                             BorderBrush="#e2e8f0"
-                                            BorderThickness="1">
+                                            BorderThickness="1"
+                                            ToolTip="Proteins (protein groups) identified in the project's runs after the FDR filter, each counted once however many runs saw it. After removal: the project's proteins still identified in some other condition's runs.">
                                         <StackPanel>
-                                            <TextBlock Text="Distinct Proteins" FontSize="11" Foreground="#64748b"
-                                                       ToolTip="Protein groups identified in this condition's runs, each counted once however many runs saw it (data as loaded, after the FDR filter)"/>
-                                            <TextBlock x:Name="StatProteinQuantText" Text="0"
+                                            <TextBlock Text="Proteins After Removal" FontSize="11" Foreground="#64748b"/>
+                                            <TextBlock x:Name="StatProteinsAfterText" Text="0"
                                                        FontSize="20" FontWeight="Bold" Foreground="#10b981"/>
+                                            <TextBlock x:Name="StatProteinsDetailText"
+                                                       FontSize="10.5" Foreground="#64748b"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="Collapsed"/>
                                         </StackPanel>
                                     </Border>
 
@@ -362,6 +367,30 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                         </StackPanel>
                                     </Border>
                                 </Grid>
+
+                                <!-- Every condition's proteins after its removal, drawn in code (BuildOverlapChart) -->
+                                <StackPanel x:Name="OverlapChartSection" Visibility="Collapsed" Margin="0,0,0,8">
+                                    <TextBlock Text="Proteins after removing each condition"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Margin="0,8,0,2"/>
+                                    <TextBlock FontSize="10.5" Foreground="#64748b" TextWrapping="Wrap" Margin="0,0,0,4">
+                                        <Run Text="Each bar is the project's"/>
+                                        <Run x:Name="OverlapTotalRun"/>
+                                        <Run Text="proteins:"/>
+                                        <Run Text="kept" Foreground="#10b981" FontWeight="SemiBold"/>
+                                        <Run Text="if the condition were deleted, and"/>
+                                        <Run Text="lost" Foreground="#dc2626" FontWeight="SemiBold"/>
+                                        <Run Text="(identified only in its runs). Click a bar to select its condition; double-click a segment to list its proteins."/>
+                                    </TextBlock>
+                                    <Border Background="#f8fafc"
+                                            BorderBrush="#e2e8f0"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="6,4">
+                                        <StackPanel x:Name="OverlapChartPanel" Grid.IsSharedSizeScope="True"/>
+                                    </Border>
+                                </StackPanel>
 
                                 <!-- Plate names list -->
                                 <TextBlock Text="Plates Affected"

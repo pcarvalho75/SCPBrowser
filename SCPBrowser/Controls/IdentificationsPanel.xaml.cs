@@ -79,7 +79,9 @@ namespace SCPBrowser
             InitializeComponent();
             Plot.CategoryClicked += (s, key) => CategoryClicked?.Invoke(this, key);
             Plot.RunClicked += (s, run) => RunClicked?.Invoke(this, run);
+            Bars.BarClicked += (s, e) => BarClicked?.Invoke(this, e);
             Plot.ContextMenu = BuildSaveMenu();
+            Bars.ContextMenu = BuildSaveMenu();
             Plot.Style = BoxPlotStyleStore.Current;
             // One style for both tabs: a change made in either popover redraws both plots.
             BoxPlotStyleStore.Changed += (s, e) => ApplyStyle();
@@ -104,6 +106,12 @@ namespace SCPBrowser
 
         /// <summary>Raised with the run name when a dot is clicked.</summary>
         public event EventHandler<string>? RunClicked;
+
+        /// <summary>Raised when a bar is clicked, with the part clicked (removed on top, or kept), to list its proteins.</summary>
+        public event EventHandler<RunBarClickedEventArgs>? BarClicked;
+
+        /// <summary>True while the panel shows a bar per run instead of the box plot.</summary>
+        private bool ShowingBars => BarChartRadio.IsChecked == true;
 
         public IdentificationGrouping Grouping
         {
@@ -130,7 +138,11 @@ namespace SCPBrowser
         public string? HighlightedKey
         {
             get => Plot.HighlightedKey;
-            set => Plot.HighlightedKey = value;
+            set
+            {
+                Plot.HighlightedKey = value;
+                Bars.HighlightedKey = value;
+            }
         }
 
         /// <summary>
@@ -162,20 +174,57 @@ namespace SCPBrowser
         /// background removal, shown with the Raw / After removal switch. Null clears the view.
         /// </summary>
         /// <param name="rebuild">False when the caller sets the data right after, which draws the plot once.</param>
-        public void SetNegativeControls(NegativeControlOverlay? overlay, bool rebuild = true)
+        /// <param name="preferAfterRemoval">
+        /// Open on the counts after removal (the removal is applied to the analyses), unless the user has picked a view.
+        /// </param>
+        public void SetNegativeControls(NegativeControlOverlay? overlay, bool rebuild = true, bool preferAfterRemoval = false)
         {
             _negativeControls = overlay;
             bool hasRemoval = overlay?.Removal != null;
-            RemovalSwitch.Visibility = hasRemoval ? Visibility.Visible : Visibility.Collapsed;
-            if (!hasRemoval && AfterRemovalRadio.IsChecked == true)
-                RawValuesRadio.IsChecked = true; // rebuilds
-            else if (rebuild)
+            RemovalSwitch.Visibility = hasRemoval && !ShowingBars ? Visibility.Visible : Visibility.Collapsed;
+            _settingRemovalView = true;
+            try
+            {
+                if (!hasRemoval)
+                    RawValuesRadio.IsChecked = true;
+                else if (!_userPickedRemovalView)
+                {
+                    if (preferAfterRemoval)
+                        AfterRemovalRadio.IsChecked = true;
+                    else
+                        RawValuesRadio.IsChecked = true;
+                }
+            }
+            finally
+            {
+                _settingRemovalView = false;
+            }
+            if (rebuild)
                 Rebuild();
         }
 
+        // Set once the user clicks Raw or After removal; from then on the view is theirs.
+        private bool _userPickedRemovalView;
+        private bool _settingRemovalView;
+
         private bool ShowAfterRemoval => _negativeControls?.Removal != null && AfterRemovalRadio.IsChecked == true;
 
-        private void RemovalRadio_Checked(object sender, RoutedEventArgs e) => Rebuild();
+        private void RemovalRadio_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_settingRemovalView)
+                return;
+            _userPickedRemovalView = true;
+            Rebuild();
+        }
+
+        private void ChartKind_Checked(object sender, RoutedEventArgs e)
+        {
+            if (Plot == null || Bars == null)
+                return;
+            Plot.Visibility = ShowingBars ? Visibility.Collapsed : Visibility.Visible;
+            Bars.Visibility = ShowingBars ? Visibility.Visible : Visibility.Collapsed;
+            Rebuild();
+        }
 
         private void ApplyGrouping()
         {
@@ -219,6 +268,8 @@ namespace SCPBrowser
                 Plot.EmptyMessage = "Identifications per run appear once the project data has finished loading.";
                 Plot.Legend = Array.Empty<BoxPlotLegendEntry>();
                 Plot.Categories = Array.Empty<BoxPlotCategory>();
+                Bars.EmptyMessage = Plot.EmptyMessage;
+                Bars.Groups = Array.Empty<RunBarGroup>();
                 CaptionText.Text = string.Empty;
                 return;
             }
@@ -377,6 +428,32 @@ namespace SCPBrowser
                 : "No runs with a biological condition in this project yet.";
             Plot.Legend = legend;
             Plot.Categories = categories.Count > 0 && _plottedRuns.Count > 0 ? categories : Array.Empty<BoxPlotCategory>();
+
+            // The same runs as bars, in the same groups and colors: the full bar is the count as loaded, the solid part
+            // what background removal keeps.
+            RemovalSwitch.Visibility = _negativeControls?.Removal != null && !ShowingBars ? Visibility.Visible : Visibility.Collapsed;
+            var byName = _plottedRuns.GroupBy(r => r.File.RawFileName).ToDictionary(g => g.Key, g => g.First());
+            Bars.EmptyMessage = Plot.EmptyMessage;
+            Bars.Groups = Plot.Categories.Select(c => new RunBarGroup
+            {
+                Key = c.Key,
+                Label = c.Label,
+                Bars = c.Boxes.SelectMany(b => b.Runs).Select(dot =>
+                {
+                    var run = byName[dot.RunName];
+                    return new RunBar
+                    {
+                        RunName = dot.RunName,
+                        Total = run.Raw,
+                        Kept = Math.Min(run.Raw, run.Kept ?? run.Raw),
+                        Color = dot.Color,
+                        IsExcluded = run.IsExcluded,
+                        IsBlank = run.IsBlank,
+                        IsLeftOutBlank = run.IsLeftOutBlank,
+                        Detail = dot.Detail
+                    };
+                }).ToList()
+            }).ToList();
             (_lastNotLoaded, _lastNotShown, _lastNotShownReason) = (notLoaded, notShown, notShownReason);
             CaptionText.Text = BuildCaption(notLoaded, notShown, notShownReason);
         }
@@ -432,7 +509,11 @@ namespace SCPBrowser
                 PlotPoints.OutliersOnly => $"Dots are {unit}s beyond the whiskers. ",
                 _ => string.Empty
             };
-            var parts = new List<string> { $"{dots}Box: median and interquartile range; whiskers: 1.5 × IQR." };
+            var parts = ShowingBars
+                ? new List<string> { $"Each bar is a {unit}" + (_negativeControls?.Removal != null
+                    ? ": the solid part is kept after background removal, the light part on top was removed. Click a bar to list its proteins."
+                    : ". Click a bar to list its proteins.") }
+                : new List<string> { $"{dots}Box: median and interquartile range; whiskers: 1.5 × IQR." };
 
             int empty = _plottedRuns.Count(r => r.HasNoIdentifications);
             if (empty > 0)
@@ -442,10 +523,12 @@ namespace SCPBrowser
                 parts.Add(points == PlotPoints.All
                     ? $"{Plural(excluded, "manually excluded " + unit)} {(excluded == 1 ? "is" : "are")} drawn as {(excluded == 1 ? "a ring" : "rings")} and left out of the boxes and n."
                     : $"{Plural(excluded, "manually excluded " + unit)} {(excluded == 1 ? "is" : "are")} left out of the boxes and n.");
-            if (ShowAfterRemoval)
+            if (ShowAfterRemoval && !ShowingBars)
                 parts.Add("Values after negative-control background removal (blanks as loaded); the hover label shows kept / identified.");
             int leftOut = _plottedRuns.Count(r => r.IsLeftOutBlank);
-            if (leftOut > 0 && points == PlotPoints.All)
+            if (leftOut > 0 && ShowingBars)
+                parts.Add($"Blanks are marked B; {Plural(leftOut, "blank")} left out of the background estimate {(leftOut == 1 ? "is" : "are")} drawn hollow.");
+            else if (leftOut > 0 && points == PlotPoints.All)
                 parts.Add($"{Plural(leftOut, "blank " + unit)} left out of the background estimate {(leftOut == 1 ? "is" : "are")} drawn hollow and stay in the box; click a blank to leave it out or use it.");
             if (notShown > 0)
                 parts.Add($"{Plural(notShown, unit)} {notShownReason} {(notShown == 1 ? "is" : "are")} not shown.");
@@ -480,6 +563,13 @@ namespace SCPBrowser
             Plot.YAxisTitle = style.Text(YLabelKey) ?? AutomaticYLabel;
             Plot.Style = style;
             Plot.InvalidateVisual();
+            if (Bars != null)
+            {
+                Bars.GroupTitle = Plot.GroupTitle;
+                Bars.YAxisTitle = Plot.YAxisTitle;
+                Bars.ValueUnit = _isGeneMatrix ? "genes" : UsePeptides ? "peptides" : "protein groups";
+                Bars.Style = style;
+            }
             if (!_syncingStyle)
                 SyncStyleControls();
             if (_data != null && CaptionText != null)
@@ -626,7 +716,7 @@ namespace SCPBrowser
             // Nothing to save while the plot shows only its empty-state message.
             menu.Opened += (s, e) =>
             {
-                bool hasPlot = Plot.Categories.Count > 0;
+                bool hasPlot = ShowingBars ? Bars.Groups.Count > 0 : Plot.Categories.Count > 0;
                 foreach (var item in items)
                     item.IsEnabled = hasPlot;
             };
@@ -642,22 +732,22 @@ namespace SCPBrowser
         }
 
         private string DefaultFileName(string suffix) =>
-            $"{MetricSlug}_by_{(_grouping == IdentificationGrouping.Plate ? "plate" : "condition")}{suffix}";
+            $"{MetricSlug}_by_{(_grouping == IdentificationGrouping.Plate ? "plate" : "condition")}{(ShowingBars ? "_bars" : "")}{suffix}";
 
         /// <summary>Writes the figure as a PNG of the given DPI (the menu's handler, without the file dialog).</summary>
         internal void SavePng(string path, int dpi)
         {
             var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(Plot.RenderToBitmap(dpi)));
+            encoder.Frames.Add(BitmapFrame.Create(ShowingBars ? Bars.RenderToBitmap(dpi) : Plot.RenderToBitmap(dpi)));
             using var stream = new FileStream(path, FileMode.Create);
             encoder.Save(stream);
         }
 
         /// <summary>Writes the figure as SVG (the menu's handler, without the file dialog).</summary>
-        internal void SaveSvg(string path) => File.WriteAllText(path, Plot.RenderToSvg(), new UTF8Encoding(false));
+        internal void SaveSvg(string path) => File.WriteAllText(path, ShowingBars ? Bars.RenderToSvg() : Plot.RenderToSvg(), new UTF8Encoding(false));
 
         /// <summary>Puts the figure on the clipboard as a 300 DPI bitmap.</summary>
-        internal void CopyImage() => Clipboard.SetImage(Plot.RenderToBitmap(300));
+        internal void CopyImage() => Clipboard.SetImage(ShowingBars ? Bars.RenderToBitmap(300) : Plot.RenderToBitmap(300));
 
         private void SavePng_Click(object sender, RoutedEventArgs e)
         {
@@ -702,13 +792,21 @@ namespace SCPBrowser
 
             var plateNames = _plates.ToDictionary(p => p.PlateId, p => p.PlateName);
             string metric = _isGeneMatrix ? "Genes" : UsePeptides ? "Peptides" : "Protein groups";
+            bool removal = _negativeControls?.Removal != null;
             var text = new StringBuilder();
-            text.AppendLine($"Run\tPlate\tBiological condition\t{metric}\tExcluded");
+            text.AppendLine($"Run\tPlate\tBiological condition\t{metric}" + (removal ? $"\t{metric} after removal\tRemoved" : "") + "\tExcluded");
             foreach (var run in _plottedRuns.OrderBy(r => r.File.RawFileName, StringComparer.Ordinal))
             {
                 string plate = run.File.PlateId.HasValue && plateNames.TryGetValue(run.File.PlateId.Value, out var name) ? name : string.Empty;
-                text.AppendLine(string.Join("\t", run.File.RawFileName, plate, run.File.BiologicalCondition ?? string.Empty,
-                    run.Value.ToString(CultureInfo.InvariantCulture), run.IsExcluded ? "yes" : "no"));
+                var cells = new List<string> { run.File.RawFileName, plate, run.File.BiologicalCondition ?? string.Empty, run.Raw.ToString(CultureInfo.InvariantCulture) };
+                if (removal)
+                {
+                    int kept = run.Kept ?? run.Raw;
+                    cells.Add(kept.ToString(CultureInfo.InvariantCulture));
+                    cells.Add((run.Raw - kept).ToString(CultureInfo.InvariantCulture));
+                }
+                cells.Add(run.IsExcluded ? "yes" : "no");
+                text.AppendLine(string.Join("\t", cells));
             }
 
             try

@@ -48,8 +48,8 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The data as loaded for analysis (null before a load), for views outside this tab that report per-run or
-        /// distinct identifications with the same filtering the Explorer uses. This is the object the load produced,
+        /// The data as loaded (null before a load), after the 1% FDR filter and before negative-control background
+        /// removal, for views outside this tab that report per-run or distinct identifications. This is the object the load produced,
         /// not _currentData: UpdateChart replaces _currentData with the plate-filtered copy after every filter pass,
         /// and that copy drops the runs of unselected plates (and their ProteinsPerFile/PeptidesPerFile entries).
         /// </summary>
@@ -60,6 +60,12 @@ namespace SCPBrowser
         /// that changes the analyses). The analyses start from its cleaned copy; <see cref="LoadedData"/> stays as loaded.
         /// </summary>
         public BackgroundRemovalResult? BackgroundRemoval { get; private set; }
+
+        /// <summary>
+        /// The data the last load (or re-apply) handed to the analyses: the cleaned copy, or the data as loaded. Unlike
+        /// GetCurrentData, which every filter pass replaces with its plate-filtered copy, this is the object built here.
+        /// </summary>
+        public ProteomicsData? AnalysisData { get; private set; }
 
         public MainControl()
         {
@@ -575,6 +581,7 @@ namespace SCPBrowser
             {
                 mainWindow?.LoadingOverlay.SetProgress("Applying negative controls...");
                 _currentData = await BuildAnalysisDataAsync(_loadedData!);
+                AnalysisData = _currentData;
 
                 // Set plate count
                 if (!string.IsNullOrEmpty(_projectDatabasePath))

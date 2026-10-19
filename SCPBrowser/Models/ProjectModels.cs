@@ -198,6 +198,17 @@ namespace SCPBrowser.Models
             }
         }
 
+        // ---- Shown in the Plate Data grid, never stored: filled from the analysis data before the grid is bound ----
+
+        /// <summary>Protein groups left in this run after negative-control background removal; null when none is applied.</summary>
+        public int? ProteinsAfterRemoval { get; set; }
+
+        /// <summary>Peptides left in this run after negative-control background removal; null when none is applied.</summary>
+        public int? PeptidesAfterRemoval { get; set; }
+
+        /// <summary>How the analyses treat this run, for example "Blank, left out"; empty for an ordinary run.</summary>
+        public string AnalysisNote { get; set; } = string.Empty;
+
         public event PropertyChangedEventHandler PropertyChanged;
 
         protected virtual void OnPropertyChanged(string propertyName)

@@ -2028,6 +2028,12 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>
+        /// Short tag for the header when negative controls changed the data (background removed, blank runs left out);
+        /// empty otherwise. Set by the host on every load.
+        /// </summary>
+        public string NegativeControlTag { get; set; } = string.Empty;
+
         private void UpdatePlotHeader(int fileCount, ScatterPlotOptions options)
         {
             string baseHeader;
@@ -2129,6 +2135,9 @@ namespace SCPBrowser
             if (_hvpUnscored && options.DimRedSettings?.UseHvpFilter == true)
                 baseHeader += "  |  HVP filter inactive: too few cells to score variability — using all proteins";
 
+            // The data themselves were changed before any of the above: say so on every view.
+            if (!string.IsNullOrEmpty(NegativeControlTag))
+                baseHeader += "  |  " + NegativeControlTag;
             PlotGroupBoxHeader.Text = baseHeader;
         }
 

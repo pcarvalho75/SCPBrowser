@@ -65,6 +65,17 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Leaves these conditions out of the benchmark by default (negative controls: blank runs are not a cell type).
+        /// The user can still tick them.
+        /// </summary>
+        public void UntickConditions(IEnumerable<string> names)
+        {
+            var set = new HashSet<string>(names ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (var condition in _conditions.Where(c => set.Contains(c.Name)))
+                condition.IsIncluded = false;
+        }
+
+        /// <summary>
         /// Preselects the scorer the calling project actually classifies with, so the benchmark measures the
         /// method in use rather than whichever one the checkbox defaults to.
         /// </summary>

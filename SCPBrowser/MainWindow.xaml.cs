@@ -6,11 +6,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using BioTessera.Core.Models;
+using BioTesseraSettings = BioTessera.BioTesseraSettings;
 
 namespace SCPBrowser
 {
@@ -36,6 +38,8 @@ namespace SCPBrowser
         private GoTermResolver _goTermResolver;
         private BioTessera.GO.GoStatusService _goStatusService;
         private bool _bioTesseraNeedsUpdate = false;
+        private readonly BioTesseraSettings _defaultBioTesseraSettings;
+        private readonly SemaphoreSlim _bioTesseraSettingsGate = new(1, 1);
         private System.Windows.Threading.DispatcherTimer _proteinCutoffDebounceTimer;
         private const int ProteinCutoffDebounceDelayMs = 300;
         private const string SETTING_PROTEIN_CUTOFF = "ProteinCutoff";
@@ -72,6 +76,8 @@ namespace SCPBrowser
         public MainWindow()
         {
             InitializeComponent();
+            _defaultBioTesseraSettings = BioTesseraTab.CaptureSettings();
+            BioTesseraTab.SettingsChanged += BioTesseraTab_SettingsChanged;
 
             // Migrate settings from previous version after ClickOnce update
             if (Settings.Default.UpgradeRequired)
@@ -362,6 +368,7 @@ namespace SCPBrowser
 
                 // Load data into MainControlTab
                 // This will trigger the DataLoaded event which populates other tabs
+                await RestoreBioTesseraSettingsAsync(_projectDatabaseService);
                 await LoadProjectDataAsync(parquetPaths);
 
                 LoadingOverlay.Hide();
@@ -915,6 +922,46 @@ namespace SCPBrowser
                 MessageBox.Show(
                     $"The BioTessera map could not be generated:\n\n{ex.Message}",
                     "BioTessera", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private async Task RestoreBioTesseraSettingsAsync(ProjectDatabaseService database)
+        {
+            await _bioTesseraSettingsGate.WaitAsync();
+            try
+            {
+                var saved = await database.LoadBioTesseraSettingsAsync();
+                BioTesseraTab.ApplySettings(saved ?? _defaultBioTesseraSettings);
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentOutOfRangeException)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Could not restore BioTessera settings: {ex.Message}");
+                BioTesseraTab.ApplySettings(_defaultBioTesseraSettings);
+            }
+            finally
+            {
+                _bioTesseraSettingsGate.Release();
+            }
+        }
+
+        private async void BioTesseraTab_SettingsChanged(object? sender, EventArgs e)
+        {
+            if (_projectLoadInProgress || !_hasOpenProject || _projectDatabaseService is not { } database)
+                return;
+
+            var settings = BioTesseraTab.CaptureSettings();
+            await _bioTesseraSettingsGate.WaitAsync();
+            try
+            {
+                await database.SaveBioTesseraSettingsAsync(settings);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Could not save BioTessera settings: {ex.Message}");
+            }
+            finally
+            {
+                _bioTesseraSettingsGate.Release();
             }
         }
 

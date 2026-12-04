@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading.Tasks;
+using BioTessera;
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Models;
 
@@ -12,6 +14,8 @@ namespace SCPBrowser.Services
     /// </summary>
     public class ProjectDatabaseService : DatabaseServiceBase
     {
+        private const string BioTesseraSettingsKey = "BioTesseraSettings";
+
         public ProjectDatabaseService(string projectDbPath) : base(projectDbPath)
         {
         }
@@ -249,6 +253,15 @@ namespace SCPBrowser.Services
                 }
             }
         }
+
+        public async Task<BioTesseraSettings?> LoadBioTesseraSettingsAsync()
+        {
+            string? saved = await GetSettingAsync(BioTesseraSettingsKey);
+            return saved == null ? null : JsonSerializer.Deserialize<BioTesseraSettings>(saved);
+        }
+
+        public Task SaveBioTesseraSettingsAsync(BioTesseraSettings settings) =>
+            SetSettingAsync(BioTesseraSettingsKey, JsonSerializer.Serialize(settings));
 
         /// <summary>
         /// Sets a project setting value

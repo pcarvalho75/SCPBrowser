@@ -12,6 +12,31 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class ProteomicsDataConverter
     {
+        public static string[]? GetSubsetEnrichmentBackground(ProteomicsData project,
+            ProteomicsData mappedData, HashSet<string>? selectedRuns, Func<Protein, string?>? resolveGene = null)
+        {
+            var mappedRuns = mappedData.RawFileNames
+                .Where(run => selectedRuns is not { Count: > 0 } || selectedRuns.Contains(run))
+                .ToHashSet(StringComparer.Ordinal);
+            if (project.RawFileNames.All(mappedRuns.Contains))
+                return null;
+
+            return GetProjectEnrichmentGenes(project, resolveGene);
+        }
+
+        public static string[] GetProjectEnrichmentGenes(ProteomicsData project, Func<Protein, string?>? resolveGene = null)
+        {
+            return project.ProteinQuantMatrix.Keys.Select(proteinId =>
+                {
+                    string? gene = GetGeneName(project, proteinId);
+                    return resolveGene == null ? gene : resolveGene(new Protein(proteinId) { GeneName = gene });
+                })
+                .Where(gene => !string.IsNullOrWhiteSpace(gene))
+                .Select(gene => gene!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+
         public static IReadOnlyList<RunMetadata> GetRunMetadata(ProteomicsData data,
             IReadOnlyDictionary<string, string> populations, HashSet<string>? selectedRuns = null)
         {
@@ -44,18 +69,6 @@ namespace SCPBrowser.Services
                 string proteinId = proteinEntry.Key;
                 var runAbundances = proteinEntry.Value;
 
-                // BioTessera accepts one gene symbol per quantified protein group.
-                string geneName = null;
-                if (data.ProteinToGeneMap != null
-                    && data.ProteinToGeneMap.TryGetValue(proteinId, out var mappedGene)
-                    && !string.IsNullOrWhiteSpace(mappedGene))
-                {
-                    geneName = GeneNameUtility.ExtractGeneNamesFromGroup(mappedGene).FirstOrDefault();
-                }
-
-                if (string.IsNullOrEmpty(geneName))
-                    geneName = GeneNameUtility.ExtractGeneNamesFromGroup(proteinId).FirstOrDefault();
-
                 // Aggregate abundances by condition (median)
                 var conditionAbundances = new Dictionary<string, double>();
                 var conditionRunAbundances = new Dictionary<string, IReadOnlyDictionary<string, double>>();
@@ -84,7 +97,7 @@ namespace SCPBrowser.Services
                 proteins.Add(new Protein
                 {
                     UniProtId = proteinId,
-                    GeneName = geneName,
+                    GeneName = GetGeneName(data, proteinId),
                     Abundances = conditionAbundances,
                     RunAbundances = conditionRunAbundances,
                     GoTerms = new List<string>(),
@@ -92,6 +105,20 @@ namespace SCPBrowser.Services
             }
 
             return proteins;
+        }
+
+        private static string? GetGeneName(ProteomicsData data, string proteinId)
+        {
+            if (data.ProteinToGeneMap != null
+                && data.ProteinToGeneMap.TryGetValue(proteinId, out var mappedGene)
+                && !string.IsNullOrWhiteSpace(mappedGene))
+            {
+                string? gene = GeneNameUtility.ExtractGeneNamesFromGroup(mappedGene).FirstOrDefault();
+                if (!string.IsNullOrEmpty(gene))
+                    return gene;
+            }
+
+            return GeneNameUtility.ExtractGeneNamesFromGroup(proteinId).FirstOrDefault();
         }
 
         /// <summary>

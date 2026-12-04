@@ -918,6 +918,11 @@ namespace SCPBrowser
 
                 // Load into BioTessera and generate
                 BioTesseraTab.LoadProteins(proteins);
+                var project = _dataFilterService?.OriginalData ?? data;
+                var resolveGene = BioTesseraTab.GoDataProvider?.GeneResolver(BioTesseraTab.SelectedTaxonId);
+                BioTesseraTab.SetEnrichmentBackground(
+                    ProteomicsDataConverter.GetSubsetEnrichmentBackground(project, data, selectedRuns, resolveGene),
+                    "SCPBrowser project background");
                 BioTesseraTab.Engine.SetRunMetadata(ProteomicsDataConverter.GetRunMetadata(data,
                     PeptideTicTab.GetBioTesseraPopulations(), selectedRuns));
                 await BioTesseraTab.GenerateAsync();

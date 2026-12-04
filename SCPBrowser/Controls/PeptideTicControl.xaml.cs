@@ -2646,6 +2646,9 @@ namespace SCPBrowser
             return selectedRuns.Count > 0 ? selectedRuns : null;
         }
 
+        public bool HasBioTesseraLasso => ScatterPlot.HasPolygonSelection();
+        public IReadOnlySet<string> BioTesseraExcludedRuns => _excludedRunNames;
+
         private void SelectedPointsGridPanel_GridSelectionChanged(object? sender, SelectedPointData selectedData)
         {
             if (selectedData == null)

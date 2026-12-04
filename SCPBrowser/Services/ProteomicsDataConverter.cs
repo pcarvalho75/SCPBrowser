@@ -39,8 +39,36 @@ namespace SCPBrowser.Services
 
         public static IReadOnlyList<RunMetadata> GetRunMetadata(ProteomicsData data,
             IReadOnlyDictionary<string, string> populations, HashSet<string>? selectedRuns = null)
+            => CreateRunMetadata(BuildConditionToRunsMap(data, selectedRuns), populations);
+
+        public static (List<Protein> Proteins, IReadOnlyList<RunMetadata> Runs)? ConvertLassoComparison(
+            ProteomicsData project, ProteomicsData eligible, IReadOnlySet<string> selection,
+            IReadOnlySet<string> excludedRuns, IReadOnlyDictionary<string, string> populations)
         {
-            return BuildConditionToRunsMap(data, selectedRuns)
+            var selected = eligible.RawFileNames.Where(selection.Contains).ToHashSet(StringComparer.Ordinal);
+            var projectRuns = project.RawFileNames.Where(run => !excludedRuns.Contains(run))
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var lasso = projectRuns.Where(selected.Contains).ToList();
+            var reference = projectRuns.Where(run => !selected.Contains(run)).ToList();
+            if (lasso.Count == 0 || reference.Count == 0)
+                return null;
+
+            var cohorts = new Dictionary<string, List<string>>
+            {
+                ["Lasso selection"] = lasso,
+                ["Other project runs (reference)"] = reference
+            };
+            var proteins = ConvertConditions(project, cohorts);
+            if (cohorts.Keys.Any(cohort => !proteins.Any(protein => protein.Abundances.ContainsKey(cohort))))
+                return null;
+
+            return (proteins, CreateRunMetadata(cohorts, populations));
+        }
+
+        private static IReadOnlyList<RunMetadata> CreateRunMetadata(Dictionary<string, List<string>> conditions,
+            IReadOnlyDictionary<string, string> populations)
+        {
+            return conditions
                 .SelectMany(condition => condition.Value.Distinct(StringComparer.Ordinal).Select(run =>
                     new RunMetadata(run, condition.Key, populations.GetValueOrDefault(run))))
                 .ToArray();
@@ -56,9 +84,11 @@ namespace SCPBrowser.Services
             if (data == null || data.ProteinQuantMatrix == null || data.ProteinQuantMatrix.Count == 0)
                 return new List<Protein>();
 
-            // Group runs by biological condition
-            var conditionToRuns = BuildConditionToRunsMap(data, selectedRuns);
+            return ConvertConditions(data, BuildConditionToRunsMap(data, selectedRuns));
+        }
 
+        private static List<Protein> ConvertConditions(ProteomicsData data, Dictionary<string, List<string>> conditionToRuns)
+        {
             if (conditionToRuns.Count == 0)
                 return new List<Protein>();
 

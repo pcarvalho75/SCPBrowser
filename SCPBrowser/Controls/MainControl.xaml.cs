@@ -631,6 +631,8 @@ namespace SCPBrowser
                 string? removal = BackgroundRemoval?.Describe();
                 if (!string.IsNullOrEmpty(removal))
                     StatusText.Text += $" | Negative controls: {removal}";
+                if (_goEnrichmentResults != null && _goEnrichmentManager.ParentRelationsWarning is string warning)
+                    StatusText.Text = $"{warning}\n{StatusText.Text}";
 
                 if (mainWindow != null)
                 {

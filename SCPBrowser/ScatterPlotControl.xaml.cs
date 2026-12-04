@@ -15,6 +15,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Microsoft.Win32;
 using UMAP;
+using BioTessera.Core.Generation;
 
 namespace SCPBrowser
 {
@@ -126,6 +127,8 @@ namespace SCPBrowser
         private bool _suppressSelectionEvents = false;
         private IReadOnlyDictionary<string, int> _lastRunToCluster;
         private IReadOnlyDictionary<int, Color> _lastClusterColors;
+        private ILookup<string, ModuleScore>? _moduleScores;
+        public double MaximumModuleShare { get; private set; }
 
         /// <summary>Forgets the cached k-means colouring; call when the cohort or the colour mode changes.</summary>
         public void ClearClusterColors()
@@ -287,10 +290,11 @@ namespace SCPBrowser
         private void ApplySelectionStyling(DataPoint point, bool isSelected)
         {
             if (point?.Visual == null) return;
+            Color? moduleColor = ModuleColor(point);
 
             if (isSelected)
             {
-                point.Visual.Fill = new SolidColorBrush(point.BaseColor);
+                point.Visual.Fill = new SolidColorBrush(moduleColor ?? point.BaseColor);
                 point.Visual.Stroke = new SolidColorBrush(Color.FromRgb(50, 50, 50));
                 point.Visual.StrokeThickness = 1;
                 point.Visual.Opacity = 1.0;
@@ -298,12 +302,51 @@ namespace SCPBrowser
             }
             else
             {
-                point.Visual.Fill = new SolidColorBrush(UnselectedGray);
+                point.Visual.Fill = new SolidColorBrush(moduleColor ?? UnselectedGray);
                 point.Visual.Stroke = new SolidColorBrush(UnselectedGray);
                 point.Visual.StrokeThickness = 1;
                 point.Visual.Opacity = UnselectedOpacity;
                 point.Visual.Visibility = _hideUnselected ? Visibility.Collapsed : Visibility.Visible;
             }
+        }
+
+        public void ApplyModuleScores(IReadOnlyList<ModuleScore>? scores)
+        {
+            _moduleScores = scores is { Count: > 0 } ? scores.ToLookup(score => score.RunId, StringComparer.Ordinal) : null;
+            MaximumModuleShare = scores?.Select(score => score.Share ?? 0)
+                .Where(share => double.IsFinite(share) && share >= 0).DefaultIfEmpty().Max() ?? 0;
+            foreach (var point in _dataPoints)
+                ApplySelectionStyling(point, point.IsSelected);
+        }
+
+        private double? ModuleShare(DataPoint point)
+        {
+            if (_moduleScores == null || string.IsNullOrEmpty(point.RunName))
+                return null;
+
+            var byRun = _moduleScores[point.RunName];
+            var score = byRun.FirstOrDefault(entry => entry.Condition == point.BiologicalCondition);
+            if (score == null && byRun.Take(2).Count() == 1)
+                score = byRun.First();
+            double? share = score?.Share;
+            return share is double value && double.IsFinite(value) && value >= 0 ? value : null;
+        }
+
+        public static Color GetModuleScaleColor(double fraction)
+        {
+            double band = Math.Round(Math.Clamp(fraction, 0, 1) * 4) / 4;
+            return ColorMapper.GetViridisColor(0.02 + 0.98 * band);
+        }
+
+        private Color? ModuleColor(DataPoint point)
+        {
+            if (_moduleScores == null || _currentOptions?.UseUmapView != true)
+                return null;
+
+            double? share = ModuleShare(point);
+            return share.HasValue
+                ? GetModuleScaleColor(MaximumModuleShare > 0 ? share.Value / MaximumModuleShare : 0)
+                : UnselectedGray;
         }
 
         /// <summary>
@@ -573,6 +616,11 @@ namespace SCPBrowser
                 // directly) would otherwise leave the points showing the default contaminant-ratio gradient.
                 if (options?.UseKMeansColoring == true && _lastRunToCluster != null)
                     ApplyClusterColors(_lastRunToCluster, _lastClusterColors);
+                if (options?.UseUmapView == true && _moduleScores != null)
+                {
+                    foreach (var point in _dataPoints)
+                        ApplySelectionStyling(point, point.IsSelected);
+                }
 
                 // Schedule a deferred SelectionChanged event AFTER the finally block
                 // has cleared _suppressSelectionEvents. This ensures every caller of
@@ -2612,6 +2660,9 @@ namespace SCPBrowser
             {
                 tooltipText += $"\n\n⚠ Excluded: {point.ExclusionDetail}";
             }
+
+            if (_moduleScores != null && _currentOptions?.UseUmapView == true)
+                tooltipText += $"\nModule share: {ModuleShare(point)?.ToString("P2") ?? "No score"}";
 
             TooltipText.Text = tooltipText;
 

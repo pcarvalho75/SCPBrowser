@@ -13,6 +13,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using BioTessera.Core.Generation;
 
 namespace SCPBrowser
 {
@@ -38,6 +39,7 @@ namespace SCPBrowser
         public event EventHandler CellTypePredictionsRequested;
         public event EventHandler SelectionChangedForBioTessera;
         private bool _bioTesseraUsesKMeans;
+        private string? _moduleName;
         public event EventHandler<RunInclusionChangedEventArgs> RunInclusionChanged;
         public event EventHandler<double> ContaminantRatioCutoffChanged;
         public event EventHandler ClearAllExclusionsRequested;
@@ -361,6 +363,7 @@ namespace SCPBrowser
             bool isPcaMode = mode == "PCA";
             bool isUmapMode = mode == "UMAP";
             bool isDimensionalityReduction = isPcaMode || isUmapMode;
+            UpdateModuleScoreLegend(isUmapMode);
 
             // Hide Log-Log scale for PCA/UMAP (doesn't apply)
             LogLogCheckBox.Visibility = isDimensionalityReduction ? Visibility.Collapsed : Visibility.Visible;
@@ -2740,6 +2743,28 @@ namespace SCPBrowser
                 .ToDictionary(prediction => prediction.Key, prediction => prediction.Value.TopCellType)
                 ?? new Dictionary<string, string>();
         }
+
+        public void ShowBioTesseraModuleScores(string? moduleName, IReadOnlyList<ModuleScore>? scores)
+        {
+            _moduleName = scores is { Count: > 0 } ? moduleName : null;
+            ScatterPlot.ApplyModuleScores(_moduleName == null ? null : scores);
+            UpdateModuleScoreLegend((ViewModeComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "UMAP");
+        }
+
+        private void UpdateModuleScoreLegend(bool isUmap)
+        {
+            ModuleScoreLegend.Visibility = isUmap && _moduleName != null ? Visibility.Visible : Visibility.Collapsed;
+            if (_moduleName == null)
+                return;
+
+            ModuleScoreCaption.Text = $"Module share of measured signal for {_moduleName}";
+            ModuleScoreLowColor.Fill = new SolidColorBrush(ScatterPlotControl.GetModuleScaleColor(0));
+            ModuleScoreHighColor.Fill = new SolidColorBrush(ScatterPlotControl.GetModuleScaleColor(ScatterPlot.MaximumModuleShare > 0 ? 1 : 0));
+            ModuleScoreMaximum.Text = ScatterPlot.MaximumModuleShare.ToString("P2");
+        }
+
+        private void ClearModuleScore_Click(object sender, RoutedEventArgs e) =>
+            ShowBioTesseraModuleScores(null, null);
 
         /// <summary>
         /// Gets the current proteomics data

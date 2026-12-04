@@ -393,6 +393,20 @@
                            FontWeight="SemiBold"
                            TextWrapping="Wrap"
                            Visibility="Collapsed"/>
+                        <DockPanel x:Name="ModuleScoreLegend" Visibility="Collapsed" Margin="0,4,0,0">
+                            <Button DockPanel.Dock="Right" Content="Clear module colors"
+                                    Click="ClearModuleScore_Click" Margin="8,0,0,0" Padding="6,2"/>
+                            <StackPanel>
+                                <TextBlock x:Name="ModuleScoreCaption" TextWrapping="Wrap"/>
+                                <WrapPanel Margin="0,2,0,0">
+                                    <Rectangle x:Name="ModuleScoreLowColor" Width="12" Height="12" Margin="0,0,4,0"/>
+                                    <TextBlock Text="0%" Margin="0,0,8,0"/>
+                                    <Rectangle x:Name="ModuleScoreHighColor" Width="12" Height="12" Margin="0,0,4,0"/>
+                                    <TextBlock x:Name="ModuleScoreMaximum" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Gray means no score"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </DockPanel>
                     </StackPanel>
                 </GroupBox.Header>
                 <local:ScatterPlotControl x:Name="ScatterPlot"/>

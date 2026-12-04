@@ -91,6 +91,12 @@ namespace SCPBrowser
             // Subscribe to PeptideTicTab events
             PeptideTicTab.CellTypePredictionsRequested += PeptideTicTab_CellTypePredictionsRequested;
             PeptideTicTab.SelectionChangedForBioTessera += PeptideTicTab_SelectionChangedForBioTessera;
+            BioTesseraTab.Viewer.CellSelected += BioTesseraViewer_CellSelected;
+            BioTesseraTab.GenerationCompleted += (_, result) =>
+            {
+                if (result.Success)
+                    PeptideTicTab.ShowBioTesseraModuleScores(null, null);
+            };
             PeptideTicTab.RunInclusionChanged += PeptideTicTab_RunInclusionChanged;
             PeptideTicTab.ClearAllExclusionsRequested += PeptideTicTab_ClearAllExclusionsRequested;
             PeptideTicTab.ExportDiagnosticsRequested += PeptideTicTab_ExportDiagnosticsRequested;
@@ -947,6 +953,21 @@ namespace SCPBrowser
             }
         }
 
+        private void BioTesseraViewer_CellSelected(object? sender, VoronoiCell? cell)
+        {
+            var cluster = cell?.Node;
+            if (cluster == null)
+            {
+                PeptideTicTab.ShowBioTesseraModuleScores(null, null);
+                return;
+            }
+
+            while (cluster.Level > 2 && cluster.Parent != null)
+                cluster = cluster.Parent;
+
+            PeptideTicTab.ShowBioTesseraModuleScores(cluster.Name, BioTesseraTab.Engine.GetModuleScores(cluster));
+        }
+
         private async void BioTesseraTab_SettingsChanged(object? sender, EventArgs e)
         {
             if (_projectLoadInProgress || !_hasOpenProject || _projectDatabaseService is not { } database)
@@ -1138,6 +1159,7 @@ namespace SCPBrowser
             // Unsubscribe from events to avoid double-subscription on next project open
             UnsubscribeProjectEvents();
             _dataFilterService?.Clear();
+            PeptideTicTab.ShowBioTesseraModuleScores(null, null);
 
             _currentProjectPath = null;
             App.CurrentProjectPath = null;

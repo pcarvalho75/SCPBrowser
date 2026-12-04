@@ -48,15 +48,21 @@ namespace SCPBrowser.Services
 
                 // Aggregate abundances by condition (median)
                 var conditionAbundances = new Dictionary<string, double>();
+                var conditionRunAbundances = new Dictionary<string, IReadOnlyDictionary<string, double>>();
 
                 foreach (var condition in conditionToRuns)
                 {
-                    var values = condition.Value
-                        .Where(run => runAbundances.ContainsKey(run))
-                        .Select(run => runAbundances[run])
-                        .Where(v => v > 0)
-                        .ToList();
+                    var values = new List<double>();
+                    var perRun = new Dictionary<string, double>(condition.Value.Count);
+                    foreach (string run in condition.Value)
+                    {
+                        double abundance = runAbundances.TryGetValue(run, out double measured) ? measured : double.NaN;
+                        perRun[run] = abundance;
+                        if (abundance > 0)
+                            values.Add(abundance);
+                    }
 
+                    conditionRunAbundances[condition.Key] = perRun;
                     if (values.Count > 0)
                         conditionAbundances[condition.Key] = Median(values);
                 }
@@ -70,6 +76,7 @@ namespace SCPBrowser.Services
                     UniProtId = proteinId,
                     GeneName = geneName,
                     Abundances = conditionAbundances,
+                    RunAbundances = conditionRunAbundances,
                     GoTerms = new List<string>(),
                 });
             }

@@ -33,6 +33,10 @@ namespace SCPBrowser.GOTools
         public bool IsLoaded => _enrichmentService != null && _enrichmentService.IsReady;
         public int GeneCount => _enrichmentService?.GeneCount ?? 0;
         public int TermCount => _enrichmentService?.TermCount ?? 0;
+        public string? ParentRelationsWarning =>
+            _enrichmentService is { IsReady: true, ParentRelationsCurrent: false }
+                ? "GO term counts may be incorrect. Re-import Gene Ontology to update the database."
+                : null;
 
         public GoEnrichmentManager(int taxonId = 9606)
         {
@@ -71,12 +75,17 @@ namespace SCPBrowser.GOTools
             if (!IsLoaded)
                 return results;
 
+            var projectGenes = proteomicsData.ProteinQuantMatrix.Keys
+                .SelectMany(proteinId => GeneNameUtility.ExtractGeneNames(proteomicsData, proteinId))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
             // Runs are independent, so they are enriched in parallel; the results are then stored in the original run
             // order, which the GO colour map's term order (and so every colour) follows.
             var runs = proteomicsData.RawFileNames;
             var perRun = new RunGoEnrichmentResult[runs.Count];
             System.Threading.Tasks.Parallel.For(0, runs.Count, i =>
-                perRun[i] = EnrichRun(proteomicsData, runs[i], pValueThreshold, minOverlap));
+                perRun[i] = EnrichRun(proteomicsData, runs[i], pValueThreshold, minOverlap, projectGenes));
 
             for (int i = 0; i < runs.Count; i++)
                 results[runs[i]] = perRun[i];
@@ -88,7 +97,8 @@ namespace SCPBrowser.GOTools
      ProteomicsData proteomicsData,
      string runName,
      double pValueThreshold,
-     int minOverlap)
+     int minOverlap,
+     IReadOnlyList<string> projectGenes)
         {
             var geneNames = ExtractGeneNamesForRun(proteomicsData, runName);
 
@@ -103,7 +113,8 @@ namespace SCPBrowser.GOTools
                 geneNames,
                 pValueThreshold,
                 minOverlap,
-                applyFdrCorrection: true);
+                applyFdrCorrection: true,
+                backgroundGenes: projectGenes);
 
             // Get annotated count from the first result, or calculate if no results
             int annotatedCount = enrichmentResults.Count > 0

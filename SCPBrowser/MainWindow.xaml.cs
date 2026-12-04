@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
@@ -12,6 +12,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using BioTessera.Core.Models;
+using BioTessera.Core.Analysis;
+using BioTessera.Core.Enums;
 using BioTesseraSettings = BioTessera.BioTesseraSettings;
 
 namespace SCPBrowser
@@ -39,6 +41,7 @@ namespace SCPBrowser
         private BioTessera.GO.GoStatusService _goStatusService;
         private bool _bioTesseraNeedsUpdate = false;
         private bool _bioTesseraRefreshing;
+        private ViewMode? _bioTesseraModeBeforeLasso;
         private readonly BioTesseraSettings _defaultBioTesseraSettings;
         private readonly SemaphoreSlim _bioTesseraSettingsGate = new(1, 1);
         private System.Windows.Threading.DispatcherTimer _proteinCutoffDebounceTimer;
@@ -897,9 +900,30 @@ namespace SCPBrowser
             {
                 // Get selected runs from PeptideTicTab (null means all runs)
                 var selectedRuns = PeptideTicTab.GetSelectedRunNames();
+                bool hasLasso = PeptideTicTab.HasBioTesseraLasso;
+                var project = _dataFilterService?.OriginalData ?? data;
+                var populations = PeptideTicTab.GetBioTesseraPopulations();
 
-                // Convert SCPBrowser data to BioTessera proteins
-                var proteins = ProteomicsDataConverter.Convert(data, selectedRuns);
+                List<Protein> proteins;
+                IReadOnlyList<RunMetadata> runs;
+                if (hasLasso)
+                {
+                    var comparison = ProteomicsDataConverter.ConvertLassoComparison(project, data, selectedRuns ?? [],
+                        PeptideTicTab.BioTesseraExcludedRuns, populations);
+                    if (comparison is not { } cohorts)
+                    {
+                        MessageBox.Show("The lasso comparison needs measured proteins in both the selected cells and the other included project cells.",
+                            "BioTessera", MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    (proteins, runs) = cohorts;
+                }
+                else
+                {
+                    RestoreModeAfterLasso();
+                    proteins = ProteomicsDataConverter.Convert(data, selectedRuns);
+                    runs = ProteomicsDataConverter.GetRunMetadata(data, populations, selectedRuns);
+                }
 
                 if (proteins.Count == 0)
                 {
@@ -916,19 +940,22 @@ namespace SCPBrowser
                 // Resolve GO terms from central database
                 _goTermResolver.ResolveGoTerms(proteins);
 
-                // Load into BioTessera and generate
+                if (hasLasso)
+                {
+                    var settings = BioTesseraTab.CaptureSettings();
+                    _bioTesseraModeBeforeLasso ??= settings.Mode;
+                    if (settings.Mode != ViewMode.Differential)
+                        BioTesseraTab.ApplySettings(settings with { Mode = ViewMode.Differential });
+                }
+
                 BioTesseraTab.LoadProteins(proteins);
-                var project = _dataFilterService?.OriginalData ?? data;
                 var resolveGene = BioTesseraTab.GoDataProvider?.GeneResolver(BioTesseraTab.SelectedTaxonId);
-                BioTesseraTab.SetEnrichmentBackground(
-                    ProteomicsDataConverter.GetSubsetEnrichmentBackground(project, data, selectedRuns, resolveGene),
-                    "SCPBrowser project background");
-                BioTesseraTab.Engine.SetRunMetadata(ProteomicsDataConverter.GetRunMetadata(data,
-                    PeptideTicTab.GetBioTesseraPopulations(), selectedRuns));
+                var background = hasLasso
+                    ? ProteomicsDataConverter.GetProjectEnrichmentGenes(project, resolveGene)
+                    : ProteomicsDataConverter.GetSubsetEnrichmentBackground(project, data, selectedRuns, resolveGene);
+                BioTesseraTab.SetEnrichmentBackground(background, "SCPBrowser project background");
+                BioTesseraTab.Engine.SetRunMetadata(runs);
                 await BioTesseraTab.GenerateAsync();
-
-                var runInfo = selectedRuns != null ? $" (filtered to {selectedRuns.Count} runs)" : "";
-
             }
             catch (Exception ex)
             {
@@ -939,8 +966,18 @@ namespace SCPBrowser
             }
         }
 
+        private void RestoreModeAfterLasso()
+        {
+            if (_bioTesseraModeBeforeLasso is not { } mode)
+                return;
+
+            _bioTesseraModeBeforeLasso = null;
+            BioTesseraTab.ApplySettings(BioTesseraTab.CaptureSettings() with { Mode = mode });
+        }
+
         private async Task RestoreBioTesseraSettingsAsync(ProjectDatabaseService database)
         {
+            _bioTesseraModeBeforeLasso = null;
             await _bioTesseraSettingsGate.WaitAsync();
             try
             {
@@ -979,6 +1016,8 @@ namespace SCPBrowser
                 return;
 
             var settings = BioTesseraTab.CaptureSettings();
+            if (_bioTesseraModeBeforeLasso is { } mode)
+                settings = settings with { Mode = mode };
             await _bioTesseraSettingsGate.WaitAsync();
             try
             {

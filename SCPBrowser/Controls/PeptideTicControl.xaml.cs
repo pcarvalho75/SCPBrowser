@@ -37,6 +37,7 @@ namespace SCPBrowser
 
         public event EventHandler CellTypePredictionsRequested;
         public event EventHandler SelectionChangedForBioTessera;
+        private bool _bioTesseraUsesKMeans;
         public event EventHandler<RunInclusionChangedEventArgs> RunInclusionChanged;
         public event EventHandler<double> ContaminantRatioCutoffChanged;
         public event EventHandler ClearAllExclusionsRequested;
@@ -443,6 +444,8 @@ namespace SCPBrowser
         {
             try
             {
+                if (!ReferenceEquals(_databaseService, db))
+                    _persistedClusterLabels = null;
                 _databaseService = db;
                 _dimRedSettings = await DimensionReductionSettings.LoadAsync(db);
                 ApplySettingsToUI(_dimRedSettings);
@@ -460,8 +463,13 @@ namespace SCPBrowser
 
                     // Load any persisted k-means classification so the Selected Points "Cluster" column is populated
                     // on reopen, before the user re-runs k-means.
-                    try { _persistedClusterLabels = await db.LoadKMeansLabelsAsync(); }
-                    catch { _persistedClusterLabels = null; }
+                    var clusterLabels = await db.LoadKMeansLabelsAsync();
+                    if (ReferenceEquals(_databaseService, db))
+                    {
+                        _persistedClusterLabels = clusterLabels;
+                        if (CurrentColoringMode() == "KMeans")
+                            SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
+                    }
                 }
             }
             catch (Exception ex)
@@ -804,6 +812,8 @@ namespace SCPBrowser
 
                 RefreshChart();
             }
+            if (!hasPredictions && CurrentColoringMode() != "KMeans")
+                SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
         }
 
         public void EnableCellTypeClassification(bool isAvailable)
@@ -895,6 +905,8 @@ namespace SCPBrowser
                 if (_currentData != null)
                     RefreshChart();
             }
+            if (CurrentColoringMode() != "KMeans")
+                SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
         }
 
         public void SetGoEnrichmentResults(Dictionary<string, RunGoEnrichmentResult> results, Dictionary<string, Color> colorMap)
@@ -939,6 +951,12 @@ namespace SCPBrowser
 
             // The k selector is only shown in k-means mode.
             KMeansPanel.Visibility = mode == "KMeans" ? Visibility.Visible : Visibility.Collapsed;
+            bool usesKMeans = mode == "KMeans";
+            if (_bioTesseraUsesKMeans != usesKMeans)
+            {
+                _bioTesseraUsesKMeans = usesKMeans;
+                SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
+            }
 
             if (mode == "CellType")
             {
@@ -1157,6 +1175,7 @@ namespace SCPBrowser
         {
             var pts = ScatterPlot.DataPoints;
             if (pts == null || pts.Count == 0) return;
+            var database = _databaseService;
 
             int k = (KValueBox?.Value is int v && v >= 1) ? v : _lastK;
             _lastK = k;
@@ -1183,6 +1202,8 @@ namespace SCPBrowser
 
             var result = await System.Threading.Tasks.Task.Run(
                 () => KMeansClusteringService.Fit(coords, fitMask, k, seed: 42));
+            if (!ReferenceEquals(database, _databaseService) || !ReferenceEquals(pts, ScatterPlot.DataPoints))
+                return;
 
             var runToCluster = new Dictionary<string, int>();
             for (int i = 0; i < n; i++)
@@ -1197,6 +1218,8 @@ namespace SCPBrowser
             // Refresh the cached classification + the Selected Points "Cluster" column to reflect this run.
             _persistedClusterLabels = runToCluster.Where(kv => kv.Value >= 0)
                 .ToDictionary(kv => kv.Key, kv => "Cluster " + (kv.Value + 1));
+            if (CurrentColoringMode() == "KMeans")
+                SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
             if (_currentSelectedPoints != null && _currentSelectedPoints.Count > 0)
                 SelectedPointsGridPanel.UpdateGrid(BuildSelectedPointsGrid(_currentSelectedPoints));
 
@@ -2705,6 +2728,17 @@ namespace SCPBrowser
         public Dictionary<string, CellTypePredictionResult> GetCellTypePredictions()
         {
             return _cellTypePredictions;
+        }
+
+        public IReadOnlyDictionary<string, string> GetBioTesseraPopulations()
+        {
+            if (CurrentColoringMode() == "KMeans")
+                return _persistedClusterLabels ?? new Dictionary<string, string>();
+
+            return _cellTypePredictions?.Where(prediction => !string.IsNullOrWhiteSpace(prediction.Value.TopCellType)
+                    && !string.Equals(prediction.Value.TopCellType, "Undetermined", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(prediction => prediction.Key, prediction => prediction.Value.TopCellType)
+                ?? new Dictionary<string, string>();
         }
 
         /// <summary>

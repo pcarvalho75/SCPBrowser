@@ -38,6 +38,7 @@ namespace SCPBrowser
         private GoTermResolver _goTermResolver;
         private BioTessera.GO.GoStatusService _goStatusService;
         private bool _bioTesseraNeedsUpdate = false;
+        private bool _bioTesseraRefreshing;
         private readonly BioTesseraSettings _defaultBioTesseraSettings;
         private readonly SemaphoreSlim _bioTesseraSettingsGate = new(1, 1);
         private System.Windows.Threading.DispatcherTimer _proteinCutoffDebounceTimer;
@@ -911,6 +912,8 @@ namespace SCPBrowser
 
                 // Load into BioTessera and generate
                 BioTesseraTab.LoadProteins(proteins);
+                BioTesseraTab.Engine.SetRunMetadata(ProteomicsDataConverter.GetRunMetadata(data,
+                    PeptideTicTab.GetBioTesseraPopulations(), selectedRuns));
                 await BioTesseraTab.GenerateAsync();
 
                 var runInfo = selectedRuns != null ? $" (filtered to {selectedRuns.Count} runs)" : "";
@@ -2309,11 +2312,27 @@ namespace SCPBrowser
             if (e.Source != MainTabControl)
                 return;
 
-            // BioTessera is at index 3
-            if (MainTabControl.SelectedIndex == 3 && _bioTesseraNeedsUpdate)
+            await RefreshBioTesseraWhenVisibleAsync();
+        }
+
+        private async Task RefreshBioTesseraWhenVisibleAsync()
+        {
+            if (_bioTesseraRefreshing || _projectLoadInProgress || !_hasOpenProject)
+                return;
+
+            _bioTesseraRefreshing = true;
+            try
             {
-                _bioTesseraNeedsUpdate = false;
-                await UpdateBioTesseraTabAsync();
+                while (_hasOpenProject && !_projectLoadInProgress && _bioTesseraNeedsUpdate
+                       && ReferenceEquals(MainTabControl.SelectedItem, BioTesseraTabItem))
+                {
+                    _bioTesseraNeedsUpdate = false;
+                    await UpdateBioTesseraTabAsync();
+                }
+            }
+            finally
+            {
+                _bioTesseraRefreshing = false;
             }
         }
 
@@ -2549,9 +2568,10 @@ namespace SCPBrowser
         }
 
 
-        private void PeptideTicTab_SelectionChangedForBioTessera(object? sender, EventArgs e)
+        private async void PeptideTicTab_SelectionChangedForBioTessera(object? sender, EventArgs e)
         {
             _bioTesseraNeedsUpdate = true;
+            await RefreshBioTesseraWhenVisibleAsync();
         }
 
         private async void ProteinMatrixTab_ContaminantsUpdated(object? sender, EventArgs e)

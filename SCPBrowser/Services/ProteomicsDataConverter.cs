@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BioTessera.Core.Analysis;
 
 namespace SCPBrowser.Services
 {
@@ -11,6 +12,15 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class ProteomicsDataConverter
     {
+        public static IReadOnlyList<RunMetadata> GetRunMetadata(ProteomicsData data,
+            IReadOnlyDictionary<string, string> populations, HashSet<string>? selectedRuns = null)
+        {
+            return BuildConditionToRunsMap(data, selectedRuns)
+                .SelectMany(condition => condition.Value.Distinct(StringComparer.Ordinal).Select(run =>
+                    new RunMetadata(run, condition.Key, populations.GetValueOrDefault(run))))
+                .ToArray();
+        }
+
         /// <summary>
         /// Converts ProteomicsData to BioTessera Protein list.
         /// Aggregates run-level abundances to condition-level using median.

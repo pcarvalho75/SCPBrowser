@@ -48,6 +48,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\PCANipals\PCANipals.csproj" />
     <ProjectReference Include="..\..\Voronoi\ProteoMappings\BioTessera.csproj" />
     <ProjectReference Include="..\..\Voronoi\Revigo\RevigoCore.csproj" />
   </ItemGroup>

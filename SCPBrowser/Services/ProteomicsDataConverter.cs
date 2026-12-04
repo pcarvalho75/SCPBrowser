@@ -1,5 +1,4 @@
 ﻿using BioTessera.Core.Models;
-using BioTessera.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -35,15 +34,17 @@ namespace SCPBrowser.Services
                 string proteinId = proteinEntry.Key;
                 var runAbundances = proteinEntry.Value;
 
-                // Get gene name from map, or extract from protein ID
+                // BioTessera accepts one gene symbol per quantified protein group.
                 string geneName = null;
-                if (data.ProteinToGeneMap != null && data.ProteinToGeneMap.TryGetValue(proteinId, out var mappedGene))
+                if (data.ProteinToGeneMap != null
+                    && data.ProteinToGeneMap.TryGetValue(proteinId, out var mappedGene)
+                    && !string.IsNullOrWhiteSpace(mappedGene))
                 {
-                    geneName = GeneNameExtractor.Extract(mappedGene);
+                    geneName = GeneNameUtility.ExtractGeneNamesFromGroup(mappedGene).FirstOrDefault();
                 }
 
                 if (string.IsNullOrEmpty(geneName))
-                    geneName = GeneNameExtractor.Extract(proteinId);
+                    geneName = GeneNameUtility.ExtractGeneNamesFromGroup(proteinId).FirstOrDefault();
 
                 // Aggregate abundances by condition (median)
                 var conditionAbundances = new Dictionary<string, double>();

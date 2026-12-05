@@ -124,6 +124,40 @@ namespace SCPBrowser.Tests.Plot
         }
 
         [Fact]
+        public async Task QcUmapQcUmap_LogsOneUmap()
+        {
+            var data = TwoPopulations(34);
+            var hvp = data.ProteinQuantMatrix.Keys
+                .Select((id, i) => new HvpResult { ProteinId = id, IsScored = true, IsHighlyVariable = i % 2 == 0 }).ToList();
+            var control = Sta.Run(() =>
+            {
+                var c = new PeptideTicControl();
+                c.Measure(new Size(1400, 900));
+                c.Arrange(new Rect(0, 0, 1400, 900));
+                c.UpdateLayout();
+                c.SetHvpResults(hvp);
+                c.UpdateChart(data);
+                return c;
+            });
+            await Sta.RunAsync(() => control.WhenChartIdleAsync());
+
+            var stages = await StagesDuring("views", async () =>
+            {
+                foreach (var view in new[] { "UMAP", "PeptideTic", "UMAP", "PeptideTic", "UMAP" })
+                {
+                    Sta.Run(() =>
+                    {
+                        var combo = (ComboBox)control.FindName("ViewModeComboBox");
+                        combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == view);
+                    });
+                    await Sta.RunAsync(() => control.WhenChartIdleAsync());
+                }
+            });
+
+            Assert.Equal(1, stages.Count(s => s == "umap"));
+        }
+
+        [Fact]
         public async Task UntickWithGreyHiddenInUmap_LogsOneUmap()
         {
             var explorer = await CreateUmapExplorerAsync(TwoPopulations(33), hideGrey: true);

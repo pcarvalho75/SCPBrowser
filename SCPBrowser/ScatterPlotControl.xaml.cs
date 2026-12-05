@@ -152,6 +152,19 @@ namespace SCPBrowser
         /// <summary>The drawn points by screen position, for finding the one under the mouse; built with each draw.</summary>
         private PointGrid _pointGrid;
 
+        /// <summary>The runs ringed by <see cref="HighlightPoints"/>, and their rings on the overlay.</summary>
+        private readonly List<string> _highlightedRuns = new();
+        private readonly List<Ellipse> _highlightRings = new();
+        private const double HighlightRingDiameter = 18;
+        private static readonly SolidColorBrush HighlightBrush = FrozenBrush(Color.FromRgb(232, 89, 12));
+
+        private static SolidColorBrush FrozenBrush(Color colour)
+        {
+            var brush = new SolidColorBrush(colour);
+            brush.Freeze();
+            return brush;
+        }
+
         /// <summary>
         /// The points on screen now: those the point layer draws, while it is on the canvas. Hidden points (grey dots
         /// with Hide Grey Dots on) are not among them, and a view drawn as a message frame (an embedding that could not
@@ -332,6 +345,8 @@ namespace SCPBrowser
         private void SelectEmbeddingFor(ProteomicsData data, ScatterPlotOptions options)
         {
             _hvpProteinIds = HvpIdsOf(options);
+            if (!ReferenceEquals(data, _currentData))
+                _highlightedRuns.Clear();
             _currentData = data;
             _currentOptions = options;
             if (data == null || options == null || !(options.UsePcaView || options.UseUmapView))
@@ -603,6 +618,7 @@ namespace SCPBrowser
                     point.IsHidden = hide;
             }
             _pointLayer.InvalidateVisual();
+            PlaceHighlightRings();
         }
 
         /// <summary>
@@ -720,6 +736,7 @@ namespace SCPBrowser
                     Panel.SetZIndex(_overlay, 1);
                 }
                 _hoverRing.Visibility = Visibility.Collapsed;
+                PlaceHighlightRings();
                 PlotCanvas.Children.Add(_overlay);
 
                 if (data == null || options == null || data.PeptideCountPerFile.Count == 0)
@@ -1198,18 +1215,44 @@ namespace SCPBrowser
             RaiseSelectionChanged(_dataPoints.ToList());
         }
 
+        /// <summary>
+        /// Rings the points of <paramref name="runNames"/> on the overlay (a row clicked in the Selected Points grid);
+        /// null or empty takes the rings away. No point changes colour, size or selection. The rings follow their runs
+        /// through a redraw and through Hide Grey Dots (a hidden point is not ringed), and go when other data is drawn.
+        /// </summary>
         public void HighlightPoints(List<string> runNames)
         {
-            if (runNames == null || runNames.Count == 0)
-            {
-                ClearHoverEffect();
-                return;
-            }
+            _highlightedRuns.Clear();
+            if (runNames != null)
+                _highlightedRuns.AddRange(runNames.Where(run => !string.IsNullOrEmpty(run)));
+            PlaceHighlightRings();
+        }
 
-            foreach (var point in _dataPoints)
+        /// <summary>The runs ringed now.</summary>
+        public IReadOnlyList<string> HighlightedRuns => _highlightedRuns;
+
+        private void PlaceHighlightRings()
+        {
+            foreach (var ring in _highlightRings)
+                _overlay.Children.Remove(ring);
+            _highlightRings.Clear();
+            if (_highlightedRuns.Count == 0)
+                return;
+
+            var wanted = new HashSet<string>(_highlightedRuns, StringComparer.Ordinal);
+            foreach (var point in _dataPoints.Where(p => !p.IsHidden && p.RunName != null && wanted.Contains(p.RunName)))
             {
-                bool isHighlighted = runNames.Contains(point.RunName);
-                ApplySelectionStyling(point, isHighlighted);
+                var ring = new Ellipse
+                {
+                    Width = HighlightRingDiameter,
+                    Height = HighlightRingDiameter,
+                    Stroke = HighlightBrush,
+                    StrokeThickness = 2,
+                };
+                Canvas.SetLeft(ring, point.XScreen - HighlightRingDiameter / 2);
+                Canvas.SetTop(ring, point.YScreen - HighlightRingDiameter / 2);
+                _overlay.Children.Add(ring);
+                _highlightRings.Add(ring);
             }
         }
 
@@ -1315,6 +1358,7 @@ namespace SCPBrowser
             PlotCanvas.Children.Add(_pointLayer);
             _pointLayer.Show(_dataPoints);
             _pointGrid = new PointGrid(_dataPoints, HoverTolerance);
+            PlaceHighlightRings();
         }
 
         private void DrawPcaChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)

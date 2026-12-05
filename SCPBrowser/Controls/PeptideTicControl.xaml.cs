@@ -980,6 +980,7 @@ namespace SCPBrowser
             _databaseService = null;
 
             ScatterPlot.ClearLasso();
+            ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();

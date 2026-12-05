@@ -102,4 +102,56 @@ public sealed class DeleteCascadeTests
         Assert.False(hadKMeans);
         Assert.Equal(1, Scalar(project, "SELECT COUNT(*) FROM raw_files"));
     }
+    /// <summary>
+    /// A second import of the runs r1 and r2 under the same names, written as the import dialog writes a re-import
+    /// before it removes the import it replaces. Two runs of one name can stand side by side only in a project whose
+    /// run names were never made unique (an older project that held duplicates, where the unique index is not
+    /// created), so the index is dropped first. Returns the new import's id.
+    /// </summary>
+    private static async Task<int> WriteReplacementAsync(string project)
+    {
+        Execute(project, "DROP INDEX IF EXISTS idx_raw_files_name_unique");
+        int plate = (int)Scalar(project, "SELECT MIN(plate_id) FROM plates");
+        var rows = await SyntheticReport.StoreImportAsync(project, "one-again.parquet", plate,
+            new Dictionary<string, int> { ["r1"] = plate, ["r2"] = plate });
+        return (int)Scalar(project, $"SELECT import_id FROM raw_files WHERE raw_file_id = {rows[0].RawFileId}");
+    }
+
+    [Fact]
+    public async Task AReimportedRunDoesNotKeepTheLabelOfTheRunItReplaced()
+    {
+        var (project, firstImport) = await ProjectAsync();
+        await WriteReplacementAsync(project);
+
+        // The re-import succeeded: the import it replaces goes.
+        await new ParquetDataService(project).DeleteParquetImportByIdAsync(firstImport);
+
+        Assert.Equal((0L, 0L), Dangling(project));
+        Assert.Equal(0, Scalar(project, "SELECT COUNT(*) FROM kmeans_clusters WHERE run_name IN ('r1', 'r2')"));
+        Assert.Equal(2, Scalar(project, "SELECT COUNT(*) FROM kmeans_clusters WHERE run_name IN ('r3', 'r4')"));
+    }
+
+    [Fact]
+    public async Task AFailedReimportTakingItsRowsAwayKeepsTheLabelsOfTheRunsThatStay()
+    {
+        var (project, _) = await ProjectAsync();
+        int replacement = await WriteReplacementAsync(project);
+
+        // The re-import failed after writing its rows: they are taken away again, the original import stays.
+        await new ParquetDataService(project).DeleteParquetImportByIdAsync(replacement);
+
+        Assert.Equal((0L, 0L), Dangling(project));
+        Assert.Equal(4, Scalar(project, "SELECT COUNT(*) FROM kmeans_clusters"));
+    }
+
+    [Fact]
+    public async Task ADeleteAlsoClearsALabelLeftBehindByAnEarlierVersion()
+    {
+        var (project, _) = await ProjectAsync();
+        Execute(project, "INSERT INTO kmeans_clusters (run_name, cluster_id, cluster_label, k, basis) VALUES ('gone', 0, 'Cluster 1', 2, 'PCA')");
+
+        await new ParquetDataService(project).DeleteConditionCascadeAsync("B");
+
+        Assert.Equal((0L, 0L), Dangling(project));
+    }
 }

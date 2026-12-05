@@ -665,17 +665,9 @@ namespace SCPBrowser
 
                 if (hadSelection && savedDataCoordinates.Count > 0)
                 {
+                    // On other axes the outline stays hidden and the cells it selected stay selected.
                     _selectionManager.SetPolygonPointsData(savedDataCoordinates);
-                    if (string.Equals(_lassoAxesKey, CurrentAxesKey(), StringComparison.Ordinal))
-                    {
-                        RedrawSelectionFromDataCoordinates();
-                    }
-                    else
-                    {
-                        // Other axes: the outline means nothing here, the cells it selected stay selected.
-                        _selectionManager.HideOutline();
-                        UpdateSelectionVisuals();
-                    }
+                    RedrawSelectionFromDataCoordinates();
                 }
 
                 // Apply checkbox filter styling synchronously (no flicker).
@@ -1253,8 +1245,7 @@ namespace SCPBrowser
                     proteinCounts, contaminantRatios, canvasWidth, canvasHeight);
             }
 
-            if (_selectionManager.PolygonPointsData.Count > 0 &&
-                string.Equals(_lassoAxesKey, CurrentAxesKey(), StringComparison.Ordinal))
+            if (_selectionManager.PolygonPointsData.Count > 0)
             {
                 RedrawSelectionFromDataCoordinates();
             }
@@ -1723,11 +1714,24 @@ namespace SCPBrowser
             return dataPoints;
         }
 
+        /// <summary>
+        /// Puts the lasso outline back on screen from its data coordinates, but only on the axes it was drawn on; on
+        /// any other axes it stays hidden (its cells stay selected). Every path that restores the outline (a redraw, a
+        /// click on a point) comes through here, so none can show it on the wrong axes.
+        /// </summary>
         private void RedrawSelectionFromDataCoordinates(bool updateSelection = true)
         {
             if (_selectionManager.PolygonPointsData.Count < 3)
             {
 
+                return;
+            }
+
+            if (!string.Equals(_lassoAxesKey, CurrentAxesKey(), StringComparison.Ordinal))
+            {
+                _selectionManager.HideOutline();
+                if (updateSelection)
+                    UpdateSelectionVisuals();
                 return;
             }
 

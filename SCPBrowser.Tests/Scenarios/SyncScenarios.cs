@@ -15,7 +15,10 @@ public sealed class SyncScenarioFile
     public double TimeLimitMinutes { get; set; } = 10;
     public ScenarioProjects Projects { get; set; } = new();
     public List<SyncScenario> Scenarios { get; set; } = new();
-    /// <summary>The equalities that fail today, as <see cref="SyncChecks.Failure.Id"/> gives them.</summary>
+    /// <summary>
+    /// The equalities that fail today, as <see cref="SyncChecks.Failure.Id"/> gives them; a ratchet (see
+    /// <see cref="SyncRedList"/>) that only shrinks and is empty when every view agrees.
+    /// </summary>
     public List<string> RedList { get; set; } = new();
 
     private static readonly JsonSerializerOptions Options = new()
@@ -32,6 +35,32 @@ public sealed class SyncScenarioFile
     public static SyncScenarioFile Read(string path) =>
         JsonSerializer.Deserialize<SyncScenarioFile>(File.ReadAllText(path), Options)
         ?? throw new InvalidOperationException($"{path} is empty.");
+}
+
+/// <summary>
+/// The red list as a ratchet: an equality that fails outside the list fails the run as new, and an entry of the list
+/// that passes fails the run as fixed, so a fix removes its line in its own commit and the list only shrinks.
+/// </summary>
+public static class SyncRedList
+{
+    public sealed record Outcome(IReadOnlyList<string> NewFailures, IReadOnlyList<string> Fixed)
+    {
+        public bool Holds => NewFailures.Count == 0 && Fixed.Count == 0;
+
+        /// <summary>One line per new failure, then one per fixed entry; empty when the list holds.</summary>
+        public string Message => string.Join(Environment.NewLine,
+            NewFailures.Select(id => "new failing equality: " + id)
+                .Concat(Fixed.Select(id => "fixed: remove it from the list: " + id)));
+    }
+
+    public static Outcome Compare(IEnumerable<string> redList, IEnumerable<string> failing)
+    {
+        var red = new HashSet<string>(redList, StringComparer.Ordinal);
+        var now = new HashSet<string>(failing, StringComparer.Ordinal);
+        return new Outcome(
+            now.Where(id => !red.Contains(id)).OrderBy(id => id, StringComparer.Ordinal).ToList(),
+            red.Where(id => !now.Contains(id)).OrderBy(id => id, StringComparer.Ordinal).ToList());
+    }
 }
 
 /// <summary>The two copies of GroundTruth2: the contaminants flagged in A, and how B differs from A.</summary>

@@ -103,33 +103,43 @@ namespace SCPBrowser.Services
             return false;
         }
 
+        /// <summary>Precursor-level q-value cutoff (Q.Value) of the rows read; the report reader's, unless told otherwise.</summary>
+        public double QValueThreshold { get; set; } = ParquetDataService.DefaultQValueThreshold;
+
+        /// <summary>Protein-group q-value cutoff (PG.Q.Value) of the rows read; the report reader's, unless told otherwise.</summary>
+        public double ProteinQValueThreshold { get; set; } = ParquetDataService.DefaultQValueThreshold;
+
         /// <summary>
         /// Reads peptides and their intensities from parquet files for a given protein group,
         /// filtered to specific runs. Returns a dictionary: peptide sequence -> (summed intensity, cell count).
+        /// A row is read only when it passes the report reader's q-value test (the same columns and thresholds, a null
+        /// value failing), so the peptides are those the analyses keep. The cell count is the number of distinct runs
+        /// that detect the peptide, never more than the runs read: a run that detects it in several precursors (charge
+        /// states, modifications) counts once, while its intensity adds up over all of them.
         /// </summary>
         public async Task<Dictionary<string, (double Intensity, int CellCount)>> GetPeptidesFromParquetAsync(
             List<string> parquetPaths,
             string proteinGroup,
             HashSet<string> selectedRuns)
         {
-            var peptideData = new Dictionary<string, (double Intensity, int CellCount)>();
+            var peptideRuns = new Dictionary<string, (double Intensity, HashSet<string> Runs)>();
 
             foreach (var parquetPath in parquetPaths)
             {
                 if (!File.Exists(parquetPath))
                     continue;
 
-                await ReadPeptidesFromSingleParquet(parquetPath, proteinGroup, selectedRuns, peptideData);
+                await ReadPeptidesFromSingleParquet(parquetPath, proteinGroup, selectedRuns, peptideRuns);
             }
 
-            return peptideData;
+            return peptideRuns.ToDictionary(kv => kv.Key, kv => (kv.Value.Intensity, kv.Value.Runs.Count));
         }
 
         private async Task ReadPeptidesFromSingleParquet(
             string parquetPath,
             string proteinGroup,
             HashSet<string> selectedRuns,
-            Dictionary<string, (double Intensity, int CellCount)> peptideData)
+            Dictionary<string, (double Intensity, HashSet<string> Runs)> peptideData)
         {
             using (Stream fileStream = File.OpenRead(parquetPath))
             {
@@ -141,6 +151,8 @@ namespace SCPBrowser.Services
                     var proteinGroupField = dataFields.FirstOrDefault(f => f.Name == "Protein.Group");
                     var strippedSeqField = dataFields.FirstOrDefault(f => f.Name == "Stripped.Sequence");
                     var quantField = dataFields.FirstOrDefault(f => f.Name == "Precursor.Quantity");
+                    var qValueField = dataFields.FirstOrDefault(f => f.Name == "Q.Value");
+                    var pgQValueField = dataFields.FirstOrDefault(f => f.Name == "PG.Q.Value");
 
                     if (runField == null || proteinGroupField == null || strippedSeqField == null)
                         return;
@@ -165,8 +177,19 @@ namespace SCPBrowser.Services
                             var proteinData = proteinColumn;
                             var seqData = peptideColumn;
 
+                            // The report reader's row test: identifications above its q-value thresholds are dropped.
+                            bool[] qPass = qValueField != null && QValueThreshold > 0
+                                ? ParquetDataService.PassFlags(await ParquetColumnReader.ReadAsync(groupReader, qValueField, stringPool), QValueThreshold)
+                                : null;
+                            bool[] pgQPass = pgQValueField != null && ProteinQValueThreshold > 0
+                                ? ParquetDataService.PassFlags(await ParquetColumnReader.ReadAsync(groupReader, pgQValueField, stringPool), ProteinQValueThreshold)
+                                : null;
+
                             for (int row = 0; row < runData.Length; row++)
                             {
+                                if ((qPass != null && !qPass[row]) || (pgQPass != null && !pgQPass[row]))
+                                    continue;
+
                                 var run = runData.GetValue(row)?.ToString();
                                 var protein = proteinData.GetValue(row)?.ToString();
                                 var peptide = seqData.GetValue(row)?.ToString();
@@ -192,11 +215,12 @@ namespace SCPBrowser.Services
 
                                 if (peptideData.TryGetValue(peptide, out var existing))
                                 {
-                                    peptideData[peptide] = (existing.Intensity + intensity, existing.CellCount + 1);
+                                    existing.Runs.Add(run);
+                                    peptideData[peptide] = (existing.Intensity + intensity, existing.Runs);
                                 }
                                 else
                                 {
-                                    peptideData[peptide] = (intensity, 1);
+                                    peptideData[peptide] = (intensity, new HashSet<string>(StringComparer.Ordinal) { run });
                                 }
                             }
                         }

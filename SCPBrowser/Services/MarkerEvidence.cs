@@ -41,30 +41,44 @@ namespace SCPBrowser.Services
         /// The reference does not place the gene higher (or, for an expected-low marker, lower) in the declared class
         /// than in the other leading class, so the declaration and the reference disagree and the marker does not count.
         /// </summary>
-        ReferenceDisagrees
+        ReferenceDisagrees,
+        /// <summary>
+        /// The cell does not detect the gene. The profile margin is computed over the genes the cell detects, so an
+        /// undetected gene has no share of it and the marker adds nothing.
+        /// </summary>
+        NotDetected
     }
 
     /// <summary>
-    /// One declared marker in the second look: its outcome, where the gene sits in the cell and in the two leading
-    /// profiles (percentiles among the genes either profile holds, 0 to 1; a gene not detected sits at the bottom), and
-    /// its contribution to the decision value (positive toward the call, negative toward the runner-up; zero unless
-    /// counted).
+    /// One declared marker in the second look: its outcome; where the gene sits among the genes the cell detects and in
+    /// the two leading profiles (percentiles from 0 to 1 among the genes either profile holds, a gene a profile does not
+    /// hold at the bottom; NaN where it does not apply); its share of the profile margin; and its contribution to the
+    /// decision value (positive toward the leader, negative toward the runner-up; zero unless counted).
     /// </summary>
     public sealed record MarkerTerm(MarkerDeclaration Marker, MarkerOutcome Outcome,
-        double CellPercentile, double DeclaredClassPercentile, double OtherClassPercentile, double Contribution);
+        double CellPercentile, double DeclaredClassPercentile, double OtherClassPercentile,
+        double MarginShare, double Contribution);
 
-    /// <summary>Settings of the second look; the defaults are the ones the design note measured on GroundTruth2.</summary>
+    /// <summary>Settings of the second look; the defaults are the ones measured on GroundTruth2 (see the design note).</summary>
     public sealed record MarkerEvidenceOptions
     {
-        /// <summary>How many of the reference's genes that best separate the two leading profiles are looked at again.</summary>
-        public int SeparatingGenes { get; init; } = 25;
-        /// <summary>A Normal marker counts as this many genes (as much as the separating genes together, by default).</summary>
-        public double NormalWeight { get; init; } = 25;
-        /// <summary>A Strong marker counts as this many genes.</summary>
-        public double StrongWeight { get; init; } = 50;
         /// <summary>
-        /// The second look may move the decision value by at most this share of the distance between the two leading
-        /// profiles (1 minus their Spearman correlation), so a clear profile margin is never overturned.
+        /// How many of the genes that best separate the two leading profiles are counted a second time. None by
+        /// default: counting them again did not help on GroundTruth2 and cost up to 1.7 points on shallow cells.
+        /// </summary>
+        public int SeparatingGenes { get; init; } = 0;
+        /// <summary>
+        /// A Normal marker's share of the margin is counted again this fraction of the number of genes in the leader's
+        /// correlation times, as if the marker were that share of the cell's genes. A share of the margin is of the order
+        /// of 1 over that number, so the marker's weight does not change with the depth of the cell.
+        /// </summary>
+        public double NormalFraction { get; init; } = 0.005;
+        /// <summary>As <see cref="NormalFraction"/>, for a Strong marker.</summary>
+        public double StrongFraction { get; init; } = 0.01;
+        /// <summary>
+        /// A call is clear when its profile margin is at least this share of the distance between the two leading
+        /// profiles (1 minus their Spearman correlation, the margin a cell identical to the leader's profile would
+        /// have); the second look may move the decision value by at most that much, so it never reverses a clear call.
         /// </summary>
         public double CapFraction { get; init; } = 0.25;
 
@@ -73,8 +87,8 @@ namespace SCPBrowser.Services
 
     /// <summary>
     /// The second look at the two leading classes of one cell, as an additive ledger: the profile margin, the term of
-    /// the reference's separating genes and one term per declared marker add up to <see cref="DecisionValue"/>; the
-    /// call is the leading class when the decision value is zero or above, the runner-up otherwise.
+    /// the separating genes and one term per declared marker add up to <see cref="DecisionValue"/>; the call is the
+    /// leading class when the decision value is zero or above, the runner-up otherwise.
     /// </summary>
     public sealed class SecondLook
     {
@@ -82,47 +96,49 @@ namespace SCPBrowser.Services
         public string RunnerUp { get; init; }
         /// <summary>The profile classifier's margin: the leader's correlation minus the runner-up's.</summary>
         public double ProfileMargin { get; init; }
-        /// <summary>1 minus the Spearman correlation of the two leading profiles over the genes either holds.</summary>
+        /// <summary>1 minus the Spearman correlation of the two leading profiles over the genes both hold.</summary>
         public double ProfileDistance { get; init; }
-        /// <summary>The most the second look may move the decision value, either way.</summary>
+        /// <summary>The most the second look may move the decision value, either way; also the least margin of a clear call.</summary>
         public double Cap { get; init; }
+        /// <summary>True when the profile margin is at least <see cref="Cap"/>: the second look cannot reverse the call.</summary>
+        public bool IsClearCall => ProfileMargin >= Cap;
         /// <summary>The factor (at most 1) every second-look term was multiplied by to stay within <see cref="Cap"/>.</summary>
         public double Scale { get; init; }
-        /// <summary>Number of genes either leading profile holds; one gene's share of a margin is 6 divided by this.</summary>
-        public int Genes { get; init; }
-        /// <summary>The reference's genes that best separate the two leading profiles, most separating first.</summary>
+        /// <summary>The genes, detected by the cell, that best separate the two leading profiles, most separating first.</summary>
         public IReadOnlyList<string> SeparatingGenes { get; init; }
-        /// <summary>The separating genes' contribution together.</summary>
+        /// <summary>The separating genes' shares of the profile margin, counted again, together.</summary>
         public double ReferenceContribution { get; init; }
         /// <summary>Every declared marker, in the order declared (a repeated gene and class pair is listed once).</summary>
         public IReadOnlyList<MarkerTerm> Markers { get; init; }
         /// <summary>The counted markers' contribution together.</summary>
         public double MarkerContribution => Markers.Sum(m => m.Contribution);
-        /// <summary>Profile margin, plus the reference's contribution, plus each marker's contribution, in that order.</summary>
+        /// <summary>Profile margin, plus the separating genes' contribution, plus each marker's contribution, in that order.</summary>
         public double DecisionValue { get; init; }
         /// <summary>The leading class when the decision value is zero or above, otherwise the runner-up.</summary>
         public string Call => DecisionValue >= 0 ? Leader : RunnerUp;
     }
 
     /// <summary>
-    /// Marker evidence as a second look at the two leading classes of the profile classifier, on the same scale as
-    /// its margin.
+    /// Marker evidence as a second look at the two leading classes of the profile classifier, on the scale of its
+    /// margin by construction.
     /// <para>
-    /// The Spearman margin between the leader A and the runner-up B is a sum over genes: with p the percentile of a gene
-    /// among the genes either profile holds (in the cell, in A's profile and in B's profile), each gene adds
-    /// 6/N times (pA - pB)(2 pc - pA - pB), its separation in the reference times where the cell sits relative to the
-    /// midpoint of the two profiles. The second look counts some genes once more, at that same per-gene share: the
-    /// reference's genes that best separate A from B (largest |pA - pB|) once each, and each declared marker of A or B
-    /// as many times as its strength says. A gene the cell does not detect sits at the bottom of the cell's ranking, so
-    /// a missing marker counts against the class that should express it.
+    /// The profile margin m = r(A) - r(B) is a difference of two Spearman correlations, each the Pearson correlation of
+    /// average ranks over the genes the cell detects that the class profile holds. A Pearson correlation is a sum over
+    /// its genes of (x - mean x)(y - mean y) / sqrt(Sxx Syy), so m splits exactly into one share per gene: its term in
+    /// r(A) minus its term in r(B) (zero where the gene is not among a correlation's genes). The shares add up to m
+    /// (<see cref="MarginShares"/>). The second look counts the shares of the declared markers of A or B again, a
+    /// Normal marker as if it were 0.5% of the genes of the leader's correlation and a Strong one 1%, and, when asked
+    /// (<see cref="MarkerEvidenceOptions.SeparatingGenes"/>), those of the genes, detected by the cell, that best
+    /// separate the two leading profiles (largest difference of percentile in the two profiles, a gene a profile does
+    /// not hold at its bottom), once each. An undetected gene has no share, so an undetected marker adds nothing.
     /// </para>
     /// <para>
     /// A marker counts only for the two leading classes (the evidence is contrastive), only when a leading profile
-    /// holds the gene, and only when the reference agrees with its declared direction; otherwise it is reported with
-    /// its outcome and adds nothing. The second look together may move the decision value by at most
-    /// <see cref="MarkerEvidenceOptions.CapFraction"/> of the distance between the two leading profiles; past that
-    /// every term is scaled down by the same factor, so the ledger still adds up and a clear profile is never
-    /// overturned.
+    /// holds the gene, and only when the reference agrees with its declared direction; otherwise its outcome is
+    /// reported and it adds nothing. The second look together may move the decision value by at most a quarter of the
+    /// distance between the two leading profiles (<see cref="MarkerEvidenceOptions.CapFraction"/>); past that every term
+    /// is scaled down by the same factor, so the ledger still adds up, and a call whose margin reaches that bound (a
+    /// clear call) is never reversed.
     /// </para>
     /// </summary>
     public static class MarkerEvidence
@@ -142,28 +158,30 @@ namespace SCPBrowser.Services
 
             string leader = result.Classes[0].Class, runnerUp = result.Classes[1].Class;
             double margin = result.Classes[0].Correlation - result.Classes[1].Correlation;
+            int depth = result.Classes[0].SharedGenes;
             var profileA = classifier.ProfileOf(leader);
             var profileB = classifier.ProfileOf(runnerUp);
             var cell = GeneNameUtility.ToCellAbundances(abundances) ?? new Dictionary<string, double>(GeneNameUtility.Comparer);
+            var shares = MarginShares(cell, profileA, profileB);
 
-            // Genes either leading profile holds, in a fixed order (by name) so ties never depend on a dictionary.
+            // Percentiles of the genes either leading profile holds, in each profile (a gene a profile lacks at its
+            // bottom), and of the genes the cell detects, in the cell. Genes in a fixed order (by name).
             var genes = profileA.Keys.Concat(profileB.Keys).Distinct(GeneNameUtility.Comparer)
                                 .OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ThenBy(g => g, StringComparer.Ordinal)
                                 .ToArray();
-            int n = genes.Length;
-            var index = new Dictionary<string, int>(n, GeneNameUtility.Comparer);
-            for (int i = 0; i < n; i++) index[genes[i]] = i;
-
-            double[] pc = Percentiles(genes, cell);
+            var index = new Dictionary<string, int>(genes.Length, GeneNameUtility.Comparer);
+            for (int i = 0; i < genes.Length; i++) index[genes[i]] = i;
             double[] pa = Percentiles(genes, profileA);
             double[] pb = Percentiles(genes, profileB);
-            double share = 6.0 / n;
-            double Term(int i) => share * (pa[i] - pb[i]) * (2 * pc[i] - pa[i] - pb[i]);
+            var detected = cell.Where(kv => kv.Value > 0).Select(kv => kv.Key).ToArray();
+            double[] pcDetected = Percentiles(detected, cell);
+            var cellPercentile = new Dictionary<string, double>(detected.Length, GeneNameUtility.Comparer);
+            for (int i = 0; i < detected.Length; i++) cellPercentile[detected[i]] = pcDetected[i];
 
             // Declared markers, each gene and class pair once, in the order declared.
             var seen = new HashSet<(string, string)>();
-            var raw = new List<(MarkerDeclaration marker, MarkerOutcome outcome, double cell, double own, double other, double value)>();
-            var counted = new HashSet<int>();
+            var raw = new List<(MarkerDeclaration marker, MarkerOutcome outcome, double cell, double own, double other, double share, double value)>();
+            var counted = new HashSet<string>(GeneNameUtility.Comparer);
             foreach (var marker in markers ?? Enumerable.Empty<MarkerDeclaration>())
             {
                 if (marker?.Gene == null || marker.Class == null) continue;
@@ -171,45 +189,50 @@ namespace SCPBrowser.Services
 
                 bool forA = string.Equals(marker.Class, leader, StringComparison.OrdinalIgnoreCase);
                 bool forB = string.Equals(marker.Class, runnerUp, StringComparison.OrdinalIgnoreCase);
-                if (!index.TryGetValue(marker.Gene, out int i))
+                double inCell = cellPercentile.TryGetValue(marker.Gene, out double pc) ? pc : double.NaN;
+                double share = shares.TryGetValue(marker.Gene, out double s) ? s : 0.0;
+                if (marker.Strength == MarkerStrength.Off || (!forA && !forB) || !index.TryGetValue(marker.Gene, out int i))
                 {
-                    raw.Add((marker, forA || forB ? MarkerOutcome.NotInReference : MarkerOutcome.NotForTheLeadingClasses,
-                             double.NaN, double.NaN, double.NaN, 0.0));
+                    var outcome = marker.Strength == MarkerStrength.Off ? MarkerOutcome.Off
+                        : !forA && !forB ? MarkerOutcome.NotForTheLeadingClasses
+                        : MarkerOutcome.NotInReference;
+                    double ownOff = double.NaN, otherOff = double.NaN;
+                    if ((forA || forB) && index.TryGetValue(marker.Gene, out int j)) { ownOff = forB ? pb[j] : pa[j]; otherOff = forB ? pa[j] : pb[j]; }
+                    raw.Add((marker, outcome, inCell, ownOff, otherOff, share, 0.0));
                     continue;
                 }
+
                 double own = forB ? pb[i] : pa[i], other = forB ? pa[i] : pb[i];
-                MarkerOutcome outcome =
-                    marker.Strength == MarkerStrength.Off ? MarkerOutcome.Off
-                    : !forA && !forB ? MarkerOutcome.NotForTheLeadingClasses
-                    : (marker.Direction == MarkerDirection.High ? own > other : own < other) ? MarkerOutcome.Counted
-                    : MarkerOutcome.ReferenceDisagrees;
-                if (!forA && !forB) { own = double.NaN; other = double.NaN; }
-                double value = 0.0;
-                if (outcome == MarkerOutcome.Counted)
-                {
-                    value = Weight(marker.Strength, options) * Term(i);
-                    counted.Add(i);
-                }
-                raw.Add((marker, outcome, pc[i], own, other, value));
+                bool agrees = marker.Direction == MarkerDirection.High ? own > other : own < other;
+                MarkerOutcome result2 = !agrees ? MarkerOutcome.ReferenceDisagrees
+                    : double.IsNaN(inCell) ? MarkerOutcome.NotDetected
+                    : MarkerOutcome.Counted;
+                double value = result2 == MarkerOutcome.Counted ? Weight(marker.Strength, options) * depth * share : 0.0;
+                if (result2 == MarkerOutcome.Counted) counted.Add(marker.Gene);
+                raw.Add((marker, result2, inCell, own, other, share, value));
             }
 
-            // The reference's genes that best separate the two leaders, counted markers left out.
-            var separating = Enumerable.Range(0, n)
-                .Where(i => !counted.Contains(i) && pa[i] != pb[i])
-                .OrderByDescending(i => Math.Abs(pa[i] - pb[i])).ThenBy(i => i)
+            // The genes the cell detects that best separate the two leaders in the reference, counted markers left out.
+            var separating = detected
+                .Where(g => index.ContainsKey(g) && !counted.Contains(g) && pa[index[g]] != pb[index[g]])
+                .OrderByDescending(g => Math.Abs(pa[index[g]] - pb[index[g]])).ThenBy(g => index[g])
                 .Take(Math.Max(0, options.SeparatingGenes))
                 .ToList();
             double reference = 0.0;
-            foreach (int i in separating) reference += Term(i);
+            foreach (string g in separating) reference += shares.TryGetValue(g, out double s) ? s : 0.0;
 
-            // Distance between the two leading profiles, and the cap it sets.
-            double rho = n >= 2 ? Correlation.Pearson(pa, pb) : double.NaN;
+            // The distance between the two leading profiles over the genes both hold (in the fixed order, so the sum
+            // does not depend on how either profile was built), and the cap it sets.
+            var both = genes.Where(g => profileA.ContainsKey(g) && profileB.ContainsKey(g)).ToArray();
+            double rho = both.Length >= 3
+                ? Correlation.Spearman(both.Select(g => profileA[g]).ToArray(), both.Select(g => profileB[g]).ToArray())
+                : double.NaN;
             double distance = double.IsNaN(rho) ? 1.0 : 1.0 - rho;
             double cap = Math.Max(0.0, options.CapFraction * distance);
             double total = reference + raw.Sum(r => r.value);
-            double scale = Math.Abs(total) > cap ? (Math.Abs(total) > 0 ? cap / Math.Abs(total) : 0.0) : 1.0;
+            double scale = Math.Abs(total) > cap ? cap / Math.Abs(total) : 1.0;
 
-            var terms = raw.Select(r => new MarkerTerm(r.marker, r.outcome, r.cell, r.own, r.other, r.value * scale)).ToList();
+            var terms = raw.Select(r => new MarkerTerm(r.marker, r.outcome, r.cell, r.own, r.other, r.share, r.value * scale)).ToList();
             double referenceScaled = reference * scale;
             double decision = margin + referenceScaled;
             foreach (var t in terms) decision += t.Contribution;
@@ -222,30 +245,81 @@ namespace SCPBrowser.Services
                 ProfileDistance = distance,
                 Cap = cap,
                 Scale = scale,
-                Genes = n,
-                SeparatingGenes = separating.Select(i => genes[i]).ToList(),
+                SeparatingGenes = separating,
                 ReferenceContribution = referenceScaled,
                 Markers = terms,
                 DecisionValue = decision
             };
         }
 
+        /// <summary>
+        /// Each gene's share of the margin r(A) - r(B) of a cell between two class profiles: its term in the Spearman
+        /// correlation with A (the Pearson correlation of average ranks over the genes the cell detects that A's profile
+        /// holds) minus its term in the correlation with B. The shares add up to the margin up to rounding. A correlation
+        /// over fewer than <see cref="ProfileClassifier.MinSharedGenes"/> genes, or with no spread, contributes nothing.
+        /// </summary>
+        public static Dictionary<string, double> MarginShares(Dictionary<string, double> cell,
+            IReadOnlyDictionary<string, double> profileA, IReadOnlyDictionary<string, double> profileB)
+        {
+            var shares = new Dictionary<string, double>(GeneNameUtility.Comparer);
+            cell = GeneNameUtility.ToCellAbundances(cell);
+            if (cell == null) return shares;
+            AddCorrelationTerms(cell, profileA, +1.0, shares);
+            AddCorrelationTerms(cell, profileB, -1.0, shares);
+            return shares;
+        }
+
+        /// <summary>Adds sign times each gene's term of the cell's Spearman correlation with one profile.</summary>
+        private static void AddCorrelationTerms(Dictionary<string, double> cell, IReadOnlyDictionary<string, double> profile,
+            double sign, Dictionary<string, double> shares)
+        {
+            if (profile == null) return;
+            var genes = new List<string>();
+            var x = new List<double>();
+            var y = new List<double>();
+            foreach (var (gene, abundance) in cell)
+            {
+                if (!profile.TryGetValue(gene, out double median) || !(median > 0)) continue;
+                genes.Add(gene);
+                x.Add(abundance);
+                y.Add(median);
+            }
+            if (genes.Count < ProfileClassifier.MinSharedGenes) return;
+
+            var rx = Statistics.Ranks(x, RankDefinition.Average);
+            var ry = Statistics.Ranks(y, RankDefinition.Average);
+            double mx = rx.Average(), my = ry.Average(), sxx = 0, syy = 0;
+            for (int i = 0; i < rx.Length; i++)
+            {
+                sxx += (rx[i] - mx) * (rx[i] - mx);
+                syy += (ry[i] - my) * (ry[i] - my);
+            }
+            double d = Math.Sqrt(sxx * syy);
+            if (!(d > 0)) return;
+            for (int i = 0; i < rx.Length; i++)
+            {
+                double term = sign * (rx[i] - mx) * (ry[i] - my) / d;
+                shares[genes[i]] = shares.TryGetValue(genes[i], out double s) ? s + term : term;
+            }
+        }
+
         private static double Weight(MarkerStrength strength, MarkerEvidenceOptions options) => strength switch
         {
-            MarkerStrength.Normal => options.NormalWeight,
-            MarkerStrength.Strong => options.StrongWeight,
+            MarkerStrength.Normal => options.NormalFraction,
+            MarkerStrength.Strong => options.StrongFraction,
             _ => 0.0
         };
 
         /// <summary>
         /// The percentile of each gene's value among the genes, (rank - 1/2) / count, ties sharing their average rank; a
-        /// value that is missing, zero, negative or NaN is not a detection and ranks below every detection.
+        /// value that is missing, zero, negative or NaN ranks below every value above zero.
         /// </summary>
-        private static double[] Percentiles(string[] genes, IReadOnlyDictionary<string, double> values)
+        private static double[] Percentiles(IReadOnlyList<string> genes, IReadOnlyDictionary<string, double> values)
         {
-            var v = new double[genes.Length];
-            for (int i = 0; i < genes.Length; i++)
+            var v = new double[genes.Count];
+            for (int i = 0; i < genes.Count; i++)
                 v[i] = values.TryGetValue(genes[i], out double x) && x > 0 ? x : 0.0;
+            if (v.Length == 0) return v;
             var ranks = Statistics.Ranks(v, RankDefinition.Average);
             for (int i = 0; i < v.Length; i++) v[i] = (ranks[i] - 0.5) / v.Length;
             return v;

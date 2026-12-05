@@ -59,22 +59,104 @@ public class ReimportTests
     /// Opens the import dialog on the project (not shown), answers every question with <paramref name="answer"/>, and
     /// picks the report the way Browse does. Returns the dialog and the captions of the messages it raised.
     /// </summary>
-    private static async Task<(ImportParquetDialog Dialog, List<string> Messages)> PickReportAsync(Project p, MessageBoxResult answer)
+    // The text of the last message a dialog of these tests raised.
+    private static string LastMessageText = string.Empty;
+
+    private static Task<(ImportParquetDialog Dialog, List<string> Messages)> PickReportAsync(Project p, MessageBoxResult answer) =>
+        PickAsync(p, p.Report, _ => answer);
+
+    /// <summary>
+    /// As <see cref="PickReportAsync"/> for any file, answering each message by its caption with <paramref name="answer"/>.
+    /// </summary>
+    private static async Task<(ImportParquetDialog Dialog, List<string> Messages)> PickAsync(
+        Project p, string file, Func<string, MessageBoxResult> answer)
     {
         var messages = new List<string>();
         var dialog = await Sta.RunAsync(async () =>
         {
             var d = new ImportParquetDialog(new ParquetDataService(p.Path), new PlateService(p.Path), p.Folder);
-            d.ShowMessage = (text, caption, buttons, image) => { messages.Add(caption); return answer; };
+            d.ShowMessage = (text, caption, buttons, image) => { messages.Add(caption); LastMessageText = text; return answer(caption); };
             for (int i = 0; i < 100 && d.SelectedPlate == null; i++)
                 await Task.Delay(20);
             var pick = typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)
                 ?? throw new InvalidOperationException("ImportParquetDialog.ValidateAndLoadParquetFileAsync not found.");
-            await (Task)pick.Invoke(d, [p.Report])!;
+            await (Task)pick.Invoke(d, [file])!;
             return d;
         });
         return (dialog, messages);
     }
+
+    /// <summary>Runs the write Import performs (WriteImportAsync), after giving every run a condition.</summary>
+    private static Task<bool> WriteAsync(ImportParquetDialog dialog) => Sta.RunAsync(async () =>
+    {
+        foreach (var run in dialog.RawFiles)
+            run.BiologicalCondition = "A";
+        var write = typeof(ImportParquetDialog).GetMethod("WriteImportAsync", Private)
+            ?? throw new InvalidOperationException("ImportParquetDialog.WriteImportAsync not found.");
+        return await (Task<bool>)write.Invoke(dialog, [])!;
+    });
+
+    /// <summary>
+    /// A report outside the project with the same name as the imported one and other contents (runs r1 and r2 with
+    /// other values), as a newer search of the same runs would be.
+    /// </summary>
+    private static async Task<string> ExternalReportWithTheSameNameAsync()
+    {
+        string external = Path.Combine(TestData.NewScratchFolder("external"), "report.parquet");
+        await SyntheticReport.WriteAsync(external, new List<ReportRow>
+        {
+            new("r1", "P1", "PEPTIDEA", 111), new("r1", "P3", "PEPTIDEC", 222), new("r2", "P1", "PEPTIDEA", 333),
+        });
+        return external;
+    }
+
+    /// <summary>Gives the stored runs a classification and an exclusion, as a project that was worked on has.</summary>
+    private static async Task AddClassificationsAndExclusionsAsync(string project)
+    {
+        await using var connection = new SqliteConnection($"Data Source={project}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+            INSERT INTO raw_file_cell_type_classifications
+                (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue)
+            SELECT raw_file_id, 'HeLa', 1, 1, 1, 1 FROM raw_files;
+            INSERT INTO excluded_runs (raw_file_id, exclusion_reason) SELECT raw_file_id, 'by hand' FROM raw_files WHERE raw_file_name = 'r2';";
+        await command.ExecuteNonQueryAsync();
+        SqliteConnection.ClearAllPools();
+    }
+
+    private static async Task ExecuteAsync(string project, string sql)
+    {
+        await using var connection = new SqliteConnection($"Data Source={project}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+        SqliteConnection.ClearAllPools();
+    }
+
+    private static async Task<(int Classifications, int Exclusions, int Quantities)> DependentRowsAsync(string project)
+    {
+        await using var connection = new SqliteConnection($"Data Source={project}");
+        await connection.OpenAsync();
+        async Task<int> Count(string table)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT COUNT(*) FROM {table}";
+            return Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+        var result = (await Count("raw_file_cell_type_classifications"), await Count("excluded_runs"), await Count("protein_quant_summary"));
+        SqliteConnection.ClearAllPools();
+        return result;
+    }
+
+    private static MessageBoxResult ReplaceTheFileAndTheImport(string caption) => caption switch
+    {
+        "File Already Exists" => MessageBoxResult.No,     // do not use the file already in the imports folder
+        "Replace Existing File" => MessageBoxResult.Yes,  // replace it with the selected one
+        "File Already Imported" => MessageBoxResult.Yes,  // and replace its import
+        _ => MessageBoxResult.OK,
+    };
 
     [Fact]
     public async Task ChoosingToReplaceAnImportAndThenClosingKeepsItsRuns()
@@ -149,5 +231,80 @@ public class ReimportTests
         var after = await StoredAsync(p.Path);
         Assert.Equal(before.Runs, after.Runs);
         Assert.Equal(before.Imports, after.Imports);
+    }
+
+    [Fact]
+    public async Task ChoosingToReplaceASameNamedFileAndItsImportThenClosingKeepsTheFileAndRows()
+    {
+        var p = await ProjectWithImportedReportAsync();
+        await AddClassificationsAndExclusionsAsync(p.Path);
+        byte[] storedBytes = await File.ReadAllBytesAsync(p.Report);
+        var before = await StoredAsync(p.Path);
+        string external = await ExternalReportWithTheSameNameAsync();
+
+        var (dialog, messages) = await PickAsync(p, external, ReplaceTheFileAndTheImport);
+        Sta.Run(() => dialog.Close());
+
+        Assert.Equal(new[] { "File Already Exists", "Replace Existing File", "File Already Imported" }, messages);
+        Assert.Equal(storedBytes, await File.ReadAllBytesAsync(p.Report));
+        Assert.Equal(new[] { "report.parquet" }, Directory.GetFiles(Path.GetDirectoryName(p.Report)!).Select(Path.GetFileName));
+        var after = await StoredAsync(p.Path);
+        Assert.Equal(before.Runs, after.Runs);
+        Assert.Equal(before.Imports, after.Imports);
+        Assert.Equal((2, 1, 0), await DependentRowsAsync(p.Path));
+    }
+
+    [Fact]
+    public async Task AFailedWriteAfterChoosingToReplaceKeepsTheEarlierImportItsRowsAndItsFile()
+    {
+        var p = await ProjectWithImportedReportAsync();
+        await AddClassificationsAndExclusionsAsync(p.Path);
+        byte[] storedBytes = await File.ReadAllBytesAsync(p.Report);
+        var before = await StoredAsync(p.Path);
+        string external = await ExternalReportWithTheSameNameAsync();
+
+        var (dialog, messages) = await PickAsync(p, external, ReplaceTheFileAndTheImport);
+
+        // The database refuses protein quantities, as a full disk would: the write fails after the new import record
+        // and runs are written, past the point where the earlier import used to be gone already.
+        await ExecuteAsync(p.Path, "CREATE TRIGGER refuse_quantities BEFORE INSERT ON protein_quant_summary BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
+        bool written = await WriteAsync(dialog);
+        await ExecuteAsync(p.Path, "DROP TRIGGER refuse_quantities;");
+        Sta.Run(() => dialog.Close());
+
+        Assert.False(written);
+        Assert.Equal("Import Error", messages.Last());
+        Assert.Contains("disk full", LastMessageText);
+        Assert.Contains("What was written has been undone - the project is unchanged.", LastMessageText);
+        Assert.Contains("The earlier import 'report.parquet' is still in the project.", LastMessageText);
+        Assert.Equal(storedBytes, await File.ReadAllBytesAsync(p.Report));
+        Assert.Equal(new[] { "report.parquet" }, Directory.GetFiles(Path.GetDirectoryName(p.Report)!).Select(Path.GetFileName));
+        var after = await StoredAsync(p.Path);
+        Assert.Equal(before.Runs, after.Runs);
+        Assert.Equal(before.Imports, after.Imports);
+        Assert.Equal((2, 1, 0), await DependentRowsAsync(p.Path));
+    }
+
+    [Fact]
+    public async Task ReplacingASameNamedFileAndItsImportSwapsBothOnlyWhenTheNewImportIsWritten()
+    {
+        var p = await ProjectWithImportedReportAsync();
+        await AddClassificationsAndExclusionsAsync(p.Path);
+        string external = await ExternalReportWithTheSameNameAsync();
+        byte[] externalBytes = await File.ReadAllBytesAsync(external);
+
+        var (dialog, _) = await PickAsync(p, external, ReplaceTheFileAndTheImport);
+        bool written = await WriteAsync(dialog);
+        Sta.Run(() => dialog.Close());
+
+        Assert.True(written);
+        Assert.Equal(externalBytes, await File.ReadAllBytesAsync(p.Report));
+        Assert.Equal(new[] { "report.parquet" }, Directory.GetFiles(Path.GetDirectoryName(p.Report)!).Select(Path.GetFileName));
+        var after = await StoredAsync(p.Path);
+        Assert.Equal(1, after.Imports);
+        Assert.Equal(new[] { "r1", "r2" }, after.Runs.Select(r => r.Run));
+        Assert.All(after.Runs, r => Assert.NotEqual(p.OldImportId, r.ImportId));
+        // The earlier import's classifications and exclusions went with it; the new runs carry their 3 quantities.
+        Assert.Equal((0, 0, 3), await DependentRowsAsync(p.Path));
     }
 }

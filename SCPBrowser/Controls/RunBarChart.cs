@@ -29,6 +29,8 @@ namespace SCPBrowser
         public bool IsBlank { get; init; }
         /// <summary>A blank left out of the background estimate: drawn hollow, as in the box plot.</summary>
         public bool IsLeftOutBlank { get; init; }
+        /// <summary>Counted in the group's n: the runs the box plot of the same group uses for its statistics.</summary>
+        public bool InStatistics { get; init; } = true;
         /// <summary>Context for the hover label, such as the run's plate or condition.</summary>
         public string Detail { get; init; } = string.Empty;
     }
@@ -39,6 +41,9 @@ namespace SCPBrowser
         public string Key { get; init; } = string.Empty;
         public string Label { get; init; } = string.Empty;
         public IReadOnlyList<RunBar> Bars { get; init; } = Array.Empty<RunBar>();
+
+        /// <summary>The group's n: its bars counted in the statistics, the same runs the box plot uses.</summary>
+        public int StatisticsCount => Bars.Count(b => b.InStatistics);
     }
 
     /// <summary>Raised with the run and the part clicked: true for the removed part on top, false for the kept part.</summary>
@@ -130,13 +135,15 @@ namespace SCPBrowser
             return bitmap;
         }
 
-        public string RenderToSvg()
+        public string RenderToSvg() => DrawingSvgWriter.Write(RenderToDrawing(), ExportSize);
+
+        /// <summary>The figure as saved, at ExportSize, as a drawing (1 unit = 1/96 inch).</summary>
+        public DrawingGroup RenderToDrawing()
         {
-            var size = ExportSize;
             var drawing = new DrawingGroup();
             using (var dc = drawing.Open())
-                Draw(dc, size, 1.0, forExport: true);
-            return DrawingSvgWriter.Write(drawing, size);
+                Draw(dc, ExportSize, 1.0, forExport: true);
+            return drawing;
         }
 
         private void Draw(DrawingContext dc, Size size, double ppd, bool forExport)
@@ -170,7 +177,7 @@ namespace SCPBrowser
                 double y = Math.Round(Y(v)) + 0.5;
                 if (_style.ShowGridlines && v > 0)
                     dc.DrawLine(gridPen, new Point(plot.Left, y), new Point(plot.Right, y));
-                var label = Text(v.ToString("N0", CultureInfo.CurrentCulture), 10.5, TickTextColor, ppd);
+                var label = Text(v.ToString("N0", IdentificationBoxPlot.NumberCulture(forExport)), 10.5, TickTextColor, ppd);
                 dc.DrawText(label, new Point(plot.Left - 6 - label.Width, y - label.Height / 2));
             }
             dc.DrawLine(axisPen, new Point(plot.Left + 0.5, plot.Top), new Point(plot.Left + 0.5, plot.Bottom));
@@ -232,7 +239,7 @@ namespace SCPBrowser
                     semiBold: _highlightedKey == group.Key && !forExport);
                 label.TextAlignment = TextAlignment.Center;
                 dc.DrawText(label, new Point((groupStart + groupEnd) / 2 - label.MaxTextWidth / 2, plot.Bottom + 10));
-                var n = Text($"n={group.Bars.Count}", 9.5, TickTextColor, ppd);
+                var n = Text("n=" + group.StatisticsCount.ToString(IdentificationBoxPlot.NumberCulture(forExport)), 9.5, TickTextColor, ppd);
                 dc.DrawText(n, new Point((groupStart + groupEnd) / 2 - n.Width / 2, plot.Bottom + 10 + label.Height));
                 if (muted) dc.Pop();
                 x += slot * gapSlots;

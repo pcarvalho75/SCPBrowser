@@ -56,6 +56,7 @@ namespace SCPBrowser
         /// </summary>
         private bool _hvpUnscored;
         private Dictionary<string, int> _plateMappingPerFile;
+        private readonly Dictionary<int, string> _plateIdToName = new Dictionary<int, string>();
         private HashSet<string> _checkedPlates = new HashSet<string>();
         private ProjectDatabaseService _databaseService;
         private DimensionReductionSettings? _dimRedSettings;
@@ -318,6 +319,8 @@ namespace SCPBrowser
 
             ConfidenceThresholdSlider.Value = Settings.Default.ClassificationConfidenceThreshold;
             ConfidenceThresholdLabel.Text = $"{Settings.Default.ClassificationConfidenceThreshold:P0}";
+            _confidenceSliderDebounce = new SliderDebouncer(
+                ConfidenceThresholdSlider, TimeSpan.FromMilliseconds(250), CommitConfidenceThreshold);
 
             _isInitialized = true;
         }
@@ -413,12 +416,27 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Sets the plate mapping for batch effect correction (plate = batch)
+        /// Sets each run's plate id (batch correction uses it as the batch) and each plate id's name, both taken from
+        /// the filter service, so the Explorer puts a run on the same plate as the histogram does.
         /// </summary>
-        public void SetPlateMapping(Dictionary<string, int> plateMapping)
+        public void SetPlateMapping(Dictionary<string, int> plateMapping, IReadOnlyDictionary<int, string> plateIdToName)
         {
             _plateMappingPerFile = plateMapping ?? new Dictionary<string, int>();
+            _plateIdToName.Clear();
+            if (plateIdToName != null)
+                foreach (var kvp in plateIdToName)
+                    _plateIdToName[kvp.Key] = kvp.Value;
         }
+
+        /// <summary>The plate name of each run, as the Explorer colours, filters and lists it.</summary>
+        public Dictionary<string, string> GetPlateNamePerRun() => GeneratePlatePerFile();
+
+        /// <summary>
+        /// Name shown for a plate id: its registered name, or "Plate {id}" when the id has none (the rule the
+        /// histogram legend uses).
+        /// </summary>
+        public static string PlateDisplayName(int plateId, IReadOnlyDictionary<int, string> plateIdToName) =>
+            plateIdToName != null && plateIdToName.TryGetValue(plateId, out var name) ? name : $"Plate {plateId}";
 
         public void SetContaminantRatioExcludedRuns(HashSet<string> excludedRuns)
         {
@@ -844,6 +862,8 @@ namespace SCPBrowser
             }
         }
 
+        private SliderDebouncer _confidenceSliderDebounce;
+
         private void ConfidenceThresholdSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (!_isInitialized || _cellTypePredictions == null || _cellTypePredictions.Count == 0)
@@ -852,13 +872,31 @@ namespace SCPBrowser
             double threshold = ConfidenceThresholdSlider.Value;
             ConfidenceThresholdLabel.Text = $"{threshold:P0}";
 
-            if (!_suppressSettingsSave)
+            if (_suppressSettingsSave)
             {
-                Settings.Default.ClassificationConfidenceThreshold = threshold;
-                Settings.Default.Save();
-                if (_databaseService != null)
-                    _ = _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", threshold.ToString());
+                // Set from code (project open, settings restore): applied at once, as before, and it supersedes a user
+                // change still waiting to be committed.
+                _confidenceSliderDebounce.Cancel();
+                ApplyConfidenceThreshold(threshold);
+                return;
             }
+
+            // A user change. Each apply rebuilds the legend and the pie and redraws the Explorer, and a drag across the
+            // snapped ticks used to apply (and save) once per tick. Commit once per drag, or once the slider has been
+            // quiet for a moment after arrow keys or track clicks.
+            _confidenceSliderDebounce.Schedule();
+        }
+
+        private void CommitConfidenceThreshold()
+        {
+            if (_cellTypePredictions == null || _cellTypePredictions.Count == 0)
+                return;
+
+            double threshold = ConfidenceThresholdSlider.Value;
+            Settings.Default.ClassificationConfidenceThreshold = threshold;
+            Settings.Default.Save();
+            if (_databaseService != null)
+                _ = _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", threshold.ToString());
 
             ApplyConfidenceThreshold(threshold);
         }
@@ -1185,23 +1223,18 @@ namespace SCPBrowser
             int k = (KValueBox?.Value is int v && v >= 1) ? v : _lastK;
             _lastK = k;
 
-            // Cluster on the DISPLAYED coordinates: PCA/UMAP store the embedding in XData/YData, but the default
-            // Peptide/TIC view leaves those at 0 — so there we cluster on the actual axis values (peptide count, TIC).
-            // KMeansClusteringService z-scores per dimension, so the wildly different peptide-vs-TIC scales are handled.
+            // Cluster on the DISPLAYED coordinates: the embedding in PCA and UMAP, and in the Peptide/TIC view the axis
+            // values as drawn (log10 when log-log is on). KMeansClusteringService z-scores per dimension, so the wildly
+            // different peptide-vs-TIC scales are handled.
             var viewItem = ViewModeComboBox.SelectedItem as ComboBoxItem;
             string viewMode = viewItem?.Tag?.ToString() ?? "PeptideTic";
-            bool dimReduced = viewMode == "PCA" || viewMode == "UMAP";
+            bool logLog = LogLogCheckBox.IsChecked == true;
 
             int n = pts.Count;
-            var coords = new double[n][];
+            var coords = KMeansDisplayedAxes.Coordinates(pts, viewMode, logLog);
             var fitMask = new bool[n];
             for (int i = 0; i < n; i++)
-            {
-                coords[i] = dimReduced
-                    ? new[] { pts[i].XData, pts[i].YData }
-                    : new[] { (double)pts[i].PeptideCount, pts[i].TicValue };
                 fitMask[i] = (pts[i].ExclusionReasons & ExclusionReason.ContaminantRatio) == 0;
-            }
 
             mainWindow?.LoadingOverlay.SetProgress($"Running k-means (k={k}) on {n:N0} cells…");
 
@@ -1228,7 +1261,7 @@ namespace SCPBrowser
             if (_currentSelectedPoints != null && _currentSelectedPoints.Count > 0)
                 SelectedPointsGridPanel.UpdateGrid(BuildSelectedPointsGrid(_currentSelectedPoints));
 
-            string basis = $"{CurrentViewBasis()}, k={result.K}";
+            string basis = $"{KMeansDisplayedAxes.Basis(viewMode, logLog)}, k={result.K}";
             if (KMeansStatusLabel != null) KMeansStatusLabel.Text = basis;
 
             UpdatePieChart("KMeans");
@@ -1297,19 +1330,6 @@ namespace SCPBrowser
         private static int ParseClusterId(string label) =>
             !string.IsNullOrEmpty(label) && label.StartsWith("Cluster ", StringComparison.OrdinalIgnoreCase)
                 && int.TryParse(label.Substring(8), out int n) && n >= 1 ? n - 1 : -1;
-
-        /// <summary>Short label for the axes k-means clustered on, e.g. "UMAP axes" — for the legend + persisted basis.</summary>
-        private string CurrentViewBasis()
-        {
-            var item = ViewModeComboBox.SelectedItem as ComboBoxItem;
-            string viewMode = item?.Tag?.ToString() ?? "PeptideTic";
-            return viewMode switch
-            {
-                "PCA" => "PCA axes",
-                "UMAP" => "UMAP axes",
-                _ => "Peptide/TIC axes"
-            };
-        }
 
         private System.Windows.Threading.DispatcherTimer _kmeansDebounce;
 
@@ -1456,7 +1476,7 @@ namespace SCPBrowser
             for (int i = 0; i < uniquePlateIds.Count; i++)
             {
                 int plateId = uniquePlateIds[i];
-                string plateName = $"Plate {plateId}";
+                string plateName = PlateDisplayName(plateId, _plateIdToName);
                 colorMap[plateName] = PlateFilterControl.PlateColorPalette[i % PlateFilterControl.PlateColorPalette.Length];
             }
 
@@ -1973,28 +1993,11 @@ namespace SCPBrowser
             if (_plateMappingPerFile == null || _plateMappingPerFile.Count == 0)
                 return platePerFile;
 
-            // Get plate names from the color map keys, or fall back to "Plate {id}"
-            var plateIdToName = new Dictionary<int, string>();
-
-            if (_plateColorMap != null)
-            {
-                // Color map keys are plate names
-                var uniquePlateIds = _plateMappingPerFile.Values.Distinct().OrderBy(id => id).ToList();
-                var plateNames = _plateColorMap.Keys.ToList();
-
-                for (int i = 0; i < uniquePlateIds.Count && i < plateNames.Count; i++)
-                {
-                    plateIdToName[uniquePlateIds[i]] = plateNames[i];
-                }
-            }
-
+            // Names by plate id from the filter service, the source the histogram uses. Pairing the sorted ids with the
+            // colour map's key order put runs on the wrong plate whenever the two orders differed ("Plate 8" and
+            // "Plate 10" sort one way by id and the other way by name).
             foreach (var kvp in _plateMappingPerFile)
-            {
-                string plateName = plateIdToName.TryGetValue(kvp.Value, out var name)
-                    ? name
-                    : $"Plate {kvp.Value}";
-                platePerFile[kvp.Key] = plateName;
-            }
+                platePerFile[kvp.Key] = PlateDisplayName(kvp.Value, _plateIdToName);
 
             return platePerFile;
         }

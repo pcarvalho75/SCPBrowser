@@ -241,15 +241,50 @@ namespace SCPBrowser.Controls
             ClearExclusionsRequested?.Invoke(this, EventArgs.Empty);
         }
 
+        /// <summary>
+        /// Bars up to this many get their run name as a tick label. Past it the rotated names overlap into a band no one
+        /// can read, and laying them out is most of the cost of a redraw; the tooltip still names every bar.
+        /// </summary>
+        public const int MaxLabelledBars = 80;
+
+        // The plot as last built. A cutoff move, or a new filter pass over the same runs and counts, updates these in
+        // place (line positions, shaded areas, bar colours, legend) instead of building the plot again.
+        private ScottPlot.Plottables.BarPlot _barPlot;
+        private ScottPlot.Plottables.Rectangle _lowerOverlay;
+        private ScottPlot.Plottables.Rectangle _upperOverlay;
+        private ScottPlot.Plottables.HorizontalLine _lowerLine;
+        private ScottPlot.Plottables.HorizontalLine _upperLine;
+        private (ScottPlot.Color Color, float Width)[] _barOutlines;
+
         public void UpdateChart(ProteomicsData data, int cutoff = 800, Dictionary<string, int> rawFileToPlateId = null, Dictionary<int, string> plateIdToName = null, int upperCutoff = 99999)
         {
+            bool inPlace = CanUpdateInPlace(data, rawFileToPlateId, plateIdToName, upperCutoff);
+
             _currentCutoff = cutoff;
             _currentUpperCutoff = upperCutoff;
             _cachedData = data;
             _cachedRawFileToPlateId = rawFileToPlateId;
             _cachedPlateIdToName = plateIdToName;
 
+            if (inPlace)
+            {
+                _lowerOverlay.Y2 = cutoff;
+                _lowerLine.Position = cutoff;
+                if (_upperLine != null)
+                {
+                    _upperOverlay.Y1 = upperCutoff;
+                    _upperLine.Position = upperCutoff;
+                }
+                ColourBars(rawFileToPlateId, cutoff, upperCutoff);
+                BuildPlateLegend(rawFileToPlateId, plateIdToName);
+                ProteinChart.Refresh();
+                return;
+            }
+
             ProteinChart.Plot.Clear();
+            _barPlot = null;
+            _lowerOverlay = _upperOverlay = null;
+            _lowerLine = _upperLine = null;
 
             if (data == null || data.ProteinCountPerFile.Count == 0)
             {
@@ -271,8 +306,86 @@ namespace SCPBrowser.Controls
             _barValues = sortedData.Select(kvp => (double)kvp.Value).ToArray();
             _barLabels = sortedData.Select(kvp => kvp.Key).ToArray();
 
-            // The plates of the bars drawn: the data is already filtered by the plate bar, so an unticked plate has no
-            // bar and no legend entry.
+            // Draw bars
+            double xMin = -0.5;
+            double xMax = _barPositions.Length - 0.5;
+
+            // Draw yellow overlay rectangle (below lower cutoff region)
+            _lowerOverlay = ProteinChart.Plot.Add.Rectangle(xMin, xMax, 0, cutoff);
+            _lowerOverlay.FillColor = ScottPlot.Color.FromHex("#fef9c3").WithAlpha(0.3);
+            _lowerOverlay.LineWidth = 0;
+
+            // Draw red overlay rectangle (above upper cutoff region)
+            if (upperCutoff < 99999)
+            {
+                double maxValue = _barValues.Max();
+                _upperOverlay = ProteinChart.Plot.Add.Rectangle(xMin, xMax, upperCutoff, maxValue * 1.1);
+                _upperOverlay.FillColor = ScottPlot.Color.FromHex("#fee2e2").WithAlpha(0.3);
+                _upperOverlay.LineWidth = 0;
+            }
+
+            _barPlot = ProteinChart.Plot.Add.Bars(_barPositions, _barValues);
+            _barOutlines = _barPlot.Bars.Select(b => (b.LineColor, b.LineWidth)).ToArray();
+            ColourBars(rawFileToPlateId, cutoff, upperCutoff);
+
+            // Draw lower cutoff line (dashed, amber)
+            _lowerLine = ProteinChart.Plot.Add.HorizontalLine(cutoff);
+            _lowerLine.Color = ScottPlot.Color.FromHex("#b45309");
+            _lowerLine.LineWidth = 2;
+            _lowerLine.LinePattern = LinePattern.Dashed;
+
+            // Draw upper cutoff line (dashed, red)
+            if (upperCutoff < 99999)
+            {
+                _upperLine = ProteinChart.Plot.Add.HorizontalLine(upperCutoff);
+                _upperLine.Color = ScottPlot.Color.FromHex("#dc2626");
+                _upperLine.LineWidth = 2;
+                _upperLine.LinePattern = LinePattern.Dashed;
+            }
+
+            BuildPlateLegend(rawFileToPlateId, plateIdToName);
+
+            // Configure axes: run names under the bars only while they can be read (see MaxLabelledBars).
+            bool labelled = _barPositions.Length <= MaxLabelledBars;
+            ProteinChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(labelled
+                ? _barPositions.Select((pos, idx) => new Tick(pos, _barLabels[idx])).ToArray()
+                : Array.Empty<Tick>());
+
+            ProteinChart.Plot.Axes.Bottom.TickLabelStyle.Rotation = 45;
+            ProteinChart.Plot.Axes.Bottom.TickLabelStyle.Alignment = Alignment.MiddleLeft;
+
+            ProteinChart.Plot.Axes.Left.Label.Text = "Number of Protein Groups";
+            ProteinChart.Plot.Axes.Bottom.Label.Text = labelled
+                ? "Raw File"
+                : $"Raw File ({_barPositions.Length} runs; hover a bar for its name)";
+
+            ProteinChart.Plot.Axes.Margins(bottom: 0);
+
+            ProteinChart.Refresh();
+        }
+
+        /// <summary>
+        /// True when the plot already shows these bars: the same runs with the same protein counts, the same plate maps,
+        /// and an upper cutoff line when one is asked for. Then only the cutoffs, colours and legend need updating.
+        /// </summary>
+        private bool CanUpdateInPlace(ProteomicsData data, Dictionary<string, int> rawFileToPlateId,
+            Dictionary<int, string> plateIdToName, int upperCutoff)
+        {
+            if (_barPlot == null || data == null || _barLabels == null
+                || !ReferenceEquals(rawFileToPlateId, _cachedRawFileToPlateId)
+                || !ReferenceEquals(plateIdToName, _cachedPlateIdToName)
+                || (upperCutoff < 99999) != (_upperLine != null)
+                || data.ProteinCountPerFile.Count != _barLabels.Length)
+                return false;
+            for (int i = 0; i < _barLabels.Length; i++)
+                if (!data.ProteinCountPerFile.TryGetValue(_barLabels[i], out int count) || count != _barValues[i])
+                    return false;
+            return true;
+        }
+
+        /// <summary>The plates of the bars drawn: the data is already filtered by the plate bar, so an unticked plate has no bar and no legend entry.</summary>
+        private void BuildPlateLegend(Dictionary<string, int> rawFileToPlateId, Dictionary<int, string> plateIdToName)
+        {
             var uniquePlateIds = new HashSet<int>();
             if (rawFileToPlateId != null)
             {
@@ -281,84 +394,34 @@ namespace SCPBrowser.Controls
                         uniquePlateIds.Add(id);
             }
 
-            // Draw bars
-            double xMin = -0.5;
-            double xMax = _barPositions.Length - 0.5;
+            ProteinChart.Plot.Legend.ManualItems.Clear();
+            if (plateIdToName == null || uniquePlateIds.Count == 0)
+                return;
 
-            // Draw yellow overlay rectangle (below lower cutoff region)
-            var lowerOverlay = ProteinChart.Plot.Add.Rectangle(xMin, xMax, 0, cutoff);
-            lowerOverlay.FillColor = ScottPlot.Color.FromHex("#fef9c3").WithAlpha(0.3);
-            lowerOverlay.LineWidth = 0;
-
-            // Draw red overlay rectangle (above upper cutoff region)
-            if (upperCutoff < 99999)
+            foreach (var plateId in uniquePlateIds.OrderBy(id => id))
             {
-                double maxValue = _barValues.Max();
-                var upperOverlay = ProteinChart.Plot.Add.Rectangle(xMin, xMax, upperCutoff, maxValue * 1.1);
-                upperOverlay.FillColor = ScottPlot.Color.FromHex("#fee2e2").WithAlpha(0.3);
-                upperOverlay.LineWidth = 0;
-            }
+                string plateName = plateIdToName.TryGetValue(plateId, out string name) ? name : $"Plate {plateId}";
 
-            DrawBarChart(rawFileToPlateId, cutoff, upperCutoff);
-
-            // Draw lower cutoff line (dashed, amber)
-            var cutoffLine = ProteinChart.Plot.Add.HorizontalLine(cutoff);
-            cutoffLine.Color = ScottPlot.Color.FromHex("#b45309");
-            cutoffLine.LineWidth = 2;
-            cutoffLine.LinePattern = LinePattern.Dashed;
-
-            // Draw upper cutoff line (dashed, red)
-            if (upperCutoff < 99999)
-            {
-                var upperLine = ProteinChart.Plot.Add.HorizontalLine(upperCutoff);
-                upperLine.Color = ScottPlot.Color.FromHex("#dc2626");
-                upperLine.LineWidth = 2;
-                upperLine.LinePattern = LinePattern.Dashed;
-            }
-
-            // Add plate legend
-            if (plateIdToName != null && uniquePlateIds.Count > 0)
-            {
-                ProteinChart.Plot.Legend.ManualItems.Clear();
-
-                foreach (var plateId in uniquePlateIds.OrderBy(id => id))
+                ProteinChart.Plot.Legend.ManualItems.Add(new LegendItem
                 {
-                    string plateName = plateIdToName.TryGetValue(plateId, out string name) ? name : $"Plate {plateId}";
-
-                    ProteinChart.Plot.Legend.ManualItems.Add(new LegendItem
-                    {
-                        LabelText = plateName,
-                        FillColor = ToScottPlotColor(plateId)
-                    });
-                }
-
-                ProteinChart.Plot.Legend.IsVisible = true;
-                ProteinChart.Plot.Legend.Alignment = Alignment.UpperRight;
+                    LabelText = plateName,
+                    FillColor = ToScottPlotColor(plateId)
+                });
             }
 
-            // Configure axes
-            ProteinChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(
-                _barPositions.Select((pos, idx) => new Tick(pos, _barLabels[idx])).ToArray()
-            );
-
-            ProteinChart.Plot.Axes.Bottom.TickLabelStyle.Rotation = 45;
-            ProteinChart.Plot.Axes.Bottom.TickLabelStyle.Alignment = Alignment.MiddleLeft;
-
-            ProteinChart.Plot.Axes.Left.Label.Text = "Number of Protein Groups";
-            ProteinChart.Plot.Axes.Bottom.Label.Text = "Raw File";
-
-            ProteinChart.Plot.Axes.Margins(bottom: 0);
-
-            ProteinChart.Refresh();
+            ProteinChart.Plot.Legend.IsVisible = true;
+            ProteinChart.Plot.Legend.Alignment = Alignment.UpperRight;
         }
 
-        private void DrawBarChart(Dictionary<string, int> rawFileToPlateId, int cutoff, int upperCutoff)
+        private void ColourBars(Dictionary<string, int> rawFileToPlateId, int cutoff, int upperCutoff)
         {
-            var barPlot = ProteinChart.Plot.Add.Bars(_barPositions, _barValues);
+            var barPlot = _barPlot;
 
             for (int i = 0; i < barPlot.Bars.Count; i++)
             {
                 string rawFileName = _barLabels[i];
+                barPlot.Bars[i].LineColor = _barOutlines[i].Color;
+                barPlot.Bars[i].LineWidth = _barOutlines[i].Width;
 
                 if (_excludedRuns.Contains(rawFileName))
                 {
@@ -400,6 +463,9 @@ namespace SCPBrowser.Controls
             _cachedData = null;
             _cachedRawFileToPlateId = null;
             _cachedPlateIdToName = null;
+            _barPlot = null;
+            _lowerOverlay = _upperOverlay = null;
+            _lowerLine = _upperLine = null;
             _excludedRuns = new HashSet<string>();
             _contaminantExcludedRuns = new HashSet<string>();
             _contaminantCutoff = 1.0;

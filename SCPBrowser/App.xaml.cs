@@ -47,8 +47,13 @@ namespace SCPBrowser
             var (script, dump) = Services.ScriptRunner.RequestedPaths(e.Args);
 
             // A scripted run shows nothing on the desktop: messages are recorded in its dump instead (see AppMessageBox).
+            // Nor does it touch the user's settings: they start from their defaults and stay in memory, before the
+            // window's first read (see SettingsKeptInMemory).
             if (script != null)
+            {
                 Services.AppMessageBox.Unattended = true;
+                Services.SettingsKeptInMemory.Install(Settings.Default);
+            }
 
             // --perf [path]: one timing line per stage of the work (see PerfLog). A log that cannot be opened is
             // reported and the app runs without it.

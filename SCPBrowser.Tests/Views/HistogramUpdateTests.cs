@@ -75,6 +75,35 @@ public class HistogramUpdateTests(ITestOutputHelper output)
         Assert.Equal(5, result.Grey);   // 1000, 1010, 1020, 1030 and 1040 are below 1045
     }
 
+    [Theory]
+    [InlineData(1000, 2000, 99999, 99999)]   // lower cutoff raised far above every bar
+    [InlineData(2000, 500, 99999, 99999)]    // and lowered again below the range just drawn
+    [InlineData(1000, 1000, 1050, 3000)]     // upper cutoff moved far above the bars
+    [InlineData(1000, 1000, 3000, 1050)]     // and back into them
+    public void ACutoffMovedBeyondTheDrawnRangeIsInViewAsAfterAFullBuild(int lowerBefore, int lowerAfter, int upperBefore, int upperAfter)
+    {
+        var limits = Sta.Run(() =>
+        {
+            var histogram = new ProteinHistogramControl();
+            histogram.UpdateChart(Runs(10), cutoff: lowerBefore, upperCutoff: upperBefore);
+            Chart(histogram).Plot.GetImage(1200, 500);
+            histogram.UpdateChart(Runs(10), cutoff: lowerAfter, upperCutoff: upperAfter);
+            Chart(histogram).Plot.GetImage(1200, 500);
+            var moved = Chart(histogram).Plot.Axes.GetLimits();
+
+            var fresh = new ProteinHistogramControl();
+            fresh.UpdateChart(Runs(10), cutoff: lowerAfter, upperCutoff: upperAfter);
+            Chart(fresh).Plot.GetImage(1200, 500);
+            return (Moved: moved, Fresh: Chart(fresh).Plot.Axes.GetLimits());
+        });
+
+        Assert.InRange(lowerAfter, limits.Moved.Bottom, limits.Moved.Top);
+        if (upperAfter < 99999)
+            Assert.InRange(upperAfter, limits.Moved.Bottom, limits.Moved.Top);
+        Assert.Equal(limits.Fresh.Bottom, limits.Moved.Bottom, 6);
+        Assert.Equal(limits.Fresh.Top, limits.Moved.Top, 6);
+    }
+
     [Fact]
     public void OtherCountsBuildThePlotAgain()
     {

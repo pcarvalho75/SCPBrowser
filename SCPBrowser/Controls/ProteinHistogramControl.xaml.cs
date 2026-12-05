@@ -277,6 +277,8 @@ namespace SCPBrowser.Controls
                 }
                 ColourBars(rawFileToPlateId, cutoff, upperCutoff);
                 BuildPlateLegend(rawFileToPlateId, plateIdToName);
+                // Fit the axes again, as a full build does, so a cutoff moved beyond the drawn range stays in view.
+                ProteinChart.Plot.Axes.Margins(bottom: 0);
                 ProteinChart.Refresh();
                 return;
             }

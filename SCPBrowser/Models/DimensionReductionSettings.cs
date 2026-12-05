@@ -53,6 +53,15 @@ namespace SCPBrowser.Models
         public double ClipMaxValue { get; set; } = 10.0;
 
         /// <summary>
+        /// Z-score each protein with the mean and standard deviation of the cells where it was measured, and leave the
+        /// cells where it was not at 0, the protein's centre. Off is the rule of projects made before this option:
+        /// both are taken over every cell after missing values are filled, so a protein measured in 5% of the cells
+        /// gets z-scores about 4.5 times too large there and the sparsest proteins dominate the embedding. Off for a
+        /// project saved without this key; new projects start with it on (<see cref="NewProjectDefaults"/>).
+        /// </summary>
+        public bool ScaleOnObservedValues { get; set; } = false;
+
+        /// <summary>
         /// Per-cell normalisation applied to the log2 matrix BEFORE batch correction and z-scoring.
         ///
         /// Single-cell proteomes differ in input amount, cell size and depth, so without this two cells that differ
@@ -144,6 +153,19 @@ namespace SCPBrowser.Models
         public static DimensionReductionSettings CreateDefaults() => new DimensionReductionSettings();
 
         /// <summary>
+        /// The settings a new project is created with: the factory defaults, with z-scores on measured values and a
+        /// detection floor of 20%. Saved into the project when it is created, so a project made before them, which
+        /// has none of these keys, keeps the factory defaults.
+        /// </summary>
+        public static DimensionReductionSettings NewProjectDefaults()
+        {
+            var s = CreateDefaults();
+            s.ScaleOnObservedValues = true;
+            s.MinDetectionRate = 0.2;
+            return s;
+        }
+
+        /// <summary>
         /// Loads settings from the project database. Missing keys get defaults.
         /// </summary>
         public static async Task<DimensionReductionSettings> LoadAsync(ProjectDatabaseService db)
@@ -153,6 +175,7 @@ namespace SCPBrowser.Models
 
             s.ZScoreScale = await ReadBoolAsync(db, "ZScoreScale", s.ZScoreScale);
             s.ClipMaxValue = await ReadDoubleAsync(db, "ClipMaxValue", s.ClipMaxValue);
+            s.ScaleOnObservedValues = await ReadBoolAsync(db, "ScaleOnObservedValues", s.ScaleOnObservedValues);
             s.NumPcaComponents = await ReadIntAsync(db, "NumPcaComponents", s.NumPcaComponents);
             s.NumPcsForUmap = await ReadIntAsync(db, "NumPcsForUmap", s.NumPcsForUmap);
             s.UmapNeighbors = await ReadIntAsync(db, "UmapNeighbors", s.UmapNeighbors);
@@ -188,6 +211,7 @@ namespace SCPBrowser.Models
             // current culture stores "3,5" on a comma-decimal machine, which then fails to parse on reload and
             // silently reverts the setting to its default - the saved figure stops being reproducible.
             await db.SetSettingAsync(KeyPrefix + "ClipMaxValue", ClipMaxValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            await db.SetSettingAsync(KeyPrefix + "ScaleOnObservedValues", ScaleOnObservedValues.ToString());
             await db.SetSettingAsync(KeyPrefix + "NumPcaComponents", NumPcaComponents.ToString());
             await db.SetSettingAsync(KeyPrefix + "NumPcsForUmap", NumPcsForUmap.ToString());
             await db.SetSettingAsync(KeyPrefix + "UmapNeighbors", UmapNeighbors.ToString());
@@ -218,6 +242,7 @@ namespace SCPBrowser.Models
             if (other == null) return true;
             return ZScoreScale != other.ZScoreScale
                 || Math.Abs(ClipMaxValue - other.ClipMaxValue) > 1e-9
+                || ScaleOnObservedValues != other.ScaleOnObservedValues
                 || NumPcaComponents != other.NumPcaComponents
                 || NumPcsForUmap != other.NumPcsForUmap
                 || UmapNeighbors != other.UmapNeighbors
@@ -247,6 +272,7 @@ namespace SCPBrowser.Models
             {
                 ZScoreScale = ZScoreScale,
                 ClipMaxValue = ClipMaxValue,
+                ScaleOnObservedValues = ScaleOnObservedValues,
                 NumPcaComponents = NumPcaComponents,
                 NumPcsForUmap = NumPcsForUmap,
                 UmapNeighbors = UmapNeighbors,

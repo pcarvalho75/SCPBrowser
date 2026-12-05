@@ -2124,7 +2124,8 @@ namespace SCPBrowser
                         HvpResults = GetFilteredHvpResults(),
                         DimRedSettings = _dimRedSettings,
                         ContaminantRatioExcludedRuns = _contaminantRatioExcludedRuns,
-                        ContaminantRatioCutoff = _lastAppliedContaminantCutoff
+                        ContaminantRatioCutoff = _lastAppliedContaminantCutoff,
+                        AlwaysKeepProteins = await EmbeddingEngine.KeyMarkerGenesAsync(_databaseService)
                     };
 
             // Run heavy PCA/UMAP on a background thread behind the wait screen, unless the embedding these inputs call for
@@ -2529,6 +2530,8 @@ namespace SCPBrowser
                 int floorDropped = ScatterPlot.CoverageFloorDropped;
                 if (floorDropped > 0)
                     baseHeader += $"  |  -{floorDropped:N0} below detection floor";
+                if (ScatterPlot.MarkersRescued > 0)
+                    baseHeader += $"  |  {ScatterPlot.MarkersRescued:N0} key marker(s) kept below the floor";
                 if (ScatterPlot.DepthRegressed)
                     baseHeader += "  |  depth regressed";
                 int smoothK = ScatterPlot.SmoothingApplied;

@@ -2624,6 +2624,12 @@ namespace SCPBrowser
                 baseHeader = $"{XyAxisLabel()} ({fileCount} files ({ExplorerCounts().Selected} selected))";
             }
 
+            // Runs the Peptide/TIC view could not place because their total intensity is not a finite number are said,
+            // not silently missing: they are in the data, but on no plot of this view.
+            int notFinite = (options.UsePcaView || options.UseUmapView) ? 0 : ScatterPlot.RunsWithoutFiniteTotalIntensity;
+            if (notFinite > 0)
+                baseHeader += $"  |  {notFinite} {(notFinite == 1 ? "run" : "runs")} without a finite total intensity, not drawn";
+
             // State how many proteins the embedding actually used. Which proteins enter PCA/UMAP is a methods-level
             // decision, and it was previously invisible - the filter checkbox did not mean what it appeared to.
             // An embedding that could not be computed says why first, before any count that describes it.

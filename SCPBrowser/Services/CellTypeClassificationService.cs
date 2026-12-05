@@ -23,6 +23,13 @@ namespace SCPBrowser.Services
         /// </summary>
         public const string ClassScoresTable = "raw_file_cell_type_scores";
 
+        /// <summary>
+        /// The Profile method's line for each key marker of every stored call, in the order of the pass: the marker's
+        /// cell type, gene, direction and strength, its outcome, its percentiles, its share of the margin and its
+        /// contribution to the decision. A percentile that does not apply is NULL.
+        /// </summary>
+        public const string MarkerTermsTable = "raw_file_marker_terms";
+
         /// <summary>The per-class values a classification method can compute.</summary>
         [Flags]
         public enum StoredValues
@@ -79,6 +86,27 @@ namespace SCPBrowser.Services
                         auroc REAL,
                         detection_log_likelihood REAL,
                         PRIMARY KEY (raw_file_id, cell_type),
+                        FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id) ON DELETE CASCADE
+                    )";
+                await create.ExecuteNonQueryAsync();
+            }
+            using (var create = connection.CreateCommand())
+            {
+                create.CommandText = $@"
+                    CREATE TABLE IF NOT EXISTS {MarkerTermsTable} (
+                        raw_file_id INTEGER NOT NULL,
+                        term_rank INTEGER NOT NULL,
+                        cell_type TEXT NOT NULL,
+                        gene TEXT NOT NULL,
+                        direction TEXT NOT NULL,
+                        strength TEXT NOT NULL,
+                        outcome TEXT NOT NULL,
+                        cell_percentile REAL,
+                        declared_class_percentile REAL,
+                        other_class_percentile REAL,
+                        margin_share REAL,
+                        contribution REAL,
+                        PRIMARY KEY (raw_file_id, term_rank),
                         FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id) ON DELETE CASCADE
                     )";
                 await create.ExecuteNonQueryAsync();
@@ -171,6 +199,17 @@ namespace SCPBrowser.Services
                             scoreParameters["@cellType"].SqliteType = SqliteType.Text;
                             scoreParameters["@rank"].SqliteType = SqliteType.Integer;
 
+                            using var clearTerms = connection.CreateCommand();
+                            clearTerms.CommandText = $"DELETE FROM {MarkerTermsTable} WHERE raw_file_id = @rawFileId";
+                            var clearTermsId = clearTerms.Parameters.Add("@rawFileId", SqliteType.Integer);
+                            using var insertTerm = connection.CreateCommand();
+                            insertTerm.CommandText = $@"
+                                INSERT INTO {MarkerTermsTable}
+                                (raw_file_id, term_rank, cell_type, gene, direction, strength, outcome,
+                                 cell_percentile, declared_class_percentile, other_class_percentile, margin_share, contribution)
+                                VALUES (@rawFileId, @rank, @cellType, @gene, @direction, @strength, @outcome,
+                                 @cellPercentile, @declaredPercentile, @otherPercentile, @share, @contribution)";
+
                             foreach (var kvp in predictions)
                             {
                                 string runName = kvp.Key;
@@ -235,6 +274,28 @@ namespace SCPBrowser.Services
                                     scoreParameters["@auroc"].Value = Value(StoredValues.Channels, Channel(2));
                                     scoreParameters["@detection"].Value = Value(StoredValues.Channels, Channel(3));
                                     await insertScore.ExecuteNonQueryAsync();
+                                }
+
+                                clearTermsId.Value = rawFileId;
+                                await clearTerms.ExecuteNonQueryAsync();
+                                int termRank = 0;
+                                foreach (var term in prediction.MarkerTerms ?? Array.Empty<MarkerTerm>())
+                                {
+                                    if (term?.Marker == null) continue;
+                                    insertTerm.Parameters.Clear();
+                                    insertTerm.Parameters.AddWithValue("@rawFileId", rawFileId);
+                                    insertTerm.Parameters.AddWithValue("@rank", termRank++);
+                                    insertTerm.Parameters.AddWithValue("@cellType", term.Marker.Class);
+                                    insertTerm.Parameters.AddWithValue("@gene", term.Marker.Gene);
+                                    insertTerm.Parameters.AddWithValue("@direction", term.Marker.Direction.ToString());
+                                    insertTerm.Parameters.AddWithValue("@strength", term.Marker.Strength.ToString());
+                                    insertTerm.Parameters.AddWithValue("@outcome", term.Outcome.ToString());
+                                    insertTerm.Parameters.AddWithValue("@cellPercentile", DbValue(term.CellPercentile));
+                                    insertTerm.Parameters.AddWithValue("@declaredPercentile", DbValue(term.DeclaredClassPercentile));
+                                    insertTerm.Parameters.AddWithValue("@otherPercentile", DbValue(term.OtherClassPercentile));
+                                    insertTerm.Parameters.AddWithValue("@share", DbValue(term.MarginShare));
+                                    insertTerm.Parameters.AddWithValue("@contribution", DbValue(term.Contribution));
+                                    await insertTerm.ExecuteNonQueryAsync();
                                 }
                             }
                         }
@@ -369,6 +430,40 @@ namespace SCPBrowser.Services
                     result.Scores = scores;
                     result.TopScore = top;
                 }
+
+                // The Profile method's per-marker lines, when the project has them.
+                bool hasMarkerTerms;
+                using (var exists = connection.CreateCommand())
+                {
+                    exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";
+                    exists.Parameters.AddWithValue("@name", MarkerTermsTable);
+                    hasMarkerTerms = Convert.ToInt64(await exists.ExecuteScalarAsync()) > 0;
+                }
+                if (!hasMarkerTerms) return predictions;
+                var terms = new Dictionary<long, List<MarkerTerm>>();
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = $@"
+                        SELECT raw_file_id, cell_type, gene, direction, strength, outcome,
+                               cell_percentile, declared_class_percentile, other_class_percentile, margin_share, contribution
+                        FROM {MarkerTermsTable}
+                        ORDER BY raw_file_id, term_rank";
+                    using var reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        long id = reader.GetInt64(0);
+                        if (!runOfId.ContainsKey(id)) continue;
+                        double Value(int i) => reader.IsDBNull(i) ? double.NaN : reader.GetDouble(i);
+                        var marker = new MarkerDeclaration(reader.GetString(2), reader.GetString(1),
+                            Enum.TryParse(reader.GetString(3), out MarkerDirection direction) ? direction : MarkerDirection.High,
+                            Enum.TryParse(reader.GetString(4), out MarkerStrength strength) ? strength : MarkerStrength.Normal);
+                        var outcome = Enum.TryParse(reader.GetString(5), out MarkerOutcome o) ? o : MarkerOutcome.Counted;
+                        if (!terms.TryGetValue(id, out var list)) terms[id] = list = new List<MarkerTerm>();
+                        list.Add(new MarkerTerm(marker, outcome, Value(6), Value(7), Value(8), Value(9), Value(10)));
+                    }
+                }
+                foreach (var (id, list) in terms)
+                    predictions[runOfId[id]].MarkerTerms = list;
                 return predictions;
             });
         }
@@ -385,7 +480,7 @@ namespace SCPBrowser.Services
                 using (var command = connection.CreateCommand())
                 {
                     command.Transaction = transaction;
-                    command.CommandText = $"DELETE FROM {ClassScoresTable}; DELETE FROM raw_file_cell_type_classifications;";
+                    command.CommandText = $"DELETE FROM {ClassScoresTable}; DELETE FROM {MarkerTermsTable}; DELETE FROM raw_file_cell_type_classifications;";
                     await command.ExecuteNonQueryAsync();
                 }
                 transaction.Commit();

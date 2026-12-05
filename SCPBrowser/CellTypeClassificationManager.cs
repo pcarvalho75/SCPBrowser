@@ -145,7 +145,8 @@ namespace SCPBrowser
             Dictionary<string, HashSet<string>> keyMarkers = null,
             bool forceRecompute = false,
             HashSet<string> excludedCellTypes = null,
-            Dictionary<string, double> priorWeights = null)
+            Dictionary<string, double> priorWeights = null,
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
         {
             if (proteomicsData == null)
                 throw new ArgumentNullException(nameof(proteomicsData));
@@ -241,7 +242,8 @@ namespace SCPBrowser
             // The pass is bound now, before it is queued, to the classifier, the reference and the method it scores
             // with; nothing it does later reads the manager's current state, which another project or method may have
             // replaced by the time it ends.
-            var classifier = _classifier;
+            // The key markers' strengths and directions (the Profile method uses them; the others are unchanged).
+            var classifier = ClassifierMethods.WithMarkerOptions(_classifier, markerOptions);
             var reference = _database;
             string method = classifier?.MethodName ?? ClassificationMethod;
             string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);

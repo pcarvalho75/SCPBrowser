@@ -633,6 +633,13 @@ namespace SCPBrowser
         /// (a difference of correlations). NaN for the other methods and for results stored before it was kept.
         /// </summary>
         public double DecisionMargin { get; set; } = double.NaN;
+
+        /// <summary>
+        /// The Profile method's line for each key marker of the pass: its outcome, where it sits in the cell and the two
+        /// leading profiles, its share of the margin and its contribution to the decision. Null for the other methods
+        /// and when no key marker was given.
+        /// </summary>
+        public IReadOnlyList<Services.MarkerTerm> MarkerTerms { get; set; }
     }
 
     /// <summary>

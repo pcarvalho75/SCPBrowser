@@ -1792,7 +1792,7 @@ namespace SCPBrowser
                 var priorWeights = classification.PriorWeights;
 
                 var result = await System.Threading.Tasks.Task.Run(() =>
-                    Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights));
+                    Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
 
                 LoadingOverlay.Hide();
                 System.Windows.Input.Mouse.OverrideCursor = null;
@@ -3074,7 +3074,8 @@ namespace SCPBrowser
                     keyMarkers,
                     forceRecompute: recompute,
                     excludedCellTypes,
-                    priorWeights);
+                    priorWeights,
+                    markerOptions: classification.MarkerOptions);
                 if (recompute && predictions != null && predictions.Count > 0)
                     await SetReclassifyPendingAsync(false);
 
@@ -3176,7 +3177,8 @@ namespace SCPBrowser
                     keyMarkers,
                     forceRecompute: recompute,
                     excludedCellTypes,
-                    priorWeights);
+                    priorWeights,
+                    markerOptions: classification.MarkerOptions);
                 if (recompute && predictions != null && predictions.Count > 0)
                     await SetReclassifyPendingAsync(false);
 
@@ -3572,7 +3574,7 @@ namespace SCPBrowser
                 var excludedCellTypes = classification.ExcludedCellTypes;
 
                 var predictions = await ReclassifyAllRunsAsync(e.ClassificationMethod, keyMarkers, excludedCellTypes,
-                    classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
+                    classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay), classification.MarkerOptions);
                 if (predictions == null)
                 {
                     LoadingOverlay.Hide();
@@ -3614,7 +3616,8 @@ namespace SCPBrowser
             Dictionary<string, HashSet<string>>? keyMarkers,
             HashSet<string>? excludedCellTypes,
             Dictionary<string, double>? priorWeights,
-            IProgressReporter progress)
+            IProgressReporter progress,
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>>? markerOptions = null)
         {
             var proteomicsData = ClassificationData;
             if (proteomicsData == null)
@@ -3638,7 +3641,8 @@ namespace SCPBrowser
                 keyMarkers,
                 forceRecompute: true,
                 excludedCellTypes,
-                priorWeights);
+                priorWeights,
+                markerOptions);
 
             ShowPredictions(predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;

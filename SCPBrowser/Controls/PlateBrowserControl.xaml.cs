@@ -111,6 +111,15 @@ namespace SCPBrowser
                 .Count();
             TotalConditionsText.Text = uniqueConditions.ToString("N0");
 
+            // Each plate's count is its runs in raw_files. The plate record's own count is of the report files
+            // imported under it, and a report whose runs were assigned to two plates belongs to only one of them.
+            var runsPerPlate = allRawFiles
+                .Where(rf => rf.PlateId.HasValue)
+                .GroupBy(rf => rf.PlateId!.Value)
+                .ToDictionary(g => g.Key, g => g.Count());
+            foreach (var plate in _plates)
+                plate.FileCount = runsPerPlate.TryGetValue(plate.PlateId, out int runs) ? runs : 0;
+
             // Populate plate list
             PlateListBox.ItemsSource = _plates;
 
@@ -119,6 +128,23 @@ namespace SCPBrowser
             IdentificationsPlot.SetNegativeControls(AppliedOverlay(), rebuild: false);
             IdentificationsPlot.SetData(allRawFiles, _plates, LoadedDataSource?.Invoke(), await GetExcludedRunNamesAsync());
             IdentificationsPlot.HighlightedKey = (PlateListBox.SelectedItem as PlateInfo)?.PlateId.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// What the plate's distinct protein and peptide counts include: the data as loaded with the reader's
+        /// identification filter, every run of the plate, before the plate bar and the Explorer's cutoffs.
+        /// </summary>
+        public static (string Proteins, string Peptides) DistinctCountTooltips(ProteomicsData? loadedData)
+        {
+            if (loadedData == null)
+                return ("n/a until the project data has finished loading.", "n/a until the project data has finished loading.");
+            string cohort = $"in the data as loaded ({loadedData.DescribeIdentifications()}), over every run of this plate; "
+                          + "the plate bar and the Explorer's cutoffs do not apply here.";
+            string proteins = $"Protein groups identified in at least one of this plate's runs, each counted once, {cohort}";
+            string peptides = loadedData.IsGeneMatrix
+                ? "n/a: a gene matrix has no peptides."
+                : $"Peptide sequences identified in at least one of this plate's runs, each counted once, {cohort}";
+            return (proteins, peptides);
         }
 
         /// <summary>The proteins of one run as the analyses see them (the applied negative controls, if any).</summary>
@@ -356,6 +382,7 @@ namespace SCPBrowser
                 SelectedPlateRawFilesText.Text = rawFiles.Count.ToString("N0");
                 SelectedPlateProteinsText.Text = distinctProteins?.ToString("N0") ?? "n/a";
                 SelectedPlatePeptidesText.Text = distinctPeptides?.ToString("N0") ?? "n/a";
+                (SelectedPlateProteinsLabel.ToolTip, SelectedPlatePeptidesLabel.ToolTip) = DistinctCountTooltips(loadedData);
                 SelectedPlateTICText.Text = rawFiles.Sum(rf => rf.TotalIonCurrent).ToString("N0");
                 SelectedPlateStatsPanel.Visibility = Visibility.Visible;
             }

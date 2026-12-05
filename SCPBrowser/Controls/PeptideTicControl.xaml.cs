@@ -74,30 +74,62 @@ namespace SCPBrowser
         public HashSet<string> CheckedCellTypes => _checkedCellTypes;
         public HashSet<string> CheckedPlates => _checkedPlates;
 
-        // Whether each legend category has every value ticked, including values that appear later (a condition imported
-        // afterwards, a cell type from a new classification). Cleared once the user unticks a value; the category's set
-        // then holds exactly the ticked values, and an empty set means none is ticked.
-        private bool _allCellTypesTicked = true;
-        private bool _allBioConditionsTicked = true;
-        private bool _allPlatesTicked = true;
+        // The values the user has unticked, per legend category. Every other value is ticked, including values that
+        // appear later (a condition imported afterwards, a cell type from a new classification), so "all ticked" is an
+        // empty unticked set: stated, never inferred from an empty ticked set. The ticked sets above are derived from
+        // these on every refresh and are what the plot applies; an empty ticked set means none is ticked.
+        private readonly HashSet<string> _untickedCellTypes = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _untickedBioConditions = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _untickedPlates = new(StringComparer.Ordinal);
 
-        private bool IsAllTicked(HashSet<string> set) =>
-            ReferenceEquals(set, _checkedCellTypes) ? _allCellTypesTicked
-            : ReferenceEquals(set, _checkedPlates) ? _allPlatesTicked
-            : _allBioConditionsTicked;
+        // A project saved before the unticked values were kept stored the ticked values instead. Those lists wait here
+        // until the category's values are known, and are then turned into unticked values and saved in the new form.
+        private HashSet<string> _restoredTickedCellTypes;
+        private HashSet<string> _restoredTickedBioConditions;
+        private HashSet<string> _restoredTickedPlates;
 
-        private void SetAllTicked(HashSet<string> set, bool value)
+        /// <summary>Setting keys of the unticked values (escaped lists, see <see cref="SerializeLegendValues"/>).</summary>
+        public const string UntickedCellTypesKey = "UntickedCellTypes";
+        public const string UntickedBioConditionsKey = "UntickedBioConditions";
+        public const string UntickedPlatesKey = "UntickedPlates";
+
+        private HashSet<string> UntickedOf(HashSet<string> ticked) =>
+            ReferenceEquals(ticked, _checkedCellTypes) ? _untickedCellTypes
+            : ReferenceEquals(ticked, _checkedPlates) ? _untickedPlates
+            : _untickedBioConditions;
+
+        private HashSet<string> RestoredTickedOf(HashSet<string> ticked) =>
+            ReferenceEquals(ticked, _checkedCellTypes) ? _restoredTickedCellTypes
+            : ReferenceEquals(ticked, _checkedPlates) ? _restoredTickedPlates
+            : _restoredTickedBioConditions;
+
+        private void SetRestoredTicked(HashSet<string> ticked, HashSet<string> value)
         {
-            if (ReferenceEquals(set, _checkedCellTypes)) _allCellTypesTicked = value;
-            else if (ReferenceEquals(set, _checkedPlates)) _allPlatesTicked = value;
-            else _allBioConditionsTicked = value;
+            if (ReferenceEquals(ticked, _checkedCellTypes)) _restoredTickedCellTypes = value;
+            else if (ReferenceEquals(ticked, _checkedPlates)) _restoredTickedPlates = value;
+            else _restoredTickedBioConditions = value;
         }
 
-        private void SetAllCategoriesTicked(bool value)
+        private IEnumerable<HashSet<string>> TickedSets => new[] { _checkedCellTypes, _checkedBioConditions, _checkedPlates };
+
+        /// <summary>Every value of every category ticked (new data, Select All).</summary>
+        private void TickAll()
         {
-            _allCellTypesTicked = value;
-            _allBioConditionsTicked = value;
-            _allPlatesTicked = value;
+            foreach (var ticked in TickedSets)
+            {
+                UntickedOf(ticked).Clear();
+                SetRestoredTicked(ticked, null);
+            }
+        }
+
+        /// <summary>Every value shown in every category unticked (Clear Selection, an emptied selection).</summary>
+        private void UntickAllShown()
+        {
+            foreach (var ticked in TickedSets)
+            {
+                UntickedOf(ticked).UnionWith(LegendValues(ticked));
+                SetRestoredTicked(ticked, null);
+            }
         }
 
         /// <summary>The values a legend category can show now.</summary>
@@ -112,26 +144,98 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Gives every category whose values are all ticked a set holding every value it can show now. The sets are
-        /// shared with the plot's options, so they are filled in place.
+        /// Makes each ticked set hold the values its category can show now, less the unticked ones. The sets are shared
+        /// with the plot's options, so they are filled in place. A ticked list restored from an older project becomes
+        /// unticked values here, once the category has values, and the new form is saved.
         /// </summary>
-        private void SyncAllTickedSets()
+        private void SyncTickedSets()
         {
-            foreach (var set in new[] { _checkedCellTypes, _checkedBioConditions, _checkedPlates })
+            bool migrated = false;
+            foreach (var ticked in TickedSets)
             {
-                if (!IsAllTicked(set))
-                    continue;
-                var values = LegendValues(set);
-                set.Clear();
+                var values = LegendValues(ticked);
+                var unticked = UntickedOf(ticked);
+                var restored = RestoredTickedOf(ticked);
+                if (restored != null && values.Count > 0)
+                {
+                    unticked.Clear();
+                    unticked.UnionWith(values.Where(v => !restored.Contains(v)));
+                    SetRestoredTicked(ticked, null);
+                    migrated = true;
+                }
+
+                ticked.Clear();
                 foreach (var value in values)
-                    set.Add(value);
+                    if (!unticked.Contains(value))
+                        ticked.Add(value);
             }
+            if (migrated)
+                SaveCheckedStatesAsync();
         }
 
-        /// <summary>After a legend tick: the category is all ticked again only when every value it shows is ticked.</summary>
-        private void NoteLegendTick(HashSet<string> set, bool ticked)
+        /// <summary>After the user ticks or unticks one value in the legend.</summary>
+        private void NoteLegendTick(HashSet<string> ticked, string value, bool isTicked)
         {
-            SetAllTicked(set, ticked && LegendValues(set).All(set.Contains));
+            if (isTicked)
+                UntickedOf(ticked).Remove(value);
+            else
+                UntickedOf(ticked).Add(value);
+        }
+
+        /// <summary>A list of legend values for a setting: each value escaped, so a name holding a comma stays one value.</summary>
+        public static string SerializeLegendValues(IEnumerable<string> values) =>
+            string.Join(",", values.OrderBy(v => v, StringComparer.Ordinal).Select(Uri.EscapeDataString));
+
+        /// <summary>Reads a list written by <see cref="SerializeLegendValues"/>.</summary>
+        public static HashSet<string> ParseLegendValues(string text) =>
+            new(string.IsNullOrEmpty(text)
+                    ? Enumerable.Empty<string>()
+                    : text.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString),
+                StringComparer.Ordinal);
+
+        /// <summary>
+        /// Restores the legend saved with the project: the unticked values when the project has them, otherwise the
+        /// ticked lists older versions wrote (an empty list meant all ticked), which are converted once the values are
+        /// known. Values imported after the save are therefore ticked.
+        /// </summary>
+        public async Task RestoreLegendStateAsync(ProjectDatabaseService db)
+        {
+            if (db == null) return;
+            string cellTypes = await db.GetSettingAsync(UntickedCellTypesKey);
+            string conditions = await db.GetSettingAsync(UntickedBioConditionsKey);
+            string plates = await db.GetSettingAsync(UntickedPlatesKey);
+
+            if (cellTypes != null || conditions != null || plates != null)
+            {
+                _suppressCheckboxEvents = true;
+                try
+                {
+                    foreach (var (ticked, text) in new[] { (_checkedCellTypes, cellTypes), (_checkedBioConditions, conditions), (_checkedPlates, plates) })
+                    {
+                        SetRestoredTicked(ticked, null);
+                        var unticked = UntickedOf(ticked);
+                        unticked.Clear();
+                        if (text != null)
+                            unticked.UnionWith(ParseLegendValues(text));
+                    }
+                    SyncTickedSets();
+                }
+                finally
+                {
+                    _suppressCheckboxEvents = false;
+                }
+                ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: false);
+                return;
+            }
+
+            // An older project: its ticked lists, comma separated and unescaped, as they were written.
+            static HashSet<string> OldList(string text) =>
+                text == null ? null : new HashSet<string>(text.Split(',').Where(s => !string.IsNullOrEmpty(s)));
+            string oldCellTypes = await db.GetSettingAsync("CheckedCellTypes");
+            string oldConditions = await db.GetSettingAsync("CheckedBioConditions");
+            string oldPlates = await db.GetSettingAsync("CheckedPlates");
+            if (oldCellTypes != null || oldConditions != null || oldPlates != null)
+                RestoreCheckedStates(OldList(oldCellTypes), OldList(oldConditions), OldList(oldPlates));
         }
 
         private async void SaveCheckedStatesAsync()
@@ -139,6 +243,10 @@ namespace SCPBrowser
             try
             {
                 if (_databaseService == null) return;
+                await _databaseService.SetSettingAsync(UntickedCellTypesKey, SerializeLegendValues(_untickedCellTypes));
+                await _databaseService.SetSettingAsync(UntickedBioConditionsKey, SerializeLegendValues(_untickedBioConditions));
+                await _databaseService.SetSettingAsync(UntickedPlatesKey, SerializeLegendValues(_untickedPlates));
+                // The ticked lists in the form older versions of the app read.
                 await _databaseService.SetSettingAsync("CheckedCellTypes", string.Join(",", _checkedCellTypes));
                 await _databaseService.SetSettingAsync("CheckedBioConditions", string.Join(",", _checkedBioConditions));
                 await _databaseService.SetSettingAsync("CheckedPlates", string.Join(",", _checkedPlates));
@@ -341,26 +449,16 @@ namespace SCPBrowser
                 // HashSet objects. If we replace them with new instances, the options
                 // object keeps pointing to the old ones, causing resize to use stale
                 // filter state (all items checked) instead of the restored state.
-                // A saved empty list meant "all ticked" when it was written; a non-empty list is exactly what was ticked.
-                if (cellTypes != null)
+                // Ticked lists as older versions saved them: an empty list meant "all ticked", a non-empty list is
+                // exactly what was ticked, to be turned into unticked values once the category's values are known.
+                foreach (var (ticked, list) in new[] { (_checkedCellTypes, cellTypes), (_checkedBioConditions, bioConditions), (_checkedPlates, plates) })
                 {
-                    _checkedCellTypes.Clear();
-                    foreach (var ct in cellTypes) _checkedCellTypes.Add(ct);
-                    _allCellTypesTicked = cellTypes.Count == 0;
+                    if (list == null)
+                        continue;
+                    UntickedOf(ticked).Clear();
+                    SetRestoredTicked(ticked, list.Count == 0 ? null : new HashSet<string>(list, StringComparer.Ordinal));
                 }
-                if (bioConditions != null)
-                {
-                    _checkedBioConditions.Clear();
-                    foreach (var bc in bioConditions) _checkedBioConditions.Add(bc);
-                    _allBioConditionsTicked = bioConditions.Count == 0;
-                }
-                if (plates != null)
-                {
-                    _checkedPlates.Clear();
-                    foreach (var p in plates) _checkedPlates.Add(p);
-                    _allPlatesTicked = plates.Count == 0;
-                }
-                SyncAllTickedSets();
+                SyncTickedSets();
             }
             finally
             {
@@ -847,7 +945,7 @@ namespace SCPBrowser
                 _checkedCellTypes.Clear();
                 _checkedBioConditions.Clear();
                 _checkedPlates.Clear();
-                SetAllCategoriesTicked(true);
+                TickAll();
                 _currentSelectedPoints.Clear();
                 _bioConditionColorMap = null;
                 // The lasso is a selection too: its cells may not exist in the new data.
@@ -1159,7 +1257,6 @@ namespace SCPBrowser
             if (colorMap == null || colorMap.Count == 0)
                 return;
 
-            bool checkAllByDefault = _allPlatesTicked;
 
             // Sort by count descending, then alphabetically as tiebreaker
             var sortedItems = counts != null && counts.Count > 0
@@ -1169,12 +1266,9 @@ namespace SCPBrowser
 
             foreach (var item in sortedItems)
             {
-                bool isChecked = checkAllByDefault || _checkedPlates.Contains(item.Key);
-
-                if (checkAllByDefault)
-                {
+                bool isChecked = !_untickedPlates.Contains(item.Key);
+                if (isChecked)
                     _checkedPlates.Add(item.Key);
-                }
 
                 var checkBox = new CheckBox
                 {
@@ -1191,7 +1285,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         _checkedPlates.Add(key);
-                        NoteLegendTick(_checkedPlates, ticked: true);
+                        NoteLegendTick(_checkedPlates, key, isTicked: true);
                         OnLegendChecksChanged();
                     }
                 };
@@ -1204,7 +1298,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         _checkedPlates.Remove(key);
-                        NoteLegendTick(_checkedPlates, ticked: false);
+                        NoteLegendTick(_checkedPlates, key, isTicked: false);
                         OnLegendChecksChanged();
                     }
                 };
@@ -1628,7 +1722,6 @@ namespace SCPBrowser
             if (colorMap == null || colorMap.Count == 0)
                 return;
 
-            bool checkAllByDefault = IsAllTicked(checkedItems);
 
             // Sort by count descending, then alphabetically as tiebreaker
             var sortedItems = counts != null && counts.Count > 0
@@ -1638,14 +1731,9 @@ namespace SCPBrowser
 
             foreach (var item in sortedItems)
             {
-                // Check by default if no previous selection, otherwise use existing state
-                bool isChecked = checkAllByDefault || checkedItems.Contains(item.Key);
-
-                // Add to checkedItems if checking by default
-                if (checkAllByDefault)
-                {
+                bool isChecked = !UntickedOf(checkedItems).Contains(item.Key);
+                if (isChecked)
                     checkedItems.Add(item.Key);
-                }
 
                 var checkBox = new CheckBox
                 {
@@ -1662,7 +1750,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         checkedItems.Add(key);
-                        NoteLegendTick(checkedItems, ticked: true);
+                        NoteLegendTick(checkedItems, key, isTicked: true);
                         OnLegendChecksChanged();
                     }
                 };
@@ -1675,7 +1763,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         checkedItems.Remove(key);
-                        NoteLegendTick(checkedItems, ticked: false);
+                        NoteLegendTick(checkedItems, key, isTicked: false);
                         OnLegendChecksChanged();
                     }
                 };
@@ -1883,9 +1971,9 @@ namespace SCPBrowser
             var selectedColorItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             string colorMode = selectedColorItem?.Tag?.ToString() ?? "TargetRatio";
 
-            // A category with every value ticked gets every value it can show now, new ones included. An empty set is
-            // no longer read as "all": it means the user unticked everything, and the plot greys accordingly.
-            SyncAllTickedSets();
+            // Each category's ticked set: every value it can show now less the unticked ones, so new values arrive
+            // ticked. An empty set is not read as "all": it means nothing is ticked, and the plot greys accordingly.
+            SyncTickedSets();
 
             // The k selector is only relevant in k-means mode.
             KMeansPanel.Visibility = colorMode == "KMeans" ? Visibility.Visible : Visibility.Collapsed;
@@ -2390,10 +2478,10 @@ namespace SCPBrowser
                 ScatterPlot.ClearSelection();
 
                 // Clear checkbox selections: nothing is ticked now, and a refresh keeps it that way.
+                UntickAllShown();
                 _checkedCellTypes.Clear();
                 _checkedBioConditions.Clear();
                 _checkedPlates.Clear();
-                SetAllCategoriesTicked(false);
 
                 // Uncheck all checkboxes visually
                 foreach (var child in BioConditionCheckboxes.Children)
@@ -2427,8 +2515,8 @@ namespace SCPBrowser
             {
                 // Every category, not only the one on screen: a population unticked under another colour mode would
                 // otherwise stay greyed after Select All.
-                SetAllCategoriesTicked(true);
-                SyncAllTickedSets();
+                TickAll();
+                SyncTickedSets();
                 ScatterPlot.SelectAll();
                 RebuildLegend(RefreshCheckboxUI);
 
@@ -2704,10 +2792,10 @@ namespace SCPBrowser
                     _suppressCheckboxEvents = true;
                     try
                     {
+                        UntickAllShown();
                         _checkedCellTypes.Clear();
                         _checkedBioConditions.Clear();
                         _checkedPlates.Clear();
-                        SetAllCategoriesTicked(false);
 
                         foreach (var child in BioConditionCheckboxes.Children)
                         {

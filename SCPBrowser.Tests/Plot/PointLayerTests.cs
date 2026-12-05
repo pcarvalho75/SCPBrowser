@@ -66,6 +66,27 @@ namespace SCPBrowser.Tests.Plot
         }
 
         [Fact]
+        public void PeptideTicPoints_KeepARunWhoseTicIsNotANumber_AndLeaveOutOneWithNoTic()
+        {
+            var data = SyntheticProject.Create(12, 5, seed: 214);
+            string nan = data.RawFileNames[3], zero = data.RawFileNames[7];
+            data.TotalIonCurrentPerFile[nan] = double.NaN;
+            data.TotalIonCurrentPerFile[zero] = 0;
+
+            var runs = Sta.Run(() =>
+            {
+                var plot = LaidOutPlot();
+                plot.UpdatePlot(data, new ScatterPlotOptions { UseLogLog = true });
+                return plot.DataPoints.Select(p => p.RunName).ToList();
+            });
+
+            // A TIC of zero or less has no place on the axes; one that is not a number was never "zero or less".
+            Assert.Contains(nan, runs);
+            Assert.DoesNotContain(zero, runs);
+            Assert.Equal(11, runs.Count);
+        }
+
+        [Fact]
         public void PointBrushes_AreFrozen_AndOnePerColour()
         {
             var data = SyntheticProject.Create(60, 10, seed: 212);

@@ -301,25 +301,17 @@ namespace SCPBrowser
 
         /// <summary>
         /// The genes declared as key markers in the project, every cell type's, for <see cref="ScatterPlotOptions.AlwaysKeepProteins"/>:
-        /// they pass the detection floor of the embedding. Null when no project is open, none is declared or the table
-        /// cannot be read.
+        /// they pass the detection floor of the embedding. Null when no project is open or none is declared. A read that
+        /// fails throws: it is not the same as no markers, because the embedding would silently lose them.
         /// </summary>
         public static async System.Threading.Tasks.Task<HashSet<string>> KeyMarkerGenesAsync(ProjectDatabaseService db)
         {
             if (db == null)
                 return null;
-            try
-            {
-                var markers = await db.LoadAllKeyMarkersAsync();
-                var genes = new HashSet<string>(markers.Values.SelectMany(g => g).Where(g => !string.IsNullOrWhiteSpace(g))
-                    .Select(g => g.Trim()), StringComparer.OrdinalIgnoreCase);
-                return genes.Count == 0 ? null : genes;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[KeyMarkerGenesAsync] {ex.Message}");
-                return null;
-            }
+            var markers = await db.LoadAllKeyMarkersAsync();
+            var genes = new HashSet<string>(markers.Values.SelectMany(g => g).Where(g => !string.IsNullOrWhiteSpace(g))
+                .Select(g => g.Trim()), StringComparer.OrdinalIgnoreCase);
+            return genes.Count == 0 ? null : genes;
         }
 
         /// <summary>A copy of the inputs this engine computes from (the options as the Explorer handed them over).</summary>
@@ -426,7 +418,10 @@ namespace SCPBrowser
             public int CoverageFloorDropped => _coverageFloorDropped;
             /// <summary>Set when the floor was ignored because it left too few proteins.</summary>
             public string CoverageFloorWarning => _coverageFloorWarning;
-            /// <summary>Marker proteins kept despite falling below the detection floor.</summary>
+            /// <summary>
+            /// Protein groups of declared key markers kept below the detection floor in the last embedding; 0 when the floor
+            /// fell back to the unfiltered list and so kept nothing out.
+            /// </summary>
             public int MarkersRescued => _markersRescued;
             /// <summary>
             /// Number of cells the last embedding was actually computed on. This is not always the number of
@@ -580,7 +575,7 @@ namespace SCPBrowser
                         foreach (var kv in perFile)
                             if (kv.Value > 0 && fileSet.Contains(kv.Key)) seen++;
                         if (seen >= need) return true;
-                        // Below the floor, but a declared marker: keep it and count it, so the header can say so.
+                        // Below the floor, but a declared marker: keep it and count its protein group, so the header can say so.
                         if (seen > 0 && keepAlways != null && IsKeyMarker(pr)) { _markersRescued++; return true; }
                         return false;
                     }).ToList();
@@ -594,6 +589,8 @@ namespace SCPBrowser
                     }
                     else
                     {
+                        // The floor did not take effect, so it rescued nothing.
+                        _markersRescued = 0;
                         _coverageFloorWarning = "Detection floor " + settings.MinDetectionRate.ToString("P0") +
                             " left only " + surviving.Count + " proteins - floor ignored for this view.";
                     }

@@ -104,7 +104,7 @@
                                 <TextBlock Text="Min markers to assign:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,6,0"/>
                                 <xctk:IntegerUpDown x:Name="MinMarkersBox" Minimum="1" Maximum="50" Value="2" Width="70" ValueChanged="MinMarkers_ValueChanged"/>
                                 <TextBlock Text="High-expression: top" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="18,0,4,0"
-                                           ToolTip="A marker only counts for a cell if the cell is in this top % of cells expressing it (by intensity). Lower = stricter, more Unassigned."/>
+                                           ToolTip="A marker only counts for a cell if the cell is in this top % of cells expressing it (by intensity relative to the cell's own median intensity). Lower = stricter, more Unassigned."/>
                                 <xctk:IntegerUpDown x:Name="ExprTopPctBox" Minimum="1" Maximum="100" Value="50" Width="62" ValueChanged="ExprTopPct_ValueChanged"/>
                                 <TextBlock Text="% of expressers — for markers in &gt;" VerticalAlignment="Center" Foreground="#64748b" Margin="4,0,0,0"/>
                                 <xctk:IntegerUpDown x:Name="ExprGatePctBox" Minimum="0" Maximum="100" Value="50" Width="56" ValueChanged="ExprGatePct_ValueChanged"

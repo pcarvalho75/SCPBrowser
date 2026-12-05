@@ -78,6 +78,7 @@ namespace SCPBrowser
             next._embeddingProteinCount = pca._embeddingProteinCount;
             next._depthRegressed = pca._depthRegressed;
             next._smoothingApplied = pca._smoothingApplied;
+            next._hvpRankedOnCells = pca._hvpRankedOnCells;
             return next;
         }
 
@@ -206,6 +207,7 @@ namespace SCPBrowser
             private int _markersRescued;
             private int _embeddingCohortSize;
             private int _embeddingProteinCount;
+            private int _hvpRankedOnCells;
             private string _umapEngineUsed;
             private string _umapEngineWarning;
             private string _coverageFloorWarning;
@@ -228,6 +230,12 @@ namespace SCPBrowser
 
             /// <summary>Proteins that actually entered the last embedding, after HVP selection and the detection floor.</summary>
             public int EmbeddingProteinCount => _embeddingProteinCount;
+
+            /// <summary>
+            /// Cells the highly-variable-protein ranking of the last embedding was computed on: the embedding cohort when
+            /// Hide Grey Dots removed populations from it, otherwise every cell the filters kept. 0 without the HVP filter.
+            /// </summary>
+            public int HvpRankedOnCells => _hvpRankedOnCells;
 
             /// <summary>Human-readable UMAP engine actually used for the last layout (after any fallback).</summary>
             public string UmapEngineUsed => _umapEngineUsed;
@@ -301,6 +309,7 @@ namespace SCPBrowser
                     // variance structure, the HVP ranking, the per-protein z-scores and the UMAP neighbour graph
                     // would place the surviving cells in a space partly built from data the user has removed.
                     _excludedByPopulationFilter = 0;
+                    int cellsBeforeHiding = rawFiles.Count;
                     if (_hideUnselected)
                     {
                         int beforeChecked = rawFiles.Count;
@@ -309,10 +318,25 @@ namespace SCPBrowser
                     }
 
                     // Determine which proteins to use - HVPs if available, otherwise all
+                _hvpRankedOnCells = 0;
                 if (_hvpProteinIds != null && _hvpProteinIds.Count > 0)
                 {
+                    // The ranking handed in was computed over every cell the filters kept. With populations hidden the
+                    // embedding is about the cells left, so the ranking is computed again over them; a population the
+                    // user removed must not decide which proteins are variable.
+                    var hvpIds = _hvpProteinIds;
+                    _hvpRankedOnCells = cellsBeforeHiding;
+                    if (_excludedByPopulationFilter > 0 && settings?.UseHvpFilter == true)
+                    {
+                        var cohortRanking = HighlyVariableProteinsService.TopProteinsOver(data, rawFiles, settings.HvpCount);
+                        if (cohortRanking != null)
+                        {
+                            hvpIds = cohortRanking;
+                            _hvpRankedOnCells = rawFiles.Count;
+                        }
+                    }
                     proteins = data.ProteinQuantMatrix.Keys
-                        .Where(p => _hvpProteinIds.Contains(p))
+                        .Where(p => hvpIds.Contains(p))
                         .ToList();
 
                 }

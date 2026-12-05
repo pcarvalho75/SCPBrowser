@@ -872,7 +872,7 @@ namespace SCPBrowser
             PeptideTicTab.SetHvpResults(_dataFilterService.HvpResults);
 
             // Pass plate mapping for batch effect correction (plate = batch)
-            PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId);
+            PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
 
             // PeptideTicTab gets protein-cutoff-filtered data (broader) so Explorer scatter
             // can show contaminant-excluded runs as grey dots.
@@ -2563,7 +2563,7 @@ namespace SCPBrowser
                 PeptideTicTab.SetRawFileIdMapping(rawFileIdMapping);
 
                 // Pass plate mapping for batch effect correction
-                PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId);
+                PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
 
                 // Load existing exclusions from database
                 var excludedRunNames = await _parquetService.GetExcludedRunNamesAsync();

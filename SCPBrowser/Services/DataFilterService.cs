@@ -249,7 +249,10 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Applies all filters and raises the FilteredDataChanged event
+        /// Applies all filters and raises the FilteredDataChanged event. The pass runs on a background task over a
+        /// snapshot of its inputs taken when it starts (the loaded data, the settings, the plate map, the stored
+        /// exclusions and the contaminants), so the window stays responsive while it runs; its results replace the
+        /// previous ones all at once on the calling thread, so a view never reads half of one pass and half of another.
         /// </summary>
         public async Task ApplyFiltersAsync(ParquetDataService parquetService)
         {
@@ -262,33 +265,44 @@ namespace SCPBrowser.Services
             await _filterLock.WaitAsync();
             try
             {
-                // Timed from inside the lock, so a pass waiting for the previous one does not count that wait. HVP has
-                // its own line.
-                using (var perf = PerfLog.Stage("filter"))
+                // The plate map is read from the database on the calling thread, once, before the snapshot.
+                int plateQueries = 0;
+                if (_selectedPlateIds.Count > 0 && (!_plateMappingLoaded || _rawFileToPlateId == null))
                 {
-                    // Step 1: Filter by plates
-                    _plateFilteredData = await FilterByPlatesAsync(parquetService, _selectedPlateIds);
-
-                    // Step 2: Filter by protein cutoff
-                    _proteinCutoffFilteredData = FilterByProteinCutoff(_plateFilteredData, _proteinCutoff);
-
-                    // Step 3: Filter by contaminant ratio cutoff
-                    _filteredData = FilterByContaminantRatio(_proteinCutoffFilteredData);
-
-                    // Step 3b: Leave out the runs the project's database excludes
-                    _filteredData = FilterByStoredExclusions(_filteredData);
-
-                    // Step 4: Remove contaminant proteins from both datasets
-                    ExcludeContaminants(_proteinCutoffFilteredData);
-                    ExcludeContaminants(_filteredData);
-
-                    perf.Detail = $"runs in={_originalData.RawFileNames.Count} out={_filteredData?.RawFileNames.Count ?? 0}";
+                    await LoadPlateMappingAsync(parquetService);
+                    plateQueries = parquetService == null ? 0 : 1;
                 }
 
-                // Step 5: Compute HVP on filtered data
-                ComputeHvpResults();
+                var inputs = new PassInputs(
+                    _originalData,
+                    new HashSet<int>(_selectedPlateIds),
+                    _rawFileToPlateId == null ? new Dictionary<string, int>() : new Dictionary<string, int>(_rawFileToPlateId),
+                    plateQueries,
+                    _proteinCutoff,
+                    _upperProteinCutoff,
+                    _contaminantRatioCutoff,
+                    _originalData.TargetProteinRatioPerFile,
+                    _storedExclusions,
+                    _originalData.ContaminantIds == null
+                        ? new HashSet<string>()
+                        : new HashSet<string>(_originalData.ContaminantIds, _originalData.ContaminantIds.Comparer));
 
+                // Timed from inside the lock, so a pass waiting for the previous one does not count that wait. HVP has
+                // its own line.
+                PassResult result;
+                using (var perf = PerfLog.Stage("filter"))
+                {
+                    result = await Task.Run(() => RunStages(inputs));
+                    perf.Detail = $"runs in={inputs.Original.RawFileNames.Count} out={result.Filtered?.RawFileNames.Count ?? 0}";
+                }
+                var hvp = await Task.Run(() => ComputeHvpResults(result.Filtered));
 
+                _plateFilteredData = result.Plates;
+                _proteinCutoffFilteredData = result.ProteinCutoff;
+                _filteredData = result.Filtered;
+                ContaminantRatioExcludedRuns = result.ContaminantOut;
+                StoredExclusionExcludedRuns = result.StoredOut;
+                _hvpResults = hvp;
             }
             finally
             {
@@ -299,17 +313,62 @@ namespace SCPBrowser.Services
             FilteredDataChanged?.Invoke(this, EventArgs.Empty);
         }
 
+        /// <summary>What one filter pass reads, taken when it starts; nothing of the service is read after.</summary>
+        private sealed record PassInputs(
+            ProteomicsData Original,
+            HashSet<int> Plates,
+            Dictionary<string, int> RunToPlate,
+            int PlateQueries,
+            int ProteinCutoff,
+            int UpperProteinCutoff,
+            double ContaminantCutoff,
+            Dictionary<string, double> Ratios,
+            Dictionary<string, string> Stored,
+            HashSet<string> Contaminants);
+
+        /// <summary>What the stages of one filter pass give.</summary>
+        private sealed record PassResult(
+            ProteomicsData Plates,
+            ProteomicsData ProteinCutoff,
+            ProteomicsData Filtered,
+            HashSet<string> ContaminantOut,
+            HashSet<string> StoredOut);
+
+        /// <summary>The stages of a pass, in order, over its inputs alone (so it can run off the calling thread).</summary>
+        private static PassResult RunStages(PassInputs inputs)
+        {
+            // Step 1: Filter by plates
+            var plates = FilterByPlates(inputs);
+
+            // Step 2: Filter by protein cutoff
+            var proteinCutoff = FilterByProteinCutoff(plates, inputs.ProteinCutoff, inputs.UpperProteinCutoff);
+
+            // Step 3: Filter by contaminant ratio cutoff
+            var contaminantOut = new HashSet<string>();
+            var filtered = FilterByContaminantRatio(proteinCutoff, inputs, contaminantOut);
+
+            // Step 3b: Leave out the runs the project's database excludes
+            var storedOut = new HashSet<string>(StringComparer.Ordinal);
+            filtered = FilterByStoredExclusions(filtered, inputs.Stored, storedOut);
+
+            // Step 4: Remove contaminant proteins from both datasets
+            ExcludeContaminants(proteinCutoff, inputs.Contaminants);
+            ExcludeContaminants(filtered, inputs.Contaminants);
+
+            return new PassResult(plates, proteinCutoff, filtered, contaminantOut, storedOut);
+        }
+
         /// <summary>
         /// Removes contaminant proteins from the filtered ProteinQuantMatrix.
         /// Contaminants are still used for ratio calculations but excluded from PCA, UMAP, classification, etc.
         /// </summary>
-        private void ExcludeContaminants(ProteomicsData data)
+        private static void ExcludeContaminants(ProteomicsData data, HashSet<string> contaminants)
         {
-            if (data == null || _originalData.ContaminantIds == null || _originalData.ContaminantIds.Count == 0)
+            if (data == null || contaminants.Count == 0)
                 return;
 
             int removed = 0;
-            foreach (var contaminantId in _originalData.ContaminantIds)
+            foreach (var contaminantId in contaminants)
             {
                 if (data.ProteinQuantMatrix.Remove(contaminantId))
                     removed++;
@@ -323,37 +382,33 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Computes Highly Variable Proteins for the current filtered data
+        /// Computes Highly Variable Proteins for the filtered data of a pass; null when there is nothing to rank or the
+        /// ranking fails.
         /// </summary>
-        private void ComputeHvpResults()
+        private static List<HvpResult> ComputeHvpResults(ProteomicsData filtered)
         {
-            _hvpResults = null;
-
-            if (_filteredData == null || _filteredData.ProteinQuantMatrix.Count == 0)
+            if (filtered == null || filtered.ProteinQuantMatrix.Count == 0)
             {
 
-                return;
+                return null;
             }
 
             using var perf = PerfLog.Stage("hvp",
-                $"runs={_filteredData.RawFileNames.Count} proteins={_filteredData.ProteinQuantMatrix.Count}");
+                $"runs={filtered.RawFileNames.Count} proteins={filtered.ProteinQuantMatrix.Count}");
             try
             {
                 var hvpService = new HighlyVariableProteinsService();
-                _hvpResults = hvpService.FindHighlyVariableProteins(
-                    _filteredData.ProteinQuantMatrix,
+                return hvpService.FindHighlyVariableProteins(
+                    filtered.ProteinQuantMatrix,
                     nTopProteins: 2000,
                     loessSpan: 0.3,
                     minDetectionRate: 0.05,
                     minAbsoluteDetections: 20);
-
-                int hvpCount = _hvpResults?.Count(h => h.IsHighlyVariable) ?? 0;
-
             }
             catch (Exception)
             {
 
-                _hvpResults = null;
+                return null;
             }
         }
 
@@ -366,47 +421,36 @@ namespace SCPBrowser.Services
         /// only a pass that finds no map loaded reads it once. A run the map does not know is left out, as a run absent
         /// from the database was before. Writes a "plates" line to the timing log with the queries it made.
         /// </summary>
-        private async Task<ProteomicsData> FilterByPlatesAsync(ParquetDataService parquetService, List<int> selectedPlateIds)
+        private static ProteomicsData FilterByPlates(PassInputs inputs)
         {
-            if (_originalData == null)
-                return null;
-
             // If no plates selected, return empty data
-            if (selectedPlateIds == null || selectedPlateIds.Count == 0)
+            if (inputs.Plates.Count == 0)
             {
 
                 return CreateEmptyProteomicsData();
             }
 
             using var perf = PerfLog.Stage("plates");
-            int queries = 0;
-            if (!_plateMappingLoaded || _rawFileToPlateId == null)
-            {
-                await LoadPlateMappingAsync(parquetService);
-                queries = parquetService == null ? 0 : 1;
-            }
-
-            var selected = new HashSet<int>(selectedPlateIds);
             var allRawFilesInPlates = new HashSet<string>();
             int mapped = 0;
-            foreach (var run in _originalData.RawFileNames)
+            foreach (var run in inputs.Original.RawFileNames)
             {
-                if (_rawFileToPlateId.TryGetValue(run, out int plateId))
+                if (inputs.RunToPlate.TryGetValue(run, out int plateId))
                 {
                     mapped++;
-                    if (selected.Contains(plateId))
+                    if (inputs.Plates.Contains(plateId))
                         allRawFilesInPlates.Add(run);
                 }
             }
 
-            perf.Detail = $"db-queries={queries} runs mapped={mapped} of {_originalData.RawFileNames.Count}";
-            return FilterDataByRawFiles(_originalData, allRawFilesInPlates);
+            perf.Detail = $"db-queries={inputs.PlateQueries} runs mapped={mapped} of {inputs.Original.RawFileNames.Count}";
+            return FilterDataByRawFiles(inputs.Original, allRawFilesInPlates);
         }
 
         /// <summary>
         /// Filters proteomics data to exclude raw files below the protein cutoff
         /// </summary>
-        private ProteomicsData FilterByProteinCutoff(ProteomicsData data, int cutoff)
+        private static ProteomicsData FilterByProteinCutoff(ProteomicsData data, int cutoff, int upperCutoff)
         {
             if (data == null)
                 return null;
@@ -414,7 +458,7 @@ namespace SCPBrowser.Services
             // Get raw files that meet both lower and upper cutoffs (the excluded runs leave at the last stage)
             var passingRawFiles = data.ProteinCountPerFile
                 .Where(kvp => kvp.Value >= cutoff
-                    && (_upperProteinCutoff >= NoUpperProteinCutoff || kvp.Value <= _upperProteinCutoff))
+                    && (upperCutoff >= NoUpperProteinCutoff || kvp.Value <= upperCutoff))
                 .Select(kvp => kvp.Key)
                 .ToHashSet();
 
@@ -428,15 +472,13 @@ namespace SCPBrowser.Services
         /// Excluded runs are tracked in ContaminantRatioExcludedRuns so the UI can grey them out.
         /// Uses TargetProteinRatioPerFile from OriginalData (which stores ratios pre-filtering).
         /// </summary>
-        private ProteomicsData FilterByContaminantRatio(ProteomicsData data)
+        private static ProteomicsData FilterByContaminantRatio(ProteomicsData data, PassInputs inputs, HashSet<string> excluded)
         {
-            ContaminantRatioExcludedRuns.Clear();
-
-            if (data == null || _contaminantRatioCutoff >= 1.0)
+            if (data == null || inputs.ContaminantCutoff >= 1.0)
                 return data;
 
             // Use ratios from OriginalData since they're computed before any filtering
-            var ratios = _originalData.TargetProteinRatioPerFile;
+            var ratios = inputs.Ratios;
             if (ratios == null || ratios.Count == 0)
                 return data;
 
@@ -444,10 +486,10 @@ namespace SCPBrowser.Services
             foreach (var rawFile in data.RawFileNames)
             {
                 double ratio = ratios.TryGetValue(rawFile, out double r) ? r : 0;
-                if (ratio <= _contaminantRatioCutoff)
+                if (ratio <= inputs.ContaminantCutoff)
                     passingRawFiles.Add(rawFile);
                 else
-                    ContaminantRatioExcludedRuns.Add(rawFile);
+                    excluded.Add(rawFile);
             }
 
 
@@ -495,15 +537,12 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Leaves out the runs the project's database excludes, and records which runs of this pass that were.
         /// </summary>
-        private ProteomicsData FilterByStoredExclusions(ProteomicsData data)
+        private static ProteomicsData FilterByStoredExclusions(ProteomicsData data, Dictionary<string, string> stored, HashSet<string> removed)
         {
-            var stored = _storedExclusions;
-            var removed = new HashSet<string>(StringComparer.Ordinal);
             if (data != null && stored.Count > 0)
                 foreach (string run in data.RawFileNames)
                     if (stored.ContainsKey(run))
                         removed.Add(run);
-            StoredExclusionExcludedRuns = removed;
             if (data == null || removed.Count == 0)
                 return data;
             return FilterDataByRawFiles(data, new HashSet<string>(data.RawFileNames.Where(r => !removed.Contains(r)), StringComparer.Ordinal));
@@ -512,7 +551,7 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Filters proteomics data to only include specific raw files
         /// </summary>
-        private ProteomicsData FilterDataByRawFiles(ProteomicsData source, HashSet<string> allowedRawFiles)
+        private static ProteomicsData FilterDataByRawFiles(ProteomicsData source, HashSet<string> allowedRawFiles)
         {
             var filtered = new ProteomicsData
             {
@@ -576,7 +615,7 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Creates an empty ProteomicsData object
         /// </summary>
-        private ProteomicsData CreateEmptyProteomicsData()
+        private static ProteomicsData CreateEmptyProteomicsData()
         {
             return new ProteomicsData
             {
@@ -608,7 +647,7 @@ namespace SCPBrowser.Services
             _proteinCutoff = DefaultProteinCutoff;
             _upperProteinCutoff = NoUpperProteinCutoff;
             _contaminantRatioCutoff = 1.0;
-            ContaminantRatioExcludedRuns.Clear();
+            ContaminantRatioExcludedRuns = new HashSet<string>();
             _storedExclusions = new Dictionary<string, string>(StringComparer.Ordinal);
             StoredExclusionExcludedRuns = new HashSet<string>();
         }

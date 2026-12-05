@@ -45,7 +45,7 @@ internal static class LoadProject
     /// marker classes alone. Returns the path of project.db.
     /// </summary>
     public static async Task<string> CreateTwoPlateProjectAsync(string folder, bool contaminatedRuns = false,
-        bool withReference = true)
+        bool withReference = true, IReadOnlyList<string>? referenceClasses = null)
     {
         string project = Path.Combine(folder, "project.db");
         await new ProjectDatabaseService(project).CreateProjectAsync("load test", "");
@@ -75,7 +75,10 @@ internal static class LoadProject
 
         if (withReference)
         {
-            TranscriptomicDatabase reference = TestProjects.Reference(Enumerable.Range(0, Genes).Select(TestProjects.Gene).ToList());
+            var features = Enumerable.Range(0, Genes).Select(TestProjects.Gene).ToList();
+            TranscriptomicDatabase reference = referenceClasses == null
+                ? TestProjects.Reference(features)
+                : TwoProfileReference(features, referenceClasses);
             await new ReferenceDataService().WriteTranscriptomicDataAsync(project, new ParsedTranscriptomicData
             {
                 CellTypeProfiles = reference.CellTypeProfiles.Values.ToList(),
@@ -92,6 +95,30 @@ internal static class LoadProject
         }
         SqlitePools.Release(project);
         return project;
+    }
+
+    /// <summary>
+    /// A reference whose first class has the profile TestProjects.Reference gives class A and whose other classes have
+    /// the profile it gives B, under the given class names.
+    /// </summary>
+    private static TranscriptomicDatabase TwoProfileReference(IReadOnlyList<string> features, IReadOnlyList<string> classes)
+    {
+        var shapes = TestProjects.Reference(features);
+        var db = new TranscriptomicDatabase();
+        for (int c = 0; c < classes.Count; c++)
+        {
+            var shape = shapes.CellTypeProfiles[c == 0 ? "A" : "B"];
+            var profile = new CellTypeProfile { CellType = classes[c], CellCount = shape.CellCount };
+            foreach (var (gene, level) in shape.MedianExpression)
+            {
+                profile.MedianExpression[gene] = level;
+                profile.MeanExpression[gene] = shape.MeanExpression[gene];
+                profile.PercentExpressing[gene] = shape.PercentExpressing[gene];
+            }
+            db.CellTypeProfiles[classes[c]] = profile;
+            db.CellTypeMetadata[classes[c]] = new CellTypeMetadata { CellType = classes[c], CellCount = shape.CellCount, GenesExpressed = features.Count };
+        }
+        return db;
     }
 
     /// <summary>

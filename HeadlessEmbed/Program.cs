@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Windows.Threading;
 using Microsoft.Data.Sqlite;
 using SCPBrowser;
 using SCPBrowser.Models;
@@ -9,11 +10,15 @@ using SCPBrowser.Services;
 namespace HeadlessEmbed;
 
 /// <summary>
-/// Generates the Explorer's PCA/UMAP embedding through SCPBrowser's own code, without the GUI.
+/// Writes the Explorer's PCA/UMAP embedding of a project to a CSV file, computed by the application itself, with no
+/// visible window.
 ///
-/// The pipeline (preprocessing, PCA, UMAP) is SCPBrowser's EmbeddingEngine, the same object the Explorer computes
-/// with. Copying that maths here would let the harness and the application drift apart - the exact failure this tool
-/// exists to rule out - so the engine is called directly. Nothing here reads or writes classifications.
+/// The project is opened by the application's own main window, created hidden, through the same actions a scripted run
+/// uses (open the project, show the Explorer, UMAP view): the import routing, negative controls, filter stages, legend
+/// state, confidence threshold, HVP selection, plate names and embedding settings are all the application's, so nothing
+/// here can drift from what the Explorer shows. The coordinates written are the ones the Explorer stored. The window opens
+/// a private copy of project.db (its imports linked, not copied), so the project is never modified, also not by the
+/// per-run overrides below, which are written into that copy before it is opened.
 ///
 /// Usage:
 ///   HeadlessEmbed &lt;projectDir&gt; &lt;out.csv&gt; [options]
@@ -23,10 +28,10 @@ namespace HeadlessEmbed;
 ///   --pca N   --pcs N            PCA components / PCs fed to UMAP
 ///   --min-detect P               detection floor in percent of cells
 ///   --smooth K   --smooth-steps S   --depth on|off   --guided on|off
-///   --keep-markers               protect key-marker proteins from the detection floor
-///   --sweep                      fit a grid of UMAP settings from one PCA; out.csv's folder receives one file each
+///   --keep-markers               recompute the Explorer's embedding from its own inputs with the key-marker proteins
+///                                protected from the detection floor
+///   --sweep                      fit a grid of UMAP settings from the Explorer's PCA; out.csv's folder receives one file each
 ///   --ui-roundtrip               self-test of the dimensionality-reduction dialog wiring (no project needed)
-/// Every option overrides the value stored in the project for this run only; the project is never modified.
 /// </summary>
 internal static class Program
 {
@@ -44,8 +49,39 @@ internal static class Program
             string dbPath = Path.Combine(projectDir, "project.db");
             if (!File.Exists(dbPath)) throw new FileNotFoundException("project.db not found", dbPath);
 
-            // ---- settings, exactly as the application persists them, then per-run overrides -------------------
-            var settings = DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(dbPath)).GetAwaiter().GetResult();
+            // The application's resources, and every message it raises recorded instead of shown.
+            var app = new App();
+            app.InitializeComponent();
+            AppMessageBox.Unattended = true;
+            AppMessageBox.Recorded += m => Console.WriteLine($"message        : {m.Caption}: {m.Text.Replace('\n', ' ').Replace('\r', ' ')}");
+
+            int code = 1;
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.InvokeAsync(async () =>
+            {
+                try { code = await RunAsync(args, projectDir, outCsv, dbPath); }
+                catch (Exception ex) { Console.Error.WriteLine("FAILED: " + ex); code = 1; }
+                finally { frame.Continue = false; }
+            });
+            Dispatcher.PushFrame(frame);
+            return code;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("FAILED: " + ex);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunAsync(string[] args, string projectDir, string outCsv, string dbPath)
+    {
+        string work = Path.Combine(Path.GetTempPath(), "HeadlessEmbed", Guid.NewGuid().ToString("N"));
+        string copy = PrivateCopy(projectDir, work);
+        MainWindow window = null;
+        try
+        {
+            // ---- settings, exactly as the application persists them, then per-run overrides into the copy ----------
+            var settings = await DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(copy));
             if (args.Contains("--no-batch-correction")) settings.ApplyBatchCorrection = false;
             string engine = OptStr(args, "--engine", null);
             if (engine != null)
@@ -63,149 +99,142 @@ internal static class Program
             if (guided != null) settings.UseGuidedEmbedding = guided.Equals("on", StringComparison.OrdinalIgnoreCase);
             string depth = OptStr(args, "--depth", null);
             if (depth != null) settings.RegressDepth = depth.Equals("on", StringComparison.OrdinalIgnoreCase);
+            await settings.SaveAsync(new ProjectDatabaseService(copy));
+            SqliteConnection.ClearAllPools();
 
             Console.WriteLine($"project        : {projectDir}");
             Console.WriteLine($"settings       : engine={settings.UmapEngine} minDist={settings.UmapMinDist.ToString(Inv)} " +
                               $"spread={settings.UmapSpread.ToString(Inv)} nn={settings.UmapNeighbors} seed={settings.UmapSeed} " +
-                              $"pca={settings.NumPcaComponents}/{settings.NumPcsForUmap} floor={settings.MinDetectionRate:P0} " +
+                              $"pca={settings.NumPcaComponents}/{settings.NumPcsForUmap} floor={settings.MinDetectionRate.ToString("P0", Inv)} " +
                               $"norm={settings.Normalization} missing={settings.MissingValues} depth={settings.RegressDepth} " +
                               $"smooth={settings.SmoothingNeighbors}x{settings.SmoothingSteps} combat={settings.ApplyBatchCorrection} " +
-                              $"hvp={settings.UseHvpFilter}");
+                              $"hvp={settings.UseHvpFilter} observedScaling={settings.ScaleOnObservedValues} observedCombat={settings.CombatOnObservedValues}");
 
-            // ---- data, through the application's own parquet reader --------------------------------------------
-            var parquetFiles = Directory.GetFiles(Path.Combine(projectDir, "imports"), "*.parquet").OrderBy(f => f).ToList();
-            if (parquetFiles.Count == 0) throw new InvalidOperationException("no parquet files under imports/");
-            var mapping = new ColumnMapping
+            // ---- the application: open, show the Explorer, UMAP view, as a user (or a script) does -----------------
+            window = MainWindow.CreateHidden();
+            var host = (IScriptHost)window;
+            host.BeginScript();
+            await host.RunActionAsync(new ScriptAction { Do = "open", Project = copy });
+            await host.RunActionAsync(new ScriptAction { Do = "showTab", Tab = "Explorer" });
+            await host.RunActionAsync(new ScriptAction { Do = "setView", Mode = "UMAP" });
+
+            var (stored, data) = StoredEmbedding(window);
+            var meta = LoadRunMetadata(copy);
+            if (args.Contains("--keep-markers"))
             {
-                RawFileColumn = "Run",
-                ProteinGroupColumn = "Protein.Group",
-                PeptideColumn = ColumnMapping.DefaultPeptideColumn,
-                TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn,
-                TargetProteinIdentifiers = new List<string>()
-            };
-            var data = new ParquetDataService(dbPath).LoadMultipleParquetFilesAsync(parquetFiles, mapping).GetAwaiter().GetResult();
-            Console.WriteLine($"loaded         : {data.RawFileNames.Count} runs, {data.ProteinQuantMatrix.Count} protein groups");
-            data = ApplyNegativeControls(data, dbPath);
-
-            // ---- cohort, through the same stages as the Explorer -------------------------------------------------
-            // DataFilterService: plate filter, then the protein-count cutoff on the PARQUET-DERIVED count
-            // (data.ProteinCountPerFile, which the Explorer displays; raw_files.protein_count disagrees with it).
-            // The checked populations and Hide Grey Dots are then applied by ScatterPlotControl itself.
-            var meta = LoadRunMetadata(dbPath);
-            int cutoff = ReadIntSetting(dbPath, "ProteinCutoff", 0);
-            int upper = ReadIntSetting(dbPath, "UpperProteinCutoff", int.MaxValue);
-            var plates = ReadCsvSetting(dbPath, "CheckedPlates");
-            var conditions = ReadCsvSetting(dbPath, "CheckedBioConditions");
-            var cellTypes = ReadCsvSetting(dbPath, "CheckedCellTypes");
-            bool hideGrey = bool.TryParse(ReadSetting(dbPath, "HideGreyDots"), out bool hg) && hg;
-            double contaminantCutoff = double.TryParse(ReadSetting(dbPath, "ContaminantRatioCutoff"), NumberStyles.Float, Inv,
-                                                       out double cc) ? cc : 1.0;
-
-            var stage = data.RawFileNames.Where(rf =>
-            {
-                if (!meta.TryGetValue(rf, out var m)) return false;
-                if (plates.Count > 0 && (m.Plate == null || !plates.Contains(m.Plate))) return false;
-                int pc = data.ProteinCountPerFile.TryGetValue(rf, out int v) ? v : 0;
-                if (pc < cutoff || pc > upper) return false;
-                // Contaminant-ratio stage, as DataFilterService.FilterByContaminantRatio: keep ratio <= cutoff.
-                if (contaminantCutoff < 1.0)
-                {
-                    double ratio = data.TargetProteinRatioPerFile.TryGetValue(rf, out double rr) ? rr : 0;
-                    if (ratio > contaminantCutoff) return false;
-                }
-                return true;
-            }).ToList();
-
-            var staged = Trim(data, stage.OrderBy(x => x, StringComparer.Ordinal).ToList());
-            foreach (var rf in staged.RawFileNames) staged.BiologicalConditionPerFile[rf] = meta[rf].Condition;
-            Console.WriteLine($"filter stages  : {staged.RawFileNames.Count} runs after plate + cutoff {cutoff}-" +
-                              $"{(upper == int.MaxValue ? "inf" : upper.ToString(Inv))}; contaminant cutoff = {contaminantCutoff:P0}; " +
-                              $"hide grey dots = {hideGrey}");
-
-            var options = new ScatterPlotOptions
-            {
-                DimRedSettings = settings,
-                UseUmapView = true,
-                ApplyBatchCorrection = settings.ApplyBatchCorrection,
-                BatchLabelPerFile = staged.RawFileNames.ToDictionary(rf => rf, rf => meta[rf].PlateId),
-                BioConditionPerFile = staged.RawFileNames.ToDictionary(rf => rf, rf => meta[rf].Condition),
-                PlatePerFile = staged.RawFileNames.ToDictionary(rf => rf, rf => meta[rf].Plate ?? ""),
-                CheckedBioConditions = conditions,
-                CheckedPlates = plates,
-                CheckedCellTypes = cellTypes,
-                // The stored classifications, as the Explorer holds them. They drive the cell-type population filter,
-                // guided embedding when it is on, and the label-purity diagnostic - all inside the application's code.
-                CellTypePredictions = staged.RawFileNames
-                    .Where(rf => !string.IsNullOrEmpty(meta[rf].CellType))
-                    .ToDictionary(rf => rf, rf => new CellTypePredictionResult { TopCellType = meta[rf].CellType }),
-                HvpResults = null,
-                ContaminantRatioCutoff = 1.0,
-                AlwaysKeepProteins = args.Contains("--keep-markers") ? MarkerProteins(dbPath, staged) : null
-            };
-
-            // ---- the application's real pipeline -----------------------------------------------------------------
-            var control = new EmbeddingEngine(options, hvpProteinIds: null, hideUnselected: hideGrey);
-            control.ComputePca(staged);
+                // The Explorer's own inputs, with the key-marker proteins protected from the detection floor.
+                var options = stored.Options;
+                options.AlwaysKeepProteins = MarkerProteins(copy, data);
+                var kept = new EmbeddingEngine(options, stored.HvpProteinIds, stored.HideUnselected);
+                kept.ComputePca(data);
+                kept.ComputeUmap(data);
+                stored = kept;
+            }
 
             if (args.Contains("--sweep"))
-                return Sweep(control, options, settings, staged, meta, Path.GetDirectoryName(Path.GetFullPath(outCsv)));
+                return Sweep(stored, data, settings, meta, Path.GetDirectoryName(Path.GetFullPath(outCsv)));
 
-            control.ComputeUmap(staged);
-            var umap = control.UmapResult
-                       ?? throw new InvalidOperationException("UMAP returned null: " + (control.EmbeddingFailure(true) ?? "cohort too small or PCA failed") + ".");
-            var used = control.DimRedRawFiles;
+            var umap = stored.UmapResult
+                       ?? throw new InvalidOperationException("UMAP returned null: " + (stored.EmbeddingFailure(true) ?? "cohort too small or PCA failed") + ".");
+            var used = stored.DimRedRawFiles;
 
             Console.WriteLine();
             Console.WriteLine("--- diagnostics reported by the application itself ---");
-            Console.WriteLine($"cells in embedding    : {control.EmbeddingCohortSize}");
-            Console.WriteLine($"proteins in embedding : {control.EmbeddingProteinCount}");
-            Console.WriteLine($"dropped below floor   : {control.CoverageFloorDropped}");
-            Console.WriteLine($"markers rescued       : {control.MarkersRescued}");
-            Console.WriteLine($"missing rate          : {control.LastMissingRate:P1}");
-            Console.WriteLine($"depth regressed       : {control.DepthRegressed}");
-            Console.WriteLine($"kNN smoothing k       : {control.SmoothingApplied}");
-            Console.WriteLine($"PC vs depth |rho|     : {control.DepthPcCorrelation:F3}");
-            Console.WriteLine($"UMAP engine used      : {control.UmapEngineUsed}");
+            Console.WriteLine($"cells in embedding    : {stored.EmbeddingCohortSize}");
+            Console.WriteLine($"proteins in embedding : {stored.EmbeddingProteinCount}");
+            Console.WriteLine($"HVPs ranked on cells  : {stored.HvpRankedOnCells}");
+            Console.WriteLine($"dropped below floor   : {stored.CoverageFloorDropped}");
+            Console.WriteLine($"markers rescued       : {stored.MarkersRescued}");
+            Console.WriteLine($"missing rate          : {stored.LastMissingRate.ToString("P1", Inv)}");
+            Console.WriteLine($"depth regressed       : {stored.DepthRegressed}");
+            Console.WriteLine($"kNN smoothing k       : {stored.SmoothingApplied}");
+            Console.WriteLine($"PC vs depth |rho|     : {stored.DepthPcCorrelation.ToString("F3", Inv)}");
+            Console.WriteLine($"UMAP engine used      : {stored.UmapEngineUsed}");
             Console.WriteLine($"guided embedding      : {settings.UseGuidedEmbedding} (weight {settings.GuidedWeight.ToString(Inv)})");
-            Console.WriteLine($"label purity (PCA)    : {control.LabelPurity?.ToString("F3", Inv) ?? "n/a"}");
-            foreach (var (w, msg) in new[] { ("CoverageFloorWarning", control.CoverageFloorWarning),
-                                             ("BatchCorrectionWarning", control.BatchCorrectionWarning),
-                                             ("UmapEngineWarning", control.UmapEngineWarning) })
+            Console.WriteLine($"label purity (PCA)    : {stored.LabelPurity?.ToString("F3", Inv) ?? "n/a"}");
+            foreach (var (w, msg) in new[] { ("CoverageFloorWarning", stored.CoverageFloorWarning),
+                                             ("BatchCorrectionWarning", stored.BatchCorrectionWarning),
+                                             ("UmapEngineWarning", stored.UmapEngineWarning) })
             {
                 if (!string.IsNullOrEmpty(msg)) Console.WriteLine($"{w,-22}: {msg}");
             }
 
-            WriteCsv(outCsv, used, umap, staged, meta);
+            WriteCsv(outCsv, used, umap, data, meta);
             Console.WriteLine($"\nwrote {used.Count} rows to {outCsv}");
             return 0;
         }
-        catch (Exception ex)
+        finally
         {
-            Console.Error.WriteLine("FAILED: " + ex);
-            return 1;
+            ((IScriptHost)window)?.Close();
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
     /// <summary>
-    /// Fits a grid of UMAP settings from ONE preprocessing + PCA, each through the application's ComputeUmap, so
-    /// the only thing that varies between output files is the UMAP layout itself.
+    /// The embedding the Explorer stored and the data it was computed from, read from the window's Explorer: what a user
+    /// sees, not a second computation.
     /// </summary>
-    private static int Sweep(EmbeddingEngine pca, ScatterPlotOptions options, DimensionReductionSettings s,
-                             ProteomicsData staged, Dictionary<string, RunMeta> meta, string dir)
+    public static (EmbeddingEngine Embedding, ProteomicsData Data) StoredEmbedding(MainWindow window)
+    {
+        var explorer = (PeptideTicControl)GetField(window, "PeptideTicTab");
+        var plot = (ScatterPlotControl)GetField(explorer, "ScatterPlot");
+        var embedding = (EmbeddingEngine)GetField(plot, "_embedding")
+                        ?? throw new InvalidOperationException("The Explorer holds no embedding.");
+        var data = (ProteomicsData)GetField(explorer, "_currentData")
+                   ?? throw new InvalidOperationException("The Explorer holds no data.");
+        return (embedding, data);
+    }
+
+    /// <summary>
+    /// project.db copied into <paramref name="work"/>, with an imports folder whose files are hard links to the project's
+    /// (copies when a link cannot be made), so the application opens it as it opens the project itself.
+    /// </summary>
+    private static string PrivateCopy(string projectDir, string work)
+    {
+        Directory.CreateDirectory(work);
+        string copy = Path.Combine(work, "project.db");
+        File.Copy(Path.Combine(projectDir, "project.db"), copy);
+        string imports = Path.Combine(projectDir, "imports");
+        if (Directory.Exists(imports))
+        {
+            string linked = Path.Combine(work, "imports");
+            Directory.CreateDirectory(linked);
+            foreach (string file in Directory.GetFiles(imports))
+            {
+                string target = Path.Combine(linked, Path.GetFileName(file));
+                if (!CreateHardLink(target, file, IntPtr.Zero))
+                    File.Copy(file, target);
+            }
+        }
+        return copy;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLink(string newFileName, string existingFileName, IntPtr securityAttributes);
+
+    /// <summary>
+    /// Fits a grid of UMAP settings from the Explorer's PCA, each through the application's ComputeUmap, so the only thing
+    /// that varies between output files is the UMAP layout itself.
+    /// </summary>
+    private static int Sweep(EmbeddingEngine pca, ProteomicsData data, DimensionReductionSettings s,
+                             Dictionary<string, RunMeta> meta, string dir)
     {
         Directory.CreateDirectory(dir);
         var used = pca.DimRedRawFiles;
+        var options = pca.Options;
         int n = 0;
         void Fit(UmapEngineKind engine, double md, double sp, int nn, string name)
         {
             // The engine copies its settings when it is made, so each fit gets its own engine over the shared PCA.
-            s.UmapEngine = engine; s.UmapMinDist = md; s.UmapSpread = sp; s.UmapNeighbors = nn;
-            options.DimRedSettings = s;
+            var fs = (options.DimRedSettings ?? s).Clone();
+            fs.UmapEngine = engine; fs.UmapMinDist = md; fs.UmapSpread = sp; fs.UmapNeighbors = nn;
+            options.DimRedSettings = fs;
             var fit = EmbeddingEngine.ContinueFrom(pca, options);
-            fit.ComputeUmap(staged);
+            fit.ComputeUmap(data);
             var e = fit.UmapResult;
             if (e == null) return;
-            WriteCsv(Path.Combine(dir, name), used, e, staged, meta);
+            WriteCsv(Path.Combine(dir, name), used, e, data, meta);
             n++;
         }
         foreach (var nn in new[] { 10, 15, 30, 50 })
@@ -330,59 +359,6 @@ internal static class Program
         return d;
     }
 
-    /// <summary>
-    /// The project's negative controls, as MainControl applies them on load: background removal from the selected blanks
-    /// and blank runs left out of the analyses. Without this a project with blanks applied would be embedded from
-    /// different data than the app shows.
-    /// </summary>
-    private static ProteomicsData ApplyNegativeControls(ProteomicsData data, string dbPath)
-    {
-        var settings = NegativeControlSettings.LoadAsync(new ProjectDatabaseService(dbPath)).GetAwaiter().GetResult();
-        if (!settings.ChangesAnalysis)
-            return data;
-        var service = new ParquetDataService(dbPath);
-        service.PopulateBiologicalConditionsAsync(data).GetAwaiter().GetResult();
-        var runToPlate = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var rf in service.GetRawFilesAsync().GetAwaiter().GetResult())
-            if (rf.PlateId.HasValue)
-                runToPlate[rf.RawFileName] = rf.PlateId.Value;
-        var plateNames = new PlateService(dbPath).GetPlatesAsync().GetAwaiter().GetResult().ToDictionary(p => p.PlateId, p => p.PlateName);
-        HashSet<string> excluded;
-        try { excluded = service.GetExcludedRunNamesAsync().GetAwaiter().GetResult(); }
-        catch { excluded = new HashSet<string>(); }
-        var plan = BackgroundRemovalService.BuildPlan(data, settings, runToPlate, plateNames, excluded);
-        if (plan.BlankRuns.Count == 0)
-        {
-            Console.WriteLine("negative ctrls : marked, but none of their runs is loaded; data unchanged");
-            return data;
-        }
-        var result = BackgroundRemovalService.Apply(data, plan);
-        Console.WriteLine($"negative ctrls : {result.Describe()}");
-        return result.Cleaned ?? data;
-    }
-
-    private static string ReadSetting(string dbPath, string key)
-    {
-        using var c = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
-        c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT setting_value FROM project_settings WHERE setting_key=$k";
-        cmd.Parameters.AddWithValue("$k", key);
-        return cmd.ExecuteScalar() as string;
-    }
-
-    private static int ReadIntSetting(string dbPath, string key, int fallback) =>
-        int.TryParse(ReadSetting(dbPath, key), NumberStyles.Integer, Inv, out int v) ? v : fallback;
-
-    private static HashSet<string> ReadCsvSetting(string dbPath, string key)
-    {
-        var raw = ReadSetting(dbPath, key);
-        return string.IsNullOrWhiteSpace(raw)
-            ? new HashSet<string>(StringComparer.Ordinal)
-            : raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                 .Select(Uri.UnescapeDataString).ToHashSet(StringComparer.Ordinal);
-    }
-
     /// <summary>Protein groups whose gene symbol is in the project key-marker table.</summary>
     private static HashSet<string> MarkerProteins(string dbPath, ProteomicsData data)
     {
@@ -401,36 +377,6 @@ internal static class Program
                 gs.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(genes.Contains))
                 keep.Add(pg);
         return keep;
-    }
-
-    /// <summary>Restricts the dataset to a set of runs, as DataFilterService does between stages.</summary>
-    private static ProteomicsData Trim(ProteomicsData src, List<string> keep)
-    {
-        var set = keep.ToHashSet(StringComparer.Ordinal);
-        var d = new ProteomicsData
-        {
-            RawFileNames = keep.ToList(),
-            TotalRawFiles = keep.Count,
-            ProteinToGeneMap = src.ProteinToGeneMap,
-            ContaminantIds = src.ContaminantIds,
-            AllPeptideSequences = src.AllPeptideSequences,
-            IsGeneMatrix = src.IsGeneMatrix,
-            TotalPeptides = src.TotalPeptides
-        };
-        foreach (var kv in src.ProteinQuantMatrix)
-        {
-            var inner = kv.Value.Where(x => set.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value);
-            if (inner.Count > 0) d.ProteinQuantMatrix[kv.Key] = inner;
-        }
-        foreach (var rf in keep)
-        {
-            if (src.ProteinCountPerFile.TryGetValue(rf, out int pc)) d.ProteinCountPerFile[rf] = pc;
-            if (src.PeptideCountPerFile.TryGetValue(rf, out int pe)) d.PeptideCountPerFile[rf] = pe;
-            if (src.TotalIonCurrentPerFile.TryGetValue(rf, out double tic)) d.TotalIonCurrentPerFile[rf] = tic;
-            if (src.TargetProteinRatioPerFile.TryGetValue(rf, out double tr)) d.TargetProteinRatioPerFile[rf] = tr;
-        }
-        d.TotalProteinGroups = d.ProteinQuantMatrix.Count;
-        return d;
     }
 
     // ---------------- small helpers ----------------

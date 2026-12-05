@@ -304,9 +304,10 @@ namespace SCPBrowser.Services
                         };
                         if (hasCallValues)
                         {
-                            topScore.MarkerCoverage = reader.GetDouble(9);
-                            topScore.KeyMarkerAdjustment = reader.GetDouble(10);
-                            topScore.PriorAdjustment = reader.GetDouble(11);
+                            // NULL: the method does not compute the value.
+                            topScore.MarkerCoverage = reader.IsDBNull(9) ? double.NaN : reader.GetDouble(9);
+                            topScore.KeyMarkerAdjustment = reader.IsDBNull(10) ? double.NaN : reader.GetDouble(10);
+                            topScore.PriorAdjustment = reader.IsDBNull(11) ? double.NaN : reader.GetDouble(11);
                         }
                         predictions[run] = new CellTypePredictionResult
                         {

@@ -151,6 +151,7 @@ namespace SCPBrowser
             };
             PeptideTicTab.RunInclusionChanged += PeptideTicTab_RunInclusionChanged;
             PeptideTicTab.ClearAllExclusionsRequested += PeptideTicTab_ClearAllExclusionsRequested;
+            ForwardExplorerChangesToSession();
             PeptideTicTab.ExportDiagnosticsRequested += PeptideTicTab_ExportDiagnosticsRequested;
             PeptideTicTab.ContaminantRatioCutoffChanged += PeptideTicTab_ContaminantRatioCutoffChanged;
 

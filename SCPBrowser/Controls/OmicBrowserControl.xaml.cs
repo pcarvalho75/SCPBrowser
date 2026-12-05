@@ -39,6 +39,8 @@ namespace SCPBrowser
         // The flag is kept here because the key-markers panel, its check box included, is rebuilt for every cell type.
         private string _databasePath;
         private bool _applyKeyMarkers = true;
+        // The strength and direction set for key markers, by cell type and gene (a marker not listed: Normal, expected high).
+        private Dictionary<string, Dictionary<string, MarkerDeclaration>> _markerOptions = new();
         private Task _settingsSaves = Task.CompletedTask;
 
         // Event to notify when markers change
@@ -102,7 +104,27 @@ namespace SCPBrowser
             PriorWeights = new Dictionary<string, double>(_priorWeights),
             ExcludedCellTypes = new HashSet<string>(_excludedCellTypes),
             ApplyKeyMarkers = _applyKeyMarkers,
+            MarkerOptions = _markerOptions.ToDictionary(kv => kv.Key,
+                kv => new Dictionary<string, MarkerDeclaration>(kv.Value, GeneNameUtility.Comparer)),
         };
+
+        /// <summary>The strength and direction of a key marker of <paramref name="cellType"/>: as set, or Normal and expected high.</summary>
+        public MarkerDeclaration MarkerOption(string cellType, string gene) =>
+            _markerOptions.TryGetValue(cellType, out var genes) && genes.TryGetValue(gene, out var set)
+                ? set : new MarkerDeclaration(gene, cellType);
+
+        /// <summary>Sets the strength and direction of a key marker of the cell type shown, stores it and refreshes its check.</summary>
+        private void SetMarkerOption(string gene, MarkerStrength strength, MarkerDirection direction)
+        {
+            if (_currentCellType == null) return;
+            var option = new MarkerDeclaration(gene, _currentCellType, direction, strength);
+            if (MarkerOption(_currentCellType, gene) == option) return;
+            if (!_markerOptions.TryGetValue(_currentCellType, out var genes))
+                _markerOptions[_currentCellType] = genes = new Dictionary<string, MarkerDeclaration>(GeneNameUtility.Comparer);
+            genes[gene] = option;
+            SaveSetting(path => ClassificationSettingsStore.SaveMarkerOptionAsync(path, option));
+            RefreshMarkerCheck();
+        }
 
         /// <summary>Completes when every change of the excluded cell types or of the apply flag made so far is stored.</summary>
         public Task SettingsSaved => _settingsSaves;
@@ -249,6 +271,7 @@ namespace SCPBrowser
                 var stored = await ClassificationSettingsStore.LoadAsync(databasePath);
                 _excludedCellTypes = stored.ExcludedCellTypes;
                 _applyKeyMarkers = stored.ApplyKeyMarkers;
+                _markerOptions = stored.MarkerOptions;
 
 
                 // Load reference data (returns null if no profiles imported yet)
@@ -1095,7 +1118,8 @@ namespace SCPBrowser
             _currentCellType == null || _transcriptomicData == null
                 ? Array.Empty<MarkerCheckResult>()
                 : CurrentMarkers().OrderBy(g => g, StringComparer.OrdinalIgnoreCase)
-                                  .Select(g => MarkerCheck.Check(_transcriptomicData, _currentCellType, g)).ToList();
+                                  .Select(g => MarkerCheck.Check(_transcriptomicData, _currentCellType, g,
+                                                                 MarkerOption(_currentCellType, g).Direction)).ToList();
 
         /// <summary>Lists the check of each key marker of the cell type shown, under the marker count.</summary>
         private void RefreshMarkerCheck()
@@ -1112,6 +1136,7 @@ namespace SCPBrowser
                 line.Inlines.Add(new System.Windows.Documents.Run(check.Gene) { FontWeight = FontWeights.SemiBold });
                 line.Inlines.Add(new System.Windows.Documents.Run(": " + check.Summary) { Foreground = check.IsFlagged ? flagged : agreed });
                 _markerCheckPanel.Children.Add(line);
+                _markerCheckPanel.Children.Add(MarkerOptionControls(check.Gene));
                 if (check.Outcome == MarkerCheckOutcome.AbsentFromReference)
                     continue;
                 _markerCheckPanel.Children.Add(new TextBlock
@@ -1123,6 +1148,41 @@ namespace SCPBrowser
                     Text = string.Join("  ·  ", check.Classes.Select(c => $"{c.Class} {c.Level:0.##} ({c.Detection:P0} of cells)")),
                 });
             }
+        }
+
+        /// <summary>The weight (Off, Normal, Strong) and "expected low" controls of one key marker of the cell type shown.</summary>
+        private StackPanel MarkerOptionControls(string gene)
+        {
+            var option = MarkerOption(_currentCellType, gene);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 2, 0, 0) };
+            row.Children.Add(new TextBlock { Text = "Weight:", FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+            var weight = new ComboBox
+            {
+                ItemsSource = new[] { MarkerStrength.Off, MarkerStrength.Normal, MarkerStrength.Strong },
+                SelectedItem = option.Strength,
+                FontSize = 10,
+                Width = 72,
+                Tag = gene,
+                ToolTip = "How much this marker counts: Off, Normal or Strong",
+            };
+            var low = new CheckBox
+            {
+                Content = "expected low",
+                IsChecked = option.Direction == MarkerDirection.Low,
+                FontSize = 10,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+                Tag = gene,
+                ToolTip = "Tick when this gene is expected lower in this cell type than in the others",
+            };
+            void Changed() => SetMarkerOption(gene, weight.SelectedItem is MarkerStrength s ? s : MarkerStrength.Normal,
+                                              low.IsChecked == true ? MarkerDirection.Low : MarkerDirection.High);
+            weight.SelectionChanged += (_, _) => Changed();
+            low.Checked += (_, _) => Changed();
+            low.Unchecked += (_, _) => Changed();
+            row.Children.Add(weight);
+            row.Children.Add(low);
+            return row;
         }
 
         /// <summary>Refreshes what depends on the key markers of the cell type shown and tells the listeners.</summary>

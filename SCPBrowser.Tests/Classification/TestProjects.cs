@@ -23,7 +23,7 @@ public static class TestProjects
             DetectionScale = reference.DetectionScale,
         };
         await new ReferenceDataService().WriteTranscriptomicDataAsync(path, parsed);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         return path;
     }
 
@@ -61,7 +61,7 @@ public static class TestProjects
             await tx.CommitAsync();
         }
         await new ProjectDatabaseService(path).SetSettingAsync("classification_method", classificationMethod);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
     }
 
     /// <summary>Gene name of gene number <paramref name="i"/> in the synthetic data sets.</summary>

@@ -20,7 +20,7 @@ public class BackgroundRemovalDefaultTests
     {
         string path = Path.Combine(TestData.NewScratchFolder("negctrl"), "project.db");
         await new ProjectDatabaseService(path).CreateProjectAsync("negative controls", "");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         return path;
     }
 
@@ -29,7 +29,7 @@ public class BackgroundRemovalDefaultTests
     {
         string path = await NewProjectAsync();
         var settings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(path));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
 
         Assert.True(settings.UseFrequency);
         Assert.Equal(0.5, settings.MinFraction);
@@ -80,7 +80,7 @@ public class BackgroundRemovalDefaultTests
 
         await Switched(loaded).SaveAsync(db);
         var applied = await NegativeControlSettings.LoadAsync(db);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         Assert.False(applied.UseIntensity);
         Assert.False(applied.RequireBothRules);
 
@@ -99,7 +99,7 @@ public class BackgroundRemovalDefaultTests
         string newProject = await NewProjectAsync();
         string oldProject = Path.Combine(TestData.NewScratchFolder("negctrl-old-tab"), "project.db");
         await new ProjectDatabaseService(oldProject).CreateSchemaOnlyAsync();
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(newProject, oldProject);
 
         var (newRule, oldRule) = await Sta.RunAsync(async () =>
         {
@@ -115,7 +115,7 @@ public class BackgroundRemovalDefaultTests
             }
             return (await Shown(newProject), await Shown(oldProject));
         });
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(newProject, oldProject);
 
         Assert.True(newRule.frequency);
         Assert.True(newRule.intensity);

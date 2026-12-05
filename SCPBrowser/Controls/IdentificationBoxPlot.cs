@@ -34,6 +34,15 @@ namespace SCPBrowser
         /// </summary>
         public bool IsHollow { get; init; }
 
+        /// <summary>
+        /// Drawn as usual but left out of the box and of n: a blank run (negative control) in a plate's box, whose few
+        /// identifications are not those of a cell.
+        /// </summary>
+        public bool IsLeftOutOfBox { get; init; }
+
+        /// <summary>Counted in the box statistics and in n: not excluded, not hollow, not left out of the box.</summary>
+        public bool InStatistics => !IsExcluded && !IsHollow && !IsLeftOutOfBox;
+
         /// <summary>Shown in the hover label in place of the value, such as "312 / 447" (kept of identified); null shows the value.</summary>
         public string? ValueText { get; init; }
 
@@ -53,6 +62,9 @@ namespace SCPBrowser
         public double FillScale { get; init; } = 1.0;
 
         public IReadOnlyList<BoxPlotRun> Runs { get; init; } = Array.Empty<BoxPlotRun>();
+
+        /// <summary>The runs the box statistics use: its n.</summary>
+        public int StatisticsCount => Runs.Count(r => r.InStatistics);
     }
 
     /// <summary>One labelled position on the x axis; several boxes side by side when split by plate.</summary>
@@ -200,7 +212,7 @@ namespace SCPBrowser
                 for (int b = 0; b < category.Boxes.Count; b++)
                 {
                     var box = category.Boxes[b];
-                    var included = box.Runs.Where(r => !r.IsExcluded && !r.IsHollow).Select(r => r.Value).ToArray();
+                    var included = box.Runs.Where(r => r.InStatistics).Select(r => r.Value).ToArray();
                     _boxes.Add(new BoxGeometry
                     {
                         Category = category,
@@ -782,7 +794,7 @@ namespace SCPBrowser
                         yield break;
                     case PlotPoints.OutliersOnly:
                         // Classic box plot: only the runs beyond the whiskers (runs outside the box statistics are not outliers).
-                        if (box.Stats is { } s && !runs[i].IsExcluded && !runs[i].IsHollow && (runs[i].Value < s.LowWhisker || runs[i].Value > s.HighWhisker))
+                        if (box.Stats is { } s && runs[i].InStatistics && (runs[i].Value < s.LowWhisker || runs[i].Value > s.HighWhisker))
                             yield return i;
                         break;
                     default:

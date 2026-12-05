@@ -601,6 +601,8 @@ namespace SCPBrowser
         }
 
         private int _redrawCount;
+        /// <summary>Set when the last draw was skipped because the canvas had no size yet.</summary>
+        private bool _drawSkippedForSize;
         /// <summary>How many times this control has redrawn its canvas (a diagnostic for redundant work).</summary>
         public int RedrawCount => _redrawCount;
 
@@ -618,6 +620,7 @@ namespace SCPBrowser
             _isRefreshing = true;
             _suppressSelectionEvents = true;
             _redrawCount++;
+            _drawSkippedForSize = false;
 
             // Capture generation so deferred closures can detect staleness.
             // See _updateGeneration field comments for full explanation.
@@ -1980,7 +1983,12 @@ namespace SCPBrowser
             double canvasHeight = PlotCanvas.ActualHeight;
 
             if (canvasWidth < 100 || canvasHeight < 100)
+            {
+                // Not laid out yet (the Explorer tab has not been shown): nothing is drawn, so nothing that works on
+                // the drawn points (k-means, the counts read from them) has run either. See RedrawAfterResize.
+                _drawSkippedForSize = true;
                 return;
+            }
             using var perf = PerfLog.Stage("redraw", $"view={(options.UseUmapView ? "umap" : options.UsePcaView ? "pca" : "qc")} runs={data.PeptideCountPerFile.Count}");
 
             var rawFiles = data.PeptideCountPerFile.Keys.ToList();
@@ -2903,6 +2911,14 @@ namespace SCPBrowser
         {
             if (_currentData == null || _currentOptions == null || _isRefreshing)
                 return;
+
+            // The first layout after a draw that was skipped for want of size (a project opened while the Explorer
+            // tab was hidden): the host's pass draws and then runs what works on the drawn points (k-means, header).
+            if (_drawSkippedForSize && RedrawRequested != null)
+            {
+                RedrawRequested(this, EventArgs.Empty);
+                return;
+            }
 
             bool umapView = _currentOptions.UseUmapView;
             bool embeddingMissing = (_currentOptions.UsePcaView && _pcaResult == null) || (umapView && _umapResult == null);

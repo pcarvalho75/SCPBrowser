@@ -3023,29 +3023,26 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>Assigns a distinct palette colour to each marker class name (grey for "Unassigned").</summary>
+        /// <summary>
+        /// Assigns each marker class name its colour from the palette the profile classes use, in name order: distinct
+        /// for up to 30 classes and never yellow. "Unassigned" is grey.
+        /// </summary>
         private static Dictionary<string, System.Windows.Media.Color> BuildMarkerCellTypeColorMap(
             Dictionary<string, CellTypePredictionResult> predictions)
         {
-            var palette = new[]
-            {
-                System.Windows.Media.Color.FromRgb(0x1f,0x77,0xb4), System.Windows.Media.Color.FromRgb(0xff,0x7f,0x0e),
-                System.Windows.Media.Color.FromRgb(0x2c,0xa0,0x2c), System.Windows.Media.Color.FromRgb(0xd6,0x27,0x28),
-                System.Windows.Media.Color.FromRgb(0x94,0x67,0xbd), System.Windows.Media.Color.FromRgb(0x8c,0x56,0x4b),
-                System.Windows.Media.Color.FromRgb(0xe3,0x77,0xc2), System.Windows.Media.Color.FromRgb(0x17,0xbe,0xcf),
-                System.Windows.Media.Color.FromRgb(0xbc,0xbd,0x22), System.Windows.Media.Color.FromRgb(0x39,0x9b,0x9b),
-            };
+            var names = predictions.Values.Select(p => p.TopCellType)
+                .Where(s => !string.IsNullOrEmpty(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var classes = names.Where(t => !string.Equals(t, "Unassigned", StringComparison.OrdinalIgnoreCase)).ToList();
+            var palette = CellTypeClassificationManager.CellTypePalette(classes.Count);
+
             var map = new Dictionary<string, System.Windows.Media.Color>(StringComparer.OrdinalIgnoreCase);
-            int i = 0;
-            foreach (var t in predictions.Values.Select(p => p.TopCellType)
-                         .Where(s => !string.IsNullOrEmpty(s))
-                         .Distinct(StringComparer.OrdinalIgnoreCase)
-                         .OrderBy(s => s, StringComparer.OrdinalIgnoreCase))
-            {
-                map[t] = string.Equals(t, "Unassigned", StringComparison.OrdinalIgnoreCase)
-                    ? System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8)
-                    : palette[i++ % palette.Length];
-            }
+            for (int i = 0; i < classes.Count; i++)
+                map[classes[i]] = palette[i];
+            foreach (var t in names.Except(classes, StringComparer.OrdinalIgnoreCase))
+                map[t] = System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8);
             return map;
         }
 

@@ -29,14 +29,18 @@ namespace SCPBrowser
         public static readonly System.Windows.Input.RoutedCommand UserGuideCommand =
             new System.Windows.Input.RoutedCommand("UserGuide", typeof(MainWindow));
 
-        // Project management fields
-        private string _currentProjectPath;
-        private ProjectDatabaseService _projectDatabaseService;
-        private ParquetDataService _parquetService;
-        private PlateService _plateService;
-        private CellTypeClassificationService _cellTypeService;
+        // The open project: its path, database services, filter pipeline and the data loaded into it (see
+        // ProjectSession). Created when a project opens and dropped when it closes; the members below forward to it,
+        // so nothing of one project can outlive it into the next.
+        private ProjectSession? _session;
+        private string _currentProjectPath => _session?.ProjectPath;
+        private ProjectDatabaseService _projectDatabaseService => _session?.Database;
+        private ParquetDataService _parquetService => _session?.Parquet;
+        private PlateService _plateService => _session?.Plates;
+        private CellTypeClassificationService _cellTypeService => _session?.CellTypes;
         private bool _hasOpenProject = false;
-        private string _projectReferenceDatabasePath;
+        // The project database is also the reference database (one file holds both).
+        private string _projectReferenceDatabasePath => _session?.ReferenceDatabasePath;
         private GoTermResolver _goTermResolver;
         private BioTessera.GO.GoStatusService _goStatusService;
         private bool _bioTesseraNeedsUpdate = false;
@@ -49,7 +53,7 @@ namespace SCPBrowser
         private const int ProteinCutoffDebounceDelayMs = 300;
         private const string SETTING_PROTEIN_CUTOFF = "ProteinCutoff";
         private const string SETTING_UPPER_PROTEIN_CUTOFF = "UpperProteinCutoff";
-        private DataFilterService _dataFilterService;
+        private DataFilterService _dataFilterService => _session?.Filters;
         private int _pendingProteinCutoff;
         private System.Windows.Threading.DispatcherTimer _maxProteinCutoffDebounceTimer;
         private int _pendingMaxProteinCutoff;
@@ -291,7 +295,11 @@ namespace SCPBrowser
                 // every later filter action runs once per project ever opened.
                 UnsubscribeProjectEvents();
 
-                _currentProjectPath = projectDbPath;
+                // The views clear what they kept of the previous project, then its session (path, services, filters)
+                // is dropped here, all at once.
+                if (_session != null)
+                    ResetViewsForProjectSwitch();
+                _session = new ProjectSession(projectDbPath);
                 // Let the global crash handler name and log beside the project that was actually open;
                 // without this a crash in an OPENED project logs to LocalAppData and reports "none open".
                 App.CurrentProjectPath = projectDbPath;
@@ -302,13 +310,6 @@ namespace SCPBrowser
 
                 await Task.Run(async () =>
                 {
-                    // Initialize all services
-                    _projectDatabaseService = new ProjectDatabaseService(projectDbPath);
-                    _parquetService = new ParquetDataService(projectDbPath);
-                    _plateService = new PlateService(projectDbPath);
-                    _cellTypeService = new CellTypeClassificationService(projectDbPath);
-                    _dataFilterService = new DataFilterService();
-
                     // Ensure new tables exist (migration for existing projects)
                     await _projectDatabaseService.EnsureCellTypeClassificationsTableExistsAsync();
 
@@ -329,8 +330,6 @@ namespace SCPBrowser
 
                 _hasOpenProject = true;
 
-                // The project database IS the reference database (unified)
-                _projectReferenceDatabasePath = projectDbPath;
 
                 // Update UI (must be on UI thread)
                 WelcomeScreen.Visibility = Visibility.Collapsed;
@@ -356,6 +355,8 @@ namespace SCPBrowser
                 PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
                 MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
                 await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
+                // The runs the project excludes leave every filter pass from the first one on.
+                await _dataFilterService.LoadStoredExclusionsAsync(_projectDatabaseService);
                 PlateFilterControl.Visibility = Visibility.Visible;
 
 
@@ -1288,19 +1289,15 @@ namespace SCPBrowser
         private void CloseProject()        {
             // Unsubscribe from events to avoid double-subscription on next project open
             UnsubscribeProjectEvents();
+            if (_session != null)
+                ResetViewsForProjectSwitch();
             _dataFilterService?.Clear();
             PeptideTicTab.ShowBioTesseraModuleScores(null, null);
 
-            _currentProjectPath = null;
+            _session = null;
             App.CurrentProjectPath = null;
             SettingsDialog.SetDatabaseService(null);
-            _projectDatabaseService = null;
-            _parquetService = null;
-            _plateService = null;
-            _cellTypeService = null;
-            _dataFilterService = null;
             _hasOpenProject = false;
-            _projectReferenceDatabasePath = null;
 
             // Reset UI
             WelcomeScreen.Visibility = Visibility.Visible;
@@ -3293,6 +3290,7 @@ namespace SCPBrowser
                 if (_dataFilterService != null)
                 {
                     await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
+                    await _dataFilterService.LoadStoredExclusionsAsync(_projectDatabaseService);
                 }
 
                 // 2. Resolve the surviving parquet imports back to disk paths. Imports the database lists but

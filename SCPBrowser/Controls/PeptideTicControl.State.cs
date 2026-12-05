@@ -30,7 +30,7 @@ namespace SCPBrowser
             // What is on screen: the points the plot drew and left visible (Hide Grey Dots collapses the grey ones; an
             // embedding that could not be computed draws none). Grey points are those outside the legend or lasso
             // selection, and those excluded by hand or by the contaminant ratio.
-            var drawn = ScatterPlot.DataPoints.Where(p => p?.Visual != null && p.Visual.Visibility == Visibility.Visible).ToList();
+            var drawn = ScatterPlot.VisiblePoints.ToList();
             var shown = new HashSet<string>(drawn.Select(p => p.RunName), System.StringComparer.Ordinal);
             state.RunsShown = ViewState.Sorted(shown);
             state.RunsExcluded = ViewState.Sorted(drawn

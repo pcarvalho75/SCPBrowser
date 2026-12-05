@@ -177,6 +177,11 @@ namespace SCPBrowser.Services
                     "cannot be inferred from expression, so nothing was imported and the existing reference is unchanged.");
             }
 
+            // Detection was converted to a percentage above. The file does not say how its expression values are
+            // scaled, so that scale is judged once here and stored with the reference.
+            database.DetectionScale = DetectionScale.Percent;
+            database.ExpressionScale = ReferenceScales.GuessExpression(database.CellTypeProfiles.Values);
+
             progress?.ReportProgress($"Loaded proteomics reference: {database.TotalCellTypes} cell types, {database.TotalGenes} proteins");
 
             return database;
@@ -198,7 +203,9 @@ namespace SCPBrowser.Services
             var parsedData = new ParsedTranscriptomicData
             {
                 CellTypeProfiles = database.CellTypeProfiles.Values.ToList(),
-                CellTypeMetadata = database.CellTypeMetadata.Values.ToList()
+                CellTypeMetadata = database.CellTypeMetadata.Values.ToList(),
+                ExpressionScale = database.ExpressionScale,
+                DetectionScale = database.DetectionScale
             };
 
             // Write to database using existing method
@@ -226,12 +233,64 @@ namespace SCPBrowser.Services
                     command.CommandText = @"
                         DELETE FROM cell_type_profiles;
                         DELETE FROM cell_type_metadata;
-                    ";
+                    " + ReferenceInfoTable + "DELETE FROM reference_info;";
                     await command.ExecuteNonQueryAsync();
                 }
 
 
             }
+        }
+
+        /// <summary>
+        /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
+        /// project or reference file made before it existed is read as having no stored scales.
+        /// </summary>
+        private const string ReferenceInfoTable =
+            "CREATE TABLE IF NOT EXISTS reference_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+
+        /// <summary>
+        /// Stores the scales of the reference being written: the producer's when it knows them, otherwise the guess.
+        /// Runs inside the caller's transaction, so the scales commit together with the profiles.
+        /// </summary>
+        private static async Task WriteReferenceScalesAsync(SqliteConnection connection, ParsedTranscriptomicData parsedData)
+        {
+            var expression = parsedData.ExpressionScale ?? ReferenceScales.GuessExpression(parsedData.CellTypeProfiles);
+            var detection = parsedData.DetectionScale ?? ReferenceScales.GuessDetection(parsedData.CellTypeProfiles);
+
+            using var command = connection.CreateCommand();
+            command.CommandText = ReferenceInfoTable + @"
+                INSERT OR REPLACE INTO reference_info (key, value) VALUES ('expression_scale', @expression);
+                INSERT OR REPLACE INTO reference_info (key, value) VALUES ('detection_scale', @detection);";
+            command.Parameters.AddWithValue("@expression", ReferenceScales.ToText(expression));
+            command.Parameters.AddWithValue("@detection", ReferenceScales.ToText(detection));
+            await command.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>Reads the stored scales into <paramref name="database"/>; a reference without them gets the guess.</summary>
+        private static async Task ReadReferenceScalesAsync(SqliteConnection connection, TranscriptomicDatabase database)
+        {
+            string expression = null, detection = null;
+
+            using (var exists = connection.CreateCommand())
+            {
+                exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'reference_info'";
+                if (Convert.ToInt64(await exists.ExecuteScalarAsync()) > 0)
+                {
+                    using var command = connection.CreateCommand();
+                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale')";
+                    using var reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        if (reader.GetString(0) == "expression_scale") expression = reader.GetString(1);
+                        else detection = reader.GetString(1);
+                    }
+                }
+            }
+
+            database.ExpressionScale = ReferenceScales.ParseExpression(expression)
+                ?? ReferenceScales.GuessExpression(database.CellTypeProfiles.Values);
+            database.DetectionScale = ReferenceScales.ParseDetection(detection)
+                ?? ReferenceScales.GuessDetection(database.CellTypeProfiles.Values);
         }
 
  
@@ -279,7 +338,7 @@ namespace SCPBrowser.Services
                             command.CommandText = @"
                                 DELETE FROM cell_type_profiles;
                                 DELETE FROM cell_type_metadata;
-                            ";
+                            " + ReferenceInfoTable + "DELETE FROM reference_info;";
                             await command.ExecuteNonQueryAsync();
                         }
                         progress?.ReportProgress("Database cleared");
@@ -291,17 +350,14 @@ namespace SCPBrowser.Services
                     // Write cell type metadata
                     await WriteCellTypeMetadataAsync(connection, parsedData.CellTypeMetadata, progress);
 
+                    // Record the scales of the numbers, so no scorer has to guess them from the largest value
+                    await WriteReferenceScalesAsync(connection, parsedData);
+
                     await transaction.CommitAsync();
                 }
 
-                // VACUUM rewrites the whole file and cannot run inside a transaction, so it only happens once
-                // the new reference is committed and durable.
-                progress?.ReportMessage("Finalizing database...");
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = "VACUUM;";
-                    await command.ExecuteNonQueryAsync();
-                }
+                // No VACUUM: it would rewrite the whole project file (cell images included, often hundreds of
+                // megabytes) to reclaim the pages of the previous reference, which SQLite reuses anyway.
                 progress?.ReportProgress("Database write complete");
             }
         }
@@ -536,6 +592,8 @@ namespace SCPBrowser.Services
                     }
                 }
 
+                await ReadReferenceScalesAsync(connection, database);
+
                 progress?.ReportMessage($"Database loaded: {database.TotalCellTypes} cell types, {database.TotalCells:N0} cells, {database.TotalGenes:N0} features");
             }
 
@@ -664,7 +722,10 @@ namespace SCPBrowser.Services
                         return new ParsedTranscriptomicData
                         {
                             CellTypeProfiles = profiles,
-                            CellTypeMetadata = metadata
+                            CellTypeMetadata = metadata,
+                            // Built here from log2(intensity + 1), with detection as a 0 to 100 percentage.
+                            ExpressionScale = ExpressionScale.Log2,
+                            DetectionScale = DetectionScale.Percent
                         };
                     }
 

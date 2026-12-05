@@ -16,6 +16,15 @@ namespace SCPBrowser.Services
     {
         public const string Unassigned = "Unassigned";
 
+        /// <summary>The outcome for a cell whose two best classes score almost the same: no class is chosen.</summary>
+        public const string Ambiguous = "Ambiguous";
+
+        /// <summary>
+        /// A cell is <see cref="Ambiguous"/> when its runner-up class's normalised score is less than this far below the
+        /// best one (both on the 0 to 1 scale where 1 means every marker of the panel was found).
+        /// </summary>
+        public const double AmbiguityMargin = 0.10;
+
         /// <summary>
         /// scorer_method tag written for marker-based assignments. Distinct from "Standard"/"Quantitative" so the
         /// classification manager cannot serve these rows as profile-classifier output, and so the diagnostics
@@ -152,11 +161,15 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// Assigns each cell to its best marker class.
-        /// Score(class) = (Σ specificity-weights of the class's markers detected in the cell) × (found / panel-size).
-        /// The specificity weight of a gene is log(1 + #classes / #classes-containing-it) — markers unique to one
-        /// class count far more than promiscuous ones. The ×found-fraction makes the score super-linear in the
-        /// number of markers hit. A class is only eligible if at least <paramref name="minMarkers"/> of its genes
-        /// are detected; otherwise the cell is <see cref="Unassigned"/>.
+        /// Score(class) = (sum of the specificity weights of the class's markers found in the cell) x (found / panel size).
+        /// The specificity weight of a gene is log(1 + #classes / #classes containing it), so markers unique to one
+        /// class count far more than shared ones, and the found share makes the score grow faster than the number of
+        /// markers hit. Classes are RANKED by the score divided by the most their panel could award (every marker
+        /// found), a 0 to 1 value: a complete short panel beats half of a long one, whose raw score is larger only
+        /// because the list is longer. A class is eligible only if at least <paramref name="minMarkers"/> of its genes
+        /// are found; with none eligible the cell is <see cref="Unassigned"/>. When the runner-up's normalised score is
+        /// less than <see cref="AmbiguityMargin"/> below the best, the cell is <see cref="Ambiguous"/>. Ties in the
+        /// normalised score are broken by the raw score, then by class name, so the outcome never depends on order.
         /// </summary>
         public static Dictionary<string, MarkerAssignment> Classify(
             IReadOnlyDictionary<string, HashSet<string>> cellGenes,
@@ -181,10 +194,7 @@ namespace SCPBrowser.Services
             var result = new Dictionary<string, MarkerAssignment>(cellGenes.Count);
             foreach (var (cell, genes) in cellGenes)
             {
-                MarkerClass? best = null;
-                double bestScore = 0;
-                double bestConfidence = 0;
-                int bestK = 0;
+                var candidates = new List<(MarkerClass cls, double normalised, double score, int k)>();
                 foreach (var (cls, panel) in panels)
                 {
                     if (panel.Count == 0) continue;
@@ -192,26 +202,35 @@ namespace SCPBrowser.Services
                     int k = detected.Count;
                     if (k < floor) continue;
                     double score = detected.Sum(Weight) * ((double)k / panel.Count);
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        best = cls;
-                        bestK = k;
-                        // Ranking stays on the raw score (unchanged behaviour). Confidence is the same score
-                        // expressed against the most this panel could possibly award - every marker detected -
-                        // which bounds it to [0,1]. The raw score is unbounded (it grows with panel size and
-                        // marker specificity), and downstream it is compared against a 0-1 threshold slider, so
-                        // an unnormalised value there silently relabels assigned cells "Undetermined".
-                        double maxAttainable = panel.Sum(Weight);
-                        bestConfidence = maxAttainable > 0 ? Math.Min(1.0, score / maxAttainable) : 0.0;
-                    }
+                    // The score against the most this panel could award (every marker found): bounded to [0,1], so
+                    // panels of different lengths compare fairly, and comparable with the 0-1 threshold slider.
+                    double maxAttainable = panel.Sum(Weight);
+                    double normalised = maxAttainable > 0 ? Math.Min(1.0, score / maxAttainable) : 0.0;
+                    candidates.Add((cls, normalised, score, k));
                 }
+
+                var ranked = candidates
+                    .OrderByDescending(c => c.normalised)
+                    .ThenByDescending(c => c.score)
+                    .ThenBy(c => c.cls.Name, StringComparer.Ordinal)
+                    .ToList();
+                if (ranked.Count == 0)
+                {
+                    result[cell] = new MarkerAssignment { ClassName = Unassigned };
+                    continue;
+                }
+
+                var best = ranked[0];
+                var runnerUp = ranked.Count > 1 ? ranked[1] : default;
+                bool ambiguous = ranked.Count > 1 && best.normalised - runnerUp.normalised < AmbiguityMargin;
                 result[cell] = new MarkerAssignment
                 {
-                    ClassName = best?.Name ?? Unassigned,
-                    Score = bestScore,
-                    Confidence = bestConfidence,
-                    MarkersFound = bestK
+                    ClassName = ambiguous ? Ambiguous : best.cls.Name,
+                    Score = best.score,
+                    Confidence = best.normalised,
+                    MarkersFound = best.k,
+                    RunnerUp = ranked.Count > 1 ? runnerUp.cls.Name : null,
+                    RunnerUpConfidence = ranked.Count > 1 ? runnerUp.normalised : 0.0
                 };
             }
             return result;
@@ -334,6 +353,11 @@ namespace SCPBrowser.Services
         {
             topFraction = Math.Clamp(topFraction, 0.01, 1.0);
             int total = Math.Max(1, levels.Count);
+
+            // Each cell's intensities are taken relative to the cell's own median intensity, so "high" means high for
+            // that cell: a deeper or larger cell, whose every protein reads higher, no longer passes every cut.
+            levels = RelativeToCellMedian(levels);
+
             var byGene = new Dictionary<string, List<double>>(StringComparer.OrdinalIgnoreCase);
             foreach (var gl in levels.Values)
                 foreach (var kv in gl)
@@ -362,6 +386,28 @@ namespace SCPBrowser.Services
                 result[cell] = hi;
             }
             return result;
+        }
+
+        /// <summary>
+        /// Each cell's intensities divided by the cell's median intensity (a cell with a median of zero or less keeps its
+        /// values). The input is not changed.
+        /// </summary>
+        private static Dictionary<string, Dictionary<string, double>> RelativeToCellMedian(
+            Dictionary<string, Dictionary<string, double>> levels)
+        {
+            var relative = new Dictionary<string, Dictionary<string, double>>(levels.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (cell, gl) in levels)
+            {
+                var sorted = gl.Values.OrderBy(v => v).ToList();
+                double median = sorted.Count == 0 ? 0
+                    : sorted.Count % 2 == 1 ? sorted[sorted.Count / 2]
+                    : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2.0;
+                double scale = median > 0 ? median : 1.0;
+                var rel = new Dictionary<string, double>(gl.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in gl) rel[kv.Key] = kv.Value / scale;
+                relative[cell] = rel;
+            }
+            return relative;
         }
 
         /// <summary>Expression cutoff: a cell counts as "high" for a marker if it's in this top % of expressers. Default 50.</summary>

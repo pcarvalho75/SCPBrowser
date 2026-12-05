@@ -2256,11 +2256,13 @@ namespace SCPBrowser
                 var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
                 string referenceDatabasePath = _projectReferenceDatabasePath;
 
-                await TranscriptomicConverterUtility.ConvertTsvToSqliteAsync(
+                var importSummary = await TranscriptomicConverterUtility.ConvertTsvToSqliteAsync(
                     expressionFilePath,
                     metadataFilePath,
                     referenceDatabasePath,
                     progressReporter);
+                // Values of the count table that could not be read stay on screen after the wait screen closes.
+                string skippedNote = importSummary.Describe() is string skipped ? "\n\n" + skipped : "";
 
                 LoadingOverlay.Hide();
 
@@ -2269,7 +2271,7 @@ namespace SCPBrowser
 
                 if (loadedDatabase == null)
                 {
-                    MessageBox.Show("Import completed but no cell type profiles were found in the data.",
+                    MessageBox.Show("Import completed but no cell type profiles were found in the data." + skippedNote,
                         "Import Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
                 else
@@ -2279,7 +2281,7 @@ namespace SCPBrowser
                         $"Cell Types: {loadedDatabase.TotalCellTypes}\n" +
                         $"Total Cells: {loadedDatabase.TotalCells:N0}\n" +
                         $"Unique Features: {loadedDatabase.TotalGenes:N0}\n\n" +
-                        $"Database: {Path.GetFileName(referenceDatabasePath)}",
+                        $"Database: {Path.GetFileName(referenceDatabasePath)}" + skippedNote,
                         "Import Complete",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);

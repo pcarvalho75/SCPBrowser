@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using SCPBrowser.Models;
 
 namespace SCPBrowser
 {
@@ -41,6 +42,30 @@ namespace SCPBrowser
         /// </summary>
         private void ForwardExplorerChangesToSession() =>
             _explorerChanges = new ExplorerChangeForwarder(PeptideTicTab, () => _session);
+
+        /// <summary>
+        /// The cohort settings now: the filter service's contaminant cutoff and excluded runs with their reasons, the plates
+        /// ticked in the plate bar, and the Explorer's Hide Grey Dots. Reads only.
+        /// </summary>
+        internal AnalysisCohort DescribeAnalysisCohort()
+        {
+            var filters = _dataFilterService;
+            var plateNames = filters?.PlateIdToName ?? new Dictionary<int, string>();
+            var ticked = PlateFilterControl.GetSelectedPlateIds()
+                .Select(id => plateNames.TryGetValue(id, out var name) ? name : $"Plate {id}")
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToList();
+            var exclusions = (filters?.StoredExclusions ?? new Dictionary<string, string>())
+                .OrderBy(e => e.Key, StringComparer.Ordinal)
+                .ToList();
+            return new AnalysisCohort(
+                filters?.ContaminantRatioCutoff ?? 1.0,
+                filters?.ContaminantRatioExcludedRuns.Count ?? 0,
+                PeptideTicTab.HideGreyDotsCheckBox.IsChecked == true,
+                ticked,
+                plateNames.Count,
+                exclusions);
+        }
 
         /// <summary>Runs every registered reset; called only when there is a project to leave.</summary>
         private void ResetViewsForProjectSwitch()

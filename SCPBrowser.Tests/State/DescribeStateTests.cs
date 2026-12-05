@@ -61,7 +61,7 @@ public sealed class DescribeStateTests(ITestOutputHelper output) : IDisposable
             output.WriteLine($"{s.View,-16} data={s.HasData} shown={s.RunCount} excluded={s.ExcludedCount} selected={s.SelectionSize} " +
                              $"plates={s.PlateOfRun.Count} version=[{s.DataVersion}] colours=[{s.ColourMapHash}]");
 
-        Assert.Equal(["Explorer", "Protein Groups", "Protein Matrix", "Project Browser", "Export"], states.Select(s => s.View).ToArray());
+        Assert.Equal(["Explorer", "Protein Groups", "Protein Matrix", "Project Browser", "Export", "Cohort"], states.Select(s => s.View).ToArray());
         Assert.All(states, s => Assert.True(s.HasData, $"{s.View} holds no data"));
         Assert.All(states, s => Assert.NotEmpty(s.DataVersion));
 

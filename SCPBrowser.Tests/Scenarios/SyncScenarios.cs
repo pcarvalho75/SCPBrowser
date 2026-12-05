@@ -177,12 +177,29 @@ public static class SyncChecks
         {
             case "included":
             {
+                // The Protein Groups and the Protein Matrix follow the project's filtered data: the runs the Explorer
+                // holds less those excluded by the contaminant ratio or by hand, whatever its legend or lasso selection
+                // greys. The export panel follows the Explorer's selection: the runs it shows and does not grey.
                 var compared = Compared(withProjectBrowser: false);
                 var explorer = compared.FirstOrDefault(v => v.View == "Explorer");
                 if (explorer == null) break;
-                var reference = Included(explorer);
+                SortedSet<string>? filtered = null;
+                if (compared.Any(v => v.View is "Protein Groups" or "Protein Matrix"))
+                {
+                    string[] names = ["held", "contaminantRatio", "excludedByHand"];
+                    var sets = names.Select(set => explorer.RunSets.TryGetValue(set, out var runs) ? runs : null).ToArray();
+                    for (int k = 0; k < names.Length; k++)
+                        if (sets[k] == null)
+                            Fail($"Explorer {names[k]} missing", "the dump has no such run set");
+                    if (sets.All(s => s != null))
+                        filtered = new SortedSet<string>(sets[0]!.Except(sets[1]!, StringComparer.Ordinal).Except(sets[2]!, StringComparer.Ordinal),
+                            StringComparer.Ordinal);
+                }
+                var selection = Included(explorer);
                 foreach (var v in compared.Where(v => v != explorer))
                 {
+                    var reference = v.View == "Export" ? selection : filtered;
+                    if (reference == null) continue;
                     var other = Included(v);
                     if (!other.SetEquals(reference))
                         Fail($"{v.View} vs Explorer", $"{other.Count} runs against {reference.Count}: {Differ(other, reference)}");

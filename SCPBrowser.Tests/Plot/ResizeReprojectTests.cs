@@ -9,6 +9,7 @@ namespace SCPBrowser.Tests.Plot
     /// A resize redraws the stored coordinates at the new size, once the size has settled for 100 ms, and never
     /// computes a PCA or UMAP, whatever changed in the shared legend sets since the last refresh.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class ResizeReprojectTests
     {
         private sealed class Probe
@@ -29,12 +30,12 @@ namespace SCPBrowser.Tests.Plot
         /// <summary>A laid-out plot in UMAP view over 20 cells, half "A" and half "B", with its counters noted.</summary>
         private static Probe CreateUmapPlot(bool hideUnticked)
         {
-            return Sta.Run(() =>
+            var data = SyntheticProject.Create(20, 40, seed: 11);
+            for (int i = 0; i < data.RawFileNames.Count; i++)
+                data.BiologicalConditionPerFile[data.RawFileNames[i]] = i < 10 ? "A" : "B";
+            var probe = Sta.Run(() =>
             {
-                var data = SyntheticProject.Create(20, 40, seed: 11);
-                for (int i = 0; i < data.RawFileNames.Count; i++)
-                    data.BiologicalConditionPerFile[data.RawFileNames[i]] = i < 10 ? "A" : "B";
-                var probe = new Probe
+                var p = new Probe
                 {
                     Plot = new ScatterPlotControl(),
                     Options = new ScatterPlotOptions
@@ -44,13 +45,17 @@ namespace SCPBrowser.Tests.Plot
                         CheckedBioConditions = new HashSet<string> { "A", "B" },
                     },
                 };
-                Layout(probe.Plot, 800, 600);
-                probe.Plot.SetHideUnselected(hideUnticked);
-                probe.Plot.UpdatePlot(data, probe.Options);
+                Layout(p.Plot, 800, 600);
+                p.Plot.SetHideUnselected(hideUnticked);
+                return p;
+            });
+            PlotDrawing.Draw(probe.Plot, data, probe.Options);
+            Sta.Run(() =>
+            {
                 probe.Plot.RedrawRequested += (_, _) => probe.Requests++;
                 Note(probe);
-                return probe;
             });
+            return probe;
         }
 
         private static void Note(Probe p)
@@ -61,9 +66,14 @@ namespace SCPBrowser.Tests.Plot
             p.FirstX = p.Plot.DataPoints.Count > 0 ? p.Plot.DataPoints[0].XScreen : double.NaN;
         }
 
-        private static void Settle()
+        /// <summary>
+        /// Waits for the redraw a resize makes once the size has been still for 100 ms, then a little longer so that a
+        /// second redraw, which would be a fault, has its chance to show.
+        /// </summary>
+        private static void Settle(Probe p)
         {
-            Thread.Sleep(300);
+            Eventually.Until(() => p.Plot.RedrawCount > p.Redraws, "the redraw after the resize");
+            Thread.Sleep(150);
             Sta.WaitForIdle();
         }
 
@@ -82,7 +92,7 @@ namespace SCPBrowser.Tests.Plot
             });
             // Nothing is redrawn while the size is still changing.
             Assert.Equal(probe.Redraws, Sta.Run(() => probe.Plot.RedrawCount));
-            Settle();
+            Settle(probe);
 
             var (pca, umap, redraws, points, firstX) = Sta.Run(() => (probe.Plot.PcaComputeCount,
                 probe.Plot.UmapComputeCount, probe.Plot.RedrawCount, probe.Plot.DataPoints.Count,
@@ -107,7 +117,7 @@ namespace SCPBrowser.Tests.Plot
                 for (int w = 801; w <= 900; w++)
                     Layout(probe.Plot, w, 600);
             });
-            Settle();
+            Settle(probe);
 
             var (redraws, rightmostAfter, umap) = Sta.Run(() =>
                 (probe.Plot.RedrawCount, probe.Plot.DataPoints.Max(p => p.XScreen), probe.Plot.UmapComputeCount));
@@ -128,7 +138,7 @@ namespace SCPBrowser.Tests.Plot
                 probe.Options.CheckedBioConditions!.Remove("B");
                 Layout(probe.Plot, 1000, 700);
             });
-            Settle();
+            Settle(probe);
 
             var (pca, umap) = Sta.Run(() => (probe.Plot.PcaComputeCount, probe.Plot.UmapComputeCount));
             Assert.Equal(probe.Pca, pca);
@@ -148,7 +158,7 @@ namespace SCPBrowser.Tests.Plot
                 Layout(p.Plot, 1000, 700);
                 return p;
             });
-            Settle();
+            Settle(probe);
 
             var (umap, redraws, texts) = Sta.Run(() => (probe.Plot.UmapComputeCount, probe.Plot.RedrawCount,
                 ((Canvas)probe.Plot.FindName("PlotCanvas")).Children.OfType<TextBlock>().Select(t => t.Text).ToList()));

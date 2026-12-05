@@ -232,11 +232,14 @@ namespace SCPBrowser.Services
         // poor. 1% FDR is the field convention and the level published single-cell proteomics numbers are quoted
         // at; set a threshold to 0 to disable that filter and reproduce the unfiltered behaviour.
 
+        /// <summary>The q-value cutoff the reader applies to Q.Value and PG.Q.Value unless told otherwise: 1% FDR.</summary>
+        public const double DefaultQValueThreshold = 0.01;
+
         /// <summary>Precursor-level q-value cutoff (Q.Value). 0 disables. Default 0.01 = 1% FDR.</summary>
-        public double QValueThreshold { get; set; } = 0.01;
+        public double QValueThreshold { get; set; } = DefaultQValueThreshold;
 
         /// <summary>Protein-group q-value cutoff (PG.Q.Value). 0 disables. Default 0.01 = 1% FDR.</summary>
-        public double ProteinQValueThreshold { get; set; } = 0.01;
+        public double ProteinQValueThreshold { get; set; } = DefaultQValueThreshold;
 
         /// <summary>Rows rejected by the q-value filters during the last parse, for honest reporting.</summary>
         public long RowsFilteredByQValue { get; private set; }
@@ -313,8 +316,11 @@ namespace SCPBrowser.Services
             }
         }
 
-        /// <summary>PassesThreshold for a whole column; floats are widened exactly as Convert.ToDouble does.</summary>
-        private static bool[] PassFlags(Array column, double threshold)
+        /// <summary>
+        /// PassesThreshold for a whole column; floats are widened exactly as Convert.ToDouble does. A null or NaN value
+        /// fails. The protein coverage applies the same test to the same columns, so both keep the same rows.
+        /// </summary>
+        internal static bool[] PassFlags(Array column, double threshold)
         {
             var pass = new bool[column.Length];
             if (column is float[] f)

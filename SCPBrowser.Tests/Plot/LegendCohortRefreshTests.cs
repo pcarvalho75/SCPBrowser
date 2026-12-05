@@ -64,7 +64,7 @@ namespace SCPBrowser.Tests.Plot
             var (umap1, cohort1, header, shown) = Sta.Run(() => (explorer.Plot.UmapComputeCount,
                 explorer.Plot.EmbeddingCohortSize,
                 ((TextBlock)explorer.Control.FindName("PlotGroupBoxHeader")).Text,
-                explorer.Plot.DataPoints.Count(p => p.Visual?.Visibility == Visibility.Visible)));
+                explorer.Plot.DataPoints.Count(p => !p.IsHidden)));
             Assert.Equal(umap0 + 1, umap1);
             Assert.Equal(15, cohort1);
             Assert.Contains("15 cells in embedding", header);

@@ -115,7 +115,7 @@ namespace SCPBrowser.Tests.Plot
         }
 
         private static Dictionary<string, (double X, double Y)> Layout(Explorer e) =>
-            e.Plot.DataPoints.Where(p => p.Visual?.Visibility == Visibility.Visible)
+            e.Plot.DataPoints.Where(p => !p.IsHidden)
                 .ToDictionary(p => p.RunName, p => (p.XData, p.YData));
 
         [Fact]

@@ -256,6 +256,24 @@ namespace SCPBrowser
         }
 
 
+        /// <summary>
+        /// The GO enrichment parameters the analysis runs with: the project's stored values, read the same in every
+        /// culture, or the user's defaults where the project has none.
+        /// </summary>
+        public static async System.Threading.Tasks.Task<(double PValueCutoff, int MinimumOverlap)> ReadGoParametersAsync(ProjectDatabaseService db)
+        {
+            double pValueCutoff = Settings.Default.GOPValueCutoff;
+            int minOverlap = Settings.Default.GOMinimumOverlap;
+            if (db != null)
+            {
+                var pStr = await db.GetSettingAsync("GOPValueCutoff");
+                var mStr = await db.GetSettingAsync("GOMinimumOverlap");
+                if (pStr != null && PersistedNumber.TryRead(pStr, out double p)) pValueCutoff = p;
+                if (mStr != null && PersistedNumber.TryRead(mStr, out int m)) minOverlap = m;
+            }
+            return (pValueCutoff, minOverlap);
+        }
+
         private async System.Threading.Tasks.Task LoadGoEnrichmentAsync()
         {
             // Check if central GO database is available
@@ -299,15 +317,7 @@ namespace SCPBrowser
                 StatusText.Text = "Running GO enrichment analysis...";
 
                 // Use settings for GO enrichment parameters
-                double pValueCutoff = Settings.Default.GOPValueCutoff;
-                int minOverlap = Settings.Default.GOMinimumOverlap;
-                if (_databaseService != null)
-                {
-                    var pStr = await _databaseService.GetSettingAsync("GOPValueCutoff");
-                    var mStr = await _databaseService.GetSettingAsync("GOMinimumOverlap");
-                    if (pStr != null && double.TryParse(pStr, out var p)) pValueCutoff = p;
-                    if (mStr != null && int.TryParse(mStr, out var m)) minOverlap = m;
-                }
+                var (pValueCutoff, minOverlap) = await ReadGoParametersAsync(_databaseService);
 
                 _goEnrichmentResults = await System.Threading.Tasks.Task.Run(() =>
                     _goEnrichmentManager.EnrichAllRuns(

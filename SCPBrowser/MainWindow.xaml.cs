@@ -1278,11 +1278,11 @@ namespace SCPBrowser
         private async Task SeedProjectSettingsAsync(ProjectDatabaseService db)
         {
             if (await db.GetSettingAsync("GOPValueCutoff") == null)
-                await db.SetSettingAsync("GOPValueCutoff", Settings.Default.GOPValueCutoff.ToString());
+                await db.SetSettingAsync("GOPValueCutoff", PersistedNumber.Write(Settings.Default.GOPValueCutoff));
             if (await db.GetSettingAsync("GOMinimumOverlap") == null)
-                await db.SetSettingAsync("GOMinimumOverlap", Settings.Default.GOMinimumOverlap.ToString());
+                await db.SetSettingAsync("GOMinimumOverlap", PersistedNumber.Write(Settings.Default.GOMinimumOverlap));
             if (await db.GetSettingAsync("ClassificationConfidenceThreshold") == null)
-                await db.SetSettingAsync("ClassificationConfidenceThreshold", Settings.Default.ClassificationConfidenceThreshold.ToString());
+                await db.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(Settings.Default.ClassificationConfidenceThreshold));
         }
 
         private void CloseProject()        {

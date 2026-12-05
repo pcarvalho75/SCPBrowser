@@ -629,7 +629,7 @@ namespace SCPBrowser
                         int? importId = await _parquetService.GetMostRecentImportIdAsync();
                         if (importId.HasValue)
                         {
-                            var saved = await _cellTypeService.LoadCellTypeClassificationsAsync(importId.Value);
+                            var saved = await _cellTypeService.LoadCellTypeClassificationsAsync();
                             classifiedCount = saved?.Count ?? 0;
                         }
                     }
@@ -1202,7 +1202,7 @@ namespace SCPBrowser
             if (!importId.HasValue)
                 return null;
 
-            await _cellTypeService.DeleteAllCellTypeClassificationsAsync(importId.Value);
+            await _cellTypeService.DeleteAllCellTypeClassificationsAsync();
 
             // Deleting the rows is only half of it: the classification manager caches predictions in memory for
             // the session and the plot control holds its own copy, so without this the app carries on
@@ -3191,7 +3191,7 @@ namespace SCPBrowser
                 if (!importId.HasValue) return;
 
                 var predictions = await new CellTypeClassificationService(_projectReferenceDatabasePath)
-                    .LoadCellTypeClassificationsAsync(importId.Value);
+                    .LoadCellTypeClassificationsAsync();
                 if (predictions == null || predictions.Count == 0) return;
 
                 var colorMap = BuildMarkerCellTypeColorMap(predictions);

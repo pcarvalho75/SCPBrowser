@@ -213,7 +213,7 @@ namespace SCPBrowser.Tests.Plot
             await Idle(explorer);
 
             var (cohort, visible, selected) = Sta.Run(() => (explorer.Plot.EmbeddingCohortSize,
-                explorer.Plot.DataPoints.Count(p => p.Visual?.Visibility == Visibility.Visible),
+                explorer.Plot.DataPoints.Count(p => !p.IsHidden),
                 explorer.Plot.DataPoints.Count(p => p.IsSelected)));
             Assert.Equal(30, cohort);
             Assert.Equal(30, visible);

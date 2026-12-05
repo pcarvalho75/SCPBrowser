@@ -298,6 +298,13 @@ namespace SCPBrowser
         public double? LabelPurity => _labelPurity;
         /// <summary>The runs, in row order, that the PCA and UMAP were computed on.</summary>
         public List<string> DimRedRawFiles => _dimRedRawFiles;
+
+        /// <summary>A copy of the inputs this engine computes from (the options as the Explorer handed them over).</summary>
+        public ScatterPlotOptions Options => SnapshotOf(_currentOptions);
+
+        /// <summary>The highly variable proteins handed in (null: every protein), and whether hidden populations leave the cohort.</summary>
+        public IReadOnlyCollection<string> HvpProteinIds => _hvpProteinIds;
+        public bool HideUnselected => _hideUnselected;
         /// <summary>
         /// Fraction of the embedding's matrix that was NOT measured and had to be filled in. Surfaced so the user can
         /// see how much of the picture is imputed rather than observed - at 60% missingness the embedding is

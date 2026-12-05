@@ -31,14 +31,14 @@ public sealed class SavedViewTests : IDisposable
         string view = "", colour = "";
         await Sta.RunAsync(async () =>
         {
-            MainWindow window = ProjectWindow.Show();
+            MainWindow window = ProjectWindow.Create();
             try
             {
                 await ProjectWindow.OpenAsync(window, project);
-                var explorer = LoadProject.Field<PeptideTicControl>(window, "PeptideTicTab");
+                var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
                 await explorer.WhenChartIdleAsync();
-                view = TagOf(LoadProject.Field<ComboBox>(explorer, "ViewModeComboBox"));
-                colour = TagOf(LoadProject.Field<ComboBox>(explorer, "ColorModeComboBox"));
+                view = TagOf(ProjectWindow.Field<ComboBox>(explorer, "ViewModeComboBox"));
+                colour = TagOf(ProjectWindow.Field<ComboBox>(explorer, "ColorModeComboBox"));
             }
             finally
             {

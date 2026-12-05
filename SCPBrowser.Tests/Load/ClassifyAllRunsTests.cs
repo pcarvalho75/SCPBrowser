@@ -39,12 +39,12 @@ public sealed class ClassifyAllRunsTests : IDisposable
 
         await Sta.RunAsync(async () =>
         {
-            MainWindow window = ProjectWindow.Show();
+            MainWindow window = ProjectWindow.Create();
             try
             {
                 await ProjectWindow.OpenAsync(window, project);
-                var main = LoadProject.Field<MainControl>(window, "MainControlTab");
-                var explorer = LoadProject.Field<PeptideTicControl>(window, "PeptideTicTab");
+                var main = ProjectWindow.Field<MainControl>(window, "MainControlTab");
+                var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
                 loadedRuns = main.LoadedData!.RawFileNames.ToArray();
 
                 await LoadProject.SetPlateTickedAsync(window, LoadProject.SecondPlate, ticked: false);
@@ -108,11 +108,11 @@ public sealed class ClassifyAllRunsTests : IDisposable
 
         await Sta.RunAsync(async () =>
         {
-            MainWindow window = ProjectWindow.Show();
+            MainWindow window = ProjectWindow.Create();
             try
             {
                 await ProjectWindow.OpenAsync(window, project);
-                var main = LoadProject.Field<MainControl>(window, "MainControlTab");
+                var main = ProjectWindow.Field<MainControl>(window, "MainControlTab");
                 ProteomicsData loaded = main.AnalysisData!;
                 loadedRunCount = loaded.RawFileNames.Count;
                 measuredRuns = loaded.ProteinQuantMatrix.Values

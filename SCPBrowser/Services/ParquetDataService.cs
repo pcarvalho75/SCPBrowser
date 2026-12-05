@@ -1100,9 +1100,9 @@ namespace SCPBrowser.Services
                             }
                         }
 
-                        // Clean child rows that reference raw_files of this import.
-                        // Without this, deletes leave orphans behind in three tables since
-                        // SQLite foreign keys are not enforced (no PRAGMA foreign_keys = ON).
+                        // Clean child rows that reference raw_files of this import first. A reference left behind
+                        // either fails the delete (where its table declares a foreign key, which these connections
+                        // enforce) or stays pointing at a run that is gone.
                         const string doomedRawFilesSubquery =
                             "SELECT raw_file_id FROM raw_files WHERE import_id = @importId";
 
@@ -1127,12 +1127,17 @@ namespace SCPBrowser.Services
                             await command.ExecuteNonQueryAsync();
                         }
 
+                        await ClearRunReferencesAsync(connection, transaction, doomedRawFilesSubquery,
+                            cmd => cmd.Parameters.AddWithValue("@importId", importId));
+
                         using (var command = connection.CreateCommand())
                         {
                             command.CommandText = "DELETE FROM raw_files WHERE import_id = @importId";
                             command.Parameters.AddWithValue("@importId", importId);
                             await command.ExecuteNonQueryAsync();
                         }
+
+                        await SweepDanglingRunReferencesAsync(connection, transaction);
 
                         using (var command = connection.CreateCommand())
                         {
@@ -1617,10 +1622,15 @@ namespace SCPBrowser.Services
                             $"DELETE FROM excluded_runs WHERE raw_file_id IN ({doomedIdsSubquery})",
                             cmd => cmd.Parameters.AddWithValue("@condition", condition));
 
+                        await ClearRunReferencesAsync(connection, transaction, doomedIdsSubquery,
+                            cmd => cmd.Parameters.AddWithValue("@condition", condition));
+
                         // 3. Delete the raw_files themselves.
                         result.DeletedRawFiles = await ExecuteInTxAsync(connection, transaction,
                             "DELETE FROM raw_files WHERE biological_condition = @condition",
                             cmd => cmd.Parameters.AddWithValue("@condition", condition));
+
+                        await SweepDanglingRunReferencesAsync(connection, transaction);
 
                         // 4. Delete the now-orphan parquet_imports rows.
                         if (orphanImportIds.Count > 0)
@@ -1651,6 +1661,58 @@ namespace SCPBrowser.Services
             });
 
             return result;
+        }
+
+        /// <summary>
+        /// Inside a delete's transaction, before the doomed raw_files rows go: the cellenONE cells linked to them lose
+        /// their link (they stay, unlinked, as the reconcile dialog leaves a cell it unlinks), and the saved k-means
+        /// labels of those runs are removed. A label stays only when an older run of the same name stays: the label was
+        /// fitted on that run, as when a failed re-import takes its own new rows away again. A successful re-import
+        /// deletes the older run after writing its replacement under the same name, and the replacement must not keep a
+        /// label fitted on other data. Either table may be absent from an older project; it is then skipped.
+        /// <paramref name="doomedRawFilesSubquery"/> selects the raw_file_id of the doomed runs, with its parameters set
+        /// by <paramref name="setParameters"/>.
+        /// </summary>
+        private static async Task ClearRunReferencesAsync(SqliteConnection connection, SqliteTransaction transaction,
+            string doomedRawFilesSubquery, Action<SqliteCommand> setParameters)
+        {
+            if (await TableExistsAsync(connection, transaction, "isolated_cells"))
+                await ExecuteInTxAsync(connection, transaction,
+                    "UPDATE isolated_cells SET raw_file_id = NULL, link_method = NULL, link_confidence = NULL " +
+                    $"WHERE raw_file_id IN ({doomedRawFilesSubquery})",
+                    setParameters);
+
+            if (await TableExistsAsync(connection, transaction, "kmeans_clusters"))
+                await ExecuteInTxAsync(connection, transaction,
+                    "DELETE FROM kmeans_clusters WHERE run_name IN (" +
+                    $"SELECT d.raw_file_name FROM raw_files d WHERE d.raw_file_id IN ({doomedRawFilesSubquery}) " +
+                    "AND NOT EXISTS (SELECT 1 FROM raw_files s WHERE s.raw_file_name = d.raw_file_name " +
+                    $"AND s.raw_file_id NOT IN ({doomedRawFilesSubquery}) AND s.raw_file_id < d.raw_file_id))",
+                    setParameters);
+        }
+
+        /// <summary>
+        /// Inside a delete's transaction, after the raw_files rows went: no k-means label and no cellenONE cell link is
+        /// left pointing at a run the project does not have, also one an earlier version of the program left behind.
+        /// </summary>
+        private static async Task SweepDanglingRunReferencesAsync(SqliteConnection connection, SqliteTransaction transaction)
+        {
+            if (await TableExistsAsync(connection, transaction, "kmeans_clusters"))
+                await ExecuteInTxAsync(connection, transaction,
+                    "DELETE FROM kmeans_clusters WHERE run_name NOT IN (SELECT raw_file_name FROM raw_files)", _ => { });
+            if (await TableExistsAsync(connection, transaction, "isolated_cells"))
+                await ExecuteInTxAsync(connection, transaction,
+                    "UPDATE isolated_cells SET raw_file_id = NULL, link_method = NULL, link_confidence = NULL " +
+                    "WHERE raw_file_id IS NOT NULL AND raw_file_id NOT IN (SELECT raw_file_id FROM raw_files)", _ => { });
+        }
+
+        private static async Task<bool> TableExistsAsync(SqliteConnection connection, SqliteTransaction transaction, string table)
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @table";
+            cmd.Parameters.AddWithValue("@table", table);
+            return await cmd.ExecuteScalarAsync() != null;
         }
 
         /// <summary>

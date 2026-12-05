@@ -36,7 +36,7 @@ public class GeneOverlapGuardTests(ITestOutputHelper output)
         Assert.Contains("GENE0000", ex.Message);   // an example name from each side helps the user see the mismatch
         Assert.Contains("Q10000", ex.Message);
         Assert.False(manager.HasPredictions);
-        Assert.Empty(await new SCPBrowser.Services.CellTypeClassificationService(path).LoadCellTypeClassificationsAsync(1));
+        Assert.Empty(await new SCPBrowser.Services.CellTypeClassificationService(path).LoadCellTypeClassificationsAsync());
     }
 
     [Fact]

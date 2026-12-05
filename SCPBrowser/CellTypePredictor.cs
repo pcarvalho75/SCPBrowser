@@ -677,6 +677,12 @@ namespace SCPBrowser
         public double CompositeScore { get; set; }
 
         /// <summary>
+        /// The classifier's own channel values for this cell type, in the classifier's order (QScore: profile
+        /// correlation, signature rank, AUROC, detection log-likelihood), or null when the method has no channels.
+        /// </summary>
+        public double[] Channels { get; set; }
+
+        /// <summary>
         /// Key markers that were found in this sample (with their abundance)
         /// </summary>
         public Dictionary<string, double> MarkersFound { get; set; } = new Dictionary<string, double>();

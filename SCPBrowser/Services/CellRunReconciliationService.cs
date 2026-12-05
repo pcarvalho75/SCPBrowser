@@ -43,15 +43,17 @@ namespace SCPBrowser.Services
         /// the 1 of "sample_A10_1", or after a word such as "rep" or "inj"). Then, for each cell:
         /// a file that names another well than the cell's is never its candidate, whatever number it holds; a file
         /// that holds the cell's drop id is a candidate at 0.9; a file that names the cell's well, at 0.6.
-        /// A cell is linked only when it has exactly one candidate and no other cell has that file as a candidate;
-        /// every other cell with candidates is marked <see cref="AmbiguousMethod"/> and left for the user, because a
-        /// wrong link would put one cell's image and metadata on another cell's proteome. Cells with no candidate get a
-        /// null suggestion.
+        /// A file whose name carries evidence for more than one well or more than one cell (two wells, or the drop numbers
+        /// of two cells) links nothing, whatever else matches: every cell it is a candidate of is ambiguous. Otherwise a cell is linked
+        /// only when it has exactly one candidate and no other cell has that file as a candidate. Every other cell with
+        /// candidates is marked <see cref="AmbiguousMethod"/> and left for the user, because a wrong link would put one
+        /// cell's image and metadata on another cell's proteome. Cells with no candidate get a null suggestion.
         /// </summary>
         public static List<CellLinkSuggestion> SuggestByName(
             IReadOnlyList<IsolatedCell> cells, IReadOnlyList<RawFileRef> rawFiles, string? idTemplate = null)
         {
             var names = rawFiles.ToDictionary(rf => rf, rf => NameEvidence.Read(rf.RawFileName ?? ""));
+            var cellDrops = cells.Select(c => c.DropNo).ToHashSet();
 
             var candidatesOfCell = new Dictionary<int, List<(RawFileRef rf, double conf)>>();
             foreach (var cell in cells)
@@ -79,7 +81,7 @@ namespace SCPBrowser.Services
                 var list = candidatesOfCell[cell.CellId];
                 if (list.Count == 0)
                     return Suggest(cell, null, 0, "name");
-                if (list.Count > 1 || claims[list[0].rf.RawFileId] > 1)
+                if (list.Count > 1 || claims[list[0].rf.RawFileId] > 1 || names[list[0].rf].PointsAtMoreThanOne(cellDrops))
                     return Suggest(cell, null, 0, AmbiguousMethod);
                 return Suggest(cell, list[0].rf, list[0].conf, "name");
             }).ToList();
@@ -96,6 +98,13 @@ namespace SCPBrowser.Services
 
             public HashSet<(string Row, int Column)> Wells { get; } = new();
             public HashSet<int> DropIds { get; } = new();
+
+            /// <summary>
+            /// True when the name carries evidence for more than one well, or for more than one of the cells whose drop
+            /// numbers are <paramref name="cellDrops"/> (a number no cell has, such as a date, is no evidence for a cell).
+            /// </summary>
+            public bool PointsAtMoreThanOne(IReadOnlySet<int> cellDrops) =>
+                Wells.Count > 1 || DropIds.Count(cellDrops.Contains) > 1;
 
             public static NameEvidence Read(string name)
             {

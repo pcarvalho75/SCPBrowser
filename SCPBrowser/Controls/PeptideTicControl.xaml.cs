@@ -312,6 +312,7 @@ namespace SCPBrowser
 
             ScatterPlot.SelectionChanged += ScatterPlot_SelectionChanged;
             ScatterPlot.PointClicked += ScatterPlot_PointClicked;
+            ScatterPlot.RedrawRequested += (_, _) => RefreshChart();
             SelectedPointsGridPanel.GridSelectionChanged += SelectedPointsGridPanel_GridSelectionChanged;
 
             SelectedPointsGridPanel.RunInclusionChanged += SelectedPointsGridPanel_RunInclusionChanged;
@@ -1724,28 +1725,56 @@ namespace SCPBrowser
             _colorPickerPopup.IsOpen = true;
         }
         /// <summary>
-        /// Fire-and-forget refresh, as used by the many UI handlers that do not need to await it. The task is kept so a
-        /// project load can wait for the Explorer to be drawn (WhenChartIdleAsync).
+        /// Fire-and-forget refresh, as used by the many UI handlers that do not need to await it. A project load waits
+        /// for the Explorer to be drawn with WhenChartIdleAsync.
         /// </summary>
-        private void RefreshChart()
+        private void RefreshChart() => _ = RefreshChartAsync();
+
+        /// <summary>
+        /// Bumped by every request to redraw. A pass draws only while the number it started with is still the current
+        /// one; requests made while a pass runs are served by one more pass that reads the state current at its start.
+        /// </summary>
+        private int _refreshGeneration;
+        private Task _refreshLoop = Task.CompletedTask;
+
+        /// <summary>
+        /// The one path that changes what the Explorer plots. Requests a pass and returns a task that completes when the
+        /// plot reflects the state at the time of the call or later (awaited by callers that must know when a
+        /// seconds-long recompute has finished). A burst of requests is served by a single pass, the latest state wins,
+        /// and passes never overlap, so at most one embedding is being computed at any time.
+        /// </summary>
+        private Task RefreshChartAsync()
         {
-            _pendingRefreshes.RemoveAll(t => t.IsCompleted);
-            _pendingRefreshes.Add(RefreshChartAsync());
+            _refreshGeneration++;
+            if (_refreshLoop.IsCompleted)
+                _refreshLoop = RunRefreshLoopAsync();
+            return _refreshLoop;
         }
 
-        private readonly List<Task> _pendingRefreshes = new();
+        private async Task RunRefreshLoopAsync()
+        {
+            int served;
+            do
+            {
+                // Let the rest of a burst (one handler often asks several times) arrive before the pass reads the state.
+                await Task.Yield();
+                served = _refreshGeneration;
+                await RefreshPassAsync(served);
+            }
+            while (served != _refreshGeneration);
+        }
 
-        /// <summary>Completes when no fire-and-forget redraw is running, including any started while waiting.</summary>
+        /// <summary>True when a newer request has arrived since the pass numbered <paramref name="generation"/> began.</summary>
+        private bool IsStaleRefresh(int generation) => generation != _refreshGeneration;
+
+        /// <summary>Completes when no redraw is running, including any requested while waiting.</summary>
         public async Task WhenChartIdleAsync()
         {
-            while (true)
+            while (!_refreshLoop.IsCompleted)
             {
-                _pendingRefreshes.RemoveAll(t => t.IsCompleted);
-                if (_pendingRefreshes.Count == 0)
-                    return;
                 try
                 {
-                    await Task.WhenAll(_pendingRefreshes.ToArray());
+                    await _refreshLoop;
                 }
                 catch (Exception ex)
                 {
@@ -1756,10 +1785,10 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Awaitable refresh, for callers that must know when the (possibly seconds-long) recompute has finished -
-        /// e.g. to re-enable the control that triggered it.
+        /// One redraw: legend, options, embedding, plot, header. After every wait it checks whether a newer request has
+        /// arrived; if so it stops without drawing, and the next pass draws the newer state.
         /// </summary>
-        private async Task RefreshChartAsync()
+        private async Task RefreshPassAsync(int generation)
         {
             _drawFailure = null;
             try
@@ -1916,31 +1945,40 @@ namespace SCPBrowser
                 mainWindow = Window.GetWindow(this) as MainWindow;
                 // Inside a project load the load owns the wait screen: report on it, never hide it.
                 bool loadOwnsOverlay = mainWindow?.IsLoadingProjectData == true;
-                if (mainWindow != null)
+                try
                 {
-                    string computeType = options.UseUmapView ? "UMAP" : "PCA";
-                    if (loadOwnsOverlay)
+                    if (mainWindow != null)
                     {
-                        mainWindow.LoadingOverlay.SetProgress($"Computing {computeType}...");
-                        await Task.Delay(50); // as below, so the order of work during a load is unchanged
-                    }
-                    else
-                    {
-                        if (willInvalidate && !ScatterPlot.NeedsPcaCompute)
-                            mainWindow.LoadingOverlay.SetMessage($"Recomputing {computeType}");
+                        string computeType = options.UseUmapView ? "UMAP" : "PCA";
+                        if (loadOwnsOverlay)
+                        {
+                            mainWindow.LoadingOverlay.SetProgress($"Computing {computeType}...");
+                            await Task.Delay(50); // as below, so the order of work during a load is unchanged
+                        }
                         else
-                            mainWindow.LoadingOverlay.SetMessage($"Computing {computeType}");
-                        mainWindow.LoadingOverlay.SetProgress("This may take a moment...");
-                        mainWindow.LoadingOverlay.Show();
-                        await Task.Delay(50); // Let UI render the overlay
+                        {
+                            if (willInvalidate && !ScatterPlot.NeedsPcaCompute)
+                                mainWindow.LoadingOverlay.SetMessage($"Recomputing {computeType}");
+                            else
+                                mainWindow.LoadingOverlay.SetMessage($"Computing {computeType}");
+                            mainWindow.LoadingOverlay.SetProgress("This may take a moment...");
+                            mainWindow.LoadingOverlay.Show();
+                            await Task.Delay(50); // Let UI render the overlay
+                        }
                     }
+
+                    // Precompute on a background thread; UpdatePlot then draws from the filled caches. Skipped when a
+                    // newer request arrived during the delay: the next pass computes for that state instead.
+                    if (!IsStaleRefresh(generation))
+                        await ScatterPlot.PrecomputeIfNeededAsync(_currentData, options);
                 }
-
-                // Precompute on background thread — caches will be filled when UpdatePlot runs
-                await ScatterPlot.PrecomputeIfNeededAsync(_currentData, options);
-
-                if (!loadOwnsOverlay)
-                    mainWindow?.LoadingOverlay.Hide();
+                finally
+                {
+                    if (!loadOwnsOverlay)
+                        mainWindow?.LoadingOverlay.Hide();
+                }
+                if (IsStaleRefresh(generation))
+                    return;
             }
 
             ScatterPlot.UpdatePlot(_currentData, options);

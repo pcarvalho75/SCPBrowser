@@ -162,6 +162,11 @@ namespace SCPBrowser
             // Subscribe to ProjectBrowser cascade-delete completion so we can reload data
             ProjectBrowserDialog.ConditionDeleted += ProjectBrowserDialog_ConditionDeleted;
 
+            // What these views keep of the open project goes with it (MainWindow.Session.cs).
+            RegisterProjectReset("Protein Groups", MainControlTab.ResetForProjectSwitch);
+            RegisterProjectReset("Protein Matrix", ProteinMatrixTab.ResetForProjectSwitch);
+            RegisterProjectReset("Export", ExportPLPControl.ResetForProjectSwitch);
+
             // The Plate Data tab counts each plate's distinct proteins and peptides from the loaded data, and both
             // box plots of identifications per run read their values from it. The plots take plate colors from
             // PlateFilterControl (the single source) and condition colors from the Explorer legend.

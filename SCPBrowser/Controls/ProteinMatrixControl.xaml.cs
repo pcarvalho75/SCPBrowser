@@ -131,6 +131,28 @@ namespace SCPBrowser
         /// What the Protein Matrix shows: one column per run, one row per protein group, header colours by condition,
         /// the proteins marked as contaminants and the rows selected. Reads only.
         /// </summary>
+        /// <summary>
+        /// Forgets the open project: its data, table, annotations, contaminant marks and database path, so nothing of it
+        /// is shown, exported or written (Apply Contaminants) once another project is open. Registered as the matrix's
+        /// reset for a project switch.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            _currentData = null;
+            _hvpResults = null;
+            _hvpLookup = null;
+            _bioConditionHeaderColors = null;
+            _fullDataTable = null;
+            _proteinAnnotations = null;
+            _contaminantIds.Clear();
+            _projectDbPath = null;
+            ProteinMatrixGrid.ItemsSource = null;
+            ProteinMatrixGrid.Columns.Clear();
+            SearchTextBox.Text = string.Empty;
+            StatusText.Text = "No data to display";
+            ExportButton.IsEnabled = false;
+        }
+
         public Models.ViewState DescribeState()
         {
             var inv = CultureInfo.InvariantCulture;

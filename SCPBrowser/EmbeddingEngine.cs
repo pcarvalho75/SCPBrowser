@@ -451,7 +451,8 @@ namespace SCPBrowser
 
             /// <summary>
             /// Builds the preprocessed matrix for dimensionality reduction.
-            /// Pipeline: select proteins (HVP or all) → log2 transform → ComBat → z-score scaling → clip.
+            /// Pipeline: select proteins (HVP or all) → log2 transform → ComBat → z-score scaling → clip
+            /// (<see cref="ZScoreColumns"/>; on measured values only when the settings say so).
             /// </summary>
             private double[,] BuildPreprocessedMatrix(
                 ProteomicsData data,
@@ -683,7 +684,12 @@ namespace SCPBrowser
                         .Select(rf => _currentOptions.BatchLabelPerFile.TryGetValue(rf, out int plateId) ? plateId : 0)
                         .ToList();
 
-                    if (batchLabels.Distinct().Count() >= 2)
+                    if (batchLabels.Distinct().Count() >= 2 && settings?.CombatOnObservedValues == true)
+                    {
+                        // Estimated and applied on the measured values; the missing ones are filled afterwards.
+                        CorrectMeasuredBatches(matrix, observed, batchLabels, BuildConditionCovariate(rawFiles), settings.MissingValues);
+                    }
+                    else if (batchLabels.Distinct().Count() >= 2)
                     {
                         var combat = new ComBatService();
                         var covariate = BuildConditionCovariate(rawFiles); // biological condition, or null if unusable
@@ -779,45 +785,125 @@ namespace SCPBrowser
 
                 // Z-score scaling per protein column (if enabled)
                 if (settings != null && settings.ZScoreScale)
-                {
-                    double clipMax = settings.ClipMaxValue;
-                    for (int j = 0; j < nProteins; j++)
-                    {
-                        // Compute mean
-                        double sum = 0;
-                        for (int i = 0; i < nSamples; i++)
-                            sum += matrix[i, j];
-                        double mean = sum / nSamples;
-
-                        // Compute std dev
-                        double sumSq = 0;
-                        for (int i = 0; i < nSamples; i++)
-                        {
-                            double diff = matrix[i, j] - mean;
-                            sumSq += diff * diff;
-                        }
-                        double std = Math.Sqrt(sumSq / nSamples);
-
-                        // Scale and clip
-                        if (std > 1e-12)
-                        {
-                            for (int i = 0; i < nSamples; i++)
-                            {
-                                double scaled = (matrix[i, j] - mean) / std;
-                                matrix[i, j] = Math.Clamp(scaled, -clipMax, clipMax);
-                            }
-                        }
-                        else
-                        {
-                            // Zero variance: set to 0
-                            for (int i = 0; i < nSamples; i++)
-                                matrix[i, j] = 0;
-                        }
-                    }
-
-                }
+                    ZScoreColumns(matrix, observed, settings.ClipMaxValue, settings.ScaleOnObservedValues);
 
                 return matrix;
+            }
+
+            /// <summary>
+            /// Batch correction on the measured values (<see cref="ComBatService.ApplyOnObserved"/>), with the biological
+            /// condition protected when it can be, then the missing values filled from the corrected ones: each protein's
+            /// mean over the cells where it was measured, or 0 with <see cref="Models.MissingValueMode.Zero"/>. Writes
+            /// the corrected matrix into <paramref name="matrix"/> and any fallback or skipped protein into the warning.
+            /// </summary>
+            private void CorrectMeasuredBatches(double[,] matrix, bool[,] observed, List<int> batchLabels, List<int> covariate,
+                Models.MissingValueMode missingValues)
+            {
+                var combat = new ComBatService();
+                var result = covariate != null
+                    ? combat.ApplyOnObserved(matrix, observed, batchLabels, covariate)
+                    : combat.ApplyOnObserved(matrix, observed, batchLabels);
+                if (result.Success)
+                {
+                    if (covariate == null)
+                        _batchCorrectionWarning = "Batch correction: no biological condition set, corrected for plate only (biology not protected).";
+                }
+                else if (covariate != null)
+                {
+                    result = combat.ApplyOnObserved(matrix, observed, batchLabels);
+                    _batchCorrectionWarning = result.Success
+                        ? "Batch correction: biological condition is confounded with plate, corrected for plate only; condition differences that align with plates may be removed."
+                        : "Batch correction failed (" + result.ErrorMessage + "), showing uncorrected data.";
+                }
+                else
+                {
+                    _batchCorrectionWarning = "Batch correction failed (" + result.ErrorMessage + "), showing uncorrected data.";
+                }
+                if (!result.Success)
+                    return;
+                if (result.FeaturesNotCorrected > 0)
+                    _batchCorrectionWarning = (_batchCorrectionWarning == null ? "" : _batchCorrectionWarning + " ") +
+                        $"Batch correction: {result.FeaturesNotCorrected} protein(s) measured in only one plate, or whose cells cannot separate condition from plate, were left uncorrected.";
+
+                var corrected = result.CorrectedData;
+                int nSamples = matrix.GetLength(0), nProteins = matrix.GetLength(1);
+                for (int j = 0; j < nProteins; j++)
+                {
+                    double sum = 0;
+                    int n = 0;
+                    for (int i = 0; i < nSamples; i++)
+                        if (observed[i, j]) { sum += corrected[i, j]; n++; }
+                    double fill = missingValues == Models.MissingValueMode.ProteinMean && n > 0 ? sum / n : 0;
+                    for (int i = 0; i < nSamples; i++)
+                        matrix[i, j] = observed[i, j] ? corrected[i, j] : fill;
+                }
+            }
+
+            /// <summary>
+            /// Z-scores every protein column of <paramref name="matrix"/> (rows are cells) in place and clips the result
+            /// to plus or minus <paramref name="clipMax"/>; a column with no spread becomes 0.
+            /// <para>
+            /// With <paramref name="observedOnly"/> the mean and standard deviation come from the cells where the protein
+            /// was measured (<paramref name="observed"/>), and the other cells are set to 0, the protein's centre. Without
+            /// it (the rule of projects made before this option) both come from every cell after missing values were
+            /// filled: a protein measured in a fraction f of the cells and filled with its mean then has a standard
+            /// deviation about sqrt(f) times its real one, so at 5% its measured cells get z-scores about 4.5 times too
+            /// large and the sparsest proteins dominate the embedding.
+            /// </para>
+            /// </summary>
+            public static void ZScoreColumns(double[,] matrix, bool[,] observed, double clipMax, bool observedOnly)
+            {
+                int nSamples = matrix.GetLength(0);
+                int nProteins = matrix.GetLength(1);
+                for (int j = 0; j < nProteins; j++)
+                {
+                    double sum = 0;
+                    int n = 0;
+                    for (int i = 0; i < nSamples; i++)
+                    {
+                        if (observedOnly && !observed[i, j])
+                            continue;
+                        sum += matrix[i, j];
+                        n++;
+                    }
+                    if (n == 0)
+                    {
+                        for (int i = 0; i < nSamples; i++)
+                            matrix[i, j] = 0;
+                        continue;
+                    }
+                    double mean = sum / n;
+
+                    double sumSq = 0;
+                    for (int i = 0; i < nSamples; i++)
+                    {
+                        if (observedOnly && !observed[i, j])
+                            continue;
+                        double diff = matrix[i, j] - mean;
+                        sumSq += diff * diff;
+                    }
+                    double std = Math.Sqrt(sumSq / n);
+
+                    if (std > 1e-12)
+                    {
+                        for (int i = 0; i < nSamples; i++)
+                        {
+                            if (observedOnly && !observed[i, j])
+                            {
+                                matrix[i, j] = 0;
+                                continue;
+                            }
+                            double scaled = (matrix[i, j] - mean) / std;
+                            matrix[i, j] = Math.Clamp(scaled, -clipMax, clipMax);
+                        }
+                    }
+                    else
+                    {
+                        // Zero variance: set to 0
+                        for (int i = 0; i < nSamples; i++)
+                            matrix[i, j] = 0;
+                    }
+                }
             }
 
             /// <summary>
@@ -1142,6 +1228,17 @@ namespace SCPBrowser
                 i0 = i1 + 1;
             }
             return r;
+        }
+
+        /// <summary>
+        /// The matrix PCA is computed on (cells by proteins, after selection, log transform, normalisation, filling,
+        /// depth regression, batch correction, smoothing and scaling), with the proteins and cells of its columns and
+        /// rows, exactly as <see cref="ComputePca"/> builds it from these options. For checks and comparisons.
+        /// </summary>
+        public double[,] PreparePcaInput(ProteomicsData data, out List<string> proteins, out List<string> rawFiles)
+        {
+            var settings = _currentOptions?.DimRedSettings ?? DimensionReductionSettings.CreateDefaults();
+            return BuildPreprocessedMatrix(data, settings, out proteins, out rawFiles);
         }
 
         public void ComputePca(ProteomicsData data)

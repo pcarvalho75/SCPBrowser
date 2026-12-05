@@ -1211,8 +1211,9 @@ namespace SCPBrowser
             _viewTransform = _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             _plotRenderer.DrawAxesAndGrid(PlotCanvas, canvasWidth, canvasHeight);
 
-            // A run without a TIC has no place on these axes.
-            var placed = rawFiles.Select((run, i) => (run, i)).Where(x => ticValues[x.i] > 0)
+            // A run whose TIC is zero or less has no place on these axes and is left out. (A TIC that is not a number
+            // is not "zero or less": such a run stays among the points, as it always has.)
+            var placed = rawFiles.Select((run, i) => (run, i)).Where(x => !(ticValues[x.i] <= 0))
                 .Select(x => new PlacedRun(x.run, 0, 0, _viewTransform.DataToScreen(peptideCounts[x.i], ticValues[x.i])));
             _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, MaxContaminantRatio(rawFiles, data));
             ShowPoints();

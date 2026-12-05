@@ -52,5 +52,8 @@ namespace SCPBrowser
         public string BatchInfo { get; set; }
         public string AgeRange { get; set; }
         public double PriorWeight { get; set; } = 1.0;
+
+        /// <summary>Whether the cell type is a candidate in classification (its check box in the reference browser).</summary>
+        public bool IsIncluded { get; set; } = true;
     }
 }

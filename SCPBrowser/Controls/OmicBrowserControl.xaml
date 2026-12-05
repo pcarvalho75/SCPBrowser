@@ -178,7 +178,7 @@ Location: SCPBrowser/Controls/OmicBrowserControl.xaml
                                         <!-- Enable/Disable checkbox -->
                                         <CheckBox Grid.Column="0" Grid.RowSpan="2"
                                                   x:Name="EnabledCheckBox"
-                                                  IsChecked="True"
+                                                  IsChecked="{Binding IsIncluded, Mode=TwoWay}"
                                                   VerticalAlignment="Center"
                                                   Margin="0,0,8,0"
                                                   ToolTip="Uncheck to exclude from classification"

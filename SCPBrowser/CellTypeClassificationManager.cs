@@ -204,7 +204,7 @@ namespace SCPBrowser
                 progressReporter?.ReportMessage("Checking for existing cell type classifications...");
 
                 var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
-                var existingPredictions = await cellTypeService.LoadCellTypeClassificationsAsync(importId);
+                var existingPredictions = await cellTypeService.LoadCellTypeClassificationsAsync();
 
                 // Only serve stored rows if they were produced by the ACTIVE method — otherwise a method switch would
                 // silently display the other classifier's results. On a method mismatch, fall through and recompute.
@@ -244,6 +244,7 @@ namespace SCPBrowser
             var classifier = _classifier;
             var reference = _database;
             string method = classifier?.MethodName ?? ClassificationMethod;
+            string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);
             long pass = Interlocked.Increment(ref _passVersion);
             var predictions = await Task.Run(() => ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy));
 
@@ -261,8 +262,8 @@ namespace SCPBrowser
                 var saveCellTypeService = new CellTypeClassificationService(projectDatabasePath);
                 // Always clear before saving: a method switch replaces the other classifier's rows wholesale so the
                 // table never mixes methods (the table is single-method-at-a-time by design).
-                await saveCellTypeService.DeleteAllCellTypeClassificationsAsync(importId);
-                await saveCellTypeService.SaveCellTypeClassificationsAsync(importId, predictions, method);
+                await saveCellTypeService.DeleteAllCellTypeClassificationsAsync();
+                await saveCellTypeService.SaveCellTypeClassificationsAsync(predictions, method, parameters);
 
                 // 6. Store in cache (keyed to this project + import + method) and return
                 _cachedPredictions = predictions;
@@ -651,10 +652,10 @@ namespace SCPBrowser
         /// <summary>
         /// Deletes all classifications from database and clears cache
         /// </summary>
-        public async Task DeleteAllClassificationsAsync(string projectDatabasePath, int importId)
+        public async Task DeleteAllClassificationsAsync(string projectDatabasePath)
         {
             var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
-            await cellTypeService.DeleteAllCellTypeClassificationsAsync(importId);
+            await cellTypeService.DeleteAllCellTypeClassificationsAsync();
             ClearCache();
 
         }

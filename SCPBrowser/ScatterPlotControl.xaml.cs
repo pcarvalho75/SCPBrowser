@@ -97,6 +97,10 @@ namespace SCPBrowser
         // Runs excluded by contaminant ratio cutoff (greyed in Explorer, excluded from PCA/UMAP)
         public HashSet<string>? ContaminantRatioExcludedRuns { get; set; }
         public double ContaminantRatioCutoff { get; set; } = 1.0;
+
+        // Runs left out of the analyses by hand (greyed in Explorer, excluded from PCA/UMAP, kept in the selection so
+        // the Selected Points grid can tick them back)
+        public HashSet<string>? ExcludedByHandRuns { get; set; }
     }
 
     public class PlotSelectionChangedEventArgs : EventArgs
@@ -451,7 +455,7 @@ namespace SCPBrowser
             if (point == null) return;
             Color? moduleColor = ModuleColor(point);
 
-            if (isSelected)
+            if (isSelected && _currentOptions?.ExcludedByHandRuns?.Contains(point.RunName) != true)
             {
                 point.FillColor = moduleColor ?? point.BaseColor;
                 point.StrokeColor = PointLayer.Outline;
@@ -1040,8 +1044,8 @@ namespace SCPBrowser
 
             // A legend set holds the ticked values of its category: an empty set means none is ticked, and a null set
             // means the category is not filtered. With no filter of any kind and no user action, keep all selected.
-            bool hasContaminantExclusions = _currentOptions?.ContaminantRatioExcludedRuns != null &&
-                _currentOptions.ContaminantRatioExcludedRuns.Count > 0;
+            bool hasContaminantExclusions = (_currentOptions?.ContaminantRatioExcludedRuns != null &&
+                _currentOptions.ContaminantRatioExcludedRuns.Count > 0) || _currentOptions?.ExcludedByHandRuns?.Count > 0;
 
             bool hasNoFilters = checkedCellTypes == null &&
                                checkedBioConditions == null &&
@@ -1075,6 +1079,12 @@ namespace SCPBrowser
                 {
                     point.ExclusionReasons |= ExclusionReason.ContaminantRatio;
                     details.Add($"Contaminant ratio {point.ContaminantRatio * 100:F1}% > {cutoffPercent:F0}% cutoff");
+                }
+                bool isExcludedByHand = _currentOptions?.ExcludedByHandRuns?.Contains(point.RunName) == true;
+                if (isExcludedByHand)
+                {
+                    point.ExclusionReasons |= ExclusionReason.ExcludedByHand;
+                    details.Add("Excluded by hand");
                 }
 
                 // Lasso check

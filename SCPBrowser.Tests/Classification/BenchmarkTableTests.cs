@@ -102,6 +102,15 @@ public class BenchmarkTableTests
         Assert.Equal(18, rows.First(r => r.Regime.Name == "Leave-one-out").Predictions);
         Assert.Equal(3 * 12, rows.First(r => r.Regime.Name.StartsWith("Reference")).Predictions);
         Assert.Equal(100, rows.Single(r => r.Scorer == ClassifierBenchmark.Scorer.QScore && r.Channel == 0 && r.Regime.Name == "Leave-one-out").ReviewPercent);
+        foreach (var r in rows)
+        {
+            // Leave-one-out: binomial over the 18 cells; k-cell: spread of the 3 draw accuracies over the square root of 3.
+            double p = r.AccuracyPercent / 100;
+            if (r.Regime.ReferenceCellsPerClass == null)
+                Assert.Equal(100 * Math.Sqrt(p * (1 - p) / 18), r.StandardErrorPoints, 9);
+            else
+                Assert.False(double.IsNaN(r.StandardErrorPoints));
+        }
         Assert.Equal(3, openSet.Count);
 
         string folder = TestData.NewScratchFolder("benchmark-table");

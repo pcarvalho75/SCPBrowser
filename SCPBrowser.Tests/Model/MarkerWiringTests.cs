@@ -68,6 +68,18 @@ public class MarkerWiringTests(ITestOutputHelper output)
         Assert.Equal(MarkerStrength.Strong, Assert.Single(Predict(bound, markers).MarkerTerms!).Marker.Strength);
     }
 
+    /// <summary>A result shown under another label (the confidence threshold's copy) keeps its marker lines.</summary>
+    [Fact]
+    public void ARelabelledResultKeepsItsMarkerLines()
+    {
+        var result = Predict(new ProfileMethodClassifier(ToyReference()), new Dictionary<string, HashSet<string>> { ["Beta"] = new(["LO"]) });
+
+        var copy = ConfidenceThresholdView.Relabelled(result, ConfidenceThresholdView.Undetermined);
+
+        Assert.Same(result.MarkerTerms, copy.MarkerTerms);
+        Assert.Single(copy.MarkerTerms!);
+    }
+
     [Fact]
     public void OnlyAProfileClassifierIsBoundAndNoMarkersMeansNoLines()
     {

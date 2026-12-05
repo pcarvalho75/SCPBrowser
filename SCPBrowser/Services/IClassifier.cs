@@ -58,6 +58,9 @@ namespace SCPBrowser.Services
         public string MethodName => "Quantitative";
         public IReadOnlyDictionary<string, HashSet<string>> MarkerSets => _scorer.Signatures;
 
+        /// <summary>The weight of each channel in the pooled score, in channel order.</summary>
+        public IReadOnlyList<double> ChannelWeights => _scorer.ChannelWeights;
+
         public CellTypePredictionResult PredictCellType(
             Dictionary<string, double> abundances,
             Dictionary<string, HashSet<string>> keyMarkers,
@@ -72,6 +75,19 @@ namespace SCPBrowser.Services
             double median = abundances.Count > 0
                 ? abundances.Values.OrderBy(x => x).ElementAt(abundances.Count / 2) : 0.0;
 
+            // The prior term the scorer applied to each candidate class: ln(normalised weight / uniform), over the
+            // classes that were not excluded, a missing weight counting as 1 and every weight at least 0.01.
+            var priorAdjustment = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            if (priorWeights != null && priorWeights.Count > 0)
+            {
+                var clamped = r.Probabilities.Keys.ToDictionary(c => c, c => Math.Max(priorWeights.TryGetValue(c, out var w) ? w : 1.0, 0.01),
+                                                                StringComparer.OrdinalIgnoreCase);
+                double total = 0;
+                foreach (var c in r.Probabilities.Keys) total += clamped[c];
+                double uniform = 1.0 / r.Probabilities.Count;
+                foreach (var c in r.Probabilities.Keys) priorAdjustment[c] = Math.Log(clamped[c] / total / uniform);
+            }
+
             // Insert best-first so Scores.First() is the winner (matches CellTypePredictor's OrderByDescending pattern).
             // The scorer's own winner goes first: on a tie it was chosen by the profile correlation, not by order.
             foreach (var kv in r.Probabilities.OrderBy(p => string.Equals(p.Key, r.TopClass, StringComparison.Ordinal) ? 0 : 1)
@@ -82,6 +98,8 @@ namespace SCPBrowser.Services
                 {
                     CompositeScore = kv.Value,
                     SpearmanCorrelation = r.Channels.TryGetValue(cls, out var ch) ? ch[0] : 0.0,
+                    Channels = ch == null ? null : (double[])ch.Clone(),
+                    PriorAdjustment = priorAdjustment.TryGetValue(cls, out var prior) ? prior : 0.0,
                     // No redesign analogue — neutral so a stray read is harmless; display gated to Standard anyway.
                     SpecificityScore = 0.0,
                     HypergeometricPValue = 1.0,

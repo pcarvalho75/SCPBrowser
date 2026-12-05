@@ -1207,23 +1207,18 @@ namespace SCPBrowser
             int k = (KValueBox?.Value is int v && v >= 1) ? v : _lastK;
             _lastK = k;
 
-            // Cluster on the DISPLAYED coordinates: PCA/UMAP store the embedding in XData/YData, but the default
-            // Peptide/TIC view leaves those at 0 — so there we cluster on the actual axis values (peptide count, TIC).
-            // KMeansClusteringService z-scores per dimension, so the wildly different peptide-vs-TIC scales are handled.
+            // Cluster on the DISPLAYED coordinates: the embedding in PCA and UMAP, and in the Peptide/TIC view the axis
+            // values as drawn (log10 when log-log is on). KMeansClusteringService z-scores per dimension, so the wildly
+            // different peptide-vs-TIC scales are handled.
             var viewItem = ViewModeComboBox.SelectedItem as ComboBoxItem;
             string viewMode = viewItem?.Tag?.ToString() ?? "PeptideTic";
-            bool dimReduced = viewMode == "PCA" || viewMode == "UMAP";
+            bool logLog = LogLogCheckBox.IsChecked == true;
 
             int n = pts.Count;
-            var coords = new double[n][];
+            var coords = KMeansDisplayedAxes.Coordinates(pts, viewMode, logLog);
             var fitMask = new bool[n];
             for (int i = 0; i < n; i++)
-            {
-                coords[i] = dimReduced
-                    ? new[] { pts[i].XData, pts[i].YData }
-                    : new[] { (double)pts[i].PeptideCount, pts[i].TicValue };
                 fitMask[i] = (pts[i].ExclusionReasons & ExclusionReason.ContaminantRatio) == 0;
-            }
 
             mainWindow?.LoadingOverlay.SetProgress($"Running k-means (k={k}) on {n:N0} cells…");
 
@@ -1250,7 +1245,7 @@ namespace SCPBrowser
             if (_currentSelectedPoints != null && _currentSelectedPoints.Count > 0)
                 SelectedPointsGridPanel.UpdateGrid(BuildSelectedPointsGrid(_currentSelectedPoints));
 
-            string basis = $"{CurrentViewBasis()}, k={result.K}";
+            string basis = $"{KMeansDisplayedAxes.Basis(viewMode, logLog)}, k={result.K}";
             if (KMeansStatusLabel != null) KMeansStatusLabel.Text = basis;
 
             UpdatePieChart("KMeans");
@@ -1319,19 +1314,6 @@ namespace SCPBrowser
         private static int ParseClusterId(string label) =>
             !string.IsNullOrEmpty(label) && label.StartsWith("Cluster ", StringComparison.OrdinalIgnoreCase)
                 && int.TryParse(label.Substring(8), out int n) && n >= 1 ? n - 1 : -1;
-
-        /// <summary>Short label for the axes k-means clustered on, e.g. "UMAP axes" — for the legend + persisted basis.</summary>
-        private string CurrentViewBasis()
-        {
-            var item = ViewModeComboBox.SelectedItem as ComboBoxItem;
-            string viewMode = item?.Tag?.ToString() ?? "PeptideTic";
-            return viewMode switch
-            {
-                "PCA" => "PCA axes",
-                "UMAP" => "UMAP axes",
-                _ => "Peptide/TIC axes"
-            };
-        }
 
         private System.Windows.Threading.DispatcherTimer _kmeansDebounce;
 

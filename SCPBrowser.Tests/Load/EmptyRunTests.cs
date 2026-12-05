@@ -76,7 +76,7 @@ public sealed class EmptyRunTests
         string project = Path.Combine(folder, "project.db");
         await new ProjectDatabaseService(project).CreateProjectAsync("empty run", "");
         await new PlateService(project).CreatePlateAsync(new PlateInfo { PlateName = "Plate 1" });
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         // In the project's imports folder, where the dialog reads a report without asking to copy it.
         string imports = Path.Combine(folder, "imports");
         Directory.CreateDirectory(imports);

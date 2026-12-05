@@ -3735,7 +3735,7 @@ namespace SCPBrowser
 
             // The key markers' strengths and directions, from the same settings the caller read the key markers from.
             var markerOptions = keyMarkers == null ? null
-                : (await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser)).MarkerOptions;
+                : (await ClassificationSettingsStore.CurrentAsync(session.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser)).MarkerOptions;
             var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                 proteomicsData,
                 session.ReferenceDatabasePath,

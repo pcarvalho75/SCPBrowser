@@ -631,26 +631,20 @@ namespace SCPBrowser
 
                 if (loadReferences)
                     await LoadTranscriptomicReferenceAsync();
-                await LoadGoEnrichmentAsync();
 
-                // Both loaders report a missing reference / unconfigured GO database into StatusText, and this line
-                // used to overwrite that unconditionally - so the two warnings that gate the classification half of
-                // the pipeline were never actually seen. Carry them forward next to the run count instead of
-                // silently claiming an unqualified success.
+                // The reference loader reports a missing reference into StatusText, and this line used to overwrite
+                // that unconditionally, so the warning that gates the classification half of the pipeline was never
+                // seen. Carry it forward next to the run count instead of silently claiming an unqualified success.
                 var loadSummary = $"Loaded successfully: {_currentData.TotalRawFiles} runs";
                 var missing = new List<string>();
                 if (!_cellTypeClassificationManager.IsLoaded)
                     missing.Add("no reference profile imported (Import → Omic Profile...)");
-                if (_goEnrichmentResults == null)
-                    missing.Add("no GO enrichment (Utils → GO Database...)");
                 StatusText.Text = missing.Count > 0
                     ? $"{loadSummary} — {string.Join("; ", missing)}"
                     : loadSummary;
                 string? removal = BackgroundRemoval?.Describe();
                 if (!string.IsNullOrEmpty(removal))
                     StatusText.Text += $" | Negative controls: {removal}";
-                if (_goEnrichmentResults != null && _goEnrichmentManager.ParentRelationsWarning is string warning)
-                    StatusText.Text = $"{warning}\n{StatusText.Text}";
 
                 if (mainWindow != null)
                 {

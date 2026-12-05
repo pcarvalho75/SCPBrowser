@@ -16,6 +16,7 @@
             <Canvas.ContextMenu>
                 <ContextMenu>
                     <MenuItem Header="Save Image..." Click="MenuSavePlotImage_Click"/>
+                    <MenuItem Header="Copy Image" Click="MenuCopyPlotImage_Click"/>
                 </ContextMenu>
             </Canvas.ContextMenu>
         </Canvas>

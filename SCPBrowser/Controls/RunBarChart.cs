@@ -29,6 +29,8 @@ namespace SCPBrowser
         public bool IsBlank { get; init; }
         /// <summary>A blank left out of the background estimate: drawn hollow, as in the box plot.</summary>
         public bool IsLeftOutBlank { get; init; }
+        /// <summary>Counted in the group's n: the runs the box plot of the same group uses for its statistics.</summary>
+        public bool InStatistics { get; init; } = true;
         /// <summary>Context for the hover label, such as the run's plate or condition.</summary>
         public string Detail { get; init; } = string.Empty;
     }
@@ -39,6 +41,9 @@ namespace SCPBrowser
         public string Key { get; init; } = string.Empty;
         public string Label { get; init; } = string.Empty;
         public IReadOnlyList<RunBar> Bars { get; init; } = Array.Empty<RunBar>();
+
+        /// <summary>The group's n: its bars counted in the statistics, the same runs the box plot uses.</summary>
+        public int StatisticsCount => Bars.Count(b => b.InStatistics);
     }
 
     /// <summary>Raised with the run and the part clicked: true for the removed part on top, false for the kept part.</summary>
@@ -232,7 +237,7 @@ namespace SCPBrowser
                     semiBold: _highlightedKey == group.Key && !forExport);
                 label.TextAlignment = TextAlignment.Center;
                 dc.DrawText(label, new Point((groupStart + groupEnd) / 2 - label.MaxTextWidth / 2, plot.Bottom + 10));
-                var n = Text($"n={group.Bars.Count}", 9.5, TickTextColor, ppd);
+                var n = Text($"n={group.StatisticsCount}", 9.5, TickTextColor, ppd);
                 dc.DrawText(n, new Point((groupStart + groupEnd) / 2 - n.Width / 2, plot.Bottom + 10 + label.Height));
                 if (muted) dc.Pop();
                 x += slot * gapSlots;

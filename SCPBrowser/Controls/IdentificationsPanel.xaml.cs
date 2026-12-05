@@ -290,7 +290,7 @@ namespace SCPBrowser
             string PlateName(int? plateId) =>
                 plateId.HasValue && plateNames.TryGetValue(plateId.Value, out var name) ? name : "No plate";
 
-            BoxPlotRun ToDot(ResolvedRun run, Color color, string detail) => new()
+            BoxPlotRun ToDot(ResolvedRun run, Color color, string detail, bool leftOutOfBox = false) => new()
             {
                 RunName = run.File.RawFileName,
                 Value = run.Value,
@@ -298,6 +298,7 @@ namespace SCPBrowser
                 IsExcluded = run.IsExcluded,
                 Detail = detail,
                 IsHollow = run.IsLeftOutBlank,
+                IsLeftOutOfBox = leftOutOfBox,
                 ValueText = run.Kept.HasValue
                     ? $"{run.Kept.Value.ToString("N0", CultureInfo.CurrentCulture)} / {run.Raw.ToString("N0", CultureInfo.CurrentCulture)}"
                     : null,
@@ -321,8 +322,9 @@ namespace SCPBrowser
                 foreach (var plate in _plates)
                 {
                     var color = PlateColor(plate.PlateId);
+                    // A plate's box describes its cells: its blank runs are drawn but kept out of the box and n.
                     var plateRuns = placed.Where(r => r.File.PlateId == plate.PlateId)
-                        .Select(r => ToDot(r, color, r.File.BiologicalCondition ?? string.Empty))
+                        .Select(r => ToDot(r, color, r.File.BiologicalCondition ?? string.Empty, leftOutOfBox: r.IsBlank))
                         .ToList();
                     categories.Add(new BoxPlotCategory
                     {
@@ -450,6 +452,7 @@ namespace SCPBrowser
                         IsExcluded = run.IsExcluded,
                         IsBlank = run.IsBlank,
                         IsLeftOutBlank = run.IsLeftOutBlank,
+                        InStatistics = dot.InStatistics,
                         Detail = dot.Detail
                     };
                 }).ToList()
@@ -532,6 +535,10 @@ namespace SCPBrowser
                 parts.Add(points == PlotPoints.All
                     ? $"{Plural(excluded, "manually excluded " + unit)} {(excluded == 1 ? "is" : "are")} drawn as {(excluded == 1 ? "a ring" : "rings")} and left out of the boxes and n."
                     : $"{Plural(excluded, "manually excluded " + unit)} {(excluded == 1 ? "is" : "are")} left out of the boxes and n.");
+            int blanksOutOfBoxes = _grouping == IdentificationGrouping.Plate ? _plottedRuns.Count(r => r.IsBlank) : 0;
+            if (blanksOutOfBoxes > 0)
+                parts.Add($"{Plural(blanksOutOfBoxes, "blank " + unit)} of the negative controls {(blanksOutOfBoxes == 1 ? "is" : "are")} "
+                          + (ShowingBars ? "drawn but not counted in n." : "left out of the plate boxes and n."));
             if (ShowAfterRemoval && !ShowingBars)
                 parts.Add("Values after negative-control background removal (blanks as loaded); the hover label shows kept / identified.");
             int leftOut = _plottedRuns.Count(r => r.IsLeftOutBlank);

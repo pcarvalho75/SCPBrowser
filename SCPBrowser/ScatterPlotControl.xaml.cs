@@ -152,6 +152,12 @@ namespace SCPBrowser
         public bool NeedsPcaCompute => _pcaResult == null;
         public bool NeedsUmapCompute => _umapResult == null;
 
+        /// <summary>
+        /// The data-to-screen transform of the view drawn last (its own ranges, margins and inset); null when nothing
+        /// was plotted. The lasso and the hit test convert through it, never through another view's.
+        /// </summary>
+        private PlotTransform _viewTransform;
+
         /// <summary>The cells of the current lasso, by run name; null when there is no lasso.</summary>
         private HashSet<string> _lassoRunNames;
         /// <summary>The axes the lasso outline was drawn on (see <see cref="CurrentAxesKey"/>); shown only on them.</summary>
@@ -159,6 +165,9 @@ namespace SCPBrowser
 
         /// <summary>The run names the current lasso selected, or null when there is no lasso.</summary>
         public IReadOnlyCollection<string> LassoRunNames => _lassoRunNames;
+
+        /// <summary>The lasso outline in screen coordinates as last drawn (empty when hidden or absent).</summary>
+        public IReadOnlyList<Point> LassoOutline => _selectionManager.PolygonPointsScreen;
 
         /// <summary>True when the outline of the current lasso is on screen (it is only on the axes it was drawn on).</summary>
         public bool IsLassoOutlineShown => _selectionManager.GetSelectionPolygon().Visibility == Visibility.Visible;
@@ -1603,17 +1612,18 @@ namespace SCPBrowser
             _dataPoints = new List<DataPoint>();
             const double MarkerSize = 10;
 
+            // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
+            // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
+            // the frame line, leaving half the marker hanging outside it on the right and at the top.
+            var transform = new PlotTransform(umap1Min, umap1Max, umap2Min, umap2Max, logScale: false,
+                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: MarkerSize / 2.0 + 1, canvasWidth, canvasHeight);
+            _viewTransform = transform;
+
             for (int i = 0; i < rawFiles.Count; i++)
             {
-                double xNorm = (umap1[i] - umap1Min) / (umap1Max - umap1Min);
-                double yNorm = (umap2[i] - umap2Min) / (umap2Max - umap2Min);
-
-                // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
-                // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
-                // the frame line, leaving half the marker hanging outside it on the right and at the top.
-                double pad = MarkerSize / 2.0 + 1;
-                double screenX = MarginLeft + pad + xNorm * Math.Max(1, plotWidth - 2 * pad);
-                double screenY = canvasHeight - MarginBottom - pad - yNorm * Math.Max(1, plotHeight - 2 * pad);
+                Point screen = transform.DataToScreen(umap1[i], umap2[i]);
+                double screenX = screen.X;
+                double screenY = screen.Y;
 
                 // Determine color
                 Color markerColor = Color.FromRgb(100, 149, 237); // Default: cornflower blue
@@ -2050,6 +2060,7 @@ namespace SCPBrowser
                 return;
             }
             using var perf = PerfLog.Stage("redraw", $"view={(options.UseUmapView ? "umap" : options.UsePcaView ? "pca" : "qc")} runs={data.PeptideCountPerFile.Count}");
+            _viewTransform = null;
 
             var rawFiles = data.PeptideCountPerFile.Keys.ToList();
 
@@ -2089,6 +2100,7 @@ namespace SCPBrowser
 
             _plotRenderer.IsGeneMatrix = data.IsGeneMatrix;
             _plotRenderer.CalculateAxisRanges(peptideCounts, ticValues, options.UseLogLog);
+            _viewTransform = _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             _plotRenderer.DrawAxesAndGrid(PlotCanvas, canvasWidth, canvasHeight);
 
             if (options.UseCellTypeColoring && options.CellTypePredictions != null)
@@ -2222,17 +2234,18 @@ namespace SCPBrowser
             _dataPoints = new List<DataPoint>();
             const double MarkerSize = 10;
 
+            // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
+            // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
+            // the frame line, leaving half the marker hanging outside it on the right and at the top.
+            var transform = new PlotTransform(pc1Min, pc1Max, pc2Min, pc2Max, logScale: false,
+                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: MarkerSize / 2.0 + 1, canvasWidth, canvasHeight);
+            _viewTransform = transform;
+
             for (int i = 0; i < rawFiles.Count; i++)
             {
-                double xNorm = (pc1Scores[i] - pc1Min) / (pc1Max - pc1Min);
-                double yNorm = (pc2Scores[i] - pc2Min) / (pc2Max - pc2Min);
-
-                // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
-                // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
-                // the frame line, leaving half the marker hanging outside it on the right and at the top.
-                double pad = MarkerSize / 2.0 + 1;
-                double screenX = MarginLeft + pad + xNorm * Math.Max(1, plotWidth - 2 * pad);
-                double screenY = canvasHeight - MarginBottom - pad - yNorm * Math.Max(1, plotHeight - 2 * pad);
+                Point screen = transform.DataToScreen(pc1Scores[i], pc2Scores[i]);
+                double screenX = screen.X;
+                double screenY = screen.Y;
 
                 // Determine color
                 Color markerColor = Color.FromRgb(100, 149, 237); // Default: cornflower blue
@@ -2595,8 +2608,8 @@ namespace SCPBrowser
             double canvasWidth = PlotCanvas.ActualWidth;
             double canvasHeight = PlotCanvas.ActualHeight;
 
-            _selectionManager.RedrawSelectionFromDataCoordinates(
-                dataPoint => _plotRenderer.DataToScreen(dataPoint.X, dataPoint.Y, canvasWidth, canvasHeight));
+            var transform = _viewTransform ?? _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
+            _selectionManager.RedrawSelectionFromDataCoordinates(dataPoint => transform.DataToScreen(dataPoint.X, dataPoint.Y));
 
 
             if (updateSelection)
@@ -2630,7 +2643,8 @@ namespace SCPBrowser
         {
             var mousePos = e.GetPosition(PlotCanvas);
 
-            if (!_plotRenderer.IsPointInPlotArea(mousePos, PlotCanvas.ActualWidth, PlotCanvas.ActualHeight))
+            // The plot rectangle of the view on screen: PCA and UMAP have their own margins.
+            if (_viewTransform == null || !_viewTransform.IsInPlotArea(mousePos))
                 return;
 
             _selectionManager.StartDrawing(mousePos);
@@ -2673,8 +2687,9 @@ namespace SCPBrowser
             double canvasWidth = PlotCanvas.ActualWidth;
             double canvasHeight = PlotCanvas.ActualHeight;
 
+            var transform = _viewTransform ?? _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             var dataCoordinates = _selectionManager.PolygonPointsScreen
-                .Select(screenPoint => _plotRenderer.ScreenToData(screenPoint, canvasWidth, canvasHeight))
+                .Select(transform.ScreenToData)
                 .ToList();
 
             _selectionManager.StoreDataCoordinates(dataCoordinates);

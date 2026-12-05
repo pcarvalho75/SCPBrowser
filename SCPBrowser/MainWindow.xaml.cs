@@ -162,6 +162,13 @@ namespace SCPBrowser
             // Subscribe to ProjectBrowser cascade-delete completion so we can reload data
             ProjectBrowserDialog.ConditionDeleted += ProjectBrowserDialog_ConditionDeleted;
 
+            // What these views keep of the open project goes with it (MainWindow.Session.cs).
+            RegisterProjectReset("Protein Groups", MainControlTab.ResetForProjectSwitch);
+            RegisterProjectReset("Protein Matrix", ProteinMatrixTab.ResetForProjectSwitch);
+            RegisterProjectReset("Export", ExportPLPControl.ResetForProjectSwitch);
+            RegisterProjectReset("Project Browser", ProjectBrowserDialog.ResetForProjectSwitch);
+            RegisterProjectReset("Cell Plate Viewer", CloseCellPlateViewer);
+
             // The Plate Data tab counts each plate's distinct proteins and peptides from the loaded data, and both
             // box plots of identifications per run read their values from it. The plots take plate colors from
             // PlateFilterControl (the single source) and condition colors from the Explorer legend.
@@ -1915,6 +1922,7 @@ namespace SCPBrowser
                 return;
             }
 
+            CloseCellPlateViewer();   // one viewer, of the open project
             var viewer = new Controls.CellPlateViewerControl();
             var window = new Window
             {
@@ -1926,7 +1934,20 @@ namespace SCPBrowser
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             viewer.Initialize(_currentProjectPath);
+            window.Closed += (_, _) => { if (ReferenceEquals(_cellPlateViewerWindow, window)) _cellPlateViewerWindow = null; };
+            _cellPlateViewerWindow = window;
             window.Show();
+        }
+
+        // The Cell Plate Viewer window open on the current project, if any; it closes when the project goes.
+        private Window? _cellPlateViewerWindow;
+
+        /// <summary>Closes the Cell Plate Viewer of the open project, if one is open.</summary>
+        private void CloseCellPlateViewer()
+        {
+            var window = _cellPlateViewerWindow;
+            _cellPlateViewerWindow = null;
+            window?.Close();
         }
 
         private void ReconcileCells_Click(object sender, RoutedEventArgs e)
@@ -2097,7 +2118,7 @@ namespace SCPBrowser
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-            var cellTypePredictions = _session?.Predictions;
+            var cellTypePredictions = ShownPredictions;
             var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
             var plateIdToName = _dataFilterService?.PlateIdToName;
 
@@ -3242,6 +3263,13 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The project's labels as the Explorer shows them: the session's stored labels under the Explorer's confidence
+        /// threshold (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
+        /// </summary>
+        private Dictionary<string, CellTypePredictionResult>? ShownPredictions =>
+            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
+
+        /// <summary>
         /// The one place the project's cell-type labels change: the session holds them for every view that shows or
         /// exports them, and the Explorer draws the same object. Null clears them.
         /// </summary>
@@ -3255,7 +3283,7 @@ namespace SCPBrowser
 
         /// <summary>
         /// Assigns each marker class name its colour from the palette the profile classes use, in name order: distinct
-        /// for up to 30 classes and never yellow. "Unassigned" is grey.
+        /// for up to 30 classes and never yellow. "Unassigned" is light grey and "Undetermined" a darker grey.
         /// </summary>
         private static Dictionary<string, System.Windows.Media.Color> BuildMarkerCellTypeColorMap(
             Dictionary<string, CellTypePredictionResult> predictions)
@@ -3273,6 +3301,9 @@ namespace SCPBrowser
                 map[classes[i]] = palette[i];
             foreach (var t in names.Except(classes, StringComparer.OrdinalIgnoreCase))
                 map[t] = System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8);
+            // Cells under the confidence threshold are shown as Undetermined, so the legend and the points need its
+            // colour too: the grey the profile classes use for it, apart from Unassigned's lighter grey.
+            map[ConfidenceThresholdView.Undetermined] = System.Windows.Media.Color.FromRgb(180, 180, 180);
             return map;
         }
 
@@ -3280,7 +3311,7 @@ namespace SCPBrowser
         {
             try
             {
-                var predictions = _session?.Predictions;
+                var predictions = ShownPredictions;
 
                 if (predictions == null || predictions.Count == 0)
                 {
@@ -3336,7 +3367,7 @@ namespace SCPBrowser
         /// </summary>
         private async Task<string> ExportDiagnosticsFilesAsync(string path, IProgressReporter progress)
         {
-            var predictions = _session?.Predictions;
+            var predictions = ShownPredictions;
             var proteomicsData = ClassificationData
                 ?? throw new InvalidOperationException("No proteomics data loaded.");
 

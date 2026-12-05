@@ -1314,13 +1314,17 @@ namespace SCPBrowser
                 int maxComponents = Math.Min(settings.NumPcaComponents, Math.Min(nSamples - 1, nProteins - 1));
 
 
-                _pcaResult = NipalsAlgorithm.Compute(
-                    matrix,
-                    nComponents: maxComponents,
-                    maxIterations: PcaMaxIterations,
-                    tolerance: 1e-9,
-                    center: true,
-                    scale: false);
+                // The matrix is complete here (missing values were filled), so one eigen-decomposition of its Gram matrix
+                // gives the components NIPALS iterates towards; NIPALS stays for a matrix with gaps.
+                _pcaResult = GramPca.IsComplete(matrix)
+                    ? GramPca.Compute(matrix, maxComponents)
+                    : NipalsAlgorithm.Compute(
+                        matrix,
+                        nComponents: maxComponents,
+                        maxIterations: PcaMaxIterations,
+                        tolerance: 1e-9,
+                        center: true,
+                        scale: false);
 
                 _pcaProteinNames = proteins;
                 _pcaConvergenceWarning = PcaConvergenceNote(_pcaResult?.ComponentConverged, PcaMaxIterations);

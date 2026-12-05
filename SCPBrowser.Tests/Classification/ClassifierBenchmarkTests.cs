@@ -79,4 +79,45 @@ public class ClassifierBenchmarkTests(ITestOutputHelper output)
             Assert.InRange(r.AccuracyPercent, r.ReviewPercent!.Value - 2, r.ReviewPercent.Value + 2);
         Assert.Equal(15, openSet.Count);
     }
+
+    /// <summary>
+    /// The two candidate profile scores against the profile correlation in one regime of the table (200 draws in a
+    /// k-cell regime), with the adoption rule applied to it: a candidate is adopted only if it is not worse than the
+    /// profile correlation in any regime. One case per regime, so each run stays short; each writes its own CSV.
+    /// </summary>
+    [BenchmarkTheory]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    [MemberData(nameof(RegimeIndexes))]
+    public void TheCandidateProfileScoresAreJudgedAgainstTheProfileCorrelation(int regime)
+    {
+        var watch = Stopwatch.StartNew();
+        ClassifierBenchmark.Scorer[] scorers = [ClassifierBenchmark.Scorer.ProfileCorrelation, ClassifierBenchmark.Scorer.PerProteinLog,
+                                                ClassifierBenchmark.Scorer.ProfileCorrelationAndPerProteinLog];
+        var rows = ClassifierBenchmark.Run(GroundTruth2.Data, GroundTruth2.Classes, [ClassifierBenchmark.AllRegimes[regime]], scorers, draws: 200);
+        watch.Stop();
+
+        string name = $"candidate-scores-regime-{regime:D2}.csv";
+        string csv = Path.Combine(TestData.NewScratchFolder("candidates"), name);
+        ClassifierBenchmark.WriteCsv(rows, csv);
+        string? keep = Environment.GetEnvironmentVariable("SCPBROWSER_BENCH_OUT");
+        if (!string.IsNullOrWhiteSpace(keep) && Directory.Exists(keep))
+            File.Copy(csv, Path.Combine(keep, name), overwrite: true);
+
+        output.WriteLine($"{ClassifierBenchmark.AllRegimes[regime].Name}: {rows.Count} rows in {watch.Elapsed.TotalSeconds:F0} s");
+        foreach (var r in rows)
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{r.ScorerName,-62} {r.AccuracyPercent,6:F1} +- {r.StandardErrorPoints:F2}"));
+        foreach (var candidate in new[] { ClassifierBenchmark.Scorer.PerProteinLog, ClassifierBenchmark.Scorer.ProfileCorrelationAndPerProteinLog })
+            output.WriteLine(ClassifierBenchmark.WorseThanProfileCorrelation(rows, candidate).Count == 0
+                ? $"NOT WORSE {candidate}"
+                : $"WORSE {candidate}");
+
+        Assert.Equal(3, rows.Count);
+    }
+
+    public static TheoryData<int> RegimeIndexes()
+    {
+        var data = new TheoryData<int>();
+        for (int i = 0; i < ClassifierBenchmark.AllRegimes.Count; i++) data.Add(i);
+        return data;
+    }
 }

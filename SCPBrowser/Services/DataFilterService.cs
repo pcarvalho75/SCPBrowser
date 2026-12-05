@@ -341,19 +341,37 @@ namespace SCPBrowser.Services
         /// <summary>The stages of a pass, in order, over its inputs alone (so it can run off the calling thread).</summary>
         private static PassResult RunStages(PassInputs inputs)
         {
+            // The runs of each stage are worked out first; then each stage's copy is made once, straight from the loaded
+            // data for its runs, never as a copy of a copy. With no plate ticked the later stages copy the empty data, as
+            // the plate stage gives it.
             // Step 1: Filter by plates
             var plates = FilterByPlates(inputs);
+            var source = inputs.Plates.Count == 0 ? plates : inputs.Original;
 
             // Step 2: Filter by protein cutoff
-            var proteinCutoff = FilterByProteinCutoff(plates, inputs.ProteinCutoff, inputs.UpperProteinCutoff);
+            var cutoffRuns = ProteinCutoffRuns(plates, inputs.ProteinCutoff, inputs.UpperProteinCutoff);
 
-            // Step 3: Filter by contaminant ratio cutoff
+            // Step 3: Filter by contaminant ratio cutoff (on only with a cutoff below 1 and ratios to compare)
+            bool contaminantStageOn = inputs.ContaminantCutoff < 1.0 && inputs.Ratios != null && inputs.Ratios.Count > 0;
             var contaminantOut = new HashSet<string>();
-            var filtered = FilterByContaminantRatio(proteinCutoff, inputs, contaminantOut);
+            if (contaminantStageOn)
+                foreach (string run in source.RawFileNames)
+                    if (cutoffRuns.Contains(run) && (inputs.Ratios.TryGetValue(run, out double ratio) ? ratio : 0) > inputs.ContaminantCutoff)
+                        contaminantOut.Add(run);
 
             // Step 3b: Leave out the runs the project's database excludes
             var storedOut = new HashSet<string>(StringComparer.Ordinal);
-            filtered = FilterByStoredExclusions(filtered, inputs.Stored, storedOut);
+            if (inputs.Stored.Count > 0)
+                foreach (string run in source.RawFileNames)
+                    if (cutoffRuns.Contains(run) && !contaminantOut.Contains(run) && inputs.Stored.ContainsKey(run))
+                        storedOut.Add(run);
+
+            // The copies. The filtered data is the protein-cutoff copy itself when neither later stage ran, as before.
+            var proteinCutoff = FilterDataByRawFiles(source, cutoffRuns, peptideFallback: plates);
+            var filtered = !contaminantStageOn && storedOut.Count == 0
+                ? proteinCutoff
+                : FilterDataByRawFiles(source,
+                    new HashSet<string>(cutoffRuns.Where(r => !contaminantOut.Contains(r) && !storedOut.Contains(r))), peptideFallback: plates);
 
             // Step 4: Remove contaminant proteins from both datasets
             ExcludeContaminants(proteinCutoff, inputs.Contaminants);
@@ -454,51 +472,14 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Filters proteomics data to exclude raw files below the protein cutoff
         /// </summary>
-        private static ProteomicsData FilterByProteinCutoff(ProteomicsData data, int cutoff, int upperCutoff)
+        private static HashSet<string> ProteinCutoffRuns(ProteomicsData data, int cutoff, int upperCutoff)
         {
-            if (data == null)
-                return null;
-
-            // Get raw files that meet both lower and upper cutoffs (the excluded runs leave at the last stage)
-            var passingRawFiles = data.ProteinCountPerFile
+            // Runs that meet both lower and upper cutoffs (the excluded runs leave at the last stage)
+            return data.ProteinCountPerFile
                 .Where(kvp => kvp.Value >= cutoff
                     && (upperCutoff >= NoUpperProteinCutoff || kvp.Value <= upperCutoff))
                 .Select(kvp => kvp.Key)
                 .ToHashSet();
-
-
-
-            return FilterDataByRawFiles(data, passingRawFiles);
-        }
-
-        /// <summary>
-        /// Filters runs whose contaminant ratio exceeds the cutoff.
-        /// Excluded runs are tracked in ContaminantRatioExcludedRuns so the UI can grey them out.
-        /// Uses TargetProteinRatioPerFile from OriginalData (which stores ratios pre-filtering).
-        /// </summary>
-        private static ProteomicsData FilterByContaminantRatio(ProteomicsData data, PassInputs inputs, HashSet<string> excluded)
-        {
-            if (data == null || inputs.ContaminantCutoff >= 1.0)
-                return data;
-
-            // Use ratios from OriginalData since they're computed before any filtering
-            var ratios = inputs.Ratios;
-            if (ratios == null || ratios.Count == 0)
-                return data;
-
-            var passingRawFiles = new HashSet<string>();
-            foreach (var rawFile in data.RawFileNames)
-            {
-                double ratio = ratios.TryGetValue(rawFile, out double r) ? r : 0;
-                if (ratio <= inputs.ContaminantCutoff)
-                    passingRawFiles.Add(rawFile);
-                else
-                    excluded.Add(rawFile);
-            }
-
-
-
-            return FilterDataByRawFiles(data, passingRawFiles);
         }
 
         /// <summary>
@@ -539,23 +520,10 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Leaves out the runs the project's database excludes, and records which runs of this pass that were.
-        /// </summary>
-        private static ProteomicsData FilterByStoredExclusions(ProteomicsData data, Dictionary<string, string> stored, HashSet<string> removed)
-        {
-            if (data != null && stored.Count > 0)
-                foreach (string run in data.RawFileNames)
-                    if (stored.ContainsKey(run))
-                        removed.Add(run);
-            if (data == null || removed.Count == 0)
-                return data;
-            return FilterDataByRawFiles(data, new HashSet<string>(data.RawFileNames.Where(r => !removed.Contains(r)), StringComparer.Ordinal));
-        }
-
-        /// <summary>
         /// Filters proteomics data to only include specific raw files
         /// </summary>
-        private static ProteomicsData FilterDataByRawFiles(ProteomicsData source, HashSet<string> allowedRawFiles)
+        private static ProteomicsData FilterDataByRawFiles(ProteomicsData source, HashSet<string> allowedRawFiles,
+            ProteomicsData peptideFallback = null)
         {
             // Each map is copied in the source's order with room for the runs kept, so a copy never grows and rehashes.
             int kept = source.RawFileNames.Count(allowedRawFiles.Contains);
@@ -603,7 +571,7 @@ namespace SCPBrowser.Services
             // Distinct peptides of the runs kept. It was the source's whole-dataset count, so it ignored the filter, and
             // after a second filter stage (whose source is a filtered copy without that set) it was 0.
             filtered.TotalPeptides = filtered.CountDistinctAcrossRuns(filtered.RawFileNames).Peptides
-                                     ?? source.AllPeptideSequences.Count;
+                                     ?? (peptideFallback ?? source).AllPeptideSequences.Count;
 
             return filtered;
         }

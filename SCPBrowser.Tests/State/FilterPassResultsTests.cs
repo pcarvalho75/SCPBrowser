@@ -129,6 +129,42 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
         Assert.NotNull(filter.HvpResults);
     }
 
+    /// <summary>
+    /// Time and allocation of filter passes over a large synthetic matrix (2,000 cells by 4,000 proteins, two plates of
+    /// which one is ticked, a protein cutoff that keeps half the cells), for the record before and after a change to
+    /// how a pass copies its data. Opt-in: it allocates gigabytes.
+    /// </summary>
+    [BenchmarkFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    public async Task LargePassTimeAndAllocation()
+    {
+        var data = SCPBrowser.Tests.Plot.SyntheticProject.Create(2000, 4000, seed: 71);
+        for (int i = 0; i < data.RawFileNames.Count; i++)
+            data.ProteinCountPerFile[data.RawFileNames[i]] = 500 + i;
+        var filter = new DataFilterService { SelectedPlateIds = [1], ProteinCutoff = 1500 };
+        filter.SetOriginalData(data);
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(DataFilterService).GetField("_rawFileToPlateId", flags)!.SetValue(filter,
+            data.RawFileNames.Select((r, i) => (r, i)).ToDictionary(x => x.r, x => x.i % 4 == 3 ? 2 : 1));
+        typeof(DataFilterService).GetField("_plateMappingLoaded", flags)!.SetValue(filter, true);
+
+        await filter.ApplyFiltersAsync(null);   // warm
+        var times = new List<double>();
+        long allocated = 0;
+        for (int pass = 0; pass < 3; pass++)
+        {
+            GC.Collect();
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await filter.ApplyFiltersAsync(null);
+            times.Add(clock.Elapsed.TotalMilliseconds);
+            allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        }
+        output.WriteLine($"filter pass: {string.Join(", ", times.Select(t => t.ToString("F0")))} ms; allocated {allocated / 1048576.0:F0} MB per pass; " +
+                         $"runs {filter.PlateFilteredData.RawFileNames.Count} -> {filter.ProteinCutoffFilteredData.RawFileNames.Count} -> {filter.FilteredData.RawFileNames.Count}");
+        Assert.Equal(filter.ProteinCutoffFilteredData.RawFileNames.Count, filter.FilteredData.RawFileNames.Count);
+    }
+
     private static readonly string[] Expected =
     [
         "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=113 proteins=3006 values=209725 #c989c7ec0659e5c3 | filtered runs=113 proteins=3006 values=209725 #c989c7ec0659e5c3 | contaminantOut E3B0C44298FC:0 | storedOut E3B0C44298FC:0 | hvp D44E16AAFD6D:2000",

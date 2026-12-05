@@ -860,6 +860,47 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// Records the run named <paramref name="runName"/> as excluded. A run already excluded keeps the reason it was
+        /// excluded for; the given one is written only when none was. False when the project has no run of that name.
+        /// </summary>
+        public async Task<bool> ExcludeRunAsync(string runName, string reason)
+        {
+            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                INSERT INTO excluded_runs (raw_file_id, excluded_at, exclusion_reason)
+                SELECT raw_file_id, @at, @reason FROM raw_files WHERE raw_file_name = @run
+                ON CONFLICT(raw_file_id) DO UPDATE SET
+                    exclusion_reason = COALESCE(excluded_runs.exclusion_reason, excluded.exclusion_reason)";
+            command.Parameters.AddWithValue("@run", runName);
+            command.Parameters.AddWithValue("@at", DateTime.Now.ToString("o"));
+            command.Parameters.AddWithValue("@reason", (object?)reason ?? DBNull.Value);
+            return await command.ExecuteNonQueryAsync() > 0;
+        }
+
+        /// <summary>Takes the run named <paramref name="runName"/> out of the excluded runs.</summary>
+        public async Task RestoreRunAsync(string runName)
+        {
+            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM excluded_runs WHERE raw_file_id IN (SELECT raw_file_id FROM raw_files WHERE raw_file_name = @run)";
+            command.Parameters.AddWithValue("@run", runName);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>Removes every excluded run of the project, whatever it was excluded for.</summary>
+        public async Task ClearExcludedRunsAsync()
+        {
+            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM excluded_runs";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>
         /// Ensures the protein_annotations table exists (for existing databases created before this feature)
         /// </summary>
         public async Task EnsureProteinAnnotationsTableExistsAsync()

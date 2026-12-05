@@ -109,6 +109,7 @@ namespace SCPBrowser
                 CheckedBioConditions = CopySet(o.CheckedBioConditions),
                 CheckedPlates = CopySet(o.CheckedPlates),
                 ContaminantRatioExcludedRuns = CopySet(o.ContaminantRatioExcludedRuns),
+                ExcludedByHandRuns = CopySet(o.ExcludedByHandRuns),
                 ContaminantRatioCutoff = o.ContaminantRatioCutoff,
                 AlwaysKeepProteins = CopySet(o.AlwaysKeepProteins),
                 DimRedSettings = o.DimRedSettings?.Clone(),
@@ -134,6 +135,7 @@ namespace SCPBrowser
                 .Append("proteins:").Append(JoinValues(hvpProteinIds)).Append(Line)
                 .Append("settings:").Append(System.Text.Json.JsonSerializer.Serialize(settings)).Append(Line)
                 .Append("excluded:").Append(JoinValues(options?.ContaminantRatioExcludedRuns)).Append(Line)
+                .Append("excludedByHand:").Append(JoinValues(options?.ExcludedByHandRuns)).Append(Line)
                 .Append("markers:").Append(JoinValues(options?.AlwaysKeepProteins)).Append(Line)
                 .Append("cohort:").Append(CohortKey(options, hideUnselected)).Append(Line);
             if (options?.ApplyBatchCorrection == true)
@@ -503,6 +505,9 @@ namespace SCPBrowser
                         rawFiles = rawFiles.Where(rf => !excluded.Contains(rf)).ToList();
 
                     }
+                    var excludedByHand = _currentOptions?.ExcludedByHandRuns;
+                    if (excludedByHand != null && excludedByHand.Count > 0)
+                        rawFiles = rawFiles.Where(rf => !excludedByHand.Contains(rf)).ToList();
 
                     // "Hide Grey Dots" means the unchecked populations are GONE, not merely dimmed - so they must
                     // not shape the embedding either. While they are only greyed they remain part of the dataset

@@ -479,7 +479,7 @@ namespace SCPBrowser
         {
             get
             {
-                var lines = new List<string> { PlateName, $"{FileCount} raw files" };
+                var lines = new List<string> { PlateName, $"{FileCount} raw files: every run imported into this plate, from any report" };
 
                 if (PlateInfo != null)
                 {

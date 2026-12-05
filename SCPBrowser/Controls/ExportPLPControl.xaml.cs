@@ -158,6 +158,34 @@ namespace SCPBrowser
                 UpdateSummary();
         }
 
+        /// <summary>
+        /// What the export panel holds, as last initialised (it is a snapshot, filled when opened): the runs it would
+        /// export, the runs excluded by hand, the Explorer selection it was given, its data and each run's plate. Reads only.
+        /// </summary>
+        public Models.ViewState DescribeState()
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var state = new Models.ViewState { View = "Export", HasData = _isInitialized && _data != null };
+            state.Facts["open"] = (Visibility == Visibility.Visible).ToString();
+            state.Facts["predictions"] = (_cellTypePredictions?.Count ?? 0).ToString(inv);
+            if (!state.HasData)
+                return state;
+
+            var inData = new HashSet<string>(_data.RawFileNames, StringComparer.Ordinal);
+            state.RunsShown = Models.ViewState.Sorted(GetSelectedRuns());
+            state.RunsExcluded = Models.ViewState.Sorted(_excludedRunNames?.Where(inData.Contains));
+            state.RunsSelected = Models.ViewState.Sorted(_selectedRunNames);
+            state.RunSets["excludedByHand"] = Models.ViewState.Sorted(_excludedRunNames);
+            state.RunSets["data"] = Models.ViewState.Sorted(_data.RawFileNames);
+            state.DataVersion = Models.ViewState.Fingerprint(_data);
+            if (_rawFileToPlateId != null)
+                foreach (string run in state.RunsShown)
+                    if (_rawFileToPlateId.TryGetValue(run, out int plateId))
+                        state.PlateOfRun[run] = _plateIdToName != null && _plateIdToName.TryGetValue(plateId, out var name)
+                            ? name : $"Plate {plateId}";
+            return state;
+        }
+
         private PLPExportOptions BuildOptions()
         {
             var options = new PLPExportOptions

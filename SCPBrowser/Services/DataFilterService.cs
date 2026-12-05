@@ -390,6 +390,42 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// A copy of <paramref name="source"/> holding only <paramref name="runs"/>, made the way every filter stage
+        /// makes its copy (all proteins of those runs are kept).
+        /// </summary>
+        public ProteomicsData SubsetRuns(ProteomicsData source, IEnumerable<string> runs) =>
+            FilterDataByRawFiles(source, new HashSet<string>(runs, StringComparer.Ordinal));
+
+        /// <summary>
+        /// One line naming the cells the filters keep and why, for reports: for example "filtered cohort: 57 of 113
+        /// runs (plates: 1 of 1 ticked; protein groups 1500 or more; contaminant ratio not filtered; 0 runs excluded
+        /// by hand)". Empty before any filter pass.
+        /// </summary>
+        public string DescribeCohort()
+        {
+            if (_originalData == null || _filteredData == null)
+                return string.Empty;
+
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            int plateCount = _plateIdToName?.Count ?? 0;
+            string plates = plateCount > 0
+                ? string.Format(inv, "plates: {0} of {1} ticked", _selectedPlateIds.Count, plateCount)
+                : string.Format(inv, "plates: {0} ticked", _selectedPlateIds.Count);
+            string proteins = _upperProteinCutoff >= NoUpperProteinCutoff
+                ? string.Format(inv, "protein groups {0} or more", _proteinCutoff)
+                : string.Format(inv, "protein groups {0} or more and {1} or fewer", _proteinCutoff, _upperProteinCutoff);
+            string contaminants = _contaminantRatioCutoff >= 1.0
+                ? "contaminant ratio not filtered"
+                : string.Format(inv, "contaminant ratio {0:0.00} or less ({1} runs above it)",
+                    _contaminantRatioCutoff, ContaminantRatioExcludedRuns.Count);
+            var loaded = new HashSet<string>(_originalData.RawFileNames, StringComparer.Ordinal);
+            int byHand = _manuallyExcludedRuns.Count(loaded.Contains);
+
+            return string.Format(inv, "filtered cohort: {0} of {1} runs ({2}; {3}; {4}; {5} runs excluded by hand)",
+                _filteredData.RawFileNames.Count, _originalData.RawFileNames.Count, plates, proteins, contaminants, byHand);
+        }
+
+        /// <summary>
         /// Filters proteomics data to only include specific raw files
         /// </summary>
         private ProteomicsData FilterDataByRawFiles(ProteomicsData source, HashSet<string> allowedRawFiles)

@@ -27,7 +27,11 @@ namespace SCPBrowser.Services
             /// <summary>The Standard 4-metric scorer.</summary>
             Standard,
             /// <summary>The per-protein log score, a candidate (see <see cref="ProfileScores.PerProteinLog"/>).</summary>
-            PerProteinLog
+            PerProteinLog,
+            /// <summary>The mean of the profile correlation and the per-protein log score, a candidate.</summary>
+            ProfileCorrelationAndPerProteinLog,
+            /// <summary>The profile correlation alone, scored directly (equal to QScore's first channel alone).</summary>
+            ProfileCorrelation
         }
 
         /// <summary>Channel names of the two shipped scorers, in their order.</summary>
@@ -97,13 +101,15 @@ namespace SCPBrowser.Services
                 {
                     Scorer.QScore => "QScore (equal weights)",
                     Scorer.Standard => "Standard",
-                    _ => "Per-protein log score (candidate)"
+                    Scorer.PerProteinLog => "Per-protein log score (candidate)",
+                    Scorer.ProfileCorrelation => "Profile correlation",
+                    _ => "Mean of profile correlation and per-protein log score (candidate)"
                 };
 
             /// <summary>The review's port value: QScore as a whole, or its Spearman channel alone (the profile correlation).</summary>
             public double? ReviewPercent => Scorer == Scorer.QScore
                 ? (Channel == null ? Regime.ReviewQScorePercent : Channel == 0 ? Regime.ReviewProfilePercent : null)
-                : null;
+                : Scorer == Scorer.ProfileCorrelation ? Regime.ReviewProfilePercent : null;
         }
 
         /// <summary>For one scorer and one class left out of the reference: how its cells were called and told apart.</summary>
@@ -117,8 +123,9 @@ namespace SCPBrowser.Services
         /// Runs every scorer under every regime on the cells whose condition is in <paramref name="classes"/>, and, when
         /// <paramref name="channelsAlone"/> is set, adds a row for each channel of QScore and Standard used alone (read
         /// from the same predictions: the class with the best value of that channel). <paramref name="draws"/>, when
-        /// set, replaces each k-cell regime's own number of draws. Regimes run in parallel on
-        /// <see cref="Environment.ProcessorCount"/> threads; the rows come back in scorer, then regime order.
+        /// set, replaces each k-cell regime's own number of draws. The rows come back in scorer, then regime order. Jobs
+        /// run one after another: the evaluation already runs its folds and draws in parallel, and a second parallel
+        /// loop around it would hold pool threads waiting on the inner one.
         /// </summary>
         public static List<Row> Run(ProteomicsData data, IEnumerable<string> classes, IEnumerable<Regime> regimes,
             IEnumerable<Scorer> scorers, int seed = 42, int? draws = null, bool channelsAlone = false,
@@ -126,31 +133,29 @@ namespace SCPBrowser.Services
         {
             var include = new HashSet<string>(classes, StringComparer.OrdinalIgnoreCase);
             var jobs = scorers.SelectMany(s => regimes.Select(r => (scorer: s, regime: draws.HasValue && r.ReferenceCellsPerClass.HasValue ? r with { Draws = draws.Value } : r))).ToList();
-            var results = new List<Row>[jobs.Count];
-            Parallel.For(0, jobs.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, i =>
+            var rows = new List<Row>();
+            foreach (var (scorer, regime) in jobs)
             {
-                var (scorer, regime) = jobs[i];
                 progress?.Report($"{scorer}: {regime.Name}...");
-                results[i] = RunOne(data, include, regime, scorer, seed, channelsAlone);
-            });
-            return results.SelectMany(r => r).ToList();
+                rows.AddRange(RunOne(data, include, regime, scorer, seed, channelsAlone));
+            }
+            return rows;
         }
 
         /// <summary>For each scorer, each class left out of the reference in turn (see <see cref="Options.LeaveOneClassOut"/>).</summary>
         public static List<OpenSetRow> RunOpenSet(ProteomicsData data, IEnumerable<string> classes, IEnumerable<Scorer> scorers)
         {
             var include = new HashSet<string>(classes, StringComparer.OrdinalIgnoreCase);
-            var list = scorers.ToList();
-            var results = new List<OpenSetRow>[list.Count];
-            Parallel.For(0, list.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, i =>
+            var rows = new List<OpenSetRow>();
+            foreach (var scorer in scorers)
             {
-                var options = BaseOptions(include, list[i], 42);
+                var options = BaseOptions(include, scorer, 42);
                 options.LeaveOneClassOut = true;
                 options.RunLoocv = false;
                 var report = ClassifierEvaluationService.Run(data, options);
-                results[i] = report.OpenSet.Select(o => new OpenSetRow { Scorer = list[i], Result = o }).ToList();
-            });
-            return results.SelectMany(r => r).ToList();
+                rows.AddRange(report.OpenSet.Select(o => new OpenSetRow { Scorer = scorer, Result = o }));
+            }
+            return rows;
         }
 
         private static Options BaseOptions(HashSet<string> include, Scorer scorer, int seed) => new Options
@@ -163,7 +168,13 @@ namespace SCPBrowser.Services
             RunSubsetStability = false,
             UseQuantitativeScorer = scorer == Scorer.QScore,
             CalibrateQuantWeights = false,
-            Candidate = scorer == Scorer.PerProteinLog ? CandidateScorer.PerProteinLog : CandidateScorer.None,
+            Candidate = scorer switch
+            {
+                Scorer.PerProteinLog => CandidateScorer.PerProteinLog,
+                Scorer.ProfileCorrelationAndPerProteinLog => CandidateScorer.ProfileCorrelationAndPerProteinLog,
+                Scorer.ProfileCorrelation => CandidateScorer.ProfileCorrelation,
+                _ => CandidateScorer.None
+            },
         };
 
         private static List<Row> RunOne(ProteomicsData data, HashSet<string> include, Regime regime, Scorer scorer, int seed, bool channelsAlone)
@@ -207,7 +218,7 @@ namespace SCPBrowser.Services
             }
 
             var rows = new List<Row> { MakeRow(null) };
-            if (channelsAlone && scorer != Scorer.PerProteinLog)
+            if (channelsAlone && (scorer == Scorer.QScore || scorer == Scorer.Standard))
                 for (int m = 0; m < 4; m++)
                     rows.Add(MakeRow(m));
             return rows;
@@ -228,6 +239,27 @@ namespace SCPBrowser.Services
             if (total == 0) return double.NaN;
             double p = (double)correct / total;
             return 100.0 * Math.Sqrt(p * (1 - p) / total);
+        }
+
+        /// <summary>One regime where a candidate scored below the profile correlation, with both accuracies.</summary>
+        public sealed record Shortfall(string Regime, double CandidatePercent, double ProfilePercent);
+
+        /// <summary>
+        /// The adoption rule for a candidate score: it is adopted only if it is not worse than the profile correlation
+        /// in any regime of the table. The profile correlation is the profile-correlation scorer's row, or else QScore's
+        /// Spearman channel alone (the same numbers). Returns the regimes where the candidate is worse; an empty list
+        /// means it is adopted. Regimes without a profile-correlation row are not compared.
+        /// </summary>
+        public static List<Shortfall> WorseThanProfileCorrelation(IReadOnlyList<Row> rows, Scorer candidate)
+        {
+            var profile = rows.Where(r => r.Scorer == Scorer.ProfileCorrelation && r.Channel == null)
+                              .Concat(rows.Where(r => r.Scorer == Scorer.QScore && r.Channel == 0))
+                              .GroupBy(r => r.Regime.Name)
+                              .ToDictionary(g => g.Key, g => g.First());
+            return rows.Where(r => r.Scorer == candidate && r.Channel == null && profile.ContainsKey(r.Regime.Name))
+                       .Where(r => r.AccuracyPercent < profile[r.Regime.Name].AccuracyPercent)
+                       .Select(r => new Shortfall(r.Regime.Name, r.AccuracyPercent, profile[r.Regime.Name].AccuracyPercent))
+                       .ToList();
         }
 
         /// <summary>

@@ -53,7 +53,7 @@ namespace SCPBrowser
 
             if (gridData.Count > 0)
             {
-                SelectionStatusText.Text = $"{gridData.Count} point(s) selected. Click a row to view details. Uncheck to exclude from BioTessera.";
+                SelectionStatusText.Text = $"{gridData.Count} point(s) selected. Click a row to view details. Uncheck to leave the run out of the analyses.";
             }
             else
             {

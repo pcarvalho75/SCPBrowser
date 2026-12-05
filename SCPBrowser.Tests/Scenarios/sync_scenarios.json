@@ -1,27 +1,27 @@
 {
-  "about": "User switches on a copy of GroundTruth2 (project A), each followed by a state dump of every view, and the equalities that must hold between the views after it. Checks: included (runs shown and not greyed out agree across the Explorer, Protein Groups, Protein Matrix and the open export panel), excludedByHand (the hand-excluded runs agree in every view that lists them), plates (every view names a run's plate the same way), cutoffs (the Protein Groups spinners and histogram agree), cutoffValue (the Min. Proteins spinner shows the value), plateNamed (every view that shows plates names the given plate), selection (no view keeps selected a run it does not show), greyed (the Explorer and Protein Groups grey out or drop an excluded run), view (the Explorer's view and colour modes are the ones asked for). redList is what fails today; a fix removes its line, a break adds one.",
+  "about": "User switches on two copies of GroundTruth2, each followed by a state dump of every view and the checks that must hold on it. Project A has KRT1 flagged as a contaminant, so the contaminant cutoff has runs to remove; project B has its plate renamed and its own saved protein cutoff. Every switch changes at least one run or setting and has a check that it arrived: cutoffValue and upperCutoffValue (the Protein Groups spinner and histogram show the value), greyed, kept and notShown (a named run in the Explorer and Protein Groups), inSet (a named run in a view's run set), open (a view is open with data), view and colour (the Explorer's modes), plateNamed. The comparisons between views: included (runs shown and not greyed agree across the Explorer, Protein Groups, Protein Matrix and the open export panel), excludedByHand (the hand-excluded runs agree in every view that lists them), plates (every view names a run's plate, and the same way), cutoffs (spinners equal histogram), selection (no view keeps selected a run it does not show). A view or field a check needs that is missing from the dump is a failure of its own. redList is what fails today; a fix removes its line, a break adds one.",
   "timeLimitMinutes": 10,
-  "secondProject": { "plateName": "Second plate", "proteinCutoff": 2000 },
+  "projects": { "plateName": "Second plate", "proteinCutoff": 2000, "contaminantsOfA": [ "KRT1" ] },
   "scenarios": [
     {
       "name": "open A",
       "actions": [ { "do": "open", "project": "$A" }, { "do": "showTab", "tab": "Explorer" } ],
-      "checks": [ "included", "excludedByHand", "plates", "cutoffs", "selection" ]
+      "checks": [ "included", "excludedByHand", "plates", "cutoffs", "selection", "cutoffValue:800", "kept:20230929_yzc_A549_2.raw.dia" ]
     },
     {
       "name": "protein cutoff 1500",
       "actions": [ { "do": "setProteinCutoff", "value": 1500 } ],
-      "checks": [ "included", "excludedByHand", "plates", "cutoffs", "selection" ]
+      "checks": [ "included", "excludedByHand", "plates", "cutoffs", "selection", "cutoffValue:1500", "greyed:20230929_yzc_A549_2.raw.dia" ]
     },
     {
-      "name": "upper protein cutoff 3500",
-      "actions": [ { "do": "setUpperProteinCutoff", "value": 3500 } ],
-      "checks": [ "included", "excludedByHand", "plates", "cutoffs", "selection" ]
+      "name": "upper protein cutoff 2600",
+      "actions": [ { "do": "setUpperProteinCutoff", "value": 2600 } ],
+      "checks": [ "included", "excludedByHand", "plates", "cutoffs", "selection", "upperCutoffValue:2600", "greyed:20230929_yzc_H1975_15.raw.dia" ]
     },
     {
-      "name": "contaminant cutoff 5%",
-      "actions": [ { "do": "setContaminantCutoff", "value": 5 } ],
-      "checks": [ "included", "excludedByHand", "plates", "selection" ]
+      "name": "contaminant cutoff 30%",
+      "actions": [ { "do": "setContaminantCutoff", "value": 30 } ],
+      "checks": [ "included", "excludedByHand", "plates", "selection", "greyed:20230929_yzc_Hela_9.raw.dia", "inSet:Explorer:contaminantRatio:20230929_yzc_Hela_9.raw.dia" ]
     },
     {
       "name": "exclude a run in the histogram",
@@ -36,42 +36,42 @@
     {
       "name": "restore the histogram run",
       "actions": [ { "do": "restoreRun", "run": "20230929_yzc_A549_1.raw.dia", "from": "histogram" } ],
-      "checks": [ "included", "excludedByHand", "selection" ]
+      "checks": [ "included", "excludedByHand", "selection", "kept:20230929_yzc_A549_1.raw.dia" ]
     },
     {
       "name": "Explorer to PCA",
       "actions": [ { "do": "showTab", "tab": "Explorer" }, { "do": "setView", "mode": "PCA" } ],
-      "checks": [ "included", "excludedByHand", "view:PCA", "selection" ]
+      "checks": [ "included", "excludedByHand", "selection", "view:PCA" ]
     },
     {
       "name": "Explorer to UMAP coloured by condition",
       "actions": [ { "do": "setView", "mode": "UMAP" }, { "do": "setColour", "mode": "BioCondition" } ],
-      "checks": [ "included", "excludedByHand", "view:UMAP", "colour:BioCondition", "selection" ]
+      "checks": [ "included", "excludedByHand", "selection", "view:UMAP", "colour:BioCondition" ]
     },
     {
       "name": "colour by plate",
       "actions": [ { "do": "setColour", "mode": "Plate" } ],
-      "checks": [ "included", "plates", "colour:Plate", "selection" ]
+      "checks": [ "included", "plates", "selection", "colour:Plate" ]
     },
     {
       "name": "untick the plate",
       "actions": [ { "do": "untickPlate", "plate": "diann_result" } ],
-      "checks": [ "included", "excludedByHand", "selection" ]
+      "checks": [ "included", "excludedByHand", "selection", "notShown:20230929_yzc_A549_1.raw.dia" ]
     },
     {
       "name": "tick the plate again",
       "actions": [ { "do": "tickPlate", "plate": "diann_result" } ],
-      "checks": [ "included", "excludedByHand", "plates", "selection" ]
+      "checks": [ "included", "excludedByHand", "plates", "selection", "kept:20230929_yzc_A549_1.raw.dia" ]
     },
     {
       "name": "open the Project Browser and the export panel",
       "actions": [ { "do": "openProjectBrowser" }, { "do": "openExportPanel" } ],
-      "checks": [ "included", "excludedByHand", "plates", "selection" ]
+      "checks": [ "included", "excludedByHand", "plates", "selection", "open:Project Browser", "open:Export" ]
     },
     {
       "name": "switch to project B",
       "actions": [ { "do": "switchProject", "project": "$B" } ],
-      "checks": [ "included", "excludedByHand", "plates", "cutoffs", "cutoffValue:2000", "plateNamed:Second plate", "selection" ]
+      "checks": [ "included", "excludedByHand", "plates", "cutoffs", "selection", "cutoffValue:2000", "plateNamed:Second plate" ]
     }
   ],
   "redList": [
@@ -81,8 +81,9 @@
     "Explorer to UMAP coloured by condition | included | Protein Matrix vs Explorer",
     "colour by plate | included | Protein Groups vs Explorer",
     "colour by plate | included | Protein Matrix vs Explorer",
-    "contaminant cutoff 5% | included | Protein Groups vs Explorer",
-    "contaminant cutoff 5% | included | Protein Matrix vs Explorer",
+    "contaminant cutoff 30% | greyed:20230929_yzc_Hela_9.raw.dia | Protein Groups",
+    "contaminant cutoff 30% | included | Protein Groups vs Explorer",
+    "contaminant cutoff 30% | included | Protein Matrix vs Explorer",
     "exclude a run in the Explorer grid | excludedByHand | Protein Groups vs Explorer",
     "exclude a run in the Explorer grid | greyed:20230929_yzc_H1975_2.raw.dia | Explorer",
     "exclude a run in the Explorer grid | greyed:20230929_yzc_H1975_2.raw.dia | Protein Groups",
@@ -114,7 +115,7 @@
     "tick the plate again | included | Protein Matrix vs Explorer",
     "untick the plate | included | Protein Matrix vs Explorer",
     "untick the plate | selection | Explorer",
-    "upper protein cutoff 3500 | included | Protein Groups vs Explorer",
-    "upper protein cutoff 3500 | included | Protein Matrix vs Explorer"
+    "upper protein cutoff 2600 | included | Protein Groups vs Explorer",
+    "upper protein cutoff 2600 | included | Protein Matrix vs Explorer"
   ]
 }

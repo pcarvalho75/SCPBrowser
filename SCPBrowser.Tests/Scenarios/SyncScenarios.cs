@@ -329,7 +329,7 @@ internal static class SyncScenarioRunner
             command.Parameters.AddWithValue("$cutoff", second.ProteinCutoff.ToString(System.Globalization.CultureInfo.InvariantCulture));
             command.ExecuteNonQuery();
         }
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(a, b);
         return (a, b);
     }
 

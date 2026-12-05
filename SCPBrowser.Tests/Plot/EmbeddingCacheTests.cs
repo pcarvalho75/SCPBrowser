@@ -13,6 +13,7 @@ namespace SCPBrowser.Tests.Plot
     /// column order, data changed in place is read again once the caches are invalidated, and a layout reused under
     /// new labels shows the label purity of those labels.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class EmbeddingCacheTests
     {
         private static ProteomicsData Conditions(int seed, params (string Condition, int Count)[] groups)
@@ -80,18 +81,15 @@ namespace SCPBrowser.Tests.Plot
                 return new ScatterPlotOptions { UseUmapView = true, CellTypePredictions = predictions, DimRedSettings = settings };
             }
 
-            var counts = Sta.Run(() =>
-            {
-                var plot = LaidOutPlot();
-                plot.UpdatePlot(data, Guided(Labels(i => i < 10 ? "T1" : "T2")));
-                int first = plot.UmapComputeCount;
-                // Reclassified: other labels.
-                plot.UpdatePlot(data, Guided(Labels(i => i % 2 == 0 ? "T1" : "T2")));
-                int afterReclassify = plot.UmapComputeCount;
-                // The same labels again, in new objects.
-                plot.UpdatePlot(data, Guided(Labels(i => i % 2 == 0 ? "T1" : "T2")));
-                return (first, afterReclassify, plot.UmapComputeCount);
-            });
+            var plot = Sta.Run(LaidOutPlot);
+            PlotDrawing.Draw(plot, data, Guided(Labels(i => i < 10 ? "T1" : "T2")));
+            int first = Sta.Run(() => plot.UmapComputeCount);
+            // Reclassified: other labels.
+            PlotDrawing.Draw(plot, data, Guided(Labels(i => i % 2 == 0 ? "T1" : "T2")));
+            int afterReclassify = Sta.Run(() => plot.UmapComputeCount);
+            // The same labels again, in new objects.
+            PlotDrawing.Draw(plot, data, Guided(Labels(i => i % 2 == 0 ? "T1" : "T2")));
+            var counts = (first, afterReclassify, Sta.Run(() => plot.UmapComputeCount));
 
             Assert.Equal(1, counts.first);
             Assert.Equal(2, counts.afterReclassify);
@@ -175,19 +173,23 @@ namespace SCPBrowser.Tests.Plot
                 new(p.XScreen + 30, p.YScreen + 30), new(p.XScreen - 30, p.YScreen + 30),
             };
 
-            var (onDrawnLayout, onOtherLayout, backOnDrawn, computes) = Sta.Run(() =>
+            var plot = Sta.Run(() =>
             {
-                var plot = LaidOutPlot();
-                plot.SetHideUnselected(true);
-                plot.UpdatePlot(data, Ticked("A", "B"));                       // layout 1 (30 cells)
-                plot.UpdatePlot(data, Ticked("A"));                            // layout 2 (15 cells)
-                plot.SelectByLasso(BoxAround(plot.DataPoints.First(p => !p.IsHidden)));
-                bool drawn = plot.IsLassoOutlineShown;
-                plot.UpdatePlot(data, Ticked("A", "B"));                       // layout 1 again, from the cache
-                bool other = plot.IsLassoOutlineShown;
-                plot.UpdatePlot(data, Ticked("A"));                            // layout 2 again, from the cache
-                return (drawn, other, plot.IsLassoOutlineShown, plot.UmapComputeCount);
+                var p = LaidOutPlot();
+                p.SetHideUnselected(true);
+                return p;
             });
+            PlotDrawing.Draw(plot, data, Ticked("A", "B"));                    // layout 1 (30 cells)
+            PlotDrawing.Draw(plot, data, Ticked("A"));                         // layout 2 (15 cells)
+            bool onDrawnLayout = Sta.Run(() =>
+            {
+                plot.SelectByLasso(BoxAround(plot.DataPoints.First(p => !p.IsHidden)));
+                return plot.IsLassoOutlineShown;
+            });
+            PlotDrawing.Draw(plot, data, Ticked("A", "B"));                    // layout 1 again, from the cache
+            bool onOtherLayout = Sta.Run(() => plot.IsLassoOutlineShown);
+            PlotDrawing.Draw(plot, data, Ticked("A"));                         // layout 2 again, from the cache
+            var (backOnDrawn, computes) = Sta.Run(() => (plot.IsLassoOutlineShown, plot.UmapComputeCount));
 
             Assert.Equal(2, computes);
             Assert.True(onDrawnLayout);
@@ -299,17 +301,13 @@ namespace SCPBrowser.Tests.Plot
             ScatterPlotOptions Umap(Dictionary<string, CellTypePredictionResult> predictions) =>
                 new() { UseUmapView = true, CellTypePredictions = predictions, DimRedSettings = settings };
 
-            var (computes, first, shown, fresh) = Sta.Run(() =>
-            {
-                var plot = LaidOutPlot();
-                plot.UpdatePlot(data, Umap(Labels(_ => "T1")));
-                double? firstPurity = plot.LabelPurity;
-                // The same quantities in a new object, reclassified; grey dots shown, so the layout is the same one.
-                plot.UpdatePlot(Copy(data), Umap(Labels(i => i % 2 == 0 ? "T1" : "T2")));
-                var freshPlot = LaidOutPlot();
-                freshPlot.UpdatePlot(Copy(data), Umap(Labels(i => i % 2 == 0 ? "T1" : "T2")));
-                return (plot.UmapComputeCount, firstPurity, plot.LabelPurity, freshPlot.LabelPurity);
-            });
+            var (plot, freshPlot) = Sta.Run(() => (LaidOutPlot(), LaidOutPlot()));
+            PlotDrawing.Draw(plot, data, Umap(Labels(_ => "T1")));
+            double? first = Sta.Run(() => plot.LabelPurity);
+            // The same quantities in a new object, reclassified; grey dots shown, so the layout is the same one.
+            PlotDrawing.Draw(plot, Copy(data), Umap(Labels(i => i % 2 == 0 ? "T1" : "T2")));
+            PlotDrawing.Draw(freshPlot, Copy(data), Umap(Labels(i => i % 2 == 0 ? "T1" : "T2")));
+            var (computes, shown, fresh) = Sta.Run(() => (plot.UmapComputeCount, plot.LabelPurity, freshPlot.LabelPurity));
             Assert.Equal(1, computes);
             Assert.NotNull(fresh);
             Assert.NotEqual(first, fresh);

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Shapes;
 
 namespace SCPBrowser
 {
@@ -28,7 +27,16 @@ namespace SCPBrowser
         public double YScreen { get; set; }
         public double XData { get; set; }
         public double YData { get; set; }
-        public Ellipse Visual { get; set; }
+        /// <summary>Inside colour of the point as drawn.</summary>
+        public Color FillColor { get; set; }
+        /// <summary>Outline colour of the point as drawn (a one-pixel outline).</summary>
+        public Color StrokeColor { get; set; }
+        /// <summary>Opacity of the point as drawn, outline and inside together.</summary>
+        public double Opacity { get; set; } = 1.0;
+        /// <summary>Outer diameter of the point as drawn, in pixels.</summary>
+        public double Diameter { get; set; } = 10;
+        /// <summary>True when the point is not drawn (an unticked population with grey dots hidden).</summary>
+        public bool IsHidden { get; set; }
         public Color BaseColor { get; set; }
         public bool IsSelected { get; set; }
         public string PredictedCellType { get; set; }

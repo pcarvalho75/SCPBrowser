@@ -131,6 +131,16 @@ namespace SCPBrowser
         private ProteomicsData _currentData;
         private ScatterPlotOptions _currentOptions;
         private List<DataPoint> _dataPoints;
+        /// <summary>Draws every point of the view as one visual; the points carry their drawing state.</summary>
+        private readonly PointLayer _pointLayer = new();
+
+        /// <summary>
+        /// The points on screen now: those the point layer draws, while it is on the canvas. Hidden points (grey dots
+        /// with Hide Grey Dots on) are not among them, and a view drawn as a message frame (an embedding that could not
+        /// be computed) has none. Reads only.
+        /// </summary>
+        public IReadOnlyList<DataPoint> VisiblePoints =>
+            ReferenceEquals(_pointLayer.Parent, PlotCanvas) ? _pointLayer.DrawnPoints : Array.Empty<DataPoint>();
         private PlotRenderer _plotRenderer;
         /// <summary>
         /// The embedding on screen: a finished computation, adopted on the UI thread and not changed afterwards, so the
@@ -438,25 +448,24 @@ namespace SCPBrowser
         /// </summary>
         private void ApplySelectionStyling(DataPoint point, bool isSelected)
         {
-            if (point?.Visual == null) return;
+            if (point == null) return;
             Color? moduleColor = ModuleColor(point);
 
             if (isSelected)
             {
-                point.Visual.Fill = new SolidColorBrush(moduleColor ?? point.BaseColor);
-                point.Visual.Stroke = new SolidColorBrush(Color.FromRgb(50, 50, 50));
-                point.Visual.StrokeThickness = 1;
-                point.Visual.Opacity = 1.0;
-                point.Visual.Visibility = Visibility.Visible;
+                point.FillColor = moduleColor ?? point.BaseColor;
+                point.StrokeColor = PointLayer.Outline;
+                point.Opacity = 1.0;
+                point.IsHidden = false;
             }
             else
             {
-                point.Visual.Fill = new SolidColorBrush(moduleColor ?? UnselectedGray);
-                point.Visual.Stroke = new SolidColorBrush(UnselectedGray);
-                point.Visual.StrokeThickness = 1;
-                point.Visual.Opacity = UnselectedOpacity;
-                point.Visual.Visibility = _hideUnselected ? Visibility.Collapsed : Visibility.Visible;
+                point.FillColor = moduleColor ?? UnselectedGray;
+                point.StrokeColor = UnselectedGray;
+                point.Opacity = UnselectedOpacity;
+                point.IsHidden = _hideUnselected;
             }
+            _pointLayer.InvalidateVisual();
         }
 
         public void ApplyModuleScores(IReadOnlyList<ModuleScore>? scores)
@@ -572,13 +581,10 @@ namespace SCPBrowser
             _hideUnselected = hide;
             foreach (var point in _dataPoints)
             {
-                if (point?.Visual == null) continue;
-                bool isSelected = point.IsSelected;
-                if (!isSelected)
-                {
-                    point.Visual.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
-                }
+                if (point != null && !point.IsSelected)
+                    point.IsHidden = hide;
             }
+            _pointLayer.InvalidateVisual();
         }
 
         /// <summary>
@@ -683,6 +689,7 @@ namespace SCPBrowser
 
                 PlotCanvas.Children.Clear();
                 _dataPoints.Clear();
+                _pointLayer.Show(_dataPoints);
                 TooltipBorder.Visibility = Visibility.Collapsed;
 
                 PlotCanvas.Children.Add(_selectionManager.GetDrawingPolyline());
@@ -965,21 +972,6 @@ namespace SCPBrowser
                     markerColor = ColorMapper.GetViridisColor(normalizedRatio);
                 }
 
-                var ellipse = new Ellipse
-                {
-                    Width = MarkerSize,
-                    Height = MarkerSize,
-                    Fill = new SolidColorBrush(UnselectedGray),
-                    Stroke = new SolidColorBrush(UnselectedGray),
-                    StrokeThickness = 1,
-                    Cursor = Cursors.Hand,
-                    Opacity = UnselectedOpacity
-                };
-
-                Canvas.SetLeft(ellipse, screenX - MarkerSize / 2);
-                Canvas.SetTop(ellipse, screenY - MarkerSize / 2);
-                PlotCanvas.Children.Add(ellipse);
-
                 // Get additional data for DataPoint
                 data.PeptideCountPerFile.TryGetValue(rawFiles[i], out int peptideCount);
                 data.TotalIonCurrentPerFile.TryGetValue(rawFiles[i], out double ticValue);
@@ -1019,7 +1011,10 @@ namespace SCPBrowser
                     TicValue = ticValue,
                     ProteinCount = proteinCount,
                     ContaminantRatio = contaminantRatio,
-                    Visual = ellipse,
+                    FillColor = UnselectedGray,
+                    StrokeColor = UnselectedGray,
+                    Opacity = UnselectedOpacity,
+                    Diameter = MarkerSize,
                     BaseColor = markerColor,
                     PredictedCellType = cellType,
                     PredictionScore = predictionScore,
@@ -1214,6 +1209,7 @@ namespace SCPBrowser
             {
                 var pcaRawFiles = StoredRawFiles ?? rawFiles;
                 DrawPcaChart(data, options, pcaRawFiles, canvasWidth, canvasHeight);
+                ShowPoints();
                 return;
             }
 
@@ -1222,6 +1218,7 @@ namespace SCPBrowser
             {
                 var umapRawFiles = StoredRawFiles ?? rawFiles;
                 DrawUmapChart(data, options, umapRawFiles, canvasWidth, canvasHeight);
+                ShowPoints();
                 return;
             }
 
@@ -1250,27 +1247,28 @@ namespace SCPBrowser
 
             if (options.UseCellTypeColoring && options.CellTypePredictions != null)
             {
-                _dataPoints = DrawDataPointsWithCellTypes(PlotCanvas, rawFiles, peptideCounts, ticValues,
+                _dataPoints = BuildDataPointsWithCellTypes(rawFiles, peptideCounts, ticValues,
                     proteinCounts, contaminantRatios, canvasWidth, canvasHeight, options.CellTypePredictions,
                     options.CellTypeColorMap, options.BioConditionPerFile);
             }
             else if (options.UseBioConditionColoring && options.BioConditionPerFile != null)
             {
-                _dataPoints = DrawDataPointsWithBioConditions(PlotCanvas, rawFiles, peptideCounts, ticValues,
+                _dataPoints = BuildDataPointsWithBioConditions(rawFiles, peptideCounts, ticValues,
                     proteinCounts, contaminantRatios, canvasWidth, canvasHeight, options.BioConditionPerFile,
                     options.BioConditionColorMap, options.CellTypePredictions);
             }
             else if (options.UsePlateColoring && options.PlatePerFile != null)
             {
-                _dataPoints = DrawDataPointsWithPlates(PlotCanvas, rawFiles, peptideCounts, ticValues,
+                _dataPoints = BuildDataPointsWithPlates(rawFiles, peptideCounts, ticValues,
                     proteinCounts, contaminantRatios, canvasWidth, canvasHeight, options.PlatePerFile,
                     options.PlateColorMap, options.CellTypePredictions, options.BioConditionPerFile);
             }
             else // Default: Color by Contaminant Ratio
             {
-                _dataPoints = _plotRenderer.DrawDataPoints(PlotCanvas, _viewTransform, rawFiles, peptideCounts, ticValues,
+                _dataPoints = _plotRenderer.BuildDataPoints(_viewTransform, rawFiles, peptideCounts, ticValues,
                     proteinCounts, contaminantRatios);
             }
+            ShowPoints();
 
             if (_selectionManager.PolygonPointsData.Count > 0)
             {
@@ -1278,6 +1276,19 @@ namespace SCPBrowser
             }
         }
 
+
+        /// <summary>
+        /// Puts the point layer on the canvas above what the view has drawn, sized to the canvas, drawing the current
+        /// points: where the point shapes used to go, one element instead of one per point.
+        /// </summary>
+        private void ShowPoints()
+        {
+            _pointLayer.Width = PlotCanvas.ActualWidth;
+            _pointLayer.Height = PlotCanvas.ActualHeight;
+            PlotCanvas.Children.Remove(_pointLayer);
+            PlotCanvas.Children.Add(_pointLayer);
+            _pointLayer.Show(_dataPoints);
+        }
 
         private void DrawPcaChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
         {
@@ -1446,21 +1457,6 @@ namespace SCPBrowser
                     markerColor = ColorMapper.GetViridisColor(normalizedRatio);
                 }
 
-                var ellipse = new Ellipse
-                {
-                    Width = MarkerSize,
-                    Height = MarkerSize,
-                    Fill = new SolidColorBrush(UnselectedGray),
-                    Stroke = new SolidColorBrush(UnselectedGray),
-                    StrokeThickness = 1,
-                    Cursor = Cursors.Hand,
-                    Opacity = UnselectedOpacity
-                };
-
-                Canvas.SetLeft(ellipse, screenX - MarkerSize / 2);
-                Canvas.SetTop(ellipse, screenY - MarkerSize / 2);
-                PlotCanvas.Children.Add(ellipse);
-
                 // Get additional data for DataPoint
                 data.PeptideCountPerFile.TryGetValue(rawFiles[i], out int peptideCount);
                 data.TotalIonCurrentPerFile.TryGetValue(rawFiles[i], out double ticValue);
@@ -1500,7 +1496,10 @@ namespace SCPBrowser
                     TicValue = ticValue,
                     ProteinCount = proteinCount,
                     ContaminantRatio = contaminantRatio,
-                    Visual = ellipse,
+                    FillColor = UnselectedGray,
+                    StrokeColor = UnselectedGray,
+                    Opacity = UnselectedOpacity,
+                    Diameter = MarkerSize,
                     BaseColor = markerColor,
                     PredictedCellType = cellType,
                     PredictionScore = predictionScore,
@@ -1515,7 +1514,7 @@ namespace SCPBrowser
 
 
 
-        private List<DataPoint> DrawDataPointsWithCellTypes(Canvas canvas, List<string> rawFiles, List<int> peptideCounts,
+        private List<DataPoint> BuildDataPointsWithCellTypes(List<string> rawFiles, List<int> peptideCounts,
       List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios,
       double canvasWidth, double canvasHeight, Dictionary<string, CellTypePredictionResult> predictions,
       Dictionary<string, Color> colorMap, Dictionary<string, string> bioConditions)
@@ -1552,20 +1551,6 @@ namespace SCPBrowser
                     condition = cond;
                 }
 
-                var ellipse = new System.Windows.Shapes.Ellipse
-                {
-                    Width = MarkerSize,
-                    Height = MarkerSize,
-                    Fill = new SolidColorBrush(markerColor),
-                    Stroke = new SolidColorBrush(Color.FromRgb(50, 50, 50)),
-                    StrokeThickness = 1,
-                    Opacity = 1.0
-                };
-
-                Canvas.SetLeft(ellipse, screenPos.X - MarkerSize / 2);
-                Canvas.SetTop(ellipse, screenPos.Y - MarkerSize / 2);
-                canvas.Children.Add(ellipse);
-
                 dataPoints.Add(new DataPoint
                 {
                     RunName = rawFiles[i],
@@ -1575,7 +1560,9 @@ namespace SCPBrowser
                     ContaminantRatio = contaminantRatios[i],
                     XScreen = screenPos.X,
                     YScreen = screenPos.Y,
-                    Visual = ellipse,
+                    FillColor = markerColor,
+                    StrokeColor = PointLayer.Outline,
+                    Diameter = MarkerSize,
                     BaseColor = markerColor,
                     IsSelected = true,
                     PredictedCellType = cellType,
@@ -1588,7 +1575,7 @@ namespace SCPBrowser
             return dataPoints;
         }
 
-        private List<DataPoint> DrawDataPointsWithPlates(Canvas canvas, List<string> rawFiles, List<int> peptideCounts,
+        private List<DataPoint> BuildDataPointsWithPlates(List<string> rawFiles, List<int> peptideCounts,
     List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios,
     double canvasWidth, double canvasHeight, Dictionary<string, string> platePerFile,
     Dictionary<string, Color> colorMap, Dictionary<string, CellTypePredictionResult> predictions,
@@ -1631,20 +1618,6 @@ namespace SCPBrowser
                     bioCondition = condition;
                 }
 
-                var ellipse = new Ellipse
-                {
-                    Width = MarkerSize,
-                    Height = MarkerSize,
-                    Fill = new SolidColorBrush(markerColor),
-                    Stroke = new SolidColorBrush(Color.FromRgb(50, 50, 50)),
-                    StrokeThickness = 1,
-                    Opacity = 1.0
-                };
-
-                Canvas.SetLeft(ellipse, screenPos.X - MarkerSize / 2);
-                Canvas.SetTop(ellipse, screenPos.Y - MarkerSize / 2);
-                canvas.Children.Add(ellipse);
-
                 dataPoints.Add(new DataPoint
                 {
                     RunName = rawFiles[i],
@@ -1654,7 +1627,9 @@ namespace SCPBrowser
                     ContaminantRatio = contaminantRatios[i],
                     XScreen = screenPos.X,
                     YScreen = screenPos.Y,
-                    Visual = ellipse,
+                    FillColor = markerColor,
+                    StrokeColor = PointLayer.Outline,
+                    Diameter = MarkerSize,
                     BaseColor = markerColor,
                     IsSelected = true,
                     PredictedCellType = cellType,
@@ -1669,7 +1644,7 @@ namespace SCPBrowser
         }
     
 
-        private List<DataPoint> DrawDataPointsWithBioConditions(Canvas canvas, List<string> rawFiles, List<int> peptideCounts,
+        private List<DataPoint> BuildDataPointsWithBioConditions(List<string> rawFiles, List<int> peptideCounts,
             List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios,
             double canvasWidth, double canvasHeight, Dictionary<string, string> bioConditions,
             Dictionary<string, Color> colorMap, Dictionary<string, CellTypePredictionResult> predictions)
@@ -1705,20 +1680,6 @@ namespace SCPBrowser
                     predictionScore = prediction.TopScore;
                 }
 
-                var ellipse = new System.Windows.Shapes.Ellipse
-                {
-                    Width = MarkerSize,
-                    Height = MarkerSize,
-                    Fill = new SolidColorBrush(markerColor),
-                    Stroke = new SolidColorBrush(Color.FromRgb(50, 50, 50)),
-                    StrokeThickness = 1,
-                    Opacity = 1.0
-                };
-
-                Canvas.SetLeft(ellipse, screenPos.X - MarkerSize / 2);
-                Canvas.SetTop(ellipse, screenPos.Y - MarkerSize / 2);
-                canvas.Children.Add(ellipse);
-
                 dataPoints.Add(new DataPoint
                 {
                     RunName = rawFiles[i],
@@ -1728,7 +1689,9 @@ namespace SCPBrowser
                     ContaminantRatio = contaminantRatios[i],
                     XScreen = screenPos.X,
                     YScreen = screenPos.Y,
-                    Visual = ellipse,
+                    FillColor = markerColor,
+                    StrokeColor = PointLayer.Outline,
+                    Diameter = MarkerSize,
                     BaseColor = markerColor,
                     IsSelected = true,
                     PredictedCellType = cellType,
@@ -1865,6 +1828,7 @@ namespace SCPBrowser
         private void PlotCanvas_MouseMove(object sender, MouseEventArgs e)
         {
             var mousePos = e.GetPosition(PlotCanvas);
+            UpdatePointCursor(mousePos);
 
             if (_selectionManager.IsDrawing)
             {
@@ -1882,6 +1846,22 @@ namespace SCPBrowser
                 ClearHoverEffect();
                 TooltipBorder.Visibility = Visibility.Collapsed;
             }
+        }
+
+        /// <summary>
+        /// As the point shapes did: a hand over a drawn point of the PCA and UMAP views (within its outline), the
+        /// default cursor elsewhere and over the Peptide/TIC points.
+        /// </summary>
+        private void UpdatePointCursor(Point position)
+        {
+            bool embedding = _currentOptions?.UsePcaView == true || _currentOptions?.UseUmapView == true;
+            bool overPoint = embedding && _dataPoints.Any(p =>
+            {
+                if (p.IsHidden) return false;
+                double dx = p.XScreen - position.X, dy = p.YScreen - position.Y, r = p.Diameter / 2;
+                return dx * dx + dy * dy <= r * r;
+            });
+            PlotCanvas.Cursor = overPoint ? Cursors.Hand : null;
         }
 
         private bool TryActivatePoint(Point position)
@@ -1917,18 +1897,11 @@ namespace SCPBrowser
         {
             // Reset all points to normal size (don't change fills - preserve selection styling)
             foreach (var p in _dataPoints)
-            {
-                p.Visual.Width = 8;
-                p.Visual.Height = 8;
-                Canvas.SetLeft(p.Visual, p.XScreen - 4);
-                Canvas.SetTop(p.Visual, p.YScreen - 4);
-            }
+                p.Diameter = 8;
 
             // Enlarge hovered point (don't change fill - preserve selection styling)
-            point.Visual.Width = 10.4;
-            point.Visual.Height = 10.4;
-            Canvas.SetLeft(point.Visual, point.XScreen - 5.2);
-            Canvas.SetTop(point.Visual, point.YScreen - 5.2);
+            point.Diameter = 10.4;
+            _pointLayer.InvalidateVisual();
 
             // A gene matrix has no peptide/precursor dimension: PeptideCount is a substitute for the detected-gene
             // count and TIC is a summed-intensity proxy, so label them honestly (and drop the redundant duplicate).
@@ -2035,12 +2008,8 @@ namespace SCPBrowser
         {
             // Reset sizes only (don't change fills - preserve selection styling)
             foreach (var point in _dataPoints)
-            {
-                point.Visual.Width = 10;
-                point.Visual.Height = 10;
-                Canvas.SetLeft(point.Visual, point.XScreen - 5);
-                Canvas.SetTop(point.Visual, point.YScreen - 5);
-            }
+                point.Diameter = 10;
+            _pointLayer.InvalidateVisual();
         }
 
         private void PlotCanvas_MouseLeave(object sender, MouseEventArgs e)

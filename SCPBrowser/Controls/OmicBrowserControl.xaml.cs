@@ -120,6 +120,8 @@ namespace SCPBrowser
             }
         }
 
+        private const string PriorWeightToolTip = "Prior weight for this cell type (auto-normalized when reclassifying)";
+
         /// <summary>
         /// Event handler for prior weight TextBox losing focus
         /// </summary>
@@ -127,8 +129,18 @@ namespace SCPBrowser
         {
             if (sender is TextBox textBox && textBox.Tag is string cellType)
             {
-                if (double.TryParse(textBox.Text, out double weight) && weight >= 0)
+                bool read = TypedNumber.TryRead(textBox.Text, System.Globalization.CultureInfo.CurrentCulture, out double weight, out string problem);
+                if (!read && problem != null)
                 {
+                    // A weight that could be read two ways is not applied: the box keeps the text and says why.
+                    textBox.BorderBrush = new SolidColorBrush(Color.FromRgb(220, 38, 38));
+                    textBox.ToolTip = problem;
+                    return;
+                }
+                if (read && weight >= 0)
+                {
+                    textBox.ClearValue(Control.BorderBrushProperty);
+                    textBox.ToolTip = PriorWeightToolTip;
                     _priorWeights[cellType] = weight;
 
 
@@ -390,7 +402,7 @@ namespace SCPBrowser
                 BorderBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
                 BorderThickness = new Thickness(1),
                 Tag = _currentCellType,
-                ToolTip = "Prior weight for this cell type (auto-normalized when reclassifying)"
+                ToolTip = PriorWeightToolTip
             };
             priorTextBox.LostFocus += PriorWeight_LostFocus;
             priorPanel.Children.Add(priorTextBox);

@@ -290,7 +290,7 @@ namespace SCPBrowser
             string PlateName(int? plateId) =>
                 plateId.HasValue && plateNames.TryGetValue(plateId.Value, out var name) ? name : "No plate";
 
-            BoxPlotRun ToDot(ResolvedRun run, Color color, string detail) => new()
+            BoxPlotRun ToDot(ResolvedRun run, Color color, string detail, bool leftOutOfBox = false) => new()
             {
                 RunName = run.File.RawFileName,
                 Value = run.Value,
@@ -298,6 +298,7 @@ namespace SCPBrowser
                 IsExcluded = run.IsExcluded,
                 Detail = detail,
                 IsHollow = run.IsLeftOutBlank,
+                IsLeftOutOfBox = leftOutOfBox,
                 ValueText = run.Kept.HasValue
                     ? $"{run.Kept.Value.ToString("N0", CultureInfo.CurrentCulture)} / {run.Raw.ToString("N0", CultureInfo.CurrentCulture)}"
                     : null,
@@ -321,8 +322,9 @@ namespace SCPBrowser
                 foreach (var plate in _plates)
                 {
                     var color = PlateColor(plate.PlateId);
+                    // A plate's box describes its cells: its blank runs are drawn but kept out of the box and n.
                     var plateRuns = placed.Where(r => r.File.PlateId == plate.PlateId)
-                        .Select(r => ToDot(r, color, r.File.BiologicalCondition ?? string.Empty))
+                        .Select(r => ToDot(r, color, r.File.BiologicalCondition ?? string.Empty, leftOutOfBox: r.IsBlank))
                         .ToList();
                     categories.Add(new BoxPlotCategory
                     {
@@ -450,6 +452,7 @@ namespace SCPBrowser
                         IsExcluded = run.IsExcluded,
                         IsBlank = run.IsBlank,
                         IsLeftOutBlank = run.IsLeftOutBlank,
+                        InStatistics = dot.InStatistics,
                         Detail = dot.Detail
                     };
                 }).ToList()
@@ -532,6 +535,10 @@ namespace SCPBrowser
                 parts.Add(points == PlotPoints.All
                     ? $"{Plural(excluded, "manually excluded " + unit)} {(excluded == 1 ? "is" : "are")} drawn as {(excluded == 1 ? "a ring" : "rings")} and left out of the boxes and n."
                     : $"{Plural(excluded, "manually excluded " + unit)} {(excluded == 1 ? "is" : "are")} left out of the boxes and n.");
+            int blanksOutOfBoxes = _grouping == IdentificationGrouping.Plate ? _plottedRuns.Count(r => r.IsBlank) : 0;
+            if (blanksOutOfBoxes > 0)
+                parts.Add($"{Plural(blanksOutOfBoxes, "blank " + unit)} of the negative controls {(blanksOutOfBoxes == 1 ? "is" : "are")} "
+                          + (ShowingBars ? "drawn but not counted in n." : "left out of the plate boxes and n."));
             if (ShowAfterRemoval && !ShowingBars)
                 parts.Add("Values after negative-control background removal (blanks as loaded); the hover label shows kept / identified.");
             int leftOut = _plottedRuns.Count(r => r.IsLeftOutBlank);
@@ -755,8 +762,30 @@ namespace SCPBrowser
         /// <summary>Writes the figure as SVG (the menu's handler, without the file dialog).</summary>
         internal void SaveSvg(string path) => File.WriteAllText(path, ShowingBars ? Bars.RenderToSvg() : Plot.RenderToSvg(), new UTF8Encoding(false));
 
-        /// <summary>Puts the figure on the clipboard as a 300 DPI bitmap.</summary>
-        internal void CopyImage() => Clipboard.SetImage(ShowingBars ? Bars.RenderToBitmap(300) : Plot.RenderToBitmap(300));
+        /// <summary>Puts the figure on the clipboard as a 300 DPI bitmap (see <see cref="ClipboardImage"/>).</summary>
+        internal void CopyImage() => Clipboard.SetImage(ClipboardImage());
+
+        /// <summary>
+        /// The figure as Copy image puts it on the clipboard: 300 DPI, composited onto white. The clipboard's bitmap
+        /// formats drop transparency, so a figure in the Transparent style would paste onto black in Paint or Office.
+        /// Saved PNG and SVG files keep the transparent background.
+        /// </summary>
+        public BitmapSource ClipboardImage() => OntoWhite(ShowingBars ? Bars.RenderToBitmap(300) : Plot.RenderToBitmap(300));
+
+        private static BitmapSource OntoWhite(BitmapSource image)
+        {
+            var visual = new DrawingVisual();
+            var area = new Rect(0, 0, image.Width, image.Height);
+            using (var dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, area);
+                dc.DrawImage(image, area);
+            }
+            var composite = new RenderTargetBitmap(image.PixelWidth, image.PixelHeight, image.DpiX, image.DpiY, PixelFormats.Pbgra32);
+            composite.Render(visual);
+            composite.Freeze();
+            return composite;
+        }
 
         private void SavePng_Click(object sender, RoutedEventArgs e)
         {

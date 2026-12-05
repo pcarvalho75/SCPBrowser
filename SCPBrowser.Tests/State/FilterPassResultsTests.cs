@@ -24,11 +24,15 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
     private static string Hash(IEnumerable<string> items) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", items))))[..12];
 
-    /// <summary>One line per stage: runs, data fingerprint, and the runs left out.</summary>
+    /// <summary>What a stage's copy holds beyond its runs and values: its totals, gene map, contaminant ids and flag.</summary>
+    private static string Totals(ProteomicsData d) =>
+        $"[{d.TotalRawFiles} {d.TotalProteinGroups} {d.TotalPeptides} genes={d.ProteinToGeneMap.Count} cont={d.ContaminantIds.Count} gene={d.IsGeneMatrix}]";
+
+    /// <summary>One line per stage: runs, data fingerprint, totals, and the runs left out.</summary>
     private static string Describe(DataFilterService f) => string.Join(" | ",
-        $"plates {ViewState.Fingerprint(f.PlateFilteredData)}",
-        $"proteins {ViewState.Fingerprint(f.ProteinCutoffFilteredData)}",
-        $"filtered {ViewState.Fingerprint(f.FilteredData)}",
+        $"plates {ViewState.Fingerprint(f.PlateFilteredData)} {Totals(f.PlateFilteredData)}",
+        $"proteins {ViewState.Fingerprint(f.ProteinCutoffFilteredData)} {Totals(f.ProteinCutoffFilteredData)}",
+        $"filtered {ViewState.Fingerprint(f.FilteredData)} {Totals(f.FilteredData)} same={ReferenceEquals(f.FilteredData, f.ProteinCutoffFilteredData)}",
         $"contaminantOut {Hash(f.ContaminantRatioExcludedRuns.OrderBy(r => r, StringComparer.Ordinal))}:{f.ContaminantRatioExcludedRuns.Count}",
         $"storedOut {Hash(f.StoredExclusionExcludedRuns.OrderBy(r => r, StringComparer.Ordinal))}:{f.StoredExclusionExcludedRuns.Count}",
         $"hvp {Hash((f.HvpResults ?? new()).Where(h => h.IsHighlyVariable).Select(h => h.ProteinId).OrderBy(p => p, StringComparer.Ordinal))}:{f.HvpResults?.Count(h => h.IsHighlyVariable) ?? -1}");
@@ -167,9 +171,9 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
 
     private static readonly string[] Expected =
     [
-        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=113 proteins=3006 values=209725 #c989c7ec0659e5c3 | filtered runs=113 proteins=3006 values=209725 #c989c7ec0659e5c3 | contaminantOut E3B0C44298FC:0 | storedOut E3B0C44298FC:0 | hvp D44E16AAFD6D:2000",
-        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 | filtered runs=87 proteins=3006 values=175564 #2e3d974e829183e4 | contaminantOut E3B0C44298FC:0 | storedOut E3B0C44298FC:0 | hvp 59908D37325A:2000",
-        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 | filtered runs=34 proteins=3003 values=70800 #75b968602e20c932 | contaminantOut 5B75EB60EDB8:53 | storedOut E3B0C44298FC:0 | hvp CB90A87D452B:1947",
-        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 | filtered runs=33 proteins=3003 values=68918 #61d6866fec91e242 | contaminantOut 5B75EB60EDB8:53 | storedOut C8F8E1A2B9DC:1 | hvp 9D868B0153C4:1924",
+        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 [113 3008 0 genes=3008 cont=2 gene=True] | proteins runs=113 proteins=3006 values=209725 #c989c7ec0659e5c3 [113 3006 0 genes=3008 cont=2 gene=True] | filtered runs=113 proteins=3006 values=209725 #c989c7ec0659e5c3 [113 3006 0 genes=3008 cont=2 gene=True] same=True | contaminantOut E3B0C44298FC:0 | storedOut E3B0C44298FC:0 | hvp D44E16AAFD6D:2000",
+        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 [113 3008 0 genes=3008 cont=2 gene=True] | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 [87 3006 0 genes=3008 cont=2 gene=True] | filtered runs=87 proteins=3006 values=175564 #2e3d974e829183e4 [87 3006 0 genes=3008 cont=2 gene=True] same=True | contaminantOut E3B0C44298FC:0 | storedOut E3B0C44298FC:0 | hvp 59908D37325A:2000",
+        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 [113 3008 0 genes=3008 cont=2 gene=True] | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 [87 3006 0 genes=3008 cont=2 gene=True] | filtered runs=34 proteins=3003 values=70800 #75b968602e20c932 [34 3003 0 genes=3008 cont=2 gene=True] same=False | contaminantOut 5B75EB60EDB8:53 | storedOut E3B0C44298FC:0 | hvp CB90A87D452B:1947",
+        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 [113 3008 0 genes=3008 cont=2 gene=True] | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 [87 3006 0 genes=3008 cont=2 gene=True] | filtered runs=33 proteins=3003 values=68918 #61d6866fec91e242 [33 3003 0 genes=3008 cont=2 gene=True] same=False | contaminantOut 5B75EB60EDB8:53 | storedOut C8F8E1A2B9DC:1 | hvp 9D868B0153C4:1924",
     ];
 }

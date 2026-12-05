@@ -38,7 +38,7 @@ public class ReferenceWriteTests
         await service.WriteTranscriptomicDataAsync(path, Parsed(genes: 5000));
 
         await service.WriteTranscriptomicDataAsync(path, Parsed(genes: 50), clearExistingData: true);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
 
         // The pages the larger reference used are kept for reuse. A rewrite of the whole file (VACUUM) would have
         // squeezed them out, at a cost that grows with everything else the project holds.

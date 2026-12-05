@@ -47,7 +47,7 @@ public sealed class SavedViewTests : IDisposable
         });
         // A change of either list writes it to the project without being awaited; let such a write land.
         await Task.Delay(300);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         var db = new ProjectDatabaseService(project);
         return (view, colour, await db.GetSettingAsync("ViewMode"), await db.GetSettingAsync("ColorMode"));
     }
@@ -69,7 +69,7 @@ public sealed class SavedViewTests : IDisposable
         var db = new ProjectDatabaseService(project);
         if (savedView != null) await db.SetSettingAsync("ViewMode", savedView);
         if (savedColour != null) await db.SetSettingAsync("ColorMode", savedColour);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
 
         var first = await OpenAsync(project);
         var second = await OpenAsync(project);

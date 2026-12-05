@@ -13,7 +13,9 @@ namespace SCPBrowser.Tests.Numerics;
 /// GroundTruth2's 90 benchmark cells embedded under the project's stored settings (z-scores over every cell after
 /// filling, no detection floor), with measured-value scaling alone, and with the settings a new project starts with
 /// (measured-value scaling and a 20% floor). Writes the coordinates beside the test's scratch folder for a side by side
-/// figure and checks that measured-value scaling removes the inflated z-scores of sparsely measured proteins.
+/// figure and checks that measured-value scaling removes the inflated z-scores of sparsely measured proteins. A
+/// benchmark of about a minute: it runs only with SCPBROWSER_BENCHMARK=1. The same properties are guarded on small
+/// synthetic data by <see cref="ObservedScalingTests"/>.
 /// </summary>
 public class GroundTruth2ScalingFigureTests(ITestOutputHelper output)
 {
@@ -67,7 +69,7 @@ public class GroundTruth2ScalingFigureTests(ITestOutputHelper output)
         return new Embedded(rule, engine.DimRedRawFiles, scores, engine.UmapResult!, engine.EmbeddingProteinCount, sparseMax, purity);
     }
 
-    [DataFact]
+    [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public async Task BeforeAndAfterSideBySide()
     {

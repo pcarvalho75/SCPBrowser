@@ -136,8 +136,6 @@
                           InputGestureText="F1"
                           ToolTip="Open the built-in user guide: workflow, cellenONE image QC, classification, dimensionality reduction, export"/>
                 <Separator/>
-                <MenuItem Header="Submit _Feedback..." Click="SubmitFeedback_Click"/>
-                <Separator/>
                 <MenuItem Header="_About" Click="About_Click"/>
             </MenuItem>
         </Menu>

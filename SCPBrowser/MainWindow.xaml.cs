@@ -2630,6 +2630,11 @@ namespace SCPBrowser
 
 
 
+                // The saved view goes on before the cells are classified: turning the Explorer to Cell Type writes the
+                // view it shows at that moment to the project, and that has to be the saved view, not the default one.
+                if (!string.IsNullOrEmpty(savedView))
+                    PeptideTicTab.RestoreViewState(savedView, null);
+
                 // Auto-run cell type classification if reference database is loaded. The Explorer turns to Cell Type
                 // only in a project that saved no colour mode; otherwise the saved one is restored below.
                 if (cellTypeAvailable)

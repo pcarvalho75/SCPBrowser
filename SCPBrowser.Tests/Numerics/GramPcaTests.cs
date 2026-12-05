@@ -121,6 +121,80 @@ public class GramPcaTests(ITestOutputHelper output)
             Assert.True(RelativeDifference(nipals, gram, h) < 1e-6, $"PC{h + 1}: {RelativeDifference(nipals, gram, h):E2}");
     }
 
+    // Rows by columns with column c holding +a at row 2c and -a at row 2c + 1 (a from amplitudes), zeros elsewhere: the
+    // columns are centred and orthogonal, so the nonzero eigenvalues are 2 a squared, as many times as an amplitude recurs.
+    private static double[,] Pairs(int rows, int columns, double[] amplitudes)
+    {
+        var m = new double[rows, columns];
+        for (int c = 0; c < amplitudes.Length; c++)
+        {
+            m[2 * c, c] = amplitudes[c];
+            m[2 * c + 1, c] = -amplitudes[c];
+        }
+        return m;
+    }
+
+    private static void AssertShares(PcaResult r, double total, params double[] eigenvalues)
+    {
+        Assert.Equal(eigenvalues.Length, r.VarianceExplained.Length);
+        for (int h = 0; h < eigenvalues.Length; h++)
+            Assert.Equal(eigenvalues[h] / total, r.VarianceExplained[h], 12);
+    }
+
+    [Fact]
+    public void FourPairedColumnsWithARepeatedLeadingEigenvalue()
+    {
+        // 402 rows by 401 columns, centred, the first four columns holding pairs of amplitude 2, 2, 1.5 and 1: Xt X has
+        // diagonal 8, 8, 4.5, 2, 0, ... on the large (Lanczos) path. Two components: 8 and 8, each 35.56% of 22.5.
+        var m = Pairs(402, 401, [2, 2, 1.5, 1]);
+        Assert.True(401 > GramPca.FullDecompositionLimit);
+        AssertShares(GramPca.Compute(m, 2), 22.5, 8, 8);
+        AssertShares(GramPca.Compute(m, 3), 22.5, 8, 8, 4.5);
+        Assert.Equal(0.3556, GramPca.Compute(m, 2).VarianceExplained[1], 4);
+
+        // Lanczos itself finds both 8s (not the full decomposition behind it).
+        var lanczos = GramPca.TopEigenLanczos(XtX(m), 2);
+        Assert.NotNull(lanczos);
+        Assert.Equal([8.0, 8.0], lanczos!.Value.Values.Select(v => Math.Round(v, 9)));
+    }
+
+    [Fact]
+    public void ARepeatedValueStraddlingTheLastComponent()
+    {
+        // Eigenvalues 9, 5, 5, 3: with two components the second is one of the two equal 5s, with three both are there.
+        var m = Pairs(402, 401, [Math.Sqrt(4.5), Math.Sqrt(2.5), Math.Sqrt(2.5), Math.Sqrt(1.5)]);
+        AssertShares(GramPca.Compute(m, 2), 22, 9, 5);
+        AssertShares(GramPca.Compute(m, 3), 22, 9, 5, 5);
+        AssertShares(GramPca.Compute(m, 4), 22, 9, 5, 5, 3);
+        var lanczos = GramPca.TopEigenLanczos(XtX(m), 3);
+        Assert.NotNull(lanczos);
+        Assert.Equal([9.0, 5.0, 5.0], lanczos!.Value.Values.Select(v => Math.Round(v, 9)));
+    }
+
+    [Fact]
+    public void RepeatedEigenvaluesOnTheRunsSideGramMatrix()
+    {
+        // 402 rows by 403 columns: the 402 x 402 X Xt matrix goes the Lanczos way and holds the same 8, 8, 4.5, 2.
+        var m = Pairs(402, 403, [2, 2, 1.5, 1]);
+        AssertShares(GramPca.Compute(m, 2), 22.5, 8, 8);
+        var full = GramPca.TopEigenFull(XtX(m), 4);
+        Assert.Equal([8, 8, 4.5, 2], full.Values.Select(v => Math.Round(v, 9)));
+    }
+
+    private static double[,] XtX(double[,] m)
+    {
+        int n = m.GetLength(0), p = m.GetLength(1);
+        var c = new double[p, p];
+        for (int a = 0; a < p; a++)
+            for (int b = 0; b < p; b++)
+            {
+                double s = 0;
+                for (int i = 0; i < n; i++) s += m[i, a] * m[i, b];
+                c[a, b] = s;
+            }
+        return c;
+    }
+
     [Fact]
     public void AMatrixWithGapsIsNotComplete()
     {

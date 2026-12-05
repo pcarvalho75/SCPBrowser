@@ -183,6 +183,8 @@ namespace SCPBrowser
         {
             try
             {
+                // Nothing on screen may refer to the data or marker store from before this load.
+                ClearCellTypeDetails();
 
 
                 // Load reference data (returns null if no profiles imported yet)
@@ -281,14 +283,49 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>
+        /// Forgets the cell type shown in the details panel and puts the prompt back, so that after a reload no gene
+        /// row, search box or marker list on screen refers to the previous data or marker store.
+        /// </summary>
+        private void ClearCellTypeDetails()
+        {
+            _currentCellType = null;
+            _currentProfile = null;
+            _markersListPanel = null;
+            _searchBox = null;
+            CellTypeDetailsPanel.Children.Clear();
+            CellTypeDetailsPanel.Children.Add(new TextBlock
+            {
+                Text = "Select a cell type to view details",
+                FontSize = 13,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8b)),
+                FontStyle = FontStyles.Italic,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 50, 0, 0)
+            });
+        }
+
+        /// <summary>
+        /// The key-marker set of the cell type shown in the details panel, created when missing (the store can be
+        /// replaced by <see cref="SetKeyMarkers"/> while the panel is open), or an empty set when no type is shown.
+        /// </summary>
+        private HashSet<string> CurrentMarkers()
+        {
+            if (_currentCellType == null)
+                return new HashSet<string>(GeneNameUtility.Comparer);
+            if (!_keyMarkers.TryGetValue(_currentCellType, out var markers))
+                _keyMarkers[_currentCellType] = markers = new HashSet<string>(GeneNameUtility.Comparer);
+            return markers;
+        }
+
         private void ShowCellTypeDetails(CellTypeMetadata metadata)
         {
             _currentCellType = metadata.CellType;
             CellTypeDetailsPanel.Children.Clear();
 
             // Ensure markers set exists for this cell type
-            if (!_keyMarkers.ContainsKey(_currentCellType))
-                _keyMarkers[_currentCellType] = new HashSet<string>(GeneNameUtility.Comparer);
+            CurrentMarkers();
 
             // Cell type name
             var nameBlock = new TextBlock
@@ -433,7 +470,7 @@ namespace SCPBrowser
             mainStack.Children.Add(headerStack);
 
             // Selected markers count
-            var selectedMarkers = _keyMarkers[_currentCellType];
+            var selectedMarkers = CurrentMarkers();
             var countText = new TextBlock
             {
                 Text = selectedMarkers.Count == 0 
@@ -847,7 +884,7 @@ namespace SCPBrowser
                 if (actualGeneName != null)
                 {
                     foundGenes.Add(actualGeneName);
-                    _keyMarkers[_currentCellType].Add(actualGeneName);
+                    CurrentMarkers().Add(actualGeneName);
                 }
                 else
                 {
@@ -887,7 +924,7 @@ namespace SCPBrowser
                 KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
                 {
                     CellType = _currentCellType,
-                    Markers = new HashSet<string>(_keyMarkers[_currentCellType], GeneNameUtility.Comparer)
+                    Markers = new HashSet<string>(CurrentMarkers(), GeneNameUtility.Comparer)
                 });
             }
 
@@ -898,10 +935,10 @@ namespace SCPBrowser
 
         private void ClearAllMarkers_Click(object sender, MouseButtonEventArgs e)
         {
-            if (_keyMarkers.ContainsKey(_currentCellType))
+            if (_currentCellType != null && _keyMarkers.TryGetValue(_currentCellType, out var markers))
             {
-                int count = _keyMarkers[_currentCellType].Count;
-                _keyMarkers[_currentCellType].Clear();
+                int count = markers.Count;
+                markers.Clear();
 
                 _pasteResultText.Text = $"Cleared {count} marker(s).";
                 _pasteResultText.Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)); // slate
@@ -986,7 +1023,7 @@ namespace SCPBrowser
                 {
                     if (b.Child is StackPanel sp && sp.Children.Count > 1 && sp.Children[1] is TextBlock countText)
                     {
-                        var selectedMarkers = _keyMarkers[_currentCellType];
+                        var selectedMarkers = CurrentMarkers();
                         countText.Text = selectedMarkers.Count == 0
                             ? "No markers selected - click genes below to add"
                             : $"{selectedMarkers.Count} marker(s) selected";
@@ -1013,7 +1050,7 @@ namespace SCPBrowser
 
             _markersListPanel.Children.Clear();
 
-            var selectedMarkers = _keyMarkers[_currentCellType];
+            var selectedMarkers = CurrentMarkers();
             var allGenes = _currentProfile.MedianExpression
                 .Where(g => g.Value > 0)
                 .OrderByDescending(g => g.Value)
@@ -1173,9 +1210,9 @@ namespace SCPBrowser
 
         private void GeneRow_Click(object sender, MouseButtonEventArgs e)
         {
-            if (sender is Border border && border.Tag is string geneName)
+            if (sender is Border border && border.Tag is string geneName && _currentCellType != null)
             {
-                var selectedMarkers = _keyMarkers[_currentCellType];
+                var selectedMarkers = CurrentMarkers();
                 
                 if (selectedMarkers.Contains(geneName))
                     selectedMarkers.Remove(geneName);

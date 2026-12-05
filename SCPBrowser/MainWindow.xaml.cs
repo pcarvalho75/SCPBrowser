@@ -2021,20 +2021,6 @@ namespace SCPBrowser
             return true;
         }
 
-        private void SubmitFeedback_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                var dialog = new FeedbackDialog { Owner = this };
-                dialog.ShowDialog();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Could not open feedback dialog: {ex.Message}",
-                    "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
         /// <summary>
         /// Opens the built-in user guide in the default browser. The guide ships next to the executable
         /// (Help\SCPBrowserHelp.html, copied by the build), so it works offline and in a ClickOnce install.

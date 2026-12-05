@@ -95,7 +95,7 @@ public sealed class ScriptRunnerTests(ITestOutputHelper output) : IDisposable
         Assert.All(root.GetProperty("steps").EnumerateArray(), s => Assert.True(s.GetProperty("ok").GetBoolean(), s.ToString()));
         Assert.Equal(6, root.GetProperty("steps").GetArrayLength());
         Assert.Single(root.GetProperty("dumps").EnumerateArray());
-        Assert.Equal(5, root.GetProperty("final").GetArrayLength());
+        Assert.Equal(6, root.GetProperty("final").GetArrayLength());
 
         string[] pictures = root.GetProperty("pictures").EnumerateArray().Select(p => p.GetString()!).ToArray();
         Assert.Equal(6, pictures.Length);

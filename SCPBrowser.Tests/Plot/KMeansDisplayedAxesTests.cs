@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using SCPBrowser.Services;
-using Xunit;
 
 namespace SCPBrowser.Tests.Plot
 {

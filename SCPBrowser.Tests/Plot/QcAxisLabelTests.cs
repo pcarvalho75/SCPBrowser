@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Controls;
-using Xunit;
+using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Plot
 {
@@ -23,7 +23,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void YAxis_NamesTheSummedPrecursorQuantity()
         {
-            PlotSta.Run(() =>
+            Sta.Run(() =>
             {
                 var linear = AxisTexts(logLog: false, geneMatrix: false);
                 Assert.Contains("Summed Precursor Quantity", linear);
@@ -37,7 +37,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void GeneMatrix_KeepsTotalIntensity()
         {
-            PlotSta.Run(() =>
+            Sta.Run(() =>
             {
                 var texts = AxisTexts(logLog: false, geneMatrix: true);
                 Assert.Contains("Total Intensity", texts);

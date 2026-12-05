@@ -24,6 +24,19 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class ClassifierEvaluationService
     {
+        /// <summary>How each scored cell's detected genes are cut before scoring, to test shallow or partial cells.</summary>
+        public enum QueryCutMode
+        {
+            /// <summary>The whole cell (the normal evaluation).</summary>
+            None,
+            /// <summary>Keep the most abundant fraction (low-abundance genes drop out first, as in a shallow run).</summary>
+            Top,
+            /// <summary>Keep the least abundant fraction.</summary>
+            Bottom,
+            /// <summary>Keep a random fraction, drawn from the seed, the repeat and the cell's name.</summary>
+            Random
+        }
+
         public sealed class Options
         {
             /// <summary>Conditions to benchmark. Null/empty = every condition present in the data.</summary>
@@ -65,6 +78,104 @@ namespace SCPBrowser.Services
             public bool RunSubsetStability { get; set; } = true;
             public int SubsetRepeats { get; set; } = 50;
             public double SubsetFraction { get; set; } = 0.5;
+
+            // ---- Stress options. The defaults leave the evaluation exactly as it is. --------------------------------
+
+            /// <summary>How each scored cell is cut before scoring (every scored cell: folds, LOOCV, learning curve).</summary>
+            public QueryCutMode QueryCut { get; set; } = QueryCutMode.None;
+
+            /// <summary>Fraction of a scored cell's detected genes that <see cref="QueryCut"/> keeps (at least 3).</summary>
+            public double QueryFraction { get; set; } = 1.0;
+
+            /// <summary>
+            /// When set, each of the <see cref="Repeats"/> draws builds the reference from this many cells per class,
+            /// drawn with the seed, and scores every other cell, in place of the k-fold split. LOOCV is not run.
+            /// </summary>
+            public int? ReferenceCellsPerClass { get; set; }
+
+            /// <summary>
+            /// When true, each class in turn is left out of the reference: its cells are scored against a reference
+            /// of every other cell, and the cells of the classes kept are scored leave-one-out among themselves. This
+            /// replaces the k-fold split; LOOCV is not run. Every prediction says whether its true class was in the
+            /// reference, the accuracy figures count only the cells whose class was, and the report gives, for each
+            /// class left out, how well the top probability and the best raw correlation tell its cells apart.
+            /// </summary>
+            public bool LeaveOneClassOut { get; set; }
+
+            /// <summary>True when any stress option differs from the normal evaluation.</summary>
+            public bool IsStressed => QueryCut != QueryCutMode.None || ReferenceCellsPerClass.HasValue || LeaveOneClassOut;
+
+            /// <summary>One line describing the stress options, for the report header.</summary>
+            public string DescribeStress()
+            {
+                var parts = new List<string>();
+                if (LeaveOneClassOut) parts.Add("each class left out of the reference in turn");
+                if (ReferenceCellsPerClass is int k) parts.Add($"reference of {k} cell(s) per class, {Math.Max(1, Repeats)} draws");
+                if (QueryCut != QueryCutMode.None)
+                    parts.Add($"each scored cell keeps the {QueryCut.ToString().ToLowerInvariant()} {(QueryFraction * 100).ToString("0.#", CultureInfo.InvariantCulture)}% of its detected genes (at least 3)");
+                return string.Join("; ", parts);
+            }
+        }
+
+        /// <summary>
+        /// The genes of one cell after a <see cref="QueryCutMode"/> cut: the top, bottom or a random
+        /// <paramref name="fraction"/> of its detected genes (rounded half to even, at least 3, at most all). Ties in
+        /// abundance keep the cell's own gene order. <paramref name="rng"/> is used only by the random cut.
+        /// </summary>
+        public static Dictionary<string, double> CutQuery(Dictionary<string, double> abundances, QueryCutMode mode,
+            double fraction, Random rng = null)
+        {
+            if (abundances == null || mode == QueryCutMode.None || abundances.Count == 0)
+                return abundances;
+
+            int keep = Math.Min(abundances.Count, Math.Max(3, (int)Math.Round(abundances.Count * fraction, MidpointRounding.ToEven)));
+            IEnumerable<KeyValuePair<string, double>> chosen = mode switch
+            {
+                QueryCutMode.Top => abundances.OrderByDescending(kv => kv.Value),
+                QueryCutMode.Bottom => abundances.OrderBy(kv => kv.Value),
+                QueryCutMode.Random => Shuffled(abundances.ToList(), rng ?? new Random(0)),
+                _ => abundances
+            };
+            var cut = new Dictionary<string, double>(GeneNameUtility.Comparer);
+            foreach (var kv in chosen.Take(keep)) cut[kv.Key] = kv.Value;
+            return cut;
+        }
+
+        private static List<T> Shuffled<T>(List<T> items, Random rng)
+        {
+            for (int i = items.Count - 1; i > 0; i--)
+            {
+                int j = rng.Next(i + 1);
+                (items[i], items[j]) = (items[j], items[i]);
+            }
+            return items;
+        }
+
+        /// <summary>
+        /// A random generator for the random cut of one cell, fixed by the seed, the repeat and the cell's name (not by
+        /// the order in which cells are scored, and not by the process: string hash codes vary between runs).
+        /// </summary>
+        private static Random CutRandom(int seed, int repeat, string run)
+        {
+            uint h = 2166136261;
+            foreach (char ch in run ?? "") { h ^= ch; h *= 16777619; }
+            return new Random(unchecked((int)(h ^ (uint)(seed * 7919) ^ (uint)(repeat * 104729))));
+        }
+
+        /// <summary>For one class left out of the reference: how its cells were called and told apart from known cells.</summary>
+        public sealed class OpenSetClass
+        {
+            public string LeftOut { get; set; } = string.Empty;
+            public int Cells { get; set; }
+            /// <summary>Class the left-out cells were called, with counts.</summary>
+            public Dictionary<string, int> CalledAs { get; set; } = new Dictionary<string, int>();
+            public double MedianTopProbability { get; set; }
+            /// <summary>Share of the left-out cells called with a top probability above 0.9.</summary>
+            public double ShareAbove09 { get; set; }
+            /// <summary>Chance that a known cell's top probability exceeds a left-out cell's (ties count half).</summary>
+            public double AurocByTopProbability { get; set; }
+            /// <summary>The same with the best raw correlation (channel 0 over the classes) in place of the probability.</summary>
+            public double AurocByBestCorrelation { get; set; }
         }
 
         public sealed class CellPrediction
@@ -79,6 +190,10 @@ namespace SCPBrowser.Services
             public Dictionary<string, double> ClassScores { get; set; } = new Dictionary<string, double>();
             /// <summary>class -> [spearman, specificity, hypergeometricP, markerCoverage] as returned by the engine.</summary>
             public Dictionary<string, double[]> RawMetrics { get; set; } = new Dictionary<string, double[]>();
+            /// <summary>False when the cell's class was left out of the reference (leave-one-class-out).</summary>
+            public bool TrueClassInReference { get; set; } = true;
+            /// <summary>The class left out of the reference this prediction was made with, or null.</summary>
+            public string LeftOutClass { get; set; }
             public bool Correct =>
                 PredictedLabel != null && string.Equals(PredictedLabel, TrueLabel, StringComparison.OrdinalIgnoreCase);
         }
@@ -157,6 +272,12 @@ namespace SCPBrowser.Services
 
             public List<CellPrediction> PerCell { get; set; } = new List<CellPrediction>();
 
+            /// <summary>The stress options in force, in words, or null for the normal evaluation.</summary>
+            public string StressDescription { get; set; }
+
+            /// <summary>Leave-one-class-out results, one per class left out (empty otherwise).</summary>
+            public List<OpenSetClass> OpenSet { get; set; } = new List<OpenSetClass>();
+
             /// <summary>Cells skipped because detected genes exceeded the reference universe (unguarded throw upstream).</summary>
             public int SkippedNGreaterThanN { get; set; }
             public List<string> Warnings { get; set; } = new List<string>();
@@ -196,35 +317,74 @@ namespace SCPBrowser.Services
                 progress?.Report($"  {c.Key}: {c.Value.Count} cells");
 
             int minClass = byClass.Values.Min(v => v.Count);
-            if (minClass < options.Folds)
+            if (minClass < options.Folds && !options.ReferenceCellsPerClass.HasValue && !options.LeaveOneClassOut)
                 report.Warnings.Add($"Smallest class has {minClass} cells but {options.Folds} folds requested — some folds will have no test cell for it.");
+            if (options.LeaveOneClassOut && labels.Count < 3)
+                throw new InvalidOperationException($"Leaving one class out needs at least 3 conditions; found {labels.Count}.");
+            if (options.IsStressed)
+                report.StressDescription = options.DescribeStress();
 
-            // ---- Primary: stratified repeated k-fold CV -------------------------------------------------------
             var allPredictions = new List<CellPrediction>();
-            for (int rep = 0; rep < Math.Max(1, options.Repeats); rep++)
+            int repeats = options.Repeats;
+            if (options.LeaveOneClassOut)
             {
-                progress?.Report($"Cross-validation repeat {rep + 1}/{options.Repeats}...");
-                var rng = new Random(options.Seed + rep);
-                var folds = StratifiedFolds(byClass, options.Folds, rng);
-
-                for (int f = 0; f < options.Folds; f++)
+                // ---- Each class left out of the reference in turn ---------------------------------------------
+                allPredictions = LeaveOneClassOutPredictions(data, labelMap, byClass, report, progress, options);
+                repeats = labels.Count;
+            }
+            else if (options.ReferenceCellsPerClass is int perClass)
+            {
+                // ---- Reference of k cells per class, every other cell scored ----------------------------------
+                // Drawn exactly as the learning curve draws them, so its k-point and this agree for the same draws.
+                if (perClass >= minClass)
+                    report.Warnings.Add($"A reference of {perClass} cells per class leaves no test cell in a class of {minClass}.");
+                for (int rep = 0; rep < Math.Max(1, options.Repeats); rep++)
                 {
-                    var testRuns = folds[f];
-                    if (testRuns.Count == 0) continue;
+                    progress?.Report($"Reference draw {rep + 1}/{options.Repeats} ({perClass} cells per class)...");
+                    var rng = new Random(options.Seed * 31 + perClass * 7 + rep);
+                    var trainMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var testRuns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var c in byClass)
+                    {
+                        var shuffled = c.Value.OrderBy(_ => rng.Next()).ToList();
+                        foreach (var run in shuffled.Take(perClass)) trainMap[run] = c.Key;
+                        foreach (var run in shuffled.Skip(perClass)) testRuns.Add(run);
+                    }
+                    allPredictions.AddRange(ScoreCells(data, trainMap, testRuns, labelMap, rep, 0, report, progress, options.MinPercentExpressing, data, options));
+                }
+            }
+            else
+            {
+                // ---- Primary: stratified repeated k-fold CV ---------------------------------------------------
+                for (int rep = 0; rep < Math.Max(1, options.Repeats); rep++)
+                {
+                    progress?.Report($"Cross-validation repeat {rep + 1}/{options.Repeats}...");
+                    var rng = new Random(options.Seed + rep);
+                    var folds = StratifiedFolds(byClass, options.Folds, rng);
 
-                    var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key))
-                                           .ToDictionary(kv => kv.Key, kv => kv.Value);
+                    for (int f = 0; f < options.Folds; f++)
+                    {
+                        var testRuns = folds[f];
+                        if (testRuns.Count == 0) continue;
 
-                    var preds = ScoreCells(data, trainMap, testRuns, labelMap, rep, f, report, progress, options.MinPercentExpressing, data, options);
-                    allPredictions.AddRange(preds);
+                        var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key))
+                                               .ToDictionary(kv => kv.Key, kv => kv.Value);
+
+                        var preds = ScoreCells(data, trainMap, testRuns, labelMap, rep, f, report, progress, options.MinPercentExpressing, data, options);
+                        allPredictions.AddRange(preds);
+                    }
                 }
             }
 
             report.PerCell = allPredictions;
-            ComputePrimaryMetrics(report, allPredictions, labels, options.Repeats);
+            // Accuracy figures count only cells whose class was in the reference they were scored against.
+            ComputePrimaryMetrics(report, allPredictions.Where(p => p.TrueClassInReference).ToList(), labels, repeats);
+            if (options.LeaveOneClassOut)
+                report.OpenSet = OpenSetSummary(allPredictions, labels);
 
             // ---- LOOCV (deterministic cross-check) ------------------------------------------------------------
-            if (options.RunLoocv)
+            // Not run under a reduced reference: it would measure the full reference, not the regime under test.
+            if (options.RunLoocv && !options.LeaveOneClassOut && !options.ReferenceCellsPerClass.HasValue)
             {
                 progress?.Report("Leave-one-out cross-validation...");
                 int correct = 0, n = 0;
@@ -395,6 +555,9 @@ namespace SCPBrowser.Services
             foreach (var run in testRuns)
             {
                 var abundances = CellTypeClassificationManager.ExtractProteinAbundances(data, run);
+                if (optionsForCalibration != null && optionsForCalibration.QueryCut != QueryCutMode.None)
+                    abundances = CutQuery(abundances, optionsForCalibration.QueryCut, optionsForCalibration.QueryFraction,
+                                          CutRandom(optionsForCalibration.Seed, repeat, run));
                 if (abundances.Count == 0) continue;
 
                 // Guard the known unguarded hazard rather than letting it throw: CellTypePredictor's hypergeometric
@@ -457,6 +620,93 @@ namespace SCPBrowser.Services
             }
 
             return results;
+        }
+
+        /// <summary>
+        /// Leave-one-class-out: for each class, its cells against a reference of every other cell (flagged as not in
+        /// the reference), and every kept cell leave-one-out against the other kept cells. Repeat = the index of the
+        /// class left out, in name order.
+        /// </summary>
+        private static List<CellPrediction> LeaveOneClassOutPredictions(ProteomicsData data, Dictionary<string, string> labelMap,
+            Dictionary<string, List<string>> byClass, Report report, IProgress<string> progress, Options options)
+        {
+            var all = new List<CellPrediction>();
+            var classes = byClass.Keys.OrderBy(c => c, StringComparer.Ordinal).ToList();
+            for (int ci = 0; ci < classes.Count; ci++)
+            {
+                string left = classes[ci];
+                progress?.Report($"Leaving out {left} ({ci + 1}/{classes.Count})...");
+                var kept = labelMap.Where(kv => !string.Equals(kv.Value, left, StringComparison.OrdinalIgnoreCase))
+                                   .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+
+                var unknown = new HashSet<string>(byClass[left], StringComparer.OrdinalIgnoreCase);
+                foreach (var p in ScoreCells(data, kept, unknown, labelMap, ci, -1, report, null, options.MinPercentExpressing, data, options))
+                {
+                    p.TrueClassInReference = false;
+                    p.LeftOutClass = left;
+                    all.Add(p);
+                }
+
+                foreach (var run in kept.Keys.OrderBy(r => r, StringComparer.Ordinal))
+                {
+                    var train = kept.Where(kv => !string.Equals(kv.Key, run, StringComparison.OrdinalIgnoreCase))
+                                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                    var test = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { run };
+                    foreach (var p in ScoreCells(data, train, test, labelMap, ci, -1, report, null, options.MinPercentExpressing, data, options))
+                    {
+                        p.LeftOutClass = left;
+                        all.Add(p);
+                    }
+                }
+            }
+            return all;
+        }
+
+        /// <summary>Per class left out: what its cells were called and how well known cells stand apart from them.</summary>
+        private static List<OpenSetClass> OpenSetSummary(List<CellPrediction> all, List<string> labels)
+        {
+            static double BestCorrelation(CellPrediction p) => p.RawMetrics.Count == 0 ? 0 : p.RawMetrics.Values.Max(v => v[0]);
+
+            var result = new List<OpenSetClass>();
+            foreach (var left in labels)
+            {
+                var unknown = all.Where(p => !p.TrueClassInReference && string.Equals(p.LeftOutClass, left, StringComparison.OrdinalIgnoreCase)).ToList();
+                var known = all.Where(p => p.TrueClassInReference && string.Equals(p.LeftOutClass, left, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (unknown.Count == 0) continue;
+                result.Add(new OpenSetClass
+                {
+                    LeftOut = left,
+                    Cells = unknown.Count,
+                    CalledAs = unknown.GroupBy(p => p.PredictedLabel ?? "")
+                                      .OrderBy(g => g.Key, StringComparer.Ordinal)
+                                      .ToDictionary(g => g.Key, g => g.Count()),
+                    MedianTopProbability = Median(unknown.Select(p => p.TopProbability)),
+                    ShareAbove09 = (double)unknown.Count(p => p.TopProbability > 0.9) / unknown.Count,
+                    AurocByTopProbability = Auroc(known.Select(p => p.TopProbability), unknown.Select(p => p.TopProbability)),
+                    AurocByBestCorrelation = Auroc(known.Select(BestCorrelation), unknown.Select(BestCorrelation))
+                });
+            }
+            return result;
+        }
+
+        /// <summary>Chance that a random value of <paramref name="higher"/> exceeds one of <paramref name="lower"/>; ties count half.</summary>
+        public static double Auroc(IEnumerable<double> higher, IEnumerable<double> lower)
+        {
+            var h = higher.ToList();
+            var l = lower.ToList();
+            if (h.Count == 0 || l.Count == 0) return double.NaN;
+            double wins = 0;
+            foreach (var a in h)
+                foreach (var b in l)
+                    wins += a > b ? 1.0 : a == b ? 0.5 : 0.0;
+            return wins / ((double)h.Count * l.Count);
+        }
+
+        private static double Median(IEnumerable<double> values)
+        {
+            var s = values.OrderBy(v => v).ToList();
+            if (s.Count == 0) return double.NaN;
+            return s.Count % 2 == 1 ? s[s.Count / 2] : (s[s.Count / 2 - 1] + s[s.Count / 2]) / 2.0;
         }
 
         private static void ComputePrimaryMetrics(Report report, List<CellPrediction> all, List<string> labels, int repeats)
@@ -662,6 +912,8 @@ namespace SCPBrowser.Services
         {
             var sb = new StringBuilder();
             sb.AppendLine($"Scorer          : {r.ScorerName}");
+            if (!string.IsNullOrEmpty(r.StressDescription))
+                sb.AppendLine($"Stress test     : {r.StressDescription}");
             sb.AppendLine("                  (scored WITHOUT key markers, priors or cell-type exclusions — the live app");
             sb.AppendLine("                   applies those if configured, so this measures the unaided classifier)");
             sb.AppendLine($"Cells in scope  : {r.TotalCells}   evaluated: {r.EvaluatedCells}   predictions: {r.PredictionsTotal}");
@@ -705,6 +957,18 @@ namespace SCPBrowser.Services
                 sb.AppendLine("Learning curve (reference cells/class -> accuracy):");
                 foreach (var p in r.LearningCurve)
                     sb.AppendLine($"  k={p.ReferenceCellsPerClass,-3} {p.Accuracy,7:P1}   ({p.Evaluated} predictions{(p.Skipped > 0 ? $", {p.Skipped} skipped" : "")})");
+                sb.AppendLine();
+            }
+
+            if (r.OpenSet.Count > 0)
+            {
+                sb.AppendLine("Each class left out of the reference, its cells scored anyway:");
+                sb.AppendLine("  (AUROC = chance a known cell scores above a left-out cell; 0.5 = no separation)");
+                foreach (var o in r.OpenSet)
+                    sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                        $"  {o.LeftOut,-10} {o.Cells,3} cells called {string.Join(", ", o.CalledAs.Select(kv => $"{kv.Key} {kv.Value}"))}" +
+                        $" | median top probability {o.MedianTopProbability:F2} | above 0.9: {o.ShareAbove09 * 100:F0}%" +
+                        $" | AUROC by top probability {o.AurocByTopProbability:F2}, by best raw correlation {o.AurocByBestCorrelation:F2}"));
                 sb.AppendLine();
             }
 

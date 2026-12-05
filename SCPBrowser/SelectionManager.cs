@@ -144,6 +144,37 @@ namespace SCPBrowser
             SetPolygonPointsData(dataPoints);
         }
 
+        /// <summary>Sets a finished outline from screen points, as a completed drawing does (without simplifying).</summary>
+        public void SetScreenPolygon(IReadOnlyList<Point> screenPoints)
+        {
+            _isDrawing = false;
+            _drawingPolyline.Visibility = Visibility.Collapsed;
+            _startPointIndicator.Visibility = Visibility.Collapsed;
+            _polygonPointsScreen.Clear();
+            _selectionPolygon.Points.Clear();
+            if (screenPoints == null || screenPoints.Count < 3)
+            {
+                _selectionPolygon.Visibility = Visibility.Collapsed;
+                return;
+            }
+            foreach (var point in screenPoints)
+            {
+                _polygonPointsScreen.Add(point);
+                _selectionPolygon.Points.Add(point);
+            }
+            _selectionPolygon.Visibility = Visibility.Visible;
+        }
+
+        /// <summary>
+        /// Hides the outline and forgets its screen points, keeping its data coordinates, for axes it was not drawn on.
+        /// </summary>
+        public void HideOutline()
+        {
+            _polygonPointsScreen.Clear();
+            _selectionPolygon.Points.Clear();
+            _selectionPolygon.Visibility = Visibility.Collapsed;
+        }
+
         public void RedrawSelectionFromDataCoordinates(Func<Point, Point> dataToScreenConverter)
         {
             if (_polygonPointsData.Count < 3)

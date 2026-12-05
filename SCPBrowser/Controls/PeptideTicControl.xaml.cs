@@ -784,6 +784,8 @@ namespace SCPBrowser
                 _checkedPlates.Clear();
                 _currentSelectedPoints.Clear();
                 _bioConditionColorMap = null;
+                // The lasso is a selection too: its cells may not exist in the new data.
+                ScatterPlot.ClearLasso();
             }
 
             _currentData = data;

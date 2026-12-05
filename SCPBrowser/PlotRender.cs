@@ -275,8 +275,8 @@ namespace SCPBrowser
             canvas.Children.Add(yLabel);
         }
 
-        /// <summary>Draws the Peptide/TIC points coloured by contaminant ratio, placed through the view's transform.</summary>
-        public List<DataPoint> DrawDataPoints(Canvas canvas, PlotTransform transform, List<string> rawFiles, List<int> peptideCounts,
+        /// <summary>The Peptide/TIC points coloured by contaminant ratio, placed through the view's transform.</summary>
+        public List<DataPoint> BuildDataPoints(PlotTransform transform, List<string> rawFiles, List<int> peptideCounts,
             List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios)
         {
             var dataPoints = new List<DataPoint>();
@@ -293,20 +293,6 @@ namespace SCPBrowser
                 double normalizedRatio = contaminantRatios[i] / maxRatio;
                 Color markerColor = ColorMapper.GetViridisColor(normalizedRatio);
 
-                var ellipse = new Ellipse
-                {
-                    Width = MarkerSize,
-                    Height = MarkerSize,
-                    Fill = new SolidColorBrush(markerColor),
-                    Stroke = new SolidColorBrush(Color.FromRgb(50, 50, 50)),
-                    StrokeThickness = 1,
-                    Opacity = 1.0
-                };
-
-                Canvas.SetLeft(ellipse, screenPos.X - MarkerSize / 2);
-                Canvas.SetTop(ellipse, screenPos.Y - MarkerSize / 2);
-                canvas.Children.Add(ellipse);
-
                 dataPoints.Add(new DataPoint
                 {
                     RunName = rawFiles[i],
@@ -316,13 +302,111 @@ namespace SCPBrowser
                     ContaminantRatio = contaminantRatios[i],
                     XScreen = screenPos.X,
                     YScreen = screenPos.Y,
-                    Visual = ellipse,
+                    FillColor = markerColor,
+                    StrokeColor = PointLayer.Outline,
+                    Diameter = MarkerSize,
                     BaseColor = markerColor,
                     IsSelected = true
                 });
             }
 
             return dataPoints;
+        }
+    }
+
+    /// <summary>
+    /// The points of a scatter plot drawn as one visual: each point a disc with a one-pixel outline, at its opacity
+    /// and diameter, in list order, hidden points left out. A point is drawn as an outlined Ellipse shape of that
+    /// diameter drew it (the outline centred half a pixel inside the edge); a faded point of one colour gets its
+    /// opacity in its colour rather than in a layer of its own. Brushes and pens are frozen and made once per colour. The layer takes
+    /// no mouse input: the plot finds points by their position.
+    /// </summary>
+    public sealed class PointLayer : FrameworkElement
+    {
+        /// <summary>The outline of a point drawn in its own colour.</summary>
+        public static readonly Color Outline = Color.FromRgb(50, 50, 50);
+
+        // Enough for every colour of a large contaminant gradient; past it the cache starts again at the next draw.
+        private const int MaxCachedColours = 4096;
+        private readonly Dictionary<Color, SolidColorBrush> _brushes = new();
+        private readonly Dictionary<Color, Pen> _pens = new();
+        private IReadOnlyList<DataPoint> _points = Array.Empty<DataPoint>();
+
+        public PointLayer()
+        {
+            IsHitTestVisible = false;
+        }
+
+        /// <summary>The points this layer draws: those it was given that are not hidden, in drawing order.</summary>
+        public IReadOnlyList<DataPoint> DrawnPoints => _points.Where(p => p != null && !p.IsHidden).ToList();
+
+        /// <summary>Draws these points from now on; their drawing state is read at each render.</summary>
+        public void Show(IReadOnlyList<DataPoint> points)
+        {
+            _points = points ?? (IReadOnlyList<DataPoint>)Array.Empty<DataPoint>();
+            if (_brushes.Count > MaxCachedColours || _pens.Count > MaxCachedColours)
+            {
+                _brushes.Clear();
+                _pens.Clear();
+            }
+            InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            foreach (var point in _points)
+            {
+                if (point == null || point.IsHidden)
+                    continue;
+                var centre = new Point(point.XScreen, point.YScreen);
+                double outer = point.Diameter / 2;
+                double radius = outer - 0.5; // the outline's centre line
+                if (point.Opacity >= 1)
+                {
+                    dc.DrawEllipse(BrushOf(point.FillColor), PenOf(point.StrokeColor), centre, radius, radius);
+                }
+                else if (point.FillColor == point.StrokeColor)
+                {
+                    // Inside and outline of one colour (a grey dot) make one disc, and its opacity goes into the
+                    // colour: what the faded shape drew, without a layer per point.
+                    dc.DrawEllipse(BrushOf(Faded(point.FillColor, point.Opacity)), null, centre, outer, outer);
+                }
+                else
+                {
+                    // Another colour inside (a grey dot showing a module score): faded as one, in a layer clipped to
+                    // the point, as the shape was.
+                    dc.PushClip(new RectangleGeometry(new Rect(centre.X - outer - 1, centre.Y - outer - 1, 2 * outer + 2, 2 * outer + 2)));
+                    dc.PushOpacity(point.Opacity);
+                    dc.DrawEllipse(BrushOf(point.FillColor), PenOf(point.StrokeColor), centre, radius, radius);
+                    dc.Pop();
+                    dc.Pop();
+                }
+            }
+        }
+
+        private static Color Faded(Color colour, double opacity) =>
+            Color.FromArgb((byte)Math.Round(colour.A * Math.Clamp(opacity, 0, 1)), colour.R, colour.G, colour.B);
+
+        private SolidColorBrush BrushOf(Color colour)
+        {
+            if (!_brushes.TryGetValue(colour, out var brush))
+            {
+                brush = new SolidColorBrush(colour);
+                brush.Freeze();
+                _brushes[colour] = brush;
+            }
+            return brush;
+        }
+
+        private Pen PenOf(Color colour)
+        {
+            if (!_pens.TryGetValue(colour, out var pen))
+            {
+                pen = new Pen(BrushOf(colour), 1);
+                pen.Freeze();
+                _pens[colour] = pen;
+            }
+            return pen;
         }
     }
 

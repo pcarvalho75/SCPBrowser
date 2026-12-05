@@ -29,14 +29,18 @@ namespace SCPBrowser
         public static readonly System.Windows.Input.RoutedCommand UserGuideCommand =
             new System.Windows.Input.RoutedCommand("UserGuide", typeof(MainWindow));
 
-        // Project management fields
-        private string _currentProjectPath;
-        private ProjectDatabaseService _projectDatabaseService;
-        private ParquetDataService _parquetService;
-        private PlateService _plateService;
-        private CellTypeClassificationService _cellTypeService;
+        // The open project: its path, database services, filter pipeline and the data loaded into it (see
+        // ProjectSession). Created when a project opens and dropped when it closes; the members below forward to it,
+        // so nothing of one project can outlive it into the next.
+        private ProjectSession? _session;
+        private string _currentProjectPath => _session?.ProjectPath;
+        private ProjectDatabaseService _projectDatabaseService => _session?.Database;
+        private ParquetDataService _parquetService => _session?.Parquet;
+        private PlateService _plateService => _session?.Plates;
+        private CellTypeClassificationService _cellTypeService => _session?.CellTypes;
         private bool _hasOpenProject = false;
-        private string _projectReferenceDatabasePath;
+        // The project database is also the reference database (one file holds both).
+        private string _projectReferenceDatabasePath => _session?.ReferenceDatabasePath;
         private GoTermResolver _goTermResolver;
         private BioTessera.GO.GoStatusService _goStatusService;
         private bool _bioTesseraNeedsUpdate = false;
@@ -49,7 +53,7 @@ namespace SCPBrowser
         private const int ProteinCutoffDebounceDelayMs = 300;
         private const string SETTING_PROTEIN_CUTOFF = "ProteinCutoff";
         private const string SETTING_UPPER_PROTEIN_CUTOFF = "UpperProteinCutoff";
-        private DataFilterService _dataFilterService;
+        private DataFilterService _dataFilterService => _session?.Filters;
         private int _pendingProteinCutoff;
         private System.Windows.Threading.DispatcherTimer _maxProteinCutoffDebounceTimer;
         private int _pendingMaxProteinCutoff;
@@ -291,7 +295,11 @@ namespace SCPBrowser
                 // every later filter action runs once per project ever opened.
                 UnsubscribeProjectEvents();
 
-                _currentProjectPath = projectDbPath;
+                // The views clear what they kept of the previous project, then its session (path, services, filters)
+                // is dropped here, all at once.
+                if (_session != null)
+                    ResetViewsForProjectSwitch();
+                _session = new ProjectSession(projectDbPath);
                 // Let the global crash handler name and log beside the project that was actually open;
                 // without this a crash in an OPENED project logs to LocalAppData and reports "none open".
                 App.CurrentProjectPath = projectDbPath;
@@ -302,13 +310,6 @@ namespace SCPBrowser
 
                 await Task.Run(async () =>
                 {
-                    // Initialize all services
-                    _projectDatabaseService = new ProjectDatabaseService(projectDbPath);
-                    _parquetService = new ParquetDataService(projectDbPath);
-                    _plateService = new PlateService(projectDbPath);
-                    _cellTypeService = new CellTypeClassificationService(projectDbPath);
-                    _dataFilterService = new DataFilterService();
-
                     // Ensure new tables exist (migration for existing projects)
                     await _projectDatabaseService.EnsureCellTypeClassificationsTableExistsAsync();
 
@@ -329,8 +330,6 @@ namespace SCPBrowser
 
                 _hasOpenProject = true;
 
-                // The project database IS the reference database (unified)
-                _projectReferenceDatabasePath = projectDbPath;
 
                 // Update UI (must be on UI thread)
                 WelcomeScreen.Visibility = Visibility.Collapsed;
@@ -356,6 +355,8 @@ namespace SCPBrowser
                 PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
                 MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
                 await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
+                // The runs the project excludes leave every filter pass from the first one on.
+                await _dataFilterService.LoadStoredExclusionsAsync(_projectDatabaseService);
                 PlateFilterControl.Visibility = Visibility.Visible;
 
 
@@ -1288,19 +1289,15 @@ namespace SCPBrowser
         private void CloseProject()        {
             // Unsubscribe from events to avoid double-subscription on next project open
             UnsubscribeProjectEvents();
+            if (_session != null)
+                ResetViewsForProjectSwitch();
             _dataFilterService?.Clear();
             PeptideTicTab.ShowBioTesseraModuleScores(null, null);
 
-            _currentProjectPath = null;
+            _session = null;
             App.CurrentProjectPath = null;
             SettingsDialog.SetDatabaseService(null);
-            _projectDatabaseService = null;
-            _parquetService = null;
-            _plateService = null;
-            _cellTypeService = null;
-            _dataFilterService = null;
             _hasOpenProject = false;
-            _projectReferenceDatabasePath = null;
 
             // Reset UI
             WelcomeScreen.Visibility = Visibility.Visible;
@@ -2638,6 +2635,11 @@ namespace SCPBrowser
 
             try
             {
+                // The view and colour mode saved with the project are read first, before any step below touches the
+                // Explorer: a change of either list writes it back to the project, so a later read could find what a
+                // step of this load selected (Cell Type, after classifying) instead of what the user saved.
+                var (savedView, savedColor) = await ReadSavedViewStateAsync();
+
                 // Every Explorer view says when negative controls changed the data it shows.
                 var removal = MainControlTab.BackgroundRemoval;
                 PeptideTicTab.NegativeControlTag = removal?.HeaderTag() ?? string.Empty;
@@ -2708,16 +2710,22 @@ namespace SCPBrowser
 
 
 
-                // Auto-run cell type classification if reference database is loaded
+                // The saved view goes on before the cells are classified: turning the Explorer to Cell Type writes the
+                // view it shows at that moment to the project, and that has to be the saved view, not the default one.
+                if (!string.IsNullOrEmpty(savedView))
+                    PeptideTicTab.RestoreViewState(savedView, null);
+
+                // Auto-run cell type classification if reference database is loaded. The Explorer turns to Cell Type
+                // only in a project that saved no colour mode; otherwise the saved one is restored below.
                 if (cellTypeAvailable)
                 {
                     LoadingOverlay.SetProgress("Classifying cell types...");
-                    await AutoRunCellTypeClassificationAsync();
+                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: string.IsNullOrEmpty(savedColor));
                 }
 
                 // Restore checkbox states from database
                 LoadingOverlay.SetProgress("Restoring the saved view...");
-                await RestoreCheckedStatesAsync();
+                await RestoreCheckedStatesAsync(savedView, savedColor);
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.
@@ -2819,7 +2827,19 @@ namespace SCPBrowser
             PeptideTicTab.UpdateChart(_dataFilterService.FilteredData);
         }
 
-        private async Task RestoreCheckedStatesAsync()
+        /// <summary>The Explorer view and colour mode saved with the project (null when none is saved).</summary>
+        private async Task<(string? View, string? Color)> ReadSavedViewStateAsync()
+        {
+            if (_projectDatabaseService == null) return (null, null);
+            return (await _projectDatabaseService.GetSettingAsync("ViewMode"),
+                    await _projectDatabaseService.GetSettingAsync("ColorMode"));
+        }
+
+        /// <summary>
+        /// Restores the Explorer's legend, colours, cutoff and the view and colour mode <paramref name="savedView"/> and
+        /// <paramref name="savedColor"/> read at the start of the load.
+        /// </summary>
+        private async Task RestoreCheckedStatesAsync(string? savedView, string? savedColor)
         {
             if (_projectDatabaseService == null) return;
 
@@ -2845,8 +2865,6 @@ namespace SCPBrowser
                     System.Globalization.CultureInfo.InvariantCulture, out double cutoffValue))
                 PeptideTicTab.RestoreContaminantCutoff(cutoffValue);
 
-            var savedView = await _projectDatabaseService.GetSettingAsync("ViewMode");
-            var savedColor = await _projectDatabaseService.GetSettingAsync("ColorMode");
             if (!string.IsNullOrEmpty(savedView) || !string.IsNullOrEmpty(savedColor))
                 PeptideTicTab.RestoreViewState(savedView, savedColor);
 
@@ -2903,9 +2921,10 @@ namespace SCPBrowser
         private ProteomicsData? ClassificationData => MainControlTab.AnalysisData;
 
         /// <summary>
-        /// Automatically runs cell type classification when project loads
+        /// Automatically runs cell type classification when project loads. With <paramref name="selectCellTypeMode"/>
+        /// the Explorer turns to Cell Type colouring once the cells have classes.
         /// </summary>
-        private async Task AutoRunCellTypeClassificationAsync()
+        private async Task AutoRunCellTypeClassificationAsync(bool selectCellTypeMode = true)
         {
             try
             {
@@ -2954,8 +2973,8 @@ namespace SCPBrowser
                 // Get color map
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
-                // Pass predictions to PeptideTicTab (this will also select Cell Type mode)
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode: true);
+                // Pass predictions to PeptideTicTab (this will also select Cell Type mode when asked)
+                PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
 
 
             }
@@ -3295,6 +3314,7 @@ namespace SCPBrowser
                 if (_dataFilterService != null)
                 {
                     await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
+                    await _dataFilterService.LoadStoredExclusionsAsync(_projectDatabaseService);
                 }
 
                 // 2. Resolve the surviving parquet imports back to disk paths. Imports the database lists but

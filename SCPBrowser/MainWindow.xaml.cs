@@ -1136,7 +1136,8 @@ namespace SCPBrowser
         {
             var result = MessageBox.Show(
                 "This will delete all saved cell type classifications.\n\n" +
-                "Classifications will be recomputed next time you use the 'Color by Cell Type' feature.\n\n" +
+                "They are not computed again until you ask: choose Cell Type in the Explorer's Color by list " +
+                "(with a reference profile loaded), or run the marker classification again.\n\n" +
                 "Continue?",
                 "Clear Classifications",
                 MessageBoxButton.YesNo,
@@ -1147,28 +1148,14 @@ namespace SCPBrowser
 
             try
             {
-                int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!importId.HasValue)
+                string? message = await ClearCellTypeClassificationsAsync();
+                if (message == null)
                 {
                     MessageBox.Show("No data imported.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
-                await _cellTypeService.DeleteAllCellTypeClassificationsAsync(importId.Value);
-
-                // Deleting the rows is only half of it: the classification manager caches predictions in memory for
-                // the session and the plot control holds its own copy, so without this the app carries on
-                // displaying - and exporting - the classifications it just told the user it had cleared.
-                MainControlTab.ClearCellTypePredictions();
-                PeptideTicTab.SetCellTypePredictions(null, null);
-                await UpdatePipelineStatusAsync();
-
-                MessageBox.Show(
-                    "Cell type classifications cleared successfully.\n\n" +
-                    "Click 'Color by Cell Type' to recompute.",
-                    "Success",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                MessageBox.Show(message, "Clear Classifications", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
@@ -1176,6 +1163,51 @@ namespace SCPBrowser
                 MessageBox.Show($"Error clearing classifications:\n\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+
+        /// <summary>
+        /// Deletes the stored cell-type labels and every in-memory copy of them. Returns the text the user is shown
+        /// afterwards, or null when the project has no import.
+        /// </summary>
+        private async Task<string?> ClearCellTypeClassificationsAsync()
+        {
+            int? importId = await _parquetService.GetMostRecentImportIdAsync();
+            if (!importId.HasValue)
+                return null;
+
+            await _cellTypeService.DeleteAllCellTypeClassificationsAsync(importId.Value);
+
+            // Deleting the rows is only half of it: the classification manager caches predictions in memory for
+            // the session and the plot control holds its own copy, so without this the app carries on
+            // displaying - and exporting - the classifications it just told the user it had cleared.
+            MainControlTab.ClearCellTypePredictions();
+            PeptideTicTab.SetCellTypePredictions(null, null);
+
+            // Without labels the Explorer greys out Cell Type as if no reference existed. With a reference loaded it
+            // stays choosable, because choosing it is how the cells are classified again.
+            bool referenceLoaded = MainControlTab.IsTranscriptomicDatabaseLoaded();
+            PeptideTicTab.EnableCellTypeClassification(referenceLoaded);
+
+            // Colouring by cell type has nothing left to show, and choosing the item that is already selected starts
+            // nothing, so the Explorer moves to biological condition, or to plate when the runs carry no condition.
+            if (ExplorerColourMode() == "CellType")
+            {
+                PeptideTicTab.RestoreViewState(null, "BioCondition");
+                if (ExplorerColourMode() == "CellType")
+                    PeptideTicTab.RestoreViewState(null, "Plate");
+            }
+            await UpdatePipelineStatusAsync();
+
+            return referenceLoaded
+                ? "Cell type classifications cleared.\n\n" +
+                  "To classify the cells again, choose Cell Type in the Explorer's Color by list."
+                : "Cell type classifications cleared.\n\n" +
+                  "No reference profile is loaded. To classify the cells again, import one (Import > Omic Profile...) " +
+                  "or run the marker classification again in the Project Browser.";
+        }
+
+        /// <summary>The Explorer's Color by mode, by its tag ("CellType", "BioCondition", "Plate", ...).</summary>
+        private string ExplorerColourMode() =>
+            (PeptideTicTab.ColorModeComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? string.Empty;
 
         /// <summary>
         /// After a reference import replaced the profiles, the previous cell-type labels were discarded (they were

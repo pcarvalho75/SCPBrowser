@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.State;
@@ -27,6 +28,53 @@ internal static class ProjectWindow
         File.Copy(TestData.RequireFile("groundtruth2", "diann_result.xlsx"), Path.Combine(imports, "diann_result.xlsx"));
         return project;
     }
+
+    /// <summary>
+    /// Writes a count-table reference profile into <paramref name="projectDbPath"/> with the app's own importer, built
+    /// from the GroundTruth2 matrix itself: the 90 cells of the five benchmark classes, each value divided by 1000 and
+    /// truncated to a count. It exists so that a project opens with a loaded reference; it is not a benchmark reference.
+    /// </summary>
+    public static async Task WriteGroundTruth2ReferenceAsync(string folder, string projectDbPath)
+    {
+        ProteomicsData data = Classification.GroundTruth2.Data;
+        var classes = new HashSet<string>(Classification.GroundTruth2.Classes, StringComparer.OrdinalIgnoreCase);
+        List<string> cells = data.RawFileNames
+            .Where(r => data.BiologicalConditionPerFile.TryGetValue(r, out string? c) && c != null && classes.Contains(c))
+            .ToList();
+
+        string expression = Path.Combine(folder, "reference_counts.tsv");
+        using (var writer = new StreamWriter(expression))
+        {
+            writer.WriteLine("Gene\t" + string.Join('\t', cells));
+            foreach (string gene in data.ProteinQuantMatrix.Keys.OrderBy(g => g, StringComparer.Ordinal))
+            {
+                Dictionary<string, double> values = data.ProteinQuantMatrix[gene];
+                writer.WriteLine(gene + "\t" + string.Join('\t', cells.Select(c =>
+                    values.TryGetValue(c, out double v) && v > 0 ? ((long)(v / 1000)).ToString(System.Globalization.CultureInfo.InvariantCulture) : "0")));
+            }
+        }
+
+        string metadata = Path.Combine(folder, "reference_cells.tsv");
+        File.WriteAllLines(metadata, new[] { "CellID\tAge\tSex\tBatch\tCellType" }
+            .Concat(cells.Select(c => $"{c}\tNA\tNA\tb1\t{data.BiologicalConditionPerFile[c]}")));
+
+        await TranscriptomicConverterUtility.ConvertTsvToSqliteAsync(expression, metadata, projectDbPath);
+    }
+
+    /// <summary>Rows in the project's table of stored cell-type labels.</summary>
+    public static long StoredLabelCount(string projectDbPath)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={projectDbPath};Mode=ReadOnly;Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM raw_file_cell_type_classifications";
+        return (long)command.ExecuteScalar()!;
+    }
+
+    /// <summary>A field of a control, by the name its XAML gives it.</summary>
+    public static T Field<T>(object owner, string name) where T : class =>
+        owner.GetType().GetField(name, Instance)?.GetValue(owner) as T
+        ?? throw new InvalidOperationException($"{owner.GetType().Name}.{name} not found.");
 
     /// <summary>Creates the main window and shows it off screen, so that it has a layout and keyboard input routes to it.</summary>
     public static MainWindow Show()

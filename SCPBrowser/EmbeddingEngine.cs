@@ -299,6 +299,29 @@ namespace SCPBrowser
         /// <summary>The runs, in row order, that the PCA and UMAP were computed on.</summary>
         public List<string> DimRedRawFiles => _dimRedRawFiles;
 
+        /// <summary>
+        /// The genes declared as key markers in the project, every cell type's, for <see cref="ScatterPlotOptions.AlwaysKeepProteins"/>:
+        /// they pass the detection floor of the embedding. Null when no project is open, none is declared or the table
+        /// cannot be read.
+        /// </summary>
+        public static async System.Threading.Tasks.Task<HashSet<string>> KeyMarkerGenesAsync(ProjectDatabaseService db)
+        {
+            if (db == null)
+                return null;
+            try
+            {
+                var markers = await db.LoadAllKeyMarkersAsync();
+                var genes = new HashSet<string>(markers.Values.SelectMany(g => g).Where(g => !string.IsNullOrWhiteSpace(g))
+                    .Select(g => g.Trim()), StringComparer.OrdinalIgnoreCase);
+                return genes.Count == 0 ? null : genes;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[KeyMarkerGenesAsync] {ex.Message}");
+                return null;
+            }
+        }
+
         /// <summary>A copy of the inputs this engine computes from (the options as the Explorer handed them over).</summary>
         public ScatterPlotOptions Options => SnapshotOf(_currentOptions);
 
@@ -541,7 +564,14 @@ namespace SCPBrowser
                 {
                     var fileSet = new HashSet<string>(rawFiles);
                     int need = (int)Math.Ceiling(settings.MinDetectionRate * rawFiles.Count);
-                    var keepAlways = _currentOptions?.AlwaysKeepProteins;
+                    // Key markers pass the floor: a protein is kept when its id or one of its genes is declared.
+                    var keepAlways = _currentOptions?.AlwaysKeepProteins is { Count: > 0 } declared
+                        ? new HashSet<string>(declared, StringComparer.OrdinalIgnoreCase)
+                        : null;
+                    bool IsKeyMarker(string protein) =>
+                        keepAlways.Contains(protein)
+                        || (data.ProteinToGeneMap.TryGetValue(protein, out var genes) && !string.IsNullOrEmpty(genes)
+                            && genes.Split(';').Any(g => keepAlways.Contains(g.Trim())));
                     _markersRescued = 0;
                     var surviving = proteins.Where(pr =>
                     {
@@ -551,7 +581,7 @@ namespace SCPBrowser
                             if (kv.Value > 0 && fileSet.Contains(kv.Key)) seen++;
                         if (seen >= need) return true;
                         // Below the floor, but a declared marker: keep it and count it, so the header can say so.
-                        if (seen > 0 && keepAlways != null && keepAlways.Contains(pr)) { _markersRescued++; return true; }
+                        if (seen > 0 && keepAlways != null && IsKeyMarker(pr)) { _markersRescued++; return true; }
                         return false;
                     }).ToList();
 

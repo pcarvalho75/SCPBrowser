@@ -52,31 +52,34 @@ public sealed class SavedViewTests : IDisposable
         return (view, colour, await db.GetSettingAsync("ViewMode"), await db.GetSettingAsync("ColorMode"));
     }
 
-    [Fact]
-    public async Task AProjectSavedOnUmapColouredByKMeansReopensOnUmapColouredByKMeans()
+    /// <summary>
+    /// A project with a reference (so its cells are classified at open, which turns the Explorer to Cell Type when no
+    /// colour mode is saved) and the given saved view and colour mode, each absent when null, opens twice. Both opens
+    /// show the expected view and colour, and a saved key still holds its value after each open.
+    /// </summary>
+    [Theory]
+    [InlineData("UMAP", "KMeans", "UMAP", "KMeans")]
+    [InlineData("UMAP", null, "UMAP", "CellType")]
+    [InlineData(null, "KMeans", "PeptideTic", "KMeans")]
+    [InlineData(null, null, "PeptideTic", "CellType")]
+    public async Task AProjectReopensOnItsSavedViewAndColourModeEveryTime(
+        string? savedView, string? savedColour, string expectedView, string expectedColour)
     {
-        // The project has a reference, so its cells are classified at open, which used to turn the Explorer to Cell Type.
         string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
         var db = new ProjectDatabaseService(project);
-        await db.SetSettingAsync("ViewMode", "UMAP");
-        await db.SetSettingAsync("ColorMode", "KMeans");
+        if (savedView != null) await db.SetSettingAsync("ViewMode", savedView);
+        if (savedColour != null) await db.SetSettingAsync("ColorMode", savedColour);
         SqliteConnection.ClearAllPools();
 
         var first = await OpenAsync(project);
         var second = await OpenAsync(project);
 
-        Assert.Equal(("UMAP", "KMeans"), (first.View, first.Colour));
-        Assert.Equal(("UMAP", "KMeans"), (first.StoredView, first.StoredColour));
-        Assert.Equal(("UMAP", "KMeans"), (second.View, second.Colour));
-    }
-
-    [Fact]
-    public async Task AProjectThatSavedNoColourModeOpensOnCellTypeOnceItsCellsAreClassified()
-    {
-        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
-
-        var opened = await OpenAsync(project);
-
-        Assert.Equal("CellType", opened.Colour);
+        Assert.Equal((expectedView, expectedColour), (first.View, first.Colour));
+        Assert.Equal((expectedView, expectedColour), (second.View, second.Colour));
+        foreach (var opened in new[] { first, second })
+        {
+            if (savedView != null) Assert.Equal(savedView, opened.StoredView);
+            if (savedColour != null) Assert.Equal(savedColour, opened.StoredColour);
+        }
     }
 }

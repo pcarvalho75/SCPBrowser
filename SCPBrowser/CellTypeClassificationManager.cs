@@ -700,6 +700,7 @@ namespace SCPBrowser
                 "RawFile",
                 "PredictedCellType",
                 "Confidence",
+                "Method",
                 "CompositeScore",
                 "SpearmanCorr",
                 "SpecificityScore",
@@ -760,13 +761,18 @@ namespace SCPBrowser
                     runName,
                     result.TopCellType ?? "Unknown",
                     result.Confidence.ToString("F4", CultureInfo.InvariantCulture),
+                    // What the confidence is depends on the method: a probability, or the Profile decision margin.
+                    result.ScorerMethod ?? "",
                     result.TopScore?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     result.TopScore?.SpearmanCorrelation.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     quant ? "" : (result.TopScore?.SpecificityScore.ToString("F4", CultureInfo.InvariantCulture) ?? ""),
                     quant ? "" : (result.TopScore?.HypergeometricPValue.ToString("E3", CultureInfo.InvariantCulture) ?? ""),
                     quant ? "" : (result.TopScore?.MarkerCoverage.ToString("F4", CultureInfo.InvariantCulture) ?? ""),
                     result.TopScore?.KeyMarkerAdjustment.ToString("F3", CultureInfo.InvariantCulture) ?? "",
-                    result.TopScore?.PriorAdjustment.ToString("F3", CultureInfo.InvariantCulture) ?? "",
+                    // Blank where the method applies no prior, rather than a zero that was never computed.
+                    ClassifierMethods.AppliesPriors(result.ScorerMethod)
+                        ? result.TopScore?.PriorAdjustment.ToString("F3", CultureInfo.InvariantCulture) ?? ""
+                        : "",
                     proteinAbundances.Count.ToString(),
                     genesMatched.ToString(),
                     // Share of the cell's genes that are in the reference (see GeneOverlap for the rule it feeds).

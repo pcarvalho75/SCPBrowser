@@ -69,6 +69,21 @@ namespace SCPBrowser.Services
         public static bool ConfidenceThresholdApplies(string method) => Normalize(method, null) != Profile;
 
         /// <summary>
+        /// False for the Profile method, which applies no prior weights (a prior adjustment of a Profile result was never
+        /// computed and is not shown as zero); true for every other method.
+        /// </summary>
+        public static bool AppliesPriors(string method) => Normalize(method, null) != Profile;
+
+        /// <summary>
+        /// A class's key-marker adjustment as shown after its score: for the Profile method its markers' contribution to
+        /// the decision margin, with three decimals; for the others the adjustment as it has always been shown.
+        /// </summary>
+        public static string DescribeMarkerAdjustment(string method, double adjustment) =>
+            AppliesPriors(method)
+                ? $" (marker: {adjustment:+0.0;-0.0})"
+                : " (markers: " + adjustment.ToString("+0.000;-0.000", System.Globalization.CultureInfo.InvariantCulture) + " on the margin)";
+
+        /// <summary>
         /// A result's confidence as shown to the user: a percentage for the methods whose confidence is a probability,
         /// as it has always been shown, and "decision margin" with three decimals for the Profile method.
         /// </summary>

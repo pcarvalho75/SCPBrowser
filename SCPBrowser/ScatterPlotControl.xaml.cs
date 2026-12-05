@@ -1965,8 +1965,8 @@ namespace SCPBrowser
                         string indicator = kvp.Key == point.PredictedCellType ? "★" : "○";
                         
                         // Show composite score with marker and prior adjustments
-                        string markerAdj = score.KeyMarkerAdjustment != 0 
-                            ? $" (marker: {score.KeyMarkerAdjustment:+0.0;-0.0})" 
+                        string markerAdj = score.KeyMarkerAdjustment != 0
+                            ? ClassifierMethods.DescribeMarkerAdjustment(point.FullPrediction.ScorerMethod, score.KeyMarkerAdjustment)
                             : "";
                         string priorAdj = score.PriorAdjustment != 0
                             ? $" (prior: {score.PriorAdjustment:+0.0;-0.0})"

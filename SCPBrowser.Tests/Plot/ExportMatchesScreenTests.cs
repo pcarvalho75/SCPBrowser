@@ -14,6 +14,7 @@ namespace SCPBrowser.Tests.Plot
     /// the legend, and the copied rows of the Selected Points grid read as numbers in any culture, with the include
     /// column.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class ExportMatchesScreenTests
     {
         private static List<string> TextsIn(DependencyObject root)

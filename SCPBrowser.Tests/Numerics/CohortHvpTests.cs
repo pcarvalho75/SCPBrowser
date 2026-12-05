@@ -129,7 +129,7 @@ public class CohortHvpTests(ITestOutputHelper output)
         string path = Path.Combine(TestData.NewScratchFolder("cohort-hvp"), "project.db");
         await new ProjectDatabaseService(path).CreateSchemaOnlyAsync();
         await HvpSettings().SaveAsync(new ProjectDatabaseService(path));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         var ranking = new HighlyVariableProteinsService().FindHighlyVariableProteins(
             data.ProteinQuantMatrix, nTopProteins: 2000, loessSpan: 0.3, minDetectionRate: 0.05, minAbsoluteDetections: 20);
 
@@ -164,7 +164,7 @@ public class CohortHvpTests(ITestOutputHelper output)
         });
         await Sta.RunAsync(() => control.WhenChartIdleAsync());
         string after = Sta.Run(() => ((TextBlock)control.FindName("PlotGroupBoxHeader")).Text);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
 
         Assert.Contains($"{HvpCount} proteins in embedding (top HVPs of 60 cells)", before);
         Assert.Contains($"{HvpCount} proteins in embedding (top HVPs of 30 cells)", after);

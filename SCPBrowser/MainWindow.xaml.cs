@@ -127,6 +127,7 @@ namespace SCPBrowser
         public MainWindow()
         {
             InitializeComponent();
+            RegisterProjectReset("Explorer", PeptideTicTab.ResetForNewProject);
             _defaultBioTesseraSettings = BioTesseraTab.CaptureSettings();
             BioTesseraTab.SettingsChanged += BioTesseraTab_SettingsChanged;
 
@@ -352,9 +353,6 @@ namespace SCPBrowser
                 CloseProjectMenuItem.IsEnabled = true;
                 ClearCellTypeClassificationsMenuItem.IsEnabled = true;
                 ReloadProjectDataMenuItem.IsEnabled = true;
-
-                // The Explorer forgets the previous project's lasso before anything of this one loads.
-                PeptideTicTab.ResetForNewProject();
 
                 // Load and show plate filter control
                 LoadingOverlay.SetProgress("Loading plates...");
@@ -628,7 +626,7 @@ namespace SCPBrowser
                 // Prefer the saved table over the in-memory cache: marker-only classification writes straight to
                 // raw_file_cell_type_classifications without going through MainControl, so the cache alone would
                 // under-report. Failure here must not cost us the rest of the strip.
-                int classifiedCount = MainControlTab.GetCellTypePredictions()?.Count ?? 0;
+                int classifiedCount = _session?.Predictions?.Count ?? 0;
                 try
                 {
                     if (_cellTypeService != null && _parquetService != null)
@@ -825,8 +823,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                _dataFilterService.ExcludeRun(rawFileName);
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ChangeExclusionsAsync((filters, database) => filters.ExcludeRunAsync(database, rawFileName));
             }
             catch (Exception ex)
             {
@@ -841,8 +838,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                _dataFilterService.RestoreRun(rawFileName);
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ChangeExclusionsAsync((filters, database) => filters.RestoreRunAsync(database, rawFileName));
             }
             catch (Exception ex)
             {
@@ -857,8 +853,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                _dataFilterService.ClearManualExclusions();
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database));
             }
             catch (Exception ex)
             {
@@ -924,7 +919,7 @@ namespace SCPBrowser
 
             // Bar chart shows plate-filtered data (all bars) with visual cutoff
             var dataForBarChart = _dataFilterService.PlateFilteredData ?? _dataFilterService.FilteredData;
-            MainControlTab.SetExcludedRuns(_dataFilterService.ManuallyExcludedRuns);
+            MainControlTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
             MainControlTab.SetContaminantExclusions(_dataFilterService.ContaminantRatioExcludedRuns, _dataFilterService.ContaminantRatioCutoff);
             MainControlTab.UpdateChart(dataForBarChart, _dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
 
@@ -939,6 +934,7 @@ namespace SCPBrowser
             // PCA/UMAP will skip excluded runs via ContaminantRatioExcludedRuns in ScatterPlotOptions.
             var dataForExplorer = _dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData;
             PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
+            PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
             PeptideTicTab.UpdateChart(dataForExplorer, clearSelections: false);
 
             _bioTesseraNeedsUpdate = true;
@@ -1215,7 +1211,7 @@ namespace SCPBrowser
             // the session and the plot control holds its own copy, so without this the app carries on
             // displaying - and exporting - the classifications it just told the user it had cleared.
             MainControlTab.ClearCellTypePredictions();
-            PeptideTicTab.SetCellTypePredictions(null, null);
+            ShowPredictions(null, null);
 
             // Without labels the Explorer greys out Cell Type as if no reference existed. With a reference loaded it
             // stays choosable, because choosing it is how the cells are classified again.
@@ -1701,6 +1697,7 @@ namespace SCPBrowser
 
             var dialog = new ClassifierEvaluationDialog(data, datasetName) { Owner = this };
             dialog.PreselectScorer(method);
+            dialog.SetRunPlates(_dataFilterService?.RawFileToPlateId, _dataFilterService?.PlateIdToName);
             var removal = MainControlTab.BackgroundRemoval;
             if (removal != null)
                 dialog.UntickConditions(removal.Plan.Settings.Conditions);
@@ -1788,9 +1785,10 @@ namespace SCPBrowser
 
                 // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
                 // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
-                var keyMarkers = ProjectBrowserDialog?.GetKeyMarkers();
-                var excludedCellTypes = ProjectBrowserDialog?.GetExcludedCellTypes();
-                var priorWeights = ProjectBrowserDialog?.GetPriorWeights();
+                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var keyMarkers = classification.MarkersToApply;
+                var excludedCellTypes = classification.ExcludedCellTypes;
+                var priorWeights = classification.PriorWeights;
 
                 var result = await System.Threading.Tasks.Task.Run(() =>
                     Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights));
@@ -1933,6 +1931,14 @@ namespace SCPBrowser
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             viewer.Initialize(_currentProjectPath);
+            string viewerProject = _currentProjectPath;
+            viewer.RunsExcluded += async (s, args) =>
+            {
+                // The viewer wrote the project's excluded runs itself: read them again, so its discards count at once.
+                if (!string.Equals(viewerProject, _currentProjectPath, StringComparison.OrdinalIgnoreCase)) return;
+                try { await ChangeExclusionsAsync((filters, database) => filters.ReloadExclusionsAsync(database)); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Cell Plate Viewer exclusions] {ex}"); }
+            };
             window.Closed += (_, _) => { if (ReferenceEquals(_cellPlateViewerWindow, window)) _cellPlateViewerWindow = null; };
             _cellPlateViewerWindow = window;
             window.Show();
@@ -2117,7 +2123,7 @@ namespace SCPBrowser
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-            var cellTypePredictions = MainControlTab.GetCellTypePredictions();
+            var cellTypePredictions = ShownPredictions;
             var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
             var plateIdToName = _dataFilterService?.PlateIdToName;
 
@@ -2699,6 +2705,8 @@ namespace SCPBrowser
                 // When MainControlTab finishes loading, populate other tabs with the same data. The pass's event has
                 // already given the Explorer this data; this call also clears a selection left from before the load.
                 LoadingOverlay.SetProgress("Building the Explorer...");
+                PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
+                PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
                 PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
 
                 // Load raw file ID mapping for exclusion tracking
@@ -2707,10 +2715,6 @@ namespace SCPBrowser
 
                 // Pass plate mapping for batch effect correction
                 PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
-
-                // Load existing exclusions from database
-                var excludedRunNames = await _parquetService.GetExcludedRunNamesAsync();
-                PeptideTicTab.SetExcludedRuns(excludedRunNames);
 
 
                 ProteinMatrixTab.UpdateMatrix(ProteinMatrixData(), _dataFilterService.HvpResults);
@@ -2747,6 +2751,13 @@ namespace SCPBrowser
                 {
                     LoadingOverlay.SetProgress("Classifying cell types...");
                     await AutoRunCellTypeClassificationAsync(selectCellTypeMode: false);
+                }
+                else if (await StoredLabelsAreMarkerLabelsAsync())
+                {
+                    // A project classified by marker classes alone has no reference to classify with again: the labels
+                    // it stored are shown as they are, as the reference browser shows them after classifying.
+                    LoadingOverlay.SetProgress("Loading marker classes...");
+                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: false);
                 }
 
                 // Restore checkbox states from database
@@ -2815,8 +2826,8 @@ namespace SCPBrowser
             // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants
             await _dataFilterService.ApplyFiltersAsync(_parquetService);
 
-            // Refresh the Explorer chart with updated ratios
-            PeptideTicTab.UpdateChart(_dataFilterService.FilteredData);
+            // Refresh the Explorer chart with updated ratios (excluded runs stay in it, drawn grey)
+            PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
         }
 
         /// <summary>
@@ -3048,10 +3059,11 @@ namespace SCPBrowser
                 var progressReporter = new SilentProgressReporter();
 
                 // Get predictions from MainControl (which uses CellTypeClassificationManager)
-                // Pass key markers from ProjectBrowser for classification
-                var keyMarkers = ProjectBrowserDialog.GetKeyMarkers();
-                var excludedCellTypes = ProjectBrowserDialog.GetExcludedCellTypes();
-                var priorWeights = ProjectBrowserDialog.GetPriorWeights();
+                // The project's key markers, exclusions and weights, whether or not the reference browser was opened
+                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var keyMarkers = classification.MarkersToApply;
+                var excludedCellTypes = classification.ExcludedCellTypes;
+                var priorWeights = classification.PriorWeights;
                 bool recompute = await ReclassifyPendingAsync();
                 var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                     proteomicsData,
@@ -3075,7 +3087,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab (this will also select Cell Type mode when asked)
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
+                ShowPredictions(predictions, colorMap, selectCellTypeMode);
 
 
             }
@@ -3083,6 +3095,22 @@ namespace SCPBrowser
             {
                 // A background operation: no dialog, but the Explorer header says the classification failed and why.
                 PeptideTicTab.ShowClassificationFailure(ex.GetBaseException().Message);
+            }
+        }
+
+        /// <summary>True when the labels stored with the project come from the marker classifier.</summary>
+        private async Task<bool> StoredLabelsAreMarkerLabelsAsync()
+        {
+            if (string.IsNullOrEmpty(_projectReferenceDatabasePath)) return false;
+            try
+            {
+                string? method = await new CellTypeClassificationService(_projectReferenceDatabasePath).GetStoredScorerMethodAsync();
+                return string.Equals(method, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[StoredLabelsAreMarkerLabelsAsync] {ex.Message}");
+                return false;
             }
         }
 
@@ -3133,10 +3161,11 @@ namespace SCPBrowser
                 var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
 
                 // Get predictions from MainControl (which uses CellTypeClassificationManager)
-                // Pass key markers from ProjectBrowser for classification
-                var keyMarkers = ProjectBrowserDialog.GetKeyMarkers();
-                var excludedCellTypes = ProjectBrowserDialog.GetExcludedCellTypes();
-                var priorWeights = ProjectBrowserDialog.GetPriorWeights();
+                // The project's key markers, exclusions and weights, whether or not the reference browser was opened
+                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var keyMarkers = classification.MarkersToApply;
+                var excludedCellTypes = classification.ExcludedCellTypes;
+                var priorWeights = classification.PriorWeights;
                 bool recompute = await ReclassifyPendingAsync();
                 var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                     proteomicsData,
@@ -3154,7 +3183,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap);
+                ShowPredictions(predictions, colorMap);
 
                 LoadingOverlay.Hide();
 
@@ -3205,20 +3234,8 @@ namespace SCPBrowser
         {
             try
             {
-                if (string.IsNullOrEmpty(_projectReferenceDatabasePath) || _parquetService == null) return;
-                if (MainControlTab.GetCurrentData() == null) return;
-
-                int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!importId.HasValue) return;
-
-                var predictions = await new CellTypeClassificationService(_projectReferenceDatabasePath)
-                    .LoadCellTypeClassificationsAsync();
-                if (predictions == null || predictions.Count == 0) return;
-
-                var colorMap = BuildMarkerCellTypeColorMap(predictions);
-                PeptideTicTab.EnableCellTypeClassification(true);
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode: true);
-                await UpdatePipelineStatusAsync();
+                if (await ShowStoredMarkerLabelsAsync(selectCellTypeMode: true))
+                    await UpdatePipelineStatusAsync();
             }
             catch (Exception ex)
             {
@@ -3227,8 +3244,49 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Shows the labels a marker classification stored for the project's runs: they become the session's predictions
+        /// and the Explorer's, coloured by marker class, and Cell Type colouring becomes available. With
+        /// <paramref name="selectCellTypeMode"/> the Explorer turns to it. False when no labels are stored.
+        /// </summary>
+        private async Task<bool> ShowStoredMarkerLabelsAsync(bool selectCellTypeMode)
+        {
+            if (string.IsNullOrEmpty(_projectReferenceDatabasePath) || _parquetService == null) return false;
+            if (MainControlTab.GetCurrentData() == null) return false;
+
+            int? importId = await _parquetService.GetMostRecentImportIdAsync();
+            if (!importId.HasValue) return false;
+
+            var predictions = await new CellTypeClassificationService(_projectReferenceDatabasePath)
+                .LoadCellTypeClassificationsAsync();
+            if (predictions == null || predictions.Count == 0) return false;
+
+            PeptideTicTab.EnableCellTypeClassification(true);
+            ShowPredictions(predictions, BuildMarkerCellTypeColorMap(predictions), selectCellTypeMode);
+            return true;
+        }
+
+        /// <summary>
+        /// The project's labels as the Explorer shows them: the session's stored labels under the Explorer's confidence
+        /// threshold (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
+        /// </summary>
+        private Dictionary<string, CellTypePredictionResult>? ShownPredictions =>
+            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
+
+        /// <summary>
+        /// The one place the project's cell-type labels change: the session holds them for every view that shows or
+        /// exports them, and the Explorer draws the same object. Null clears them.
+        /// </summary>
+        private void ShowPredictions(Dictionary<string, CellTypePredictionResult>? predictions,
+            Dictionary<string, System.Windows.Media.Color>? colorMap, bool selectCellTypeMode = false)
+        {
+            if (_session != null)
+                _session.Predictions = predictions;
+            PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
+        }
+
+        /// <summary>
         /// Assigns each marker class name its colour from the palette the profile classes use, in name order: distinct
-        /// for up to 30 classes and never yellow. "Unassigned" is grey.
+        /// for up to 30 classes and never yellow. "Unassigned" is light grey and "Undetermined" a darker grey.
         /// </summary>
         private static Dictionary<string, System.Windows.Media.Color> BuildMarkerCellTypeColorMap(
             Dictionary<string, CellTypePredictionResult> predictions)
@@ -3246,6 +3304,9 @@ namespace SCPBrowser
                 map[classes[i]] = palette[i];
             foreach (var t in names.Except(classes, StringComparer.OrdinalIgnoreCase))
                 map[t] = System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8);
+            // Cells under the confidence threshold are shown as Undetermined, so the legend and the points need its
+            // colour too: the grey the profile classes use for it, apart from Unassigned's lighter grey.
+            map[ConfidenceThresholdView.Undetermined] = System.Windows.Media.Color.FromRgb(180, 180, 180);
             return map;
         }
 
@@ -3253,7 +3314,7 @@ namespace SCPBrowser
         {
             try
             {
-                var predictions = PeptideTicTab.GetCellTypePredictions();
+                var predictions = ShownPredictions;
 
                 if (predictions == null || predictions.Count == 0)
                 {
@@ -3309,7 +3370,7 @@ namespace SCPBrowser
         /// </summary>
         private async Task<string> ExportDiagnosticsFilesAsync(string path, IProgressReporter progress)
         {
-            var predictions = PeptideTicTab.GetCellTypePredictions();
+            var predictions = ShownPredictions;
             var proteomicsData = ClassificationData
                 ?? throw new InvalidOperationException("No proteomics data loaded.");
 
@@ -3480,7 +3541,10 @@ namespace SCPBrowser
         {
             try
             {
-                bool applyMarkers = e.ApplyKeyMarkers;
+                // The request's flag and the project's: the browser's close always asks for its markers, and the
+                // user's "apply key markers" choice is kept with the project.
+                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                bool applyMarkers = e.ApplyKeyMarkers && classification.ApplyKeyMarkers;
 
 
                 if (applyMarkers)
@@ -3503,11 +3567,11 @@ namespace SCPBrowser
                 }
 
                 // Get key markers only if applying them, and get excluded cell types
-                var keyMarkers = applyMarkers ? ProjectBrowserDialog.GetKeyMarkers() : null;
-                var excludedCellTypes = ProjectBrowserDialog.GetExcludedCellTypes();
+                var keyMarkers = applyMarkers ? classification.KeyMarkers : null;
+                var excludedCellTypes = classification.ExcludedCellTypes;
 
                 var predictions = await ReclassifyAllRunsAsync(e.ClassificationMethod, keyMarkers, excludedCellTypes,
-                    e.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
+                    classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
                 if (predictions == null)
                 {
                     LoadingOverlay.Hide();
@@ -3575,7 +3639,7 @@ namespace SCPBrowser
                 excludedCellTypes,
                 priorWeights);
 
-            PeptideTicTab.SetCellTypePredictions(predictions, MainControlTab.GetCellTypeColorMap());
+            ShowPredictions(predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;
         }
 
@@ -3612,15 +3676,9 @@ namespace SCPBrowser
             try
             {
                 if (e.IsIncluded)
-                {
-                    await _parquetService.IncludeRunAsync(e.RawFileId);
-
-                }
+                    await ChangeExclusionsAsync((filters, database) => filters.RestoreRunAsync(database, e.RunName));
                 else
-                {
-                    await _parquetService.ExcludeRunAsync(e.RawFileId);
-
-                }
+                    await ChangeExclusionsAsync((filters, database) => filters.ExcludeRunAsync(database, e.RunName));
             }
             catch (Exception ex)
             {
@@ -3637,7 +3695,7 @@ namespace SCPBrowser
         {
             try
             {
-                await _parquetService.ClearAllExclusionsAsync();
+                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database));
 
                 // Only now is it true that nothing is excluded. Telling the grid here - rather than letting it
                 // assume - means a failed delete can never leave the UI showing every run as included while the

@@ -109,6 +109,7 @@ namespace SCPBrowser
                 CheckedBioConditions = CopySet(o.CheckedBioConditions),
                 CheckedPlates = CopySet(o.CheckedPlates),
                 ContaminantRatioExcludedRuns = CopySet(o.ContaminantRatioExcludedRuns),
+                ExcludedByHandRuns = CopySet(o.ExcludedByHandRuns),
                 ContaminantRatioCutoff = o.ContaminantRatioCutoff,
                 AlwaysKeepProteins = CopySet(o.AlwaysKeepProteins),
                 DimRedSettings = o.DimRedSettings?.Clone(),
@@ -134,6 +135,7 @@ namespace SCPBrowser
                 .Append("proteins:").Append(JoinValues(hvpProteinIds)).Append(Line)
                 .Append("settings:").Append(System.Text.Json.JsonSerializer.Serialize(settings)).Append(Line)
                 .Append("excluded:").Append(JoinValues(options?.ContaminantRatioExcludedRuns)).Append(Line)
+                .Append("excludedByHand:").Append(JoinValues(options?.ExcludedByHandRuns)).Append(Line)
                 .Append("markers:").Append(JoinValues(options?.AlwaysKeepProteins)).Append(Line)
                 .Append("cohort:").Append(CohortKey(options, hideUnselected)).Append(Line);
             if (options?.ApplyBatchCorrection == true)
@@ -298,6 +300,28 @@ namespace SCPBrowser
         public double? LabelPurity => _labelPurity;
         /// <summary>The runs, in row order, that the PCA and UMAP were computed on.</summary>
         public List<string> DimRedRawFiles => _dimRedRawFiles;
+
+        /// <summary>
+        /// The genes declared as key markers in the project, every cell type's, for <see cref="ScatterPlotOptions.AlwaysKeepProteins"/>:
+        /// they pass the detection floor of the embedding. Null when no project is open or none is declared. A read that
+        /// fails throws: it is not the same as no markers, because the embedding would silently lose them.
+        /// </summary>
+        public static async System.Threading.Tasks.Task<HashSet<string>> KeyMarkerGenesAsync(ProjectDatabaseService db)
+        {
+            if (db == null)
+                return null;
+            var markers = await db.LoadAllKeyMarkersAsync();
+            var genes = new HashSet<string>(markers.Values.SelectMany(g => g).Where(g => !string.IsNullOrWhiteSpace(g))
+                .Select(g => g.Trim()), StringComparer.OrdinalIgnoreCase);
+            return genes.Count == 0 ? null : genes;
+        }
+
+        /// <summary>A copy of the inputs this engine computes from (the options as the Explorer handed them over).</summary>
+        public ScatterPlotOptions Options => SnapshotOf(_currentOptions);
+
+        /// <summary>The highly variable proteins handed in (null: every protein), and whether hidden populations leave the cohort.</summary>
+        public IReadOnlyCollection<string> HvpProteinIds => _hvpProteinIds;
+        public bool HideUnselected => _hideUnselected;
         /// <summary>
         /// Fraction of the embedding's matrix that was NOT measured and had to be filled in. Surfaced so the user can
         /// see how much of the picture is imputed rather than observed - at 60% missingness the embedding is
@@ -396,7 +420,10 @@ namespace SCPBrowser
             public int CoverageFloorDropped => _coverageFloorDropped;
             /// <summary>Set when the floor was ignored because it left too few proteins.</summary>
             public string CoverageFloorWarning => _coverageFloorWarning;
-            /// <summary>Marker proteins kept despite falling below the detection floor.</summary>
+            /// <summary>
+            /// Protein groups of declared key markers kept below the detection floor in the last embedding; 0 when the floor
+            /// fell back to the unfiltered list and so kept nothing out.
+            /// </summary>
             public int MarkersRescued => _markersRescued;
             /// <summary>
             /// Number of cells the last embedding was actually computed on. This is not always the number of
@@ -478,6 +505,9 @@ namespace SCPBrowser
                         rawFiles = rawFiles.Where(rf => !excluded.Contains(rf)).ToList();
 
                     }
+                    var excludedByHand = _currentOptions?.ExcludedByHandRuns;
+                    if (excludedByHand != null && excludedByHand.Count > 0)
+                        rawFiles = rawFiles.Where(rf => !excludedByHand.Contains(rf)).ToList();
 
                     // "Hide Grey Dots" means the unchecked populations are GONE, not merely dimmed - so they must
                     // not shape the embedding either. While they are only greyed they remain part of the dataset
@@ -534,7 +564,14 @@ namespace SCPBrowser
                 {
                     var fileSet = new HashSet<string>(rawFiles);
                     int need = (int)Math.Ceiling(settings.MinDetectionRate * rawFiles.Count);
-                    var keepAlways = _currentOptions?.AlwaysKeepProteins;
+                    // Key markers pass the floor: a protein is kept when its id or one of its genes is declared.
+                    var keepAlways = _currentOptions?.AlwaysKeepProteins is { Count: > 0 } declared
+                        ? new HashSet<string>(declared, StringComparer.OrdinalIgnoreCase)
+                        : null;
+                    bool IsKeyMarker(string protein) =>
+                        keepAlways.Contains(protein)
+                        || (data.ProteinToGeneMap.TryGetValue(protein, out var genes) && !string.IsNullOrEmpty(genes)
+                            && genes.Split(';').Any(g => keepAlways.Contains(g.Trim())));
                     _markersRescued = 0;
                     var surviving = proteins.Where(pr =>
                     {
@@ -543,8 +580,8 @@ namespace SCPBrowser
                         foreach (var kv in perFile)
                             if (kv.Value > 0 && fileSet.Contains(kv.Key)) seen++;
                         if (seen >= need) return true;
-                        // Below the floor, but a declared marker: keep it and count it, so the header can say so.
-                        if (seen > 0 && keepAlways != null && keepAlways.Contains(pr)) { _markersRescued++; return true; }
+                        // Below the floor, but a declared marker: keep it and count its protein group, so the header can say so.
+                        if (seen > 0 && keepAlways != null && IsKeyMarker(pr)) { _markersRescued++; return true; }
                         return false;
                     }).ToList();
 
@@ -557,6 +594,8 @@ namespace SCPBrowser
                     }
                     else
                     {
+                        // The floor did not take effect, so it rescued nothing.
+                        _markersRescued = 0;
                         _coverageFloorWarning = "Detection floor " + settings.MinDetectionRate.ToString("P0") +
                             " left only " + surviving.Count + " proteins - floor ignored for this view.";
                     }
@@ -1307,13 +1346,17 @@ namespace SCPBrowser
                 int maxComponents = Math.Min(settings.NumPcaComponents, Math.Min(nSamples - 1, nProteins - 1));
 
 
-                _pcaResult = NipalsAlgorithm.Compute(
-                    matrix,
-                    nComponents: maxComponents,
-                    maxIterations: PcaMaxIterations,
-                    tolerance: 1e-9,
-                    center: true,
-                    scale: false);
+                // The matrix is complete here (missing values were filled), so one eigen-decomposition of its Gram matrix
+                // gives the components NIPALS iterates towards; NIPALS stays for a matrix with gaps.
+                _pcaResult = GramPca.IsComplete(matrix)
+                    ? GramPca.Compute(matrix, maxComponents)
+                    : NipalsAlgorithm.Compute(
+                        matrix,
+                        nComponents: maxComponents,
+                        maxIterations: PcaMaxIterations,
+                        tolerance: 1e-9,
+                        center: true,
+                        scale: false);
 
                 _pcaProteinNames = proteins;
                 _pcaConvergenceWarning = PcaConvergenceNote(_pcaResult?.ComponentConverged, PcaMaxIterations);

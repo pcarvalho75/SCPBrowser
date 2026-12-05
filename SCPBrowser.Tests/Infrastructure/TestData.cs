@@ -81,6 +81,18 @@ public sealed class BenchmarkFactAttribute : FactAttribute
     }
 }
 
+/// <summary>The theory form of <see cref="BenchmarkFactAttribute"/>: needs the data folder and SCPBROWSER_BENCHMARK=1.</summary>
+public sealed class BenchmarkTheoryAttribute : TheoryAttribute
+{
+    public BenchmarkTheoryAttribute()
+    {
+        if (TestData.SkipReason is string reason)
+            Skip = reason;
+        else if (Environment.GetEnvironmentVariable(BenchmarkFactAttribute.VariableName) != "1")
+            Skip = $"Skipped: a benchmark of several minutes; set {BenchmarkFactAttribute.VariableName}=1 to run it.";
+    }
+}
+
 /// <summary>A fact that needs the data folder; it is skipped with a message when <c>SCPBROWSER_DATA</c> is unset.</summary>
 public sealed class DataFactAttribute : FactAttribute
 {

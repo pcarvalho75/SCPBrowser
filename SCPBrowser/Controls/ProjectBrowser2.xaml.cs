@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -192,6 +193,35 @@ namespace SCPBrowser
             // is fresh, mirroring what ShowWithDatabaseAsync does.
             _projectDbService = new ProjectDatabaseService(_databasePath);
             await LoadAllChildControlsAsync(_databasePath);
+        }
+
+        /// <summary>
+        /// What the Project Browser shows, as last loaded (it is a snapshot, filled when opened): the runs its Plate Data
+        /// tab lists with their plates, the runs excluded by hand its plots leave out, the data its box plots read and the
+        /// plate colours. Reads only.
+        /// </summary>
+        public Models.ViewState DescribeState()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var listed = PlateBrowser.ListedRuns;
+            var state = new Models.ViewState { View = "Project Browser", HasData = listed.Count > 0 };
+            state.Facts["open"] = (Visibility == Visibility.Visible).ToString();
+            state.Facts["plates"] = PlateBrowser.ListedPlates.Count.ToString(inv);
+            if (listed.Count == 0)
+                return state;
+
+            state.RunsShown = Models.ViewState.Sorted(listed.Select(r => r.RawFileName));
+            state.RunsExcluded = Models.ViewState.Sorted(ConditionsBrowser.ExcludedByHand.Where(new HashSet<string>(state.RunsShown).Contains));
+            state.RunSets["excludedByHand"] = Models.ViewState.Sorted(ConditionsBrowser.ExcludedByHand);
+            state.RunSets["conditionsTab"] = Models.ViewState.Sorted(ConditionsBrowser.ListedRuns.Select(r => r.RawFileName));
+            state.DataVersion = Models.ViewState.Fingerprint(PlateBrowser.LoadedDataSource?.Invoke());
+
+            var plateNames = PlateBrowser.ListedPlates.ToDictionary(p => p.PlateId, p => p.PlateName);
+            state.ColourMapHash = Models.ViewState.ColourHash(PlateColorSource?.Invoke(), plateNames);
+            foreach (var run in listed)
+                if (!string.IsNullOrEmpty(run.RawFileName) && run.PlateId is int id)
+                    state.PlateOfRun[run.RawFileName] = plateNames.TryGetValue(id, out var name) ? name : $"Plate {id}";
+            return state;
         }
 
         /// <summary>The marker diagnostics were computed on the data before the negative controls changed it.</summary>

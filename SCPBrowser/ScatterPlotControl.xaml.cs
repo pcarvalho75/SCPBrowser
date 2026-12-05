@@ -171,13 +171,19 @@ namespace SCPBrowser
         /// <summary>
         /// Force-clears PCA/UMAP caches so the next UpdatePlot recomputes from scratch.
         /// </summary>
-        public void InvalidateCaches()
+        public void InvalidateCaches() => ClearEmbedding();
+
+        /// <summary>Drops the stored embedding and what was said about it (failure reasons, convergence).</summary>
+        private void ClearEmbedding()
         {
             _pcaResult = null;
             _pcaProteinNames = null;
             _umapResult = null;
             _labelPurity = null;
             _dimRedRawFiles = null;
+            _pcaFailure = null;
+            _umapFailure = null;
+            _pcaConvergenceWarning = null;
         }
         private bool _previousApplyBatchCorrection = false;
         private HashSet<string> _hvpProteinIds;
@@ -510,11 +516,7 @@ namespace SCPBrowser
 
             if (_currentData != data || hvpChanged || batchCorrectionChanged || dimRedSettingsChanged || cohortChanged)
             {
-                _pcaResult = null;
-                _pcaProteinNames = null;
-                _umapResult = null;
-                _labelPurity = null;
-                _dimRedRawFiles = null;
+                ClearEmbedding();
             }
 
             // Update tracking fields so UpdatePlot won't re-invalidate
@@ -547,65 +549,84 @@ namespace SCPBrowser
                 return;
             }
 
+            // Extract HVP protein IDs from options
+            HashSet<string> newHvpIds = null;
+            if (options?.HvpResults != null && options.HvpResults.Count > 0)
+            {
+                newHvpIds = new HashSet<string>(
+                    options.HvpResults
+                        .Where(h => h.IsHighlyVariable)
+                        .Select(h => h.ProteinId));
+            }
+
+            // Clear PCA/UMAP if data changed OR if HVP set changed OR if batch correction toggled OR if dim red settings changed
+            bool hvpChanged = !HvpSetsEqual(_hvpProteinIds, newHvpIds);
+            bool batchCorrectionChanged = (options?.ApplyBatchCorrection ?? false) != _previousApplyBatchCorrection;
+            var currentDimRedSettings = options?.DimRedSettings;
+            bool dimRedSettingsChanged = currentDimRedSettings != null && 
+                (currentDimRedSettings.DiffersFrom(_previousDimRedSettings));
+
+            string cohortKey = CohortKey(options);
+            bool cohortChanged = !string.Equals(cohortKey, _previousCohortKey, StringComparison.Ordinal);
+
+            if (_currentData != data || hvpChanged || batchCorrectionChanged || dimRedSettingsChanged || cohortChanged)
+            {
+                ClearEmbedding();
+            }
+
+            _hvpProteinIds = newHvpIds;
+            _previousApplyBatchCorrection = options?.ApplyBatchCorrection ?? false;
+            _previousDimRedSettings = currentDimRedSettings?.Clone();
+            _previousCohortKey = cohortKey;
+
+            _currentData = data;
+            _currentOptions = options;
+
+            if (data != null && data.PeptideCountPerFile.Count > 0)
+            {
+                // Compute PCA if needed
+                if (options.UsePcaView && _pcaResult == null)
+                {
+                    ComputePca(data);
+                }
+
+                // Compute UMAP if needed
+                if (options.UseUmapView && _umapResult == null)
+                {
+                    ComputeUmap(data);
+                }
+            }
+
+            Redraw();
+        }
+
+        private int _redrawCount;
+        /// <summary>How many times this control has redrawn its canvas (a diagnostic for redundant work).</summary>
+        public int RedrawCount => _redrawCount;
+
+        /// <summary>
+        /// Draws the current data and options from the stored embedding and coordinates. It never computes an
+        /// embedding: a view whose embedding is missing draws the frame that says why.
+        /// </summary>
+        private void Redraw()
+        {
+            if (_isRefreshing)
+            {
+                return;
+            }
+
             _isRefreshing = true;
             _suppressSelectionEvents = true;
+            _redrawCount++;
 
             // Capture generation so deferred closures can detect staleness.
             // See _updateGeneration field comments for full explanation.
             int gen = ++_updateGeneration;
+            var data = _currentData;
+            var options = _currentOptions;
 
             try
             {
-                // Extract HVP protein IDs from options
-                HashSet<string> newHvpIds = null;
-                if (options?.HvpResults != null && options.HvpResults.Count > 0)
-                {
-                    newHvpIds = new HashSet<string>(
-                        options.HvpResults
-                            .Where(h => h.IsHighlyVariable)
-                            .Select(h => h.ProteinId));
-                }
-
-                // Clear PCA/UMAP if data changed OR if HVP set changed OR if batch correction toggled OR if dim red settings changed
-                bool hvpChanged = !HvpSetsEqual(_hvpProteinIds, newHvpIds);
-                bool batchCorrectionChanged = (options?.ApplyBatchCorrection ?? false) != _previousApplyBatchCorrection;
-                var currentDimRedSettings = options?.DimRedSettings;
-                bool dimRedSettingsChanged = currentDimRedSettings != null && 
-                    (currentDimRedSettings.DiffersFrom(_previousDimRedSettings));
-
-                string cohortKey = CohortKey(options);
-                bool cohortChanged = !string.Equals(cohortKey, _previousCohortKey, StringComparison.Ordinal);
-
-                if (_currentData != data || hvpChanged || batchCorrectionChanged || dimRedSettingsChanged || cohortChanged)
-                {
-                    _pcaResult = null;
-                    _pcaProteinNames = null;
-                    _umapResult = null;
-                    _labelPurity = null;
-                    _dimRedRawFiles = null;
-
-                    if (hvpChanged)
-                    {
-
-                    }
-                    if (batchCorrectionChanged)
-                    {
-
-                    }
-                    if (dimRedSettingsChanged)
-                    {
-
-                    }
-                }
-
-                _hvpProteinIds = newHvpIds;
-                _previousApplyBatchCorrection = options?.ApplyBatchCorrection ?? false;
-                _previousDimRedSettings = currentDimRedSettings?.Clone();
-                _previousCohortKey = cohortKey;
-
-                _currentData = data;
-                _currentOptions = options;
-
                 bool hadSelection = _selectionManager.PolygonPointsData.Count > 0;
                 var savedDataCoordinates = _selectionManager.PolygonPointsData.ToList();
 
@@ -617,21 +638,9 @@ namespace SCPBrowser
                 PlotCanvas.Children.Add(_selectionManager.GetSelectionPolygon());
                 PlotCanvas.Children.Add(_selectionManager.GetStartPointIndicator());
 
-                if (data == null || data.PeptideCountPerFile.Count == 0)
+                if (data == null || options == null || data.PeptideCountPerFile.Count == 0)
                 {
                     return;
-                }
-
-                // Compute PCA if needed
-                if (options.UsePcaView && _pcaResult == null)
-                {
-                    ComputePca(data);
-                }
-
-                // Compute UMAP if needed
-                if (options.UseUmapView && _umapResult == null)
-                {
-                    ComputeUmap(data);
                 }
 
                 DrawChart(data, options);
@@ -2840,21 +2849,12 @@ namespace SCPBrowser
             return _selectionManager.PolygonPointsScreen.Count >= 3;
         }
 
+        private System.Windows.Threading.DispatcherTimer _resizeDebounce;
+
         private void PlotCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-
-
-            if (_currentData == null)
-            {
-
+            if (_currentData == null || _isRefreshing)
                 return;
-            }
-
-            if (_isRefreshing)
-            {
-
-                return;
-            }
 
             // Determine if this is an initialization resize (from 0x0)
             bool isInitialization = (e.PreviousSize.Width == 0 || e.PreviousSize.Height == 0);
@@ -2863,22 +2863,52 @@ namespace SCPBrowser
             double widthChange = Math.Abs(e.NewSize.Width - e.PreviousSize.Width);
             double heightChange = Math.Abs(e.NewSize.Height - e.PreviousSize.Height);
 
-            bool shouldRefresh = isInitialization || (widthChange > 2.0 || heightChange > 2.0);
-
-            if (shouldRefresh)
+            if (isInitialization)
             {
-                // A resize redraws from the stored embedding. When the embedding of the current view is missing (a
-                // compute is still running, or the last one was invalidated) computing it is the host's refresh path's
-                // job, which runs one compute at a time; computing here would race it on the UI thread.
-                bool embeddingMissing = _currentOptions != null &&
-                    ((_currentOptions.UsePcaView && _pcaResult == null) || (_currentOptions.UseUmapView && _umapResult == null));
-                if (embeddingMissing && RedrawRequested != null)
-                {
-                    RedrawRequested(this, EventArgs.Empty);
-                    return;
-                }
-                UpdatePlot(_currentData, _currentOptions);
+                _resizeDebounce?.Stop();
+                RedrawAfterResize();
+                return;
             }
+            if (widthChange <= 2.0 && heightChange <= 2.0)
+                return;
+
+            // Dragging a window edge raises this many times a second: redraw once the size has settled.
+            if (_resizeDebounce == null)
+            {
+                _resizeDebounce = new System.Windows.Threading.DispatcherTimer(
+                    System.Windows.Threading.DispatcherPriority.Normal, Dispatcher)
+                {
+                    Interval = TimeSpan.FromMilliseconds(100)
+                };
+                _resizeDebounce.Tick += (_, _) =>
+                {
+                    _resizeDebounce.Stop();
+                    RedrawAfterResize();
+                };
+            }
+            _resizeDebounce.Stop();
+            _resizeDebounce.Start();
+        }
+
+        /// <summary>
+        /// A resize only re-projects: it redraws the stored coordinates at the new size and never computes an
+        /// embedding, whatever changed in the shared legend sets meanwhile. When the embedding of the current view is
+        /// missing without a known failure (a compute is still running, or it was invalidated), computing it is the
+        /// host's refresh path's job, which runs one compute at a time; the host is asked for a pass instead.
+        /// </summary>
+        private void RedrawAfterResize()
+        {
+            if (_currentData == null || _currentOptions == null || _isRefreshing)
+                return;
+
+            bool umapView = _currentOptions.UseUmapView;
+            bool embeddingMissing = (_currentOptions.UsePcaView && _pcaResult == null) || (umapView && _umapResult == null);
+            if (embeddingMissing && EmbeddingFailure(umapView) == null && RedrawRequested != null)
+            {
+                RedrawRequested(this, EventArgs.Empty);
+                return;
+            }
+            Redraw();
         }
     }
 }

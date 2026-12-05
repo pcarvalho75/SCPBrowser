@@ -615,11 +615,24 @@ namespace SCPBrowser.Services
                         ProteomicsData proteomicsData,
                         Dictionary<string, string> runCellTypeMap)
                     {
-                        // Step 1: For each run, gene -> log2(intensity+1), built in one pass with the same rules as
-                        // the classifiers (a value above zero counts; names that differ only in case are one gene and
-                        // the larger value is kept, as for two protein groups of the same gene).
-                        var runGeneAbundances = CellTypeClassificationManager.ExtractGeneAbundances(
-                            proteomicsData, runCellTypeMap.Keys, intensity => Math.Log2(intensity + 1));
+                        // Step 1: For each run, its gene intensities, built in one pass with the same rules as the
+                        // classifiers (a value above zero counts; names that differ only in case are one gene and the
+                        // larger value is kept, as for two protein groups of the same gene).
+                        return BuildProteomicReference(
+                            CellTypeClassificationManager.ExtractGeneAbundances(proteomicsData, runCellTypeMap.Keys),
+                            runCellTypeMap);
+                    }
+
+                    /// <summary>
+                    /// Builds the profiles from per-run gene intensities already extracted (as
+                    /// CellTypeClassificationManager.ExtractGeneAbundances gives them) for every run of the map, so one
+                    /// extraction can serve many references. Profiles hold log2(intensity + 1).
+                    /// </summary>
+                    public ParsedTranscriptomicData BuildProteomicReference(
+                        IReadOnlyDictionary<string, Dictionary<string, double>> runIntensities,
+                        Dictionary<string, string> runCellTypeMap)
+                    {
+                        var runGeneAbundances = runCellTypeMap.Keys.ToDictionary(run => run, run => runIntensities[run]);
 
                         // Step 2: Collect all gene names across all runs
                         var allGenes = runGeneAbundances.Values
@@ -652,8 +665,8 @@ namespace SCPBrowser.Services
 
                                 foreach (var run in runs)
                                 {
-                                    if (runGeneAbundances[run].TryGetValue(gene, out double val))
-                                        detectedValues.Add(val);
+                                    if (runGeneAbundances[run].TryGetValue(gene, out double intensity))
+                                        detectedValues.Add(Math.Log2(intensity + 1));
                                 }
 
                                 // Skip genes not detected in any run of this cell type

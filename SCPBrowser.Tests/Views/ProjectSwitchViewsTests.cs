@@ -15,7 +15,8 @@ namespace SCPBrowser.Tests.Views;
 /// <summary>
 /// Opening another project over the open one leaves nothing of the first in the views that keep a copy of it: the
 /// Protein Groups tab, the Protein Matrix (whose Apply Contaminants would otherwise write into the first project's
-/// file) and the export panel. The main window is the real one, opened windowless.
+/// file), the export panel, the Project Browser (whose edits would otherwise go to the first project's database) and
+/// the Cell Plate Viewer. The main window is the real one, opened windowless.
 /// </summary>
 public class ProjectSwitchViewsTests
 {
@@ -80,5 +81,60 @@ public class ProjectSwitchViewsTests
         Assert.Equal(0, result.After["Export"]);
         Assert.False(result.ExportOpen);
         Assert.Equal(result.HashBefore, result.HashAfter);
+    }
+
+    [Fact]
+    public async Task AfterASwitchTheProjectBrowserIsClosedAndAKeyMarkerEditedInItLandsInTheNewProject()
+    {
+        string projectA = await LoadProject.CreateTwoPlateProjectAsync(TestData.NewScratchFolder("switchA"));
+        string projectB = Path.Combine(TestData.NewScratchFolder("switchB"), "project.db");
+        await new ProjectDatabaseService(projectB).CreateProjectAsync("empty project", "");
+        SqliteConnection.ClearAllPools();
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, projectA);
+                var browser = ProjectWindow.Field<ProjectBrowser2>(window, "ProjectBrowserDialog");
+                await browser.ShowWithDatabaseAsync(ProjectWindow.Field<string>(window, "_projectReferenceDatabasePath"));
+
+                // A Cell Plate Viewer window of A (built, never shown).
+                var viewer = new Window();
+                bool viewerClosed = false;
+                viewer.Closed += (_, _) => viewerClosed = true;
+                typeof(MainWindow).GetField("_cellPlateViewerWindow", Instance)!.SetValue(window, viewer);
+
+                await ProjectWindow.OpenAsync(window, projectB);
+                bool browserOpenAfterSwitch = browser.Visibility == Visibility.Visible;
+
+                // The user edits a key marker: in the browser still open, or after opening it again from the menu.
+                if (!browserOpenAfterSwitch)
+                    await browser.ShowWithDatabaseAsync(ProjectWindow.Field<string>(window, "_projectReferenceDatabasePath"));
+                var edit = typeof(ProjectBrowser2).GetMethod("OmicBrowser_KeyMarkersChanged", Instance)!;
+                edit.Invoke(browser, [browser, new KeyMarkersChangedEventArgs { CellType = "A", Markers = new HashSet<string> { "SWITCHMARKER" } }]);
+                await Task.Delay(200);
+
+                return (BrowserOpenAfterSwitch: browserOpenAfterSwitch, ViewerClosed: viewerClosed,
+                        ViewerKept: typeof(MainWindow).GetField("_cellPlateViewerWindow", Instance)!.GetValue(window) != null,
+                        Errors: window.ProjectResetErrors);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        var markersA = await new ProjectDatabaseService(projectA).LoadAllKeyMarkersAsync();
+        var markersB = await new ProjectDatabaseService(projectB).LoadAllKeyMarkersAsync();
+        SqliteConnection.ClearAllPools();
+
+        Assert.Empty(result.Errors);
+        Assert.False(result.BrowserOpenAfterSwitch);
+        Assert.True(result.ViewerClosed);
+        Assert.False(result.ViewerKept);
+        Assert.DoesNotContain(markersA.Values, m => m.Contains("SWITCHMARKER"));
+        Assert.Contains("SWITCHMARKER", markersB["A"]);
     }
 }

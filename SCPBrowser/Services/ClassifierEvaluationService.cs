@@ -121,6 +121,13 @@ namespace SCPBrowser.Services
             /// <summary>True when any stress option differs from the normal evaluation.</summary>
             public bool IsStressed => QueryCut != QueryCutMode.None || ReferenceCellsPerClass.HasValue || LeaveOneClassOut;
 
+            /// <summary>
+            /// The plate of each run (any label; a run without one is unknown). When every class has cells on two or more
+            /// plates, the normal evaluation also leaves each plate out of the reference in turn and scores its cells
+            /// against the other plates only, beside the results whose reference holds cells of the scored cell's plate.
+            /// </summary>
+            public IReadOnlyDictionary<string, string> RunPlates { get; set; }
+
             /// <summary>One line describing the stress options, for the report header.</summary>
             public string DescribeStress()
             {
@@ -296,6 +303,21 @@ namespace SCPBrowser.Services
             /// <summary>Leave-one-class-out results, one per class left out (empty otherwise).</summary>
             public List<OpenSetClass> OpenSet { get; set; } = new List<OpenSetClass>();
 
+            /// <summary>
+            /// Leave-one-plate-out: every cell scored against a reference built from the other plates only. Null when it
+            /// was not run (no plates given, a stress test, or a class on one plate only; see <see cref="LeaveOnePlateOutNote"/>).
+            /// </summary>
+            public double? LeaveOnePlateOutAccuracy { get; set; }
+            public int LeaveOnePlateOutCorrect { get; set; }
+            public int LeaveOnePlateOutTotal { get; set; }
+            public double LeaveOnePlateOutCiLow { get; set; }
+            public double LeaveOnePlateOutCiHigh { get; set; }
+            public int PlateCount { get; set; }
+            public List<CellPrediction> LeaveOnePlateOutPerCell { get; set; } = new List<CellPrediction>();
+
+            /// <summary>Why leave-one-plate-out was not run although plates were given; null otherwise.</summary>
+            public string LeaveOnePlateOutNote { get; set; }
+
             /// <summary>Cells skipped because detected genes exceeded the reference universe (unguarded throw upstream).</summary>
             public int SkippedNGreaterThanN { get; set; }
             public List<string> Warnings { get; set; } = new List<string>();
@@ -429,6 +451,10 @@ namespace SCPBrowser.Services
                 progress?.Report($"  LOOCV accuracy: {report.LoocvAccuracy:P1} ({correct}/{n})");
             }
 
+            // ---- Leave one plate out ------------------------------------------------------------------------
+            if (!options.IsStressed && options.RunPlates is { Count: > 0 } runPlates)
+                LeaveOnePlateOut(cache, labelMap, byClass, runPlates, report, progress, options);
+
             // ---- Learning curve ------------------------------------------------------------------------------
             // Every draw of every size is scored in parallel; the sizes are then reported in order.
             var sizes = (options.LearningCurveSizes ?? new List<int>()).OrderBy(x => x).ToList();
@@ -558,6 +584,55 @@ namespace SCPBrowser.Services
         private sealed record FoldResult(List<CellPrediction> Predictions, int Skipped, string Warning);
 
         /// <summary>Runs <paramref name="count"/> independent jobs on all processors; the results keep the job order.</summary>
+        /// <summary>
+        /// Scores the cells of each plate against a reference built from the cells of the other plates, when every class
+        /// has cells on two or more plates (otherwise leaving a plate out would take a class out of the reference); else
+        /// records why it was not run.
+        /// </summary>
+        private static void LeaveOnePlateOut(RunCache cache, Dictionary<string, string> labelMap, Dictionary<string, List<string>> byClass,
+            IReadOnlyDictionary<string, string> runPlates, Report report, IProgress<string> progress, Options options)
+        {
+            string PlateOf(string run) => runPlates.TryGetValue(run, out var plate) && !string.IsNullOrWhiteSpace(plate) ? plate : null;
+
+            int unknown = labelMap.Keys.Count(r => PlateOf(r) == null);
+            if (unknown > 0)
+            {
+                report.LeaveOnePlateOutNote = $"not run: {unknown} of {labelMap.Count} cells have no plate.";
+                return;
+            }
+            var plates = labelMap.Keys.Select(PlateOf).Distinct(StringComparer.Ordinal).OrderBy(p => p, StringComparer.Ordinal).ToList();
+            report.PlateCount = plates.Count;
+            if (plates.Count < 2)
+            {
+                report.LeaveOnePlateOutNote = $"not run: every cell is on one plate ({plates[0]}).";
+                return;
+            }
+            var onOnePlate = byClass.Where(c => c.Value.Select(PlateOf).Distinct(StringComparer.Ordinal).Count() < 2)
+                                    .Select(c => c.Key).OrderBy(c => c, StringComparer.Ordinal).ToList();
+            if (onOnePlate.Count > 0)
+            {
+                report.LeaveOnePlateOutNote = $"not run: {string.Join(", ", onOnePlate)} {(onOnePlate.Count == 1 ? "has" : "have")} " +
+                                              "cells on one plate only, so leaving that plate out would take the class out of the reference.";
+                return;
+            }
+
+            progress?.Report($"Leave one plate out: {plates.Count} plates...");
+            var results = InParallel(plates.Count, i =>
+            {
+                var test = new HashSet<string>(labelMap.Keys.Where(r => PlateOf(r) == plates[i]), StringComparer.OrdinalIgnoreCase);
+                var train = labelMap.Where(kv => !test.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                return ScoreCells(cache, train, test, labelMap, -3, i, options.MinPercentExpressing, options);
+            });
+            report.LeaveOnePlateOutPerCell.AddRange(Merge(report, results));
+            int correct = report.LeaveOnePlateOutPerCell.Count(p => p.Correct), n = report.LeaveOnePlateOutPerCell.Count;
+            report.LeaveOnePlateOutCorrect = correct;
+            report.LeaveOnePlateOutTotal = n;
+            report.LeaveOnePlateOutAccuracy = n > 0 ? (double)correct / n : (double?)null;
+            if (n > 0)
+                (report.LeaveOnePlateOutCiLow, report.LeaveOnePlateOutCiHigh) = WilsonInterval(correct, n);
+            progress?.Report($"  Leave-one-plate-out accuracy: {report.LeaveOnePlateOutAccuracy:P1} ({correct}/{n})");
+        }
+
         private static FoldResult[] InParallel(int count, Func<int, FoldResult> job)
         {
             var results = new FoldResult[count];
@@ -1051,6 +1126,13 @@ namespace SCPBrowser.Services
             sb.AppendLine($"  single CV pass : {r.SinglePassAccuracy:P2}  ({r.SinglePassCorrect}/{r.SinglePassTotal})  Wilson 95% CI [{r.SinglePassCiLow:P1}, {r.SinglePassCiHigh:P1}]");
             if (r.LoocvAccuracy.HasValue)
                 sb.AppendLine($"  LOOCV          : {r.LoocvAccuracy.Value:P2}  ({r.LoocvCorrect}/{r.LoocvTotal})  Wilson 95% CI [{r.LoocvCiLow:P1}, {r.LoocvCiHigh:P1}]");
+            if (r.LeaveOnePlateOutAccuracy.HasValue)
+            {
+                sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutAccuracy.Value:P2}  ({r.LeaveOnePlateOutCorrect}/{r.LeaveOnePlateOutTotal})  Wilson 95% CI [{r.LeaveOnePlateOutCiLow:P1}, {r.LeaveOnePlateOutCiHigh:P1}]");
+                sb.AppendLine($"                   (reference from the other {r.PlateCount - 1} of {r.PlateCount} plates only; the lines above draw it from every plate, the scored cell's own included)");
+            }
+            else if (r.LeaveOnePlateOutNote != null)
+                sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutNote}");
             if (r.RepeatAccuracies.Count > 1)
                 sb.AppendLine($"  fold-partition SD across {r.RepeatAccuracies.Count} repeats: {r.FoldPartitionSd:P2}  (reshuffle stability — NOT a CI on accuracy)");
             sb.AppendLine();

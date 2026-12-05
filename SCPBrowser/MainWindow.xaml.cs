@@ -127,6 +127,7 @@ namespace SCPBrowser
         public MainWindow()
         {
             InitializeComponent();
+            RegisterProjectReset("Explorer", PeptideTicTab.ResetForNewProject);
             _defaultBioTesseraSettings = BioTesseraTab.CaptureSettings();
             BioTesseraTab.SettingsChanged += BioTesseraTab_SettingsChanged;
 
@@ -352,9 +353,6 @@ namespace SCPBrowser
                 CloseProjectMenuItem.IsEnabled = true;
                 ClearCellTypeClassificationsMenuItem.IsEnabled = true;
                 ReloadProjectDataMenuItem.IsEnabled = true;
-
-                // The Explorer forgets the previous project's lasso before anything of this one loads.
-                PeptideTicTab.ResetForNewProject();
 
                 // Load and show plate filter control
                 LoadingOverlay.SetProgress("Loading plates...");
@@ -1701,6 +1699,7 @@ namespace SCPBrowser
 
             var dialog = new ClassifierEvaluationDialog(data, datasetName) { Owner = this };
             dialog.PreselectScorer(method);
+            dialog.SetRunPlates(_dataFilterService?.RawFileToPlateId, _dataFilterService?.PlateIdToName);
             var removal = MainControlTab.BackgroundRemoval;
             if (removal != null)
                 dialog.UntickConditions(removal.Plan.Settings.Conditions);

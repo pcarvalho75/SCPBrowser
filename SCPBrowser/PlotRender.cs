@@ -384,6 +384,73 @@ namespace SCPBrowser
     }
 
     /// <summary>
+    /// The points of one draw bucketed by screen position, so that the point under the mouse is looked for among the
+    /// few nearby instead of all of them. It answers as a scan of every point in drawing order would: the nearest point
+    /// within the tolerance (inclusive), the earlier one on a tie. A hidden point is never the answer.
+    /// </summary>
+    public sealed class PointGrid
+    {
+        private readonly IReadOnlyList<DataPoint> _points;
+        private readonly double _cellSize;
+        private readonly Dictionary<(int X, int Y), List<int>> _cells = new();
+
+        public PointGrid(IReadOnlyList<DataPoint> points, double cellSize)
+        {
+            _points = points ?? (IReadOnlyList<DataPoint>)Array.Empty<DataPoint>();
+            _cellSize = cellSize;
+            for (int i = 0; i < _points.Count; i++)
+            {
+                var point = _points[i];
+                if (point == null || !double.IsFinite(point.XScreen) || !double.IsFinite(point.YScreen))
+                    continue;
+                var key = CellOf(point.XScreen, point.YScreen);
+                if (!_cells.TryGetValue(key, out var members))
+                    _cells[key] = members = new List<int>();
+                members.Add(i);
+            }
+        }
+
+        private (int X, int Y) CellOf(double x, double y)
+        {
+            static int Index(double v) => (int)Math.Clamp(Math.Floor(v), int.MinValue / 2, int.MaxValue / 2);
+            return (Index(x / _cellSize), Index(y / _cellSize));
+        }
+
+        /// <summary>The nearest point that is not hidden within <paramref name="tolerance"/> of <paramref name="position"/>, or null.</summary>
+        public DataPoint Nearest(Point position, double tolerance)
+        {
+            if (!double.IsFinite(position.X) || !double.IsFinite(position.Y))
+                return null;
+            int reach = (int)Math.Ceiling(tolerance / _cellSize);
+            var (cx, cy) = CellOf(position.X, position.Y);
+            int best = -1;
+            double bestDistanceSquared = tolerance * tolerance;
+            for (int gx = cx - reach; gx <= cx + reach; gx++)
+            {
+                for (int gy = cy - reach; gy <= cy + reach; gy++)
+                {
+                    if (!_cells.TryGetValue((gx, gy), out var members))
+                        continue;
+                    foreach (int i in members)
+                    {
+                        var point = _points[i];
+                        if (point.IsHidden)
+                            continue;
+                        double dx = point.XScreen - position.X, dy = point.YScreen - position.Y;
+                        double distanceSquared = dx * dx + dy * dy;
+                        if (distanceSquared < bestDistanceSquared || (distanceSquared == bestDistanceSquared && (best < 0 || i < best)))
+                        {
+                            bestDistanceSquared = distanceSquared;
+                            best = i;
+                        }
+                    }
+                }
+            }
+            return best < 0 ? null : _points[best];
+        }
+    }
+
+    /// <summary>
     /// The points of a scatter plot drawn as one visual: each point a disc with a one-pixel outline, at its opacity
     /// and diameter, in list order, hidden points left out. A point is drawn as an outlined Ellipse shape of that
     /// diameter drew it (the outline centred half a pixel inside the edge); a faded point of one colour gets its

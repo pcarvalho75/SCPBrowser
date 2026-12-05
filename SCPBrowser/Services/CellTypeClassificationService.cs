@@ -211,47 +211,121 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Loads cell type classifications from the database
+        /// Loads the stored classifications: per run the call, its confidence and method, and every cell type the
+        /// classifier scored with all its values, in the classifier's order (the call first), so the runner-up and the
+        /// margin are there after a reopen as they were when the cells were classified. A project saved before the
+        /// per-class values were stored gives the call alone, as it was saved; nothing is written to the file here.
         /// </summary>
         public async Task<Dictionary<string, CellTypePredictionResult>> LoadCellTypeClassificationsAsync()
         {
-            var rows = await QueryAsync(@"
-                SELECT rf.raw_file_name, c.predicted_cell_type,
-                    c.composite_score, c.spearman_correlation,
-                    c.specificity_score, c.hypergeometric_pvalue,
-                    c.confidence, c.scorer_method
-                FROM raw_file_cell_type_classifications c
-                JOIN raw_files rf ON c.raw_file_id = rf.raw_file_id",
-                reader =>
+            return await WithConnectionAsync(async connection =>
+            {
+                var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var info = connection.CreateCommand())
                 {
-                    string cellType = reader.GetString(1);
-                    var topScore = new CellTypeScore
-                    {
-                        CompositeScore = reader.GetDouble(2),
-                        SpearmanCorrelation = reader.GetDouble(3),
-                        SpecificityScore = reader.GetDouble(4),
-                        HypergeometricPValue = reader.GetDouble(5)
-                    };
-                    return (RunName: reader.GetString(0), Result: new CellTypePredictionResult
-                    {
-                        TopCellType = cellType,
-                        TopScore = topScore,
-                        Confidence = reader.GetDouble(6),
-                        ScorerMethod = reader.IsDBNull(7) ? "Standard" : reader.GetString(7),
-                        Scores = new Dictionary<string, CellTypeScore> { { cellType, topScore } }
-                    });
-                });
+                    info.CommandText = "PRAGMA table_info(raw_file_cell_type_classifications)";
+                    using var reader = await info.ExecuteReaderAsync();
+                    while (await reader.ReadAsync()) columns.Add(reader.GetString(1));
+                }
+                bool hasCallValues = columns.Contains("marker_coverage") && columns.Contains("key_marker_adjustment") && columns.Contains("prior_adjustment");
+                bool hasClassScores;
+                using (var exists = connection.CreateCommand())
+                {
+                    exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";
+                    exists.Parameters.AddWithValue("@name", ClassScoresTable);
+                    hasClassScores = Convert.ToInt64(await exists.ExecuteScalarAsync()) > 0;
+                }
 
-            // A bare ToDictionary throws on a duplicate run name, and this runs during project load - one duplicate
-            // row aborted the whole load with an opaque exception. Duplicates should not exist (the schema now has
-            // a uniqueness index where it can), but the load must not be the thing that dies if they do: keep the
-            // first row per run and carry on.
-            var predictions = new Dictionary<string, CellTypePredictionResult>();
-            foreach (var r in rows)
-                if (!predictions.ContainsKey(r.RunName))
-                    predictions[r.RunName] = r.Result;
+                // A duplicate run name would make a bare ToDictionary throw, and this runs during project load - one
+                // duplicate row aborted the whole load with an opaque exception. Duplicates should not exist (the
+                // schema now has a uniqueness index where it can), but the load must not be the thing that dies if
+                // they do: keep the first row per run and carry on.
+                var predictions = new Dictionary<string, CellTypePredictionResult>();
+                var runOfId = new Dictionary<long, string>();
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = $@"
+                        SELECT rf.raw_file_name, c.predicted_cell_type,
+                            c.composite_score, c.spearman_correlation,
+                            c.specificity_score, c.hypergeometric_pvalue,
+                            c.confidence, c.scorer_method, c.raw_file_id
+                            {(hasCallValues ? ", c.marker_coverage, c.key_marker_adjustment, c.prior_adjustment" : "")}
+                        FROM raw_file_cell_type_classifications c
+                        JOIN raw_files rf ON c.raw_file_id = rf.raw_file_id";
+                    using var reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        string run = reader.GetString(0);
+                        if (predictions.ContainsKey(run)) continue;
+                        string cellType = reader.GetString(1);
+                        var topScore = new CellTypeScore
+                        {
+                            CompositeScore = reader.GetDouble(2),
+                            SpearmanCorrelation = reader.GetDouble(3),
+                            SpecificityScore = reader.GetDouble(4),
+                            HypergeometricPValue = reader.GetDouble(5),
+                        };
+                        if (hasCallValues)
+                        {
+                            topScore.MarkerCoverage = reader.GetDouble(9);
+                            topScore.KeyMarkerAdjustment = reader.GetDouble(10);
+                            topScore.PriorAdjustment = reader.GetDouble(11);
+                        }
+                        predictions[run] = new CellTypePredictionResult
+                        {
+                            TopCellType = cellType,
+                            TopScore = topScore,
+                            Confidence = reader.GetDouble(6),
+                            ScorerMethod = reader.IsDBNull(7) ? "Standard" : reader.GetString(7),
+                            Scores = new Dictionary<string, CellTypeScore> { { cellType, topScore } }
+                        };
+                        runOfId[reader.GetInt64(8)] = run;
+                    }
+                }
+                if (!hasClassScores || predictions.Count == 0) return predictions;
 
-            return predictions;
+                var classScores = new Dictionary<long, Dictionary<string, CellTypeScore>>();
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = $@"
+                        SELECT raw_file_id, cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue,
+                               marker_coverage, key_marker_adjustment, prior_adjustment, signature_rank, auroc, detection_log_likelihood
+                        FROM {ClassScoresTable}
+                        ORDER BY raw_file_id, score_rank";
+                    using var reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        long id = reader.GetInt64(0);
+                        if (!runOfId.TryGetValue(id, out string run)) continue;   // no call for this run
+                        if (!classScores.TryGetValue(id, out var scores)) classScores[id] = scores = new Dictionary<string, CellTypeScore>();
+                        double Value(int i) => reader.IsDBNull(i) ? double.NaN : reader.GetDouble(i);
+                        var score = new CellTypeScore
+                        {
+                            CompositeScore = Value(2),
+                            SpearmanCorrelation = Value(3),
+                            SpecificityScore = Value(4),
+                            HypergeometricPValue = Value(5),
+                            MarkerCoverage = Value(6),
+                            KeyMarkerAdjustment = Value(7),
+                            PriorAdjustment = Value(8),
+                        };
+                        // QScore stores its four channels: the profile correlation (also its SpearmanCorrelation) and three more.
+                        if (string.Equals(predictions[run].ScorerMethod, "Quantitative", StringComparison.OrdinalIgnoreCase))
+                            score.Channels = new[] { score.SpearmanCorrelation, Value(9), Value(10), Value(11) };
+                        scores.TryAdd(reader.GetString(1), score);
+                    }
+                }
+
+                foreach (var (id, scores) in classScores)
+                {
+                    var result = predictions[runOfId[id]];
+                    // Only a complete set replaces the call alone: it must hold the stored call.
+                    if (!scores.TryGetValue(result.TopCellType, out var top)) continue;
+                    result.Scores = scores;
+                    result.TopScore = top;
+                }
+                return predictions;
+            });
         }
 
         /// <summary>

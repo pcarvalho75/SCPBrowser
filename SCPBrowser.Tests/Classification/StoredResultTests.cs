@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Services;
@@ -10,7 +11,8 @@ namespace SCPBrowser.Tests.Classification;
 /// A stored classification is complete: every cell type the classifier scored for a run is stored with all its values
 /// (the pooled score, the profile correlation, the method's other channels, marker coverage, marker and prior
 /// adjustments) in the order the classifier listed them, and the run's row carries the call's marker coverage and
-/// adjustments, the method and the parameters of the pass.
+/// adjustments, the method and the parameters of the pass. Reopening the project gives back every class score, so the
+/// runner-up and the margin survive and the diagnostics export is the same file before and after.
 /// </summary>
 public class StoredResultTests(ITestOutputHelper output)
 {
@@ -217,6 +219,133 @@ public class StoredResultTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>Records the progress messages of a pass, to tell a load from a recomputation.</summary>
+    private sealed class MessageLog : IProgressReporter
+    {
+        public readonly List<string> Messages = new();
+        public void ReportMessage(string message) { lock (Messages) Messages.Add(message); }
+        public void ReportProgress(string progress) { lock (Messages) Messages.Add(progress); }
+    }
+
+    /// <summary>
+    /// Opens the project afresh, as a new session does, and gets its classifications without forcing a recomputation:
+    /// they come from the file.
+    /// </summary>
+    private static async Task<(CellTypeClassificationManager manager, Dictionary<string, CellTypePredictionResult> predictions)> ReopenAsync(
+        ProteomicsData data, string path)
+    {
+        SqliteConnection.ClearAllPools();
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+        var log = new MessageLog();
+        var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, log);
+        Assert.DoesNotContain(log.Messages, m => m.StartsWith("Computing", StringComparison.Ordinal));
+        return (manager, predictions);
+    }
+
+    private static async Task<byte[]> ExportAsync(CellTypeClassificationManager manager, Dictionary<string, CellTypePredictionResult> predictions,
+        ProteomicsData data)
+    {
+        string file = Path.Combine(TestData.NewScratchFolder("diagnostics"), "diagnostics.tsv");
+        await manager.ExportClassificationDiagnosticsAsync(file, predictions, data);
+        return await File.ReadAllBytesAsync(file);
+    }
+
+    [Theory]
+    [InlineData("Quantitative")]
+    [InlineData("Standard")]
+    public async Task AReopenedProjectExportsTheSameDiagnostics(string method)
+    {
+        var (data, path, manager) = await ProjectAsync(method);
+        var markers = new Dictionary<string, HashSet<string>> { ["C1"] = [TestProjects.Gene(1), TestProjects.Gene(4), "NOTINDATA"] };
+        var priors = new Dictionary<string, double> { ["C2"] = 3.0 };
+        var computed = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, keyMarkers: markers,
+                                                                  forceRecompute: true, priorWeights: priors);
+        byte[] before = await ExportAsync(manager, computed, data);
+
+        var (reopened, loaded) = await ReopenAsync(data, path);
+        byte[] after = await ExportAsync(reopened, loaded, data);
+
+        Assert.Equal(Encoding.UTF8.GetString(before), Encoding.UTF8.GetString(after));
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task TheRunnerUpAndTheMarginSurviveAReopen()
+    {
+        var (data, path, manager) = await ProjectAsync("Quantitative");
+        var computed = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, forceRecompute: true);
+
+        var (_, loaded) = await ReopenAsync(data, path);
+
+        Assert.Equal(computed.Keys.Order(), loaded.Keys.Order());
+        foreach (var (run, expected) in computed)
+        {
+            var actual = loaded[run];
+            Assert.Equal(expected.TopCellType, actual.TopCellType);
+            Assert.Equal("Quantitative", actual.ScorerMethod);
+            Same(expected.Confidence, actual.Confidence);
+            Assert.Equal(expected.Scores.Keys, actual.Scores.Keys);   // the classifier's order: call, runner-up, ...
+            Assert.Same(actual.Scores[actual.TopCellType], actual.TopScore);
+            foreach (var (cellType, score) in expected.Scores)
+            {
+                var back = actual.Scores[cellType];
+                Same(score.CompositeScore, back.CompositeScore);
+                Same(score.SpearmanCorrelation, back.SpearmanCorrelation);
+                Same(score.KeyMarkerAdjustment, back.KeyMarkerAdjustment);
+                Same(score.PriorAdjustment, back.PriorAdjustment);
+                Assert.Equal(score.Channels.Select(BitConverter.DoubleToInt64Bits), back.Channels.Select(BitConverter.DoubleToInt64Bits));
+            }
+            // The margin between the call and the runner-up, on the profile correlation and on the pooled score.
+            var second = expected.Scores.Keys.ElementAt(1);
+            Same(expected.TopScore.SpearmanCorrelation - expected.Scores[second].SpearmanCorrelation,
+                 actual.TopScore.SpearmanCorrelation - actual.Scores[second].SpearmanCorrelation);
+        }
+    }
+
+    [Fact]
+    public async Task AProjectSavedBeforeClassValuesWereStoredLoadsItsCallsAsSavedAndIsNotWritten()
+    {
+        // The classifications table as an older release wrote it: the call's values only, no per-class table.
+        var (data, path, _) = await ProjectAsync("Quantitative");
+        using (var connection = new SqliteConnection($"Data Source={path}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                INSERT INTO raw_file_cell_type_classifications
+                    (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method)
+                SELECT raw_file_id, 'C1', 0.75, 0.5, 0.0, 1.0, 0.75, 'Quantitative' FROM raw_files";
+            await command.ExecuteNonQueryAsync();
+            SqliteConnection.ClearPool(connection);
+        }
+        var stamp = File.GetLastWriteTimeUtc(path);
+        long length = new FileInfo(path).Length;
+
+        var loaded = await new CellTypeClassificationService(path).LoadCellTypeClassificationsAsync();
+
+        Assert.Equal(data.RawFileNames.Count, loaded.Count);
+        Assert.All(loaded.Values, p =>
+        {
+            Assert.Equal("C1", p.TopCellType);
+            Assert.Equal(["C1"], p.Scores.Keys);
+            Assert.Equal(0.75, p.TopScore.CompositeScore);
+            Assert.Equal(0.5, p.TopScore.SpearmanCorrelation);
+            Assert.Null(p.TopScore.Channels);
+        });
+        SqliteConnection.ClearAllPools();
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(length, new FileInfo(path).Length);
+        using (var connection = new SqliteConnection($"Data Source={path};Mode=ReadOnly"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT COUNT(*) FROM sqlite_master WHERE name = '{CellTypeClassificationService.ClassScoresTable}'";
+            Assert.Equal(0L, (long)(await command.ExecuteScalarAsync())!);
+            SqliteConnection.ClearPool(connection);
+        }
+    }
+
     [DataFact]
     public async Task AClassificationOfGroundTruth2StoresEveryCellTimesEveryClass()
     {
@@ -242,5 +371,11 @@ public class StoredResultTests(ITestOutputHelper output)
         Assert.Equal(90, predictions.Count);
         Assert.Equal(450, scores.Count);
         Assert.Equal(90, (await ReadRowsAsync(path)).Count);
+
+        // Export the diagnostics, reopen, export again: the same file.
+        byte[] before = await ExportAsync(manager, predictions, data);
+        var (reopened, loaded) = await ReopenAsync(data, path);
+        Assert.Equal(before, await ExportAsync(reopened, loaded, data));
+        output.WriteLine($"diagnostics export of {before.Length} bytes identical after a reopen");
     }
 }

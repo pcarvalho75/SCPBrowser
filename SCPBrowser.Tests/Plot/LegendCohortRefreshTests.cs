@@ -9,6 +9,7 @@ namespace SCPBrowser.Tests.Plot
     /// With grey dots hidden in UMAP, unticking a population in the legend rebuilds the embedding from the cells left,
     /// through the refresh path and without a resize; with grey dots shown it only greys the population.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class LegendCohortRefreshTests
     {
         private sealed class Explorer

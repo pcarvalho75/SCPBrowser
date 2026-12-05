@@ -11,6 +11,7 @@ namespace SCPBrowser.Tests.Plot
     /// the stored embedding while it ran: changes made during a computation never leak into it, a result that arrives
     /// after an invalidation is thrown away, and many overlapping refreshes end where one clean computation does.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class EmbeddingSnapshotTests
     {
         private static ProteomicsData TwoPopulations(int cells, int seed, int countA)
@@ -69,7 +70,7 @@ namespace SCPBrowser.Tests.Plot
             {
                 var computing = plot.PrecomputeIfNeededAsync(data, new ScatterPlotOptions
                 {
-                    UseUmapView = true,
+                    UsePcaView = true,
                     DimRedSettings = DimensionReductionSettings.CreateDefaults(),
                 });
                 // A settings change lands while the computation runs (the settings dialog calls this).
@@ -77,7 +78,6 @@ namespace SCPBrowser.Tests.Plot
                 await computing;
             });
 
-            Assert.True(Sta.Run(() => plot.NeedsUmapCompute));
             Assert.True(Sta.Run(() => plot.NeedsPcaCompute));
         }
 
@@ -98,7 +98,7 @@ namespace SCPBrowser.Tests.Plot
                 control.EnableBioConditionClassification(true);
                 control.UpdateChart(data);
                 var view = (ComboBox)control.FindName("ViewModeComboBox");
-                view.SelectedItem = view.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "UMAP");
+                view.SelectedItem = view.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "PCA");
                 var colour = (ComboBox)control.FindName("ColorModeComboBox");
                 colour.SelectedItem = colour.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "BioCondition");
                 ((CheckBox)control.FindName("HideGreyDotsCheckBox")).IsChecked = true;

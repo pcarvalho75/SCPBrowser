@@ -64,6 +64,23 @@ public static class TestData
     }
 }
 
+/// <summary>
+/// A benchmark that takes minutes: it needs the data folder and runs only when the environment variable
+/// <c>SCPBROWSER_BENCHMARK</c> is 1, so ordinary and gate runs skip it with a message.
+/// </summary>
+public sealed class BenchmarkFactAttribute : FactAttribute
+{
+    public const string VariableName = "SCPBROWSER_BENCHMARK";
+
+    public BenchmarkFactAttribute()
+    {
+        if (TestData.SkipReason is string reason)
+            Skip = reason;
+        else if (Environment.GetEnvironmentVariable(VariableName) != "1")
+            Skip = $"Skipped: a benchmark of several minutes; set {VariableName}=1 to run it.";
+    }
+}
+
 /// <summary>A fact that needs the data folder; it is skipped with a message when <c>SCPBROWSER_DATA</c> is unset.</summary>
 public sealed class DataFactAttribute : FactAttribute
 {

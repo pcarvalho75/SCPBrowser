@@ -429,7 +429,9 @@ namespace SCPBrowser
                 await UpdatePipelineStatusAsync();
 
 
-                AddToRecentProjects(projectDbPath);
+                // A scripted run opens copies made for the run; they do not belong in the user's recent projects.
+                if (!IsScripted)
+                    AddToRecentProjects(projectDbPath);
 
                 // Seed per-project settings from global defaults if not yet present
                 await SeedProjectSettingsAsync(_projectDatabaseService);
@@ -1675,10 +1677,25 @@ namespace SCPBrowser
                 return;
             }
 
-            // Preselect the classifier THIS PROJECT actually uses, resolved exactly as the manager and the
-            // confidence map do (explicit setting → stored method → Quantitative). Without this the dialog opened
-            // on whatever the checkbox happened to default to, so a project set to Standard was benchmarked as
-            // QScore (or vice versa) and the report was branded with the method that was never used to classify it.
+            // Preselect the classifier THIS PROJECT actually uses. Without this the dialog opened on whatever the
+            // checkbox happened to default to, so a project set to Standard was benchmarked as QScore (or vice versa)
+            // and the report was branded with the method that was never used to classify it.
+            string method = await ProjectClassificationMethodAsync();
+
+            var dialog = new ClassifierEvaluationDialog(data, datasetName) { Owner = this };
+            dialog.PreselectScorer(method);
+            var removal = MainControlTab.BackgroundRemoval;
+            if (removal != null)
+                dialog.UntickConditions(removal.Plan.Settings.Conditions);
+            dialog.ShowDialog();
+        }
+
+        /// <summary>
+        /// The classifier this project uses, resolved exactly as the manager and the confidence map do: the explicit
+        /// setting, else the method stored with the classifications, else Quantitative.
+        /// </summary>
+        private async Task<string> ProjectClassificationMethodAsync()
+        {
             string method = "Quantitative";
             try
             {
@@ -1692,13 +1709,7 @@ namespace SCPBrowser
                 }
             }
             catch { method = "Quantitative"; }
-
-            var dialog = new ClassifierEvaluationDialog(data, datasetName) { Owner = this };
-            dialog.PreselectScorer(method);
-            var removal = MainControlTab.BackgroundRemoval;
-            if (removal != null)
-                dialog.UntickConditions(removal.Plan.Settings.Conditions);
-            dialog.ShowDialog();
+            return method;
         }
 
         /// <summary>

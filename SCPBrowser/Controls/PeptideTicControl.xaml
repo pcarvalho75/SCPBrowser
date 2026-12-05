@@ -131,6 +131,16 @@
                                       ToolTip="Standardize each protein to mean=0, stdev=1 across samples.&#x0a;Prevents high-abundance proteins from dominating PCA.&#x0a;Recommended: ON for most proteomics data."/>
                             <TextBlock Text="Z-score scaling" Foreground="#C0C0D0" VerticalAlignment="Center"/>
                         </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="16,0,0,4">
+                            <CheckBox x:Name="ObservedScalingCheckBox" VerticalAlignment="Center" Margin="0,0,6,0"
+                                      ToolTip="Take each protein's mean and standard deviation from the cells where it was measured,&#x0a;and leave the other cells at its mean. Off: both come from every cell after missing values&#x0a;are filled, which makes the z-scores of a protein seen in few cells too large&#x0a;(about 4.5 times at 5% of cells). New projects start with this on."/>
+                            <TextBlock Text="Scale on measured values only" Foreground="#C0C0D0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="16,0,0,4">
+                            <CheckBox x:Name="ObservedCombatCheckBox" VerticalAlignment="Center" Margin="0,0,6,0"
+                                      ToolTip="With Batch Correction on, estimate and remove each plate's offset from the measured values only,&#x0a;and fill the missing values afterwards from the corrected ones. Off: missing values are filled first,&#x0a;which pulls each plate's mean toward the overall mean, so part of the offset stays&#x0a;(about 60% of it at 60% missing). New projects start with this on."/>
+                            <TextBlock Text="Batch-correct measured values only" Foreground="#C0C0D0" VerticalAlignment="Center"/>
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <TextBlock Text="Clip max:" Foreground="#9090A0" VerticalAlignment="Center" Margin="16,0,6,0"
                                        ToolTip="After z-score, values beyond ±clip are clamped.&#x0a;Reduces influence of extreme outliers.&#x0a;Default: 10 (very permissive). Use 3–5 for stricter clipping."/>

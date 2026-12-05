@@ -74,38 +74,21 @@ namespace SCPBrowser
         public static double ToAxisValue(double value, bool useLogLog) =>
             useLogLog ? Math.Log10(Math.Max(value, 1)) : value;
 
-        public Point DataToScreen(double dataX, double dataY, double canvasWidth, double canvasHeight)
-        {
-            double plotWidth = canvasWidth - PlotMarginLeft - PlotMarginRight;
-            double plotHeight = canvasHeight - PlotMarginTop - PlotMarginBottom;
+        /// <summary>The transform of the Peptide/TIC view at this canvas size, from the ranges of the last draw.</summary>
+        public PlotTransform CreateTransform(double canvasWidth, double canvasHeight) => new PlotTransform(
+            _minX, _maxX, _minY, _maxY, _useLogLog,
+            PlotMarginLeft, PlotMarginRight, PlotMarginTop, PlotMarginBottom, inset: 0,
+            canvasWidth, canvasHeight);
 
-            dataX = ToAxisValue(dataX, _useLogLog);
-            dataY = ToAxisValue(dataY, _useLogLog);
+        public Point DataToScreen(double dataX, double dataY, double canvasWidth, double canvasHeight) =>
+            CreateTransform(canvasWidth, canvasHeight).DataToScreen(dataX, dataY);
 
-            double screenX = PlotMarginLeft + (dataX - _minX) / (_maxX - _minX) * plotWidth;
-            double screenY = canvasHeight - PlotMarginBottom - ((dataY - _minY) / (_maxY - _minY) * plotHeight);
+        /// <summary>The exact inverse of <see cref="DataToScreen"/>: peptide count and TIC, not their log10.</summary>
+        public Point ScreenToData(Point screenPoint, double canvasWidth, double canvasHeight) =>
+            CreateTransform(canvasWidth, canvasHeight).ScreenToData(screenPoint);
 
-            return new Point(screenX, screenY);
-        }
-
-        public Point ScreenToData(Point screenPoint, double canvasWidth, double canvasHeight)
-        {
-            double plotWidth = canvasWidth - PlotMarginLeft - PlotMarginRight;
-            double plotHeight = canvasHeight - PlotMarginTop - PlotMarginBottom;
-
-            double x = (screenPoint.X - PlotMarginLeft) / plotWidth * (_maxX - _minX) + _minX;
-            double y = (canvasHeight - PlotMarginBottom - screenPoint.Y) / plotHeight * (_maxY - _minY) + _minY;
-
-            return new Point(x, y);
-        }
-
-        public bool IsPointInPlotArea(Point screenPoint, double canvasWidth, double canvasHeight)
-        {
-            return screenPoint.X >= PlotMarginLeft &&
-                   screenPoint.X <= canvasWidth - PlotMarginRight &&
-                   screenPoint.Y >= PlotMarginTop &&
-                   screenPoint.Y <= canvasHeight - PlotMarginBottom;
-        }
+        public bool IsPointInPlotArea(Point screenPoint, double canvasWidth, double canvasHeight) =>
+            CreateTransform(canvasWidth, canvasHeight).IsInPlotArea(screenPoint);
 
         /// <summary>Draws the empty plot frame with a message in its middle, for a view that has nothing to plot.</summary>
         public void DrawMessageFrame(Canvas canvas, double canvasWidth, double canvasHeight, string message)
@@ -292,9 +275,9 @@ namespace SCPBrowser
             canvas.Children.Add(yLabel);
         }
 
-        public List<DataPoint> DrawDataPoints(Canvas canvas, List<string> rawFiles, List<int> peptideCounts,
-            List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios,
-            double canvasWidth, double canvasHeight)
+        /// <summary>Draws the Peptide/TIC points coloured by contaminant ratio, placed through the view's transform.</summary>
+        public List<DataPoint> DrawDataPoints(Canvas canvas, PlotTransform transform, List<string> rawFiles, List<int> peptideCounts,
+            List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios)
         {
             var dataPoints = new List<DataPoint>();
             double maxRatio = contaminantRatios.Max();
@@ -305,7 +288,7 @@ namespace SCPBrowser
                 if (ticValues[i] <= 0)
                     continue;
 
-                Point screenPos = DataToScreen(peptideCounts[i], ticValues[i], canvasWidth, canvasHeight);
+                Point screenPos = transform.DataToScreen(peptideCounts[i], ticValues[i]);
 
                 double normalizedRatio = contaminantRatios[i] / maxRatio;
                 Color markerColor = ColorMapper.GetViridisColor(normalizedRatio);
@@ -341,5 +324,75 @@ namespace SCPBrowser
 
             return dataPoints;
         }
+    }
+
+    /// <summary>
+    /// Maps one view's data coordinates to canvas pixels and back. Each view (Peptide/TIC, PCA, UMAP) builds one per
+    /// draw from its own axis ranges, margins and marker inset, and everything that converts between the two (drawing,
+    /// the lasso, hit testing) uses that one object. With a log scale the ranges are in log10 units: data pass through
+    /// log10(max(v, 1)) on the way in and 10^ on the way out, so values of at least 1 round-trip exactly (smaller ones
+    /// are drawn at 1 and come back as 1). Geometry drawn on the plot (a lasso) is kept in axis units instead
+    /// (<see cref="ScreenToAxis"/> and <see cref="AxisToScreen"/>), a linear map that is reversible everywhere,
+    /// outside the plot rectangle and below 1 included.
+    /// </summary>
+    public sealed class PlotTransform
+    {
+        private readonly double _minX, _maxX, _minY, _maxY;
+        private readonly double _left, _right, _top, _bottom, _inset;
+        private readonly double _canvasWidth, _canvasHeight;
+
+        public PlotTransform(double minX, double maxX, double minY, double maxY, bool logScale,
+            double marginLeft, double marginRight, double marginTop, double marginBottom, double inset,
+            double canvasWidth, double canvasHeight)
+        {
+            _minX = minX; _maxX = maxX; _minY = minY; _maxY = maxY;
+            LogScale = logScale;
+            _left = marginLeft; _right = marginRight; _top = marginTop; _bottom = marginBottom;
+            _inset = inset;
+            _canvasWidth = canvasWidth; _canvasHeight = canvasHeight;
+            _createdOnThisThread++;
+        }
+
+        [ThreadStatic] private static int _createdOnThisThread;
+
+        /// <summary>How many transforms the current thread has built (a diagnostic: a draw should build one).</summary>
+        public static int CreatedOnThisThread => _createdOnThisThread;
+
+        /// <summary>True when both axes are log10 axes.</summary>
+        public bool LogScale { get; }
+
+        // The span markers are placed on: the plot rectangle less the inset on each side (never below one pixel).
+        private double SpanX => _inset > 0 ? Math.Max(1, _canvasWidth - _left - _right - 2 * _inset) : _canvasWidth - _left - _right;
+        private double SpanY => _inset > 0 ? Math.Max(1, _canvasHeight - _top - _bottom - 2 * _inset) : _canvasHeight - _top - _bottom;
+
+        public Point DataToScreen(double dataX, double dataY) =>
+            AxisToScreen(new Point(PlotRenderer.ToAxisValue(dataX, LogScale), PlotRenderer.ToAxisValue(dataY, LogScale)));
+
+        public Point ScreenToData(Point screenPoint)
+        {
+            Point axis = ScreenToAxis(screenPoint);
+            return LogScale ? new Point(Math.Pow(10, axis.X), Math.Pow(10, axis.Y)) : axis;
+        }
+
+        /// <summary>A position in axis units (log10 units on a log scale) to canvas pixels; no clamping.</summary>
+        public Point AxisToScreen(Point axis)
+        {
+            double screenX = _left + _inset + (axis.X - _minX) / (_maxX - _minX) * SpanX;
+            double screenY = _canvasHeight - _bottom - _inset - (axis.Y - _minY) / (_maxY - _minY) * SpanY;
+            return new Point(screenX, screenY);
+        }
+
+        /// <summary>The exact inverse of <see cref="AxisToScreen"/>, for any screen point.</summary>
+        public Point ScreenToAxis(Point screenPoint)
+        {
+            double x = (screenPoint.X - _left - _inset) / SpanX * (_maxX - _minX) + _minX;
+            double y = (_canvasHeight - _bottom - _inset - screenPoint.Y) / SpanY * (_maxY - _minY) + _minY;
+            return new Point(x, y);
+        }
+
+        /// <summary>True when the screen point lies inside this view's plot rectangle (its own margins).</summary>
+        public bool IsInPlotArea(Point screenPoint) =>
+            screenPoint.X >= _left && screenPoint.X <= _canvasWidth - _right &&
+            screenPoint.Y >= _top && screenPoint.Y <= _canvasHeight - _bottom;
     }
 }

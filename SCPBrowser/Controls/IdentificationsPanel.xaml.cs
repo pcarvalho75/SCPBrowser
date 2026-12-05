@@ -499,6 +499,14 @@ namespace SCPBrowser
             return (runs, notLoaded);
         }
 
+        /// <summary>
+        /// Which runs and identifications the plot counts: every run of the project in the data as loaded, with the
+        /// reader's identification filter, whatever the plate bar and the Explorer's cutoffs select.
+        /// </summary>
+        internal static string CohortSentence(ProteomicsData? data, string unit) =>
+            $"Counts are from the data as loaded ({data?.DescribeIdentifications() ?? "not loaded"}), every {unit} of the project; "
+            + "the plate bar and the Explorer's cutoffs do not apply here.";
+
         private string BuildCaption(int notLoaded, int notShown, string notShownReason)
         {
             string unit = _isGeneMatrix ? "sample" : "run";
@@ -514,6 +522,7 @@ namespace SCPBrowser
                     ? ": the solid part is kept after background removal, the light part on top was removed. Click a bar to list its proteins."
                     : ". Click a bar to list its proteins.") }
                 : new List<string> { $"{dots}Box: median and interquartile range; whiskers: 1.5 × IQR." };
+            parts.Add(CohortSentence(_data, unit));
 
             int empty = _plottedRuns.Count(r => r.HasNoIdentifications);
             if (empty > 0)

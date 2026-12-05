@@ -44,12 +44,55 @@ namespace SCPBrowser
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            var (script, dump) = Services.ScriptRunner.RequestedPaths(e.Args);
+
+            // A scripted run shows nothing on the desktop: messages are recorded in its dump instead (see AppMessageBox).
+            if (script != null)
+                Services.AppMessageBox.Unattended = true;
+
             // --perf [path]: one timing line per stage of the work (see PerfLog). A log that cannot be opened is
             // reported and the app runs without it.
             if (!Services.PerfLog.ConfigureFromArgs(e.Args, out string? perfError))
                 MessageBox.Show(perfError, "SCP Browser - Timing Log", MessageBoxButton.OK, MessageBoxImage.Warning);
 
             base.OnStartup(e);
+
+            // The main window opens only when SCPBrowser.exe itself is the program. A host that creates this App for
+            // its resources alone (a test run) gets no window.
+            if (System.Reflection.Assembly.GetEntryAssembly() != typeof(App).Assembly)
+                return;
+
+            if (script != null)
+                StartScript(script, dump!);
+            else
+                new MainWindow().Show();
+        }
+
+        /// <summary>
+        /// --script actions.json [--dump state.json]: the main window is created hidden (it never appears on the desktop,
+        /// see MainWindow.CreateHidden), the script runs once the dispatcher is idle, and the application exits with the
+        /// runner's code. The runner's own time limit ends the process if the script hangs (see ScriptRunner).
+        /// </summary>
+        private void StartScript(string script, string dump)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            MainWindow window = SCPBrowser.MainWindow.CreateHidden();
+
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(async () =>
+            {
+                int code;
+                try
+                {
+                    code = await Services.ScriptRunner.RunAsync(window, script, dump);
+                }
+                catch (Exception ex)
+                {
+                    TryWriteErrorLog(ex, "script run");
+                    code = 3;
+                }
+                Environment.ExitCode = code;
+                Shutdown(code);
+            }));
         }
 
         protected override void OnExit(ExitEventArgs e)

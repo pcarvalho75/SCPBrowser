@@ -25,12 +25,10 @@ public sealed class ClassifyAllRunsTests : IDisposable
         public void ReportProgress(string progressDetail) { }
     }
 
-    [DataFact]
+    [Fact]
     public async Task ReclassifyWithAPlateUntickedClassifiesAndStoresEveryLoadedRun()
     {
-        string project = ProjectWindow.CopyGroundTruth2(_folder);
-        await LoadProject.WriteGroundTruth2ReferenceAsync(_folder, project);
-        int moved = LoadProject.SplitIntoTwoPlates(project);
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
 
         string[] loadedRuns = [];
         int plateFilteredRunsWhileUnticked = 0;
@@ -70,9 +68,9 @@ public sealed class ClassifyAllRunsTests : IDisposable
             }
         });
 
-        // The setup did what the test needs: two plates, and unticking one left fewer runs in the filtered data.
-        Assert.True(moved > 0 && moved < loadedRuns.Length, $"{moved} of {loadedRuns.Length} runs moved to the second plate.");
-        Assert.Equal(loadedRuns.Length - moved, plateFilteredRunsWhileUnticked);
+        // The setup did what the test needs: unticking the second plate left half of the runs in the filtered data.
+        Assert.Equal(LoadProject.Runs, loadedRuns.Length);
+        Assert.Equal(LoadProject.Runs / 2, plateFilteredRunsWhileUnticked);
 
         // Every loaded run was classified and stored, not only the runs of the ticked plate.
         Assert.Equal(loadedRuns.Length, reclassified);
@@ -86,5 +84,75 @@ public sealed class ClassifyAllRunsTests : IDisposable
             .ToArray();
         Assert.True(unclassified.Length == 0,
             $"{unclassified.Length} runs have no class after the plate was ticked again, e.g. {string.Join(", ", unclassified.Take(3))}.");
+    }
+
+    /// <summary>The rows of a tab-separated export, each keyed by its first column, as column name to value.</summary>
+    private static Dictionary<string, Dictionary<string, string>> ReadTsv(string path)
+    {
+        string[] lines = File.ReadAllLines(path);
+        string[] header = lines[0].Split('\t');
+        return lines.Skip(1).Select(l => l.Split('\t'))
+            .ToDictionary(cells => cells[0], cells => header.Zip(cells).ToDictionary(p => p.First, p => p.Second));
+    }
+
+    [Fact]
+    public async Task DiagnosticsExportsWithAPlateUntickedDescribeEveryRunAsWithEveryPlateTicked()
+    {
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
+
+        string allTicked = Path.Combine(_folder, "all_plates.tsv");
+        string unticked = Path.Combine(_folder, "one_plate_unticked.tsv");
+        string allTickedPresence = "", untickedPresence = "";
+        HashSet<string> measuredRuns = [];
+        int loadedRunCount = 0;
+
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Show();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                var main = LoadProject.Field<MainControl>(window, "MainControlTab");
+                ProteomicsData loaded = main.AnalysisData!;
+                loadedRunCount = loaded.RawFileNames.Count;
+                measuredRuns = loaded.ProteinQuantMatrix.Values
+                    .SelectMany(perRun => perRun.Where(v => v.Value > 0).Select(v => v.Key))
+                    .ToHashSet(StringComparer.Ordinal);
+
+                // The two exports, as the Explorer's Export Diagnostics button writes them, without its dialogs.
+                MethodInfo export = typeof(MainWindow).GetMethod("ExportDiagnosticsFilesAsync",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!;
+                allTickedPresence = await (Task<string>)export.Invoke(window, [allTicked, new NoProgress()])!;
+
+                await LoadProject.SetPlateTickedAsync(window, LoadProject.SecondPlate, ticked: false);
+                MethodInfo reclassify = typeof(MainWindow).GetMethod("ReclassifyAllRunsAsync",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!;
+                await (Task<Dictionary<string, CellTypePredictionResult>?>)reclassify.Invoke(window,
+                    ["Quantitative", null, null, null, new NoProgress()])!;
+                untickedPresence = await (Task<string>)export.Invoke(window, [unticked, new NoProgress()])!;
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        var before = ReadTsv(allTicked);
+        var after = ReadTsv(unticked);
+        Assert.Equal(loadedRunCount, after.Count);
+        Assert.True(measuredRuns.Count > 0, "No loaded run has a measured value.");
+
+        // Each run is described by its own measurements, whatever plates are ticked.
+        foreach (var (run, row) in after)
+        {
+            Assert.True(before.ContainsKey(run), $"{run} is exported only with a plate unticked.");
+            Assert.Equal(before[run]["ProteinsDetected"], row["ProteinsDetected"]);
+            Assert.Equal(before[run]["GenesMatched"], row["GenesMatched"]);
+            if (measuredRuns.Contains(run))
+                Assert.True(int.Parse(row["ProteinsDetected"]) > 0, $"{run} has measured proteins but is exported with none.");
+        }
+
+        // The gene presence fractions count the same cells in numerator and denominator in both states.
+        Assert.Equal(File.ReadAllText(allTickedPresence), File.ReadAllText(untickedPresence));
     }
 }

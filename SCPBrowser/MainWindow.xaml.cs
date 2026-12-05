@@ -3054,7 +3054,6 @@ namespace SCPBrowser
             try
             {
                 var predictions = PeptideTicTab.GetCellTypePredictions();
-                var proteomicsData = PeptideTicTab.GetCurrentData();
 
                 if (predictions == null || predictions.Count == 0)
                 {
@@ -3063,7 +3062,7 @@ namespace SCPBrowser
                     return;
                 }
 
-                if (proteomicsData == null)
+                if (ClassificationData == null)
                 {
                     MessageBox.Show("No proteomics data loaded.", 
                         "Export Diagnostics", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -3085,24 +3084,8 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Preparing data...");
                 LoadingOverlay.Show();
 
-                var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
-
-                await MainControlTab.ExportClassificationDiagnosticsAsync(
-                    saveDialog.FileName,
-                    predictions,
-                    proteomicsData,
-                    progressReporter);
-
-                // Also export gene presence by cell type
-                var genePresencePath = System.IO.Path.Combine(
-                    System.IO.Path.GetDirectoryName(saveDialog.FileName),
-                    System.IO.Path.GetFileNameWithoutExtension(saveDialog.FileName) + "_GenePresence.tsv");
-
-                await MainControlTab.ExportGenePresenceByCellTypeAsync(
-                    genePresencePath,
-                    predictions,
-                    proteomicsData,
-                    progressReporter);
+                string genePresencePath = await ExportDiagnosticsFilesAsync(
+                    saveDialog.FileName, new LoadingOverlayProgressReporter(LoadingOverlay));
 
                 LoadingOverlay.Hide();
 
@@ -3115,6 +3098,28 @@ namespace SCPBrowser
                 MessageBox.Show($"Error exporting diagnostics:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>
+        /// Writes the classification diagnostics to <paramref name="path"/> and the gene presence by cell type beside it,
+        /// and returns the path of the second file. Both read each run's measurements from the data the cells were
+        /// classified on, so every predicted run is described by its own values whatever plates or cutoffs are set; the
+        /// Explorer's copy holds only the runs it draws, and a run outside it was written with no proteins. Shows no
+        /// message: the caller tells the user.
+        /// </summary>
+        private async Task<string> ExportDiagnosticsFilesAsync(string path, IProgressReporter progress)
+        {
+            var predictions = PeptideTicTab.GetCellTypePredictions();
+            var proteomicsData = ClassificationData
+                ?? throw new InvalidOperationException("No proteomics data loaded.");
+
+            await MainControlTab.ExportClassificationDiagnosticsAsync(path, predictions, proteomicsData, progress);
+
+            var genePresencePath = System.IO.Path.Combine(
+                System.IO.Path.GetDirectoryName(path),
+                System.IO.Path.GetFileNameWithoutExtension(path) + "_GenePresence.tsv");
+            await MainControlTab.ExportGenePresenceByCellTypeAsync(genePresencePath, predictions, proteomicsData, progress);
+            return genePresencePath;
         }
 
         private async void PeptideTicTab_ContaminantRatioCutoffChanged(object? sender, double cutoff)

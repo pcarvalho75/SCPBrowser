@@ -3,78 +3,69 @@ using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Microsoft.Data.Sqlite;
+using SCPBrowser.Models;
 using SCPBrowser.Services;
-using SCPBrowser.Tests.Infrastructure;
-using SCPBrowser.Tests.State;
+using SCPBrowser.Tests.Classification;
+using SCPBrowser.Tests.Views;
 
 namespace SCPBrowser.Tests.Load;
 
 /// <summary>
-/// Project copies and window probes for the tests of the load and classify path. The window itself is opened with
-/// <see cref="ProjectWindow"/>; every member that touches it runs on the STA thread.
+/// Small project files and window probes for the tests of the load and classify path. The window itself is opened with
+/// <see cref="State.ProjectWindow"/>; every member that touches it runs on the STA thread.
 /// </summary>
 internal static class LoadProject
 {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-    /// <summary>Name of the plate <see cref="SplitIntoTwoPlates"/> adds.</summary>
+    /// <summary>Name of the plate that holds the second half of the runs in <see cref="CreateTwoPlateProjectAsync"/>.</summary>
     public const string SecondPlate = "Second plate";
 
-    /// <summary>
-    /// Writes a count-table reference profile into <paramref name="projectDbPath"/> with the app's own importer, built
-    /// from the GroundTruth2 matrix: the 90 cells of the five benchmark classes, each value divided by 1000 and
-    /// truncated to a count. It gives the project a loaded reference; it is not a benchmark reference.
-    /// </summary>
-    public static async Task WriteGroundTruth2ReferenceAsync(string folder, string projectDbPath)
-    {
-        ProteomicsData data = Classification.GroundTruth2.Data;
-        var classes = new HashSet<string>(Classification.GroundTruth2.Classes, StringComparer.OrdinalIgnoreCase);
-        List<string> cells = data.RawFileNames
-            .Where(r => data.BiologicalConditionPerFile.TryGetValue(r, out string? c) && c != null && classes.Contains(c))
-            .ToList();
+    /// <summary>Runs, and genes per run, of <see cref="CreateTwoPlateProjectAsync"/>.</summary>
+    public const int Runs = 24, Genes = 120;
 
-        string expression = Path.Combine(folder, "reference_counts.tsv");
-        using (var writer = new StreamWriter(expression))
-        {
-            writer.WriteLine("Gene\t" + string.Join('\t', cells));
-            foreach (string gene in data.ProteinQuantMatrix.Keys.OrderBy(g => g, StringComparer.Ordinal))
+    /// <summary>
+    /// A project in <paramref name="folder"/> the main window opens as it opens any other: a DIA-NN style report of
+    /// <see cref="Runs"/> runs in its imports folder, half of the runs on "Plate 1" and half on <see cref="SecondPlate"/>
+    /// (two runs of each, so each plate holds both classes), a two-class reference (A, B) over the report's genes, and a
+    /// protein cutoff of 0 so the Explorer draws every run. Returns the path of project.db.
+    /// </summary>
+    public static async Task<string> CreateTwoPlateProjectAsync(string folder)
+    {
+        string project = Path.Combine(folder, "project.db");
+        await new ProjectDatabaseService(project).CreateProjectAsync("load test", "");
+        await new ProjectDatabaseService(project).SetSettingAsync("ProteinCutoff", "0");
+
+        var plates = new PlateService(project);
+        int plate1 = await plates.CreatePlateAsync(new PlateInfo { PlateName = "Plate 1" });
+        int plate2 = await plates.CreatePlateAsync(new PlateInfo { PlateName = SecondPlate });
+
+        string[] runs = Enumerable.Range(0, Runs).Select(r => $"run{r:D2}").ToArray();
+        var rows = new List<ReportRow>();
+        for (int r = 0; r < Runs; r++)
+            for (int g = 0; g < Genes; g++)
             {
-                Dictionary<string, double> values = data.ProteinQuantMatrix[gene];
-                writer.WriteLine(gene + "\t" + string.Join('\t', cells.Select(c =>
-                    values.TryGetValue(c, out double v) && v > 0
-                        ? ((long)(v / 1000)).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                        : "0")));
+                // Class A (even runs) is higher on every third gene, class B (odd runs) on the next one.
+                double lift = (g % 3) == r % 2 ? 3.0 : 1.0;
+                rows.Add(new ReportRow(runs[r], $"P{g:D4}", $"PEPTIDE{g:D4}K", 1000.0 * (Genes - g) * lift + 7 * r,
+                    Genes: TestProjects.Gene(g)));
             }
-        }
+        string imports = Path.Combine(folder, "imports");
+        Directory.CreateDirectory(imports);
+        await SyntheticReport.WriteAsync(Path.Combine(imports, "report.parquet"), rows);
+        await SyntheticReport.StoreImportAsync(project, "report.parquet", plate1,
+            runs.Select((run, r) => (run, plate: (r / 2) % 2 == 0 ? plate1 : plate2)).ToDictionary(p => p.run, p => p.plate));
 
-        string metadata = Path.Combine(folder, "reference_cells.tsv");
-        File.WriteAllLines(metadata, new[] { "CellID\tAge\tSex\tBatch\tCellType" }
-            .Concat(cells.Select(c => $"{c}\tNA\tNA\tb1\t{data.BiologicalConditionPerFile[c]}")));
-
-        await TranscriptomicConverterUtility.ConvertTsvToSqliteAsync(expression, metadata, projectDbPath);
+        TranscriptomicDatabase reference = TestProjects.Reference(Enumerable.Range(0, Genes).Select(TestProjects.Gene).ToList());
+        await new ReferenceDataService().WriteTranscriptomicDataAsync(project, new ParsedTranscriptomicData
+        {
+            CellTypeProfiles = reference.CellTypeProfiles.Values.ToList(),
+            CellTypeMetadata = reference.CellTypeMetadata.Values.ToList(),
+            ExpressionScale = reference.ExpressionScale,
+            DetectionScale = reference.DetectionScale,
+        });
         SqliteConnection.ClearAllPools();
-    }
-
-    /// <summary>
-    /// Adds a plate named <see cref="SecondPlate"/> to the project and moves every run with an even id onto it, so
-    /// each plate holds about half of the runs. Returns the number of runs moved.
-    /// </summary>
-    public static int SplitIntoTwoPlates(string projectDbPath)
-    {
-        using var connection = new SqliteConnection($"Data Source={projectDbPath};Pooling=False");
-        connection.Open();
-        using var tx = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = tx;
-        command.CommandText = @"
-            INSERT INTO plates (project_id, plate_name) VALUES ((SELECT project_id FROM project_info LIMIT 1), $name);
-            UPDATE raw_files SET plate_id = last_insert_rowid() WHERE raw_file_id % 2 = 0;";
-        command.Parameters.AddWithValue("$name", SecondPlate);
-        command.ExecuteNonQuery();
-        command.CommandText = "SELECT changes()";
-        int moved = Convert.ToInt32(command.ExecuteScalar());
-        tx.Commit();
-        return moved;
+        return project;
     }
 
     /// <summary>Run names in the project's table of stored cell-type labels.</summary>

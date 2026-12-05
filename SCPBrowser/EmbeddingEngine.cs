@@ -115,11 +115,14 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// A key for the content an embedding is computed from: the data (its quantities, runs, depths and conditions,
-        /// fingerprinted once per data object), the proteins used, the settings, the batch correction and its labels,
-        /// the runs excluded by the contaminant cutoff, the protected markers, the cohort when unticked populations are
-        /// hidden, and the cell-type labels when the embedding is guided by them. Equal keys give the same embedding, so
-        /// a stored one can be reused; any difference in what the computation reads gives a different key.
+        /// A key for the content an embedding is computed from: the data (its quantities with the protein columns in
+        /// their order, runs, depths and conditions), the proteins used, the settings, the batch correction and its
+        /// labels, the runs excluded by the contaminant cutoff, the protected markers, the cohort when unticked
+        /// populations are hidden, and the cell-type labels when the embedding is guided by them. Equal keys give the
+        /// same layout, so a stored one can be reused; any difference in what the computation reads gives a different
+        /// key. The label purity shown with an unguided layout is not in the key: see <see cref="LabelPurityFor"/>.
+        /// A data object is read once and taken as fixed from then on (the app builds a new one for every change); a
+        /// caller that changes one in place calls <see cref="ForgetContentKeys"/> before asking for its key again.
         /// </summary>
         public static string ContentKey(ProteomicsData data, ScatterPlotOptions options, HashSet<string> hvpProteinIds,
             bool hideUnselected)
@@ -138,10 +141,7 @@ namespace SCPBrowser
                     .Append(JoinPairs(options.BioConditionPerFile)).Append(Line);
             }
             if (settings.UseGuidedEmbedding)
-            {
-                text.Append("guided:").Append(JoinPairs(options?.CellTypePredictions?.ToDictionary(
-                    kv => kv.Key, kv => kv.Value?.TopCellType))).Append(Line);
-            }
+                text.Append("guided:").Append(LabelsKey(options?.CellTypePredictions)).Append(Line);
 
             byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
             return Convert.ToHexString(hash);
@@ -162,8 +162,12 @@ namespace SCPBrowser
                  + "|" + Ticked(options?.CheckedBioConditions)
                  + "|" + Ticked(options?.CheckedPlates)
                  + "|" + JoinPairs(options?.PlatePerFile)
-                 + "|" + JoinPairs(options?.CellTypePredictions?.ToDictionary(kv => kv.Key, kv => kv.Value?.TopCellType));
+                 + "|" + LabelsKey(options?.CellTypePredictions);
         }
+
+        /// <summary>The cell-type label of every run, joined by run name ("*" when there are no predictions).</summary>
+        private static string LabelsKey(Dictionary<string, CellTypePredictionResult> predictions) =>
+            JoinPairs(predictions?.ToDictionary(kv => kv.Key, kv => kv.Value?.TopCellType));
 
         private const char Separator = (char)0x1F;
         private const char Line = (char)0x0A;
@@ -186,9 +190,17 @@ namespace SCPBrowser
         public static void PrepareContentKey(ProteomicsData data) => DataFingerprint(data);
 
         /// <summary>
-        /// A fingerprint of everything the computation reads from a data object: every quantity (an order-independent
-        /// sum of per-entry hashes, so two matrices with the same entries agree however they were built), the run list
-        /// in order, the per-run protein counts (cell depth) and the conditions. Computed once per data object.
+        /// Forgets every data fingerprint read so far, so the next key of a data object reads its values again: the way
+        /// to say that data objects were changed in place (ScatterPlotControl.InvalidateCaches calls it).
+        /// </summary>
+        public static void ForgetContentKeys() => Fingerprints.Clear();
+
+        /// <summary>
+        /// A fingerprint of everything the computation reads from a data object: every quantity (a sum of per-entry
+        /// hashes, so the order of the runs inside a protein's row, which the computation never depends on, does not
+        /// count), the protein columns in their order (the PCA takes them in that order, and the order can change its
+        /// result: two tied columns in the other order give a mirrored component), the run list in order, the per-run protein counts (cell depth) and the
+        /// conditions. Computed once per data object, until <see cref="ForgetContentKeys"/>.
         /// </summary>
         private static string DataFingerprint(ProteomicsData data)
         {
@@ -215,12 +227,13 @@ namespace SCPBrowser
                     return h;
                 }
 
-                ulong entries = 0, depths = 0, conditions = 0, runs = 0;
+                ulong entries = 0, depths = 0, conditions = 0, runs = 0, columns = 0;
                 long count = 0;
                 var runHashes = new Dictionary<string, ulong>(StringComparer.Ordinal);
                 foreach (var (protein, row) in d.ProteinQuantMatrix)
                 {
                     ulong p = Text(protein);
+                    columns = Mix(columns ^ p);
                     foreach (var (run, value) in row)
                     {
                         if (!runHashes.TryGetValue(run, out ulong r))
@@ -235,8 +248,47 @@ namespace SCPBrowser
                     conditions += Mix(Text(run) ^ Mix(Text(condition)));
                 foreach (var run in d.RawFileNames)
                     runs = Mix(runs ^ Text(run));
-                return string.Join("-", entries, count, runs, depths, conditions);
+                return string.Join("-", entries, count, columns, runs, depths, conditions);
             });
+        }
+
+        private readonly object _otherLabelsPurityLock = new();
+        private (string Labels, double? Purity)? _otherLabelsPurity;
+        private string _ownLabels;
+
+        /// <summary>
+        /// The kNN label purity of this embedding's PCA space for the cell-type labels in <paramref name="predictions"/>:
+        /// the purity computed with the layout when they are the labels it was computed with, otherwise computed here for
+        /// them (the last such result is kept). A layout reused under new labels so shows the purity of the labels on
+        /// screen. Null without a UMAP layout or labels. Safe on a worker thread.
+        /// </summary>
+        public double? LabelPurityFor(Dictionary<string, CellTypePredictionResult> predictions)
+        {
+            if (_umapResult == null)
+                return null;
+            string labels = LabelsKey(predictions);
+            _ownLabels ??= LabelsKey(_currentOptions?.CellTypePredictions);
+            if (string.Equals(labels, _ownLabels, StringComparison.Ordinal))
+                return _labelPurity;
+            lock (_otherLabelsPurityLock)
+            {
+                if (_otherLabelsPurity is { } kept && string.Equals(kept.Labels, labels, StringComparison.Ordinal))
+                    return kept.Purity;
+            }
+
+            // As at the UMAP step: the PCs the layout used and its neighbour count.
+            double? purity = null;
+            if (predictions != null && predictions.Count > 0 && _pcaResult != null && _dimRedRawFiles != null)
+            {
+                var settings = _currentOptions?.DimRedSettings ?? DimensionReductionSettings.CreateDefaults();
+                int nSamples = _pcaResult.Scores.GetLength(0);
+                int nPcsToUse = Math.Min(settings.NumPcsForUmap, _pcaResult.Scores.GetLength(1));
+                int neighbors = Math.Min(settings.UmapNeighbors, nSamples - 1);
+                purity = ComputeLabelPurity(_dimRedRawFiles, nPcsToUse, neighbors, predictions);
+            }
+            lock (_otherLabelsPurityLock)
+                _otherLabelsPurity = (labels, purity);
+            return purity;
         }
 
         public PcaResult PcaResult => _pcaResult;
@@ -951,7 +1003,7 @@ namespace SCPBrowser
                             if (_currentOptions?.CellTypePredictions != null && _currentOptions.CellTypePredictions.Count > 0)
                             {
                                 var rawFiles = _dimRedRawFiles ?? data.RawFileNames.ToList();
-                                _labelPurity = ComputeLabelPurity(rawFiles, nPcsToUse, neighbors);
+                                _labelPurity = ComputeLabelPurity(rawFiles, nPcsToUse, neighbors, _currentOptions.CellTypePredictions);
                             }
                         }
                         catch (Exception ex)
@@ -968,11 +1020,12 @@ namespace SCPBrowser
                     /// share the same cell type label. Returns average purity [0..1].
                     /// This measures whether labels are consistent with data structure, independent of UMAP.
                     /// </summary>
-                    private double? ComputeLabelPurity(List<string> rawFiles, int nPcs, int k)
+                    private double? ComputeLabelPurity(List<string> rawFiles, int nPcs, int k,
+                        Dictionary<string, CellTypePredictionResult> predictions)
                     {
                         try
                         {
-                            if (_pcaResult == null || _currentOptions?.CellTypePredictions == null)
+                            if (_pcaResult == null || predictions == null)
                                 return null;
 
                             int nSamples = _pcaResult.Scores.GetLength(0);
@@ -984,7 +1037,7 @@ namespace SCPBrowser
                             int labeledCount = 0;
                             for (int i = 0; i < nSamples; i++)
                             {
-                                if (_currentOptions.CellTypePredictions.TryGetValue(rawFiles[i], out var pred)
+                                if (predictions.TryGetValue(rawFiles[i], out var pred)
                                     && !string.IsNullOrEmpty(pred.TopCellType))
                                 {
                                     labels[i] = pred.TopCellType;

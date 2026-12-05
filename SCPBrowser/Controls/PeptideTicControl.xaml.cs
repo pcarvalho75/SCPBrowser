@@ -2178,6 +2178,15 @@ namespace SCPBrowser
                     return;
             }
 
+            // The UMAP header shows the label purity for the labels on screen; a layout reused under new labels has it
+            // computed here, off the UI thread.
+            if (options.UseUmapView)
+            {
+                await ScatterPlot.PrepareLabelPurityAsync(_currentData, options);
+                if (IsStaleRefresh(generation))
+                    return;
+            }
+
             ScatterPlot.UpdatePlot(_currentData, options);
             UpdatePlotHeader(_currentData.PeptideCountPerFile.Count, options);
 

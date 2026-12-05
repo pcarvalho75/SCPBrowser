@@ -614,6 +614,12 @@ namespace SCPBrowser
     /// </summary>
     public class CellTypePredictionResult
     {
+        /// <summary>
+        /// The call of a cell no class claims: no marker class reaches its minimum, or the cell lies outside every class
+        /// of the reference. Unlike a call below the confidence threshold, it is an outcome, not a close call.
+        /// </summary>
+        public const string Unassigned = "Unassigned";
+
         public Dictionary<string, CellTypeScore> Scores { get; set; } = new Dictionary<string, CellTypeScore>();
         public string TopCellType { get; set; }
         public CellTypeScore TopScore { get; set; }

@@ -132,6 +132,61 @@ namespace SCPBrowser
 
         }
 
+        private (TranscriptomicDatabase Reference, ProteomicsData Data, ReferenceScale Scale) _referenceScale;
+
+        /// <summary>
+        /// Puts Profile results on the reference's own scale: a call's confidence becomes the percentile of its decision
+        /// margin among the margins the call's own reference cells reach, and a cell whose correlation with its call ranks
+        /// at or below the not-in-reference threshold among that class's reference cells is called Unassigned (its scores
+        /// keep the class it resembles most first). The raw decision margin and every class's correlation stay as
+        /// computed. Without a scale (a reference given as profiles) nothing changes: the confidence stays the raw margin.
+        /// </summary>
+        public static void ApplyReferenceScale(IDictionary<string, CellTypePredictionResult> predictions, ReferenceScale scale)
+        {
+            if (scale == null || predictions == null) return;
+            foreach (var result in predictions.Values)
+            {
+                if (result?.TopCellType == null || result.TopScore == null
+                    || !string.Equals(result.ScorerMethod, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string call = result.TopCellType;
+                double percentile = scale.MarginPercentile(call, result.DecisionMargin);
+                if (!double.IsNaN(percentile)) result.Confidence = percentile;
+                if (scale.IsNotInReference(call, result.TopScore.SpearmanCorrelation))
+                    result.TopCellType = CellTypePredictionResult.Unassigned;
+            }
+        }
+
+        /// <summary>
+        /// The reference's own scale for the Profile classifier (<see cref="BuildReferenceScale"/>), computed once for a
+        /// reference and the data it is read against, and kept until either changes.
+        /// </summary>
+        public ReferenceScale ReferenceScaleFor(TranscriptomicDatabase reference, ProteomicsData data)
+        {
+            var cached = _referenceScale;
+            if (cached.Reference != null && ReferenceEquals(cached.Reference, reference) && ReferenceEquals(cached.Data, data))
+                return cached.Scale;
+            var scale = BuildReferenceScale(reference, data);
+            _referenceScale = (reference, data, scale);
+            return scale;
+        }
+
+        /// <summary>
+        /// The reference's own scale for the Profile classifier: a leave-one-out over the runs the reference was built
+        /// from, read from <paramref name="data"/>, with the second look at the Profile classifier's settings. Null when
+        /// the reference does not record its runs (given as profiles, or stored before the runs were recorded), when the
+        /// data lacks one of them, or when fewer than two classes remain; such a reference keeps the raw margin.
+        /// </summary>
+        public static ReferenceScale BuildReferenceScale(TranscriptomicDatabase reference, ProteomicsData data)
+        {
+            var runs = reference?.SourceRuns;
+            if (runs == null || runs.Count == 0 || data?.RawFileNames == null) return null;
+            var present = new HashSet<string>(data.RawFileNames, StringComparer.Ordinal);
+            if (!runs.Keys.All(present.Contains)) return null;
+            if (runs.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2) return null;
+            return ReferenceScale.FromRuns(data, runs, MarkerEvidenceOptions.Default);
+        }
+
         /// <summary>
         /// Gets cell type predictions from cache, database, or computes them if needed
         /// </summary>
@@ -246,7 +301,13 @@ namespace SCPBrowser
             string method = classifier?.MethodName ?? ClassificationMethod;
             string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);
             long pass = Interlocked.Increment(ref _passVersion);
-            var predictions = await Task.Run(() => ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy));
+            var predictions = await Task.Run(() =>
+            {
+                var results = ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy);
+                if (string.Equals(method, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
+                    ApplyReferenceScale(results, ReferenceScaleFor(reference, proteomicsData));
+                return results;
+            });
 
             await _storeGate.WaitAsync();
             try
@@ -291,7 +352,10 @@ namespace SCPBrowser
             if (!IsLoaded)
                 throw new InvalidOperationException("Reference database not loaded");
 
-            return ClassifyRuns(_classifier, _database, proteomicsData, progressReporter, keyMarkers, excludedCellTypes, priorWeights);
+            var results = ClassifyRuns(_classifier, _database, proteomicsData, progressReporter, keyMarkers, excludedCellTypes, priorWeights);
+            if (string.Equals(_classifier?.MethodName, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
+                ApplyReferenceScale(results, ReferenceScaleFor(_database, proteomicsData));
+            return results;
         }
 
         /// <summary>

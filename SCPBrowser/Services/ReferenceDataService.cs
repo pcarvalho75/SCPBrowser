@@ -264,6 +264,30 @@ namespace SCPBrowser.Services
             command.Parameters.AddWithValue("@expression", ReferenceScales.ToText(expression));
             command.Parameters.AddWithValue("@detection", ReferenceScales.ToText(detection));
             await command.ExecuteNonQueryAsync();
+
+            // The runs a reference was built from, so its own scale can be computed from them; a reference given as
+            // profiles records none, and must not keep the runs of the reference it replaces.
+            using var runs = connection.CreateCommand();
+            if (parsedData.SourceRuns is { Count: > 0 } sourceRuns)
+            {
+                runs.CommandText = "INSERT OR REPLACE INTO reference_info (key, value) VALUES ('source_runs', @runs)";
+                runs.Parameters.AddWithValue("@runs", System.Text.Json.JsonSerializer.Serialize(
+                    new SortedDictionary<string, string>(sourceRuns, StringComparer.Ordinal)));
+            }
+            else
+                runs.CommandText = "DELETE FROM reference_info WHERE key = 'source_runs'";
+            await runs.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>The recorded run-to-class map; null when it cannot be read, so the reference counts as given as profiles.</summary>
+        private static Dictionary<string, string> ReadSourceRuns(string json)
+        {
+            try
+            {
+                var runs = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+                return runs == null || runs.Count == 0 ? null : new Dictionary<string, string>(runs, StringComparer.Ordinal);
+            }
+            catch (System.Text.Json.JsonException) { return null; }
         }
 
         /// <summary>Reads the stored scales into <paramref name="database"/>; a reference without them gets the guess.</summary>
@@ -277,12 +301,14 @@ namespace SCPBrowser.Services
                 if (Convert.ToInt64(await exists.ExecuteScalarAsync()) > 0)
                 {
                     using var command = connection.CreateCommand();
-                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale')";
+                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale', 'source_runs')";
                     using var reader = await command.ExecuteReaderAsync();
                     while (await reader.ReadAsync())
                     {
-                        if (reader.GetString(0) == "expression_scale") expression = reader.GetString(1);
-                        else detection = reader.GetString(1);
+                        string key = reader.GetString(0);
+                        if (key == "expression_scale") expression = reader.GetString(1);
+                        else if (key == "detection_scale") detection = reader.GetString(1);
+                        else database.SourceRuns = ReadSourceRuns(reader.GetString(1));
                     }
                 }
             }
@@ -713,7 +739,8 @@ namespace SCPBrowser.Services
                             CellTypeMetadata = metadata,
                             // Built here from log2(intensity + 1), with detection as a 0 to 100 percentage.
                             ExpressionScale = ExpressionScale.Log2,
-                            DetectionScale = DetectionScale.Percent
+                            DetectionScale = DetectionScale.Percent,
+                            SourceRuns = new Dictionary<string, string>(runCellTypeMap, StringComparer.Ordinal)
                         };
                     }
 

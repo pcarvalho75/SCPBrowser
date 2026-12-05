@@ -32,51 +32,94 @@ namespace SCPBrowser.Services
 
         // ----------------------------------------------------------------- matchers (pure)
 
+        /// <summary>The method of a cell left unassigned because more than one raw file, or another cell, fits it as well.</summary>
+        public const string AmbiguousMethod = "ambiguous";
+
         /// <summary>
-        /// Match by name: a raw file whose name contains the cell's drop number as a standalone token (high
-        /// confidence), else one containing the normalized target well (lower confidence). Each raw file is used
-        /// at most once (best cell wins). Cells with no candidate get a null suggestion.
+        /// Match by name: a raw file whose name holds the cell's drop number as a whole token (high confidence), else
+        /// one whose name holds the cell's target well as a whole token, as "A1", "A01", "A-1" or "A_1" (lower
+        /// confidence). Whole tokens only: well A1 does not match a name holding A10, and E2 does not match "plate2".
+        /// A cell that more than one raw file matches is marked <see cref="AmbiguousMethod"/> and not assigned, and so
+        /// are the cells whose only match is a raw file that another cell matches too: the name cannot tell them
+        /// apart. Cells with no candidate get a null suggestion.
         /// </summary>
         public static List<CellLinkSuggestion> SuggestByName(
             IReadOnlyList<IsolatedCell> cells, IReadOnlyList<RawFileRef> rawFiles, string? idTemplate = null)
         {
             // Pre-tokenize raw files once.
-            var rfTokens = rawFiles.ToDictionary(
-                rf => rf,
-                rf => new HashSet<string>(Tokenize(rf.RawFileName ?? ""), StringComparer.OrdinalIgnoreCase));
+            var rfTokens = rawFiles.ToDictionary(rf => rf, rf => Tokenize(rf.RawFileName ?? "").ToList());
 
-            // Rank every (cell, rawFile) candidate, then greedily assign best-first so each raw file is used once.
-            var candidates = new List<(IsolatedCell cell, RawFileRef rf, double conf)>();
+            var candidatesOfCell = new Dictionary<int, List<(RawFileRef rf, double conf)>>();
             foreach (var cell in cells)
             {
                 string dropTok = cell.DropNo.ToString();
-                string well = NormalizeWell(cell.TargetWell);
+                var list = new List<(RawFileRef rf, double conf)>();
                 foreach (var rf in rawFiles)
                 {
+                    var tokens = rfTokens[rf];
                     double c = 0;
-                    if (rfTokens[rf].Contains(dropTok)) c = 0.9;
-                    if (c == 0 && well.Length > 0)
-                    {
-                        string flat = Flatten(rf.RawFileName ?? "");
-                        if (flat.Contains(well, StringComparison.OrdinalIgnoreCase)) c = 0.6;
-                    }
-                    if (c > 0) candidates.Add((cell, rf, c));
+                    if (tokens.Contains(dropTok, StringComparer.OrdinalIgnoreCase)) c = 0.9;
+                    else if (HasWellToken(tokens, cell.TargetWell)) c = 0.6;
+                    if (c > 0) list.Add((rf, c));
                 }
+                candidatesOfCell[cell.CellId] = list;
             }
 
-            var usedRaw = new HashSet<int>();
-            var usedCell = new HashSet<int>();
-            var byCell = new Dictionary<int, CellLinkSuggestion>();
-            foreach (var (cell, rf, conf) in candidates.OrderByDescending(x => x.conf))
+            // A raw file that is the only match of several cells belongs to none of them for sure.
+            var claims = candidatesOfCell.Values.Where(l => l.Count == 1)
+                .GroupBy(l => l[0].rf.RawFileId).ToDictionary(g => g.Key, g => g.Count());
+
+            return cells.Select(cell =>
             {
-                if (usedCell.Contains(cell.CellId) || usedRaw.Contains(rf.RawFileId)) continue;
-                usedCell.Add(cell.CellId);
-                usedRaw.Add(rf.RawFileId);
-                byCell[cell.CellId] = Suggest(cell, rf, conf, "name");
-            }
+                var list = candidatesOfCell[cell.CellId];
+                if (list.Count == 0)
+                    return Suggest(cell, null, 0, "name");
+                if (list.Count > 1 || claims[list[0].rf.RawFileId] > 1)
+                    return Suggest(cell, null, 0, AmbiguousMethod);
+                return Suggest(cell, list[0].rf, list[0].conf, "name");
+            }).ToList();
+        }
 
-            // Emit one row per cell (unmatched cells get a null target).
-            return cells.Select(c => byCell.TryGetValue(c.CellId, out var s) ? s : Suggest(c, null, 0, "name")).ToList();
+        /// <summary>
+        /// True when the tokens of a raw file name hold <paramref name="well"/> whole: one token with the well's row
+        /// letters and column number ("A1", "a01"), or a letters token followed by a number token ("A", "1"). Column
+        /// numbers compare as numbers, row letters ignoring case. A well that is not letters then a number matches
+        /// only a token equal to it.
+        /// </summary>
+        public static bool HasWellToken(IReadOnlyList<string> tokens, string? well)
+        {
+            string w = NormalizeWell(well);
+            if (w.Length == 0)
+                return false;
+            if (!TrySplitWell(w, out string row, out int column))
+                return tokens.Contains(w, StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                if (TrySplitWell(tokens[i], out string r, out int c)
+                    && c == column && string.Equals(r, row, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (i + 1 < tokens.Count && string.Equals(tokens[i], row, StringComparison.OrdinalIgnoreCase)
+                    && int.TryParse(tokens[i + 1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int next)
+                    && next == column)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>Splits "A01" into row "A" and column 1; false unless the text is letters followed by digits.</summary>
+        private static bool TrySplitWell(string text, out string row, out int column)
+        {
+            row = "";
+            column = 0;
+            int split = 0;
+            while (split < text.Length && char.IsAsciiLetter(text[split])) split++;
+            if (split == 0 || split == text.Length)
+                return false;
+            for (int i = split; i < text.Length; i++)
+                if (!char.IsAsciiDigit(text[i])) return false;
+            row = text[..split];
+            return int.TryParse(text[split..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out column);
         }
 
         /// <summary>
@@ -183,9 +226,6 @@ namespace SCPBrowser.Services
 
         private static IEnumerable<string> Tokenize(string s)
             => Regex.Split(s, "[^A-Za-z0-9]+").Where(t => t.Length > 0);
-
-        private static string Flatten(string s)
-            => Regex.Replace(s, "[^A-Za-z0-9]", "");
 
         /// <summary>"A-1" / "A_1" / "A 1" -> "A1" for substring matching.</summary>
         private static string NormalizeWell(string? well)

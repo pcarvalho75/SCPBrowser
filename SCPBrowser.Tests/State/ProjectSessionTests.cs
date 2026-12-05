@@ -120,7 +120,7 @@ public sealed class ProjectSessionTests : IDisposable
             }
         });
 
-        Assert.Equal(["first", "broken", "last"], views);
+        Assert.Equal(["first", "broken", "last"], views.Skip(views.Count - 3));   // after the views the window registers itself
         Assert.Equal(0, afterFirstOpen);
         Assert.Equal(2, afterSwitch);
         Assert.Equal(["first", "last", "first", "last"], calls);   // opening B, then closing it

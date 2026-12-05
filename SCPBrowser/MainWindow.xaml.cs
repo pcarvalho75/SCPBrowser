@@ -162,6 +162,13 @@ namespace SCPBrowser
             // Subscribe to ProjectBrowser cascade-delete completion so we can reload data
             ProjectBrowserDialog.ConditionDeleted += ProjectBrowserDialog_ConditionDeleted;
 
+            // What these views keep of the open project goes with it (MainWindow.Session.cs).
+            RegisterProjectReset("Protein Groups", MainControlTab.ResetForProjectSwitch);
+            RegisterProjectReset("Protein Matrix", ProteinMatrixTab.ResetForProjectSwitch);
+            RegisterProjectReset("Export", ExportPLPControl.ResetForProjectSwitch);
+            RegisterProjectReset("Project Browser", ProjectBrowserDialog.ResetForProjectSwitch);
+            RegisterProjectReset("Cell Plate Viewer", CloseCellPlateViewer);
+
             // The Plate Data tab counts each plate's distinct proteins and peptides from the loaded data, and both
             // box plots of identifications per run read their values from it. The plots take plate colors from
             // PlateFilterControl (the single source) and condition colors from the Explorer legend.
@@ -1913,6 +1920,7 @@ namespace SCPBrowser
                 return;
             }
 
+            CloseCellPlateViewer();   // one viewer, of the open project
             var viewer = new Controls.CellPlateViewerControl();
             var window = new Window
             {
@@ -1932,7 +1940,20 @@ namespace SCPBrowser
                 try { await ChangeExclusionsAsync((filters, database) => filters.ReloadExclusionsAsync(database)); }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Cell Plate Viewer exclusions] {ex}"); }
             };
+            window.Closed += (_, _) => { if (ReferenceEquals(_cellPlateViewerWindow, window)) _cellPlateViewerWindow = null; };
+            _cellPlateViewerWindow = window;
             window.Show();
+        }
+
+        // The Cell Plate Viewer window open on the current project, if any; it closes when the project goes.
+        private Window? _cellPlateViewerWindow;
+
+        /// <summary>Closes the Cell Plate Viewer of the open project, if one is open.</summary>
+        private void CloseCellPlateViewer()
+        {
+            var window = _cellPlateViewerWindow;
+            _cellPlateViewerWindow = null;
+            window?.Close();
         }
 
         private void ReconcileCells_Click(object sender, RoutedEventArgs e)

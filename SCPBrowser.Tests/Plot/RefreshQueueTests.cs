@@ -9,6 +9,7 @@ namespace SCPBrowser.Tests.Plot
     /// The Explorer redraws through one path: a burst of requests is served by one pass with the latest state, passes
     /// never overlap, so the embedding is computed once; a resize never computes an embedding itself.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class RefreshQueueTests
     {
         private static (PeptideTicControl Control, ScatterPlotControl Plot) CreateExplorerInUmap(ProteomicsData data)
@@ -95,7 +96,12 @@ namespace SCPBrowser.Tests.Plot
                 p.Plot.Measure(new Size(800, 600));
                 p.Plot.Arrange(new Rect(0, 0, 800, 600));
                 p.Plot.UpdateLayout();
-                p.Plot.UpdatePlot(SyntheticProject.Create(20, 40), new ScatterPlotOptions { UseUmapView = true });
+                return p;
+            });
+            PlotDrawing.Draw(probe.Plot, SyntheticProject.Create(20, 40), new ScatterPlotOptions { UseUmapView = true });
+            Sta.Run(() =>
+            {
+                var p = probe;
                 // The embedding is dropped (as a settings change does) and not yet recomputed.
                 p.Plot.InvalidateCaches();
                 p.Plot.RedrawRequested += (_, _) => p.Requests++;
@@ -104,10 +110,10 @@ namespace SCPBrowser.Tests.Plot
                 p.Plot.Measure(new Size(900, 700));
                 p.Plot.Arrange(new Rect(0, 0, 900, 700));
                 p.Plot.UpdateLayout();
-                return p;
             });
-            // A resize is acted on once the size has been still for 100 ms.
-            Thread.Sleep(300);
+            // A resize is acted on once the size has been still for 100 ms; a second request would be a fault.
+            Eventually.Until(() => probe.Requests > 0, "the request after the resize");
+            Thread.Sleep(150);
             Sta.WaitForIdle();
 
             Assert.Equal(0, Sta.Run(() => probe.Plot.UmapComputeCount - probe.ComputesBefore));

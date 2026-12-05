@@ -106,15 +106,16 @@ namespace SCPBrowser.Tests.Plot
             {
                 foreach (var (w, h) in new[] { (1200.0, 800.0), (1000.0, 700.0), (1300.0, 850.0) })
                 {
+                    int before = Sta.Run(() => explorer.Plot.RedrawCount);
                     Sta.Run(() =>
                     {
                         explorer.Control.Measure(new Size(w, h));
                         explorer.Control.Arrange(new Rect(0, 0, w, h));
                         explorer.Control.UpdateLayout();
                     });
-                    await Task.Delay(250);
+                    // Each size is held until it is drawn, as a pause in a window drag is.
+                    Eventually.Until(() => explorer.Plot.RedrawCount > before, "the redraw at this size");
                 }
-                Sta.WaitForIdle();
                 await Idle(explorer);
             });
 

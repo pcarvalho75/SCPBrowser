@@ -32,6 +32,16 @@ namespace SCPBrowser
         /// <summary>Errors of the resets of the last project switch ("view: message"); empty when all of them ran.</summary>
         public IReadOnlyList<string> ProjectResetErrors { get; private set; } = Array.Empty<string>();
 
+        private ExplorerChangeForwarder? _explorerChanges;
+
+        /// <summary>
+        /// Forwards the Explorer's changes to the open session's versions (see <see cref="ExplorerChangeForwarder"/>): a
+        /// change of the runs it selects, and how it shows the cells (view, colouring, grey dots hidden). Wired once, in
+        /// the constructor; each change goes to the session open at that moment.
+        /// </summary>
+        private void ForwardExplorerChangesToSession() =>
+            _explorerChanges = new ExplorerChangeForwarder(PeptideTicTab, () => _session);
+
         /// <summary>Runs every registered reset; called only when there is a project to leave.</summary>
         private void ResetViewsForProjectSwitch()
         {

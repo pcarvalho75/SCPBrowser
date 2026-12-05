@@ -4,6 +4,7 @@ using Parquet.Schema;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Views;
+using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Scenarios;
 
@@ -55,7 +56,7 @@ internal static class LargeProject
             }
             transaction.Commit();
         }
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         return (project, rows);
     }
 

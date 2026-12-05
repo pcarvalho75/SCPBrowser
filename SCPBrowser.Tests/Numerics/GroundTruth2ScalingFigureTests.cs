@@ -83,7 +83,7 @@ public class GroundTruth2ScalingFigureTests(ITestOutputHelper output)
         string copy = Path.Combine(TestData.NewScratchFolder("scaling-figure"), "project.db");
         File.Copy(TestData.RequireFile("groundtruth2", "project.db"), copy);
         var stored = await DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(copy));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(copy);
         Assert.False(stored.ScaleOnObservedValues);
 
         var scaledOnly = stored.Clone();

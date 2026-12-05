@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -170,7 +171,7 @@ namespace SCPBrowser
 
         /// <summary>
         /// Excludes or restores a run as the histogram's right-click does ("histogram", the default) or as unticking it in
-        /// the Explorer's Selected Points grid does ("explorer"). The two keep separate sets today.
+        /// the Explorer's Selected Points grid does ("explorer"). Both change the one set of excluded runs.
         /// </summary>
         private Task SetRunExcludedAsync(string run, bool exclude, string? from)
         {
@@ -240,6 +241,7 @@ namespace SCPBrowser
             if (_bioTesseraRefreshing) busy.Add("BioTessera refresh");
             if (_proteinCutoffDebounceTimer.IsEnabled || _maxProteinCutoffDebounceTimer.IsEnabled) busy.Add("protein cutoff");
             if (LoadingOverlay.Visibility == Visibility.Visible) busy.Add("wait screen");
+            if (Volatile.Read(ref _exclusionChangesRunning) > 0) busy.Add("exclusion change");
             return busy;
         }
 

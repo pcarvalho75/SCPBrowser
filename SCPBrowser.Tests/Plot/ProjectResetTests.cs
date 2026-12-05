@@ -21,7 +21,7 @@ namespace SCPBrowser.Tests.Plot
 
         public void Dispose()
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            SqlitePools.ReleaseFolder(_folder);
             try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
@@ -133,7 +133,7 @@ namespace SCPBrowser.Tests.Plot
 
         public void Dispose()
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            SqlitePools.ReleaseFolder(_folder);
             try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 

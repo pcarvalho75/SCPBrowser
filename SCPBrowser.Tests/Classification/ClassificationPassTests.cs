@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Services;
+using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Classification;
 
@@ -61,7 +62,7 @@ public class ClassificationPassTests
             Assert.Same(b, await manager.GetOrComputePredictionsAsync(dataB, pathB, importId: 1));   // B's results stay current
         });
 
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(pathA, pathB);
         Assert.NotEqual("Quantitative", await new CellTypeClassificationService(pathA).GetStoredScorerMethodAsync());
         Assert.Equal("Quantitative", await new CellTypeClassificationService(pathB).GetStoredScorerMethodAsync());
         Assert.True(passACancelled, "the overtaken pass ended as if it were current");

@@ -273,7 +273,7 @@ public class StoredResultTests(ITestOutputHelper output)
     private static async Task<(CellTypeClassificationManager manager, Dictionary<string, CellTypePredictionResult> predictions)> ReopenAsync(
         ProteomicsData data, string path)
     {
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         var manager = new CellTypeClassificationManager();
         await manager.LoadDatabaseAsync(path);
         var log = new MessageLog();
@@ -372,7 +372,7 @@ public class StoredResultTests(ITestOutputHelper output)
             Assert.Equal(0.5, p.TopScore.SpearmanCorrelation);
             Assert.Null(p.TopScore.Channels);
         });
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
         Assert.Equal(length, new FileInfo(path).Length);
         using (var connection = new SqliteConnection($"Data Source={path};Mode=ReadOnly"))

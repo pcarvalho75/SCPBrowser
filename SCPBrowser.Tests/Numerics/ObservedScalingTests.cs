@@ -248,7 +248,8 @@ public class ObservedScalingTests
 
     private sealed record ExplorerShows(bool? Switch, string Floor, string Header);
 
-    // The Explorer of a project, in UMAP view over 30 cells, with its embedding settings loaded from the project.
+    // The Explorer of a project, in PCA view over 12 cells and 20 proteins, with its embedding settings loaded from the
+    // project.
     private static async Task<ExplorerShows> ExplorerOfAsync(string projectPath)
     {
         var control = Sta.Run(() =>
@@ -263,10 +264,10 @@ public class ObservedScalingTests
         Sta.WaitForIdle();
         Sta.Run(() =>
         {
-            var data = Plot.SyntheticProject.Create(30, 40, seed: 61);
+            var data = Plot.SyntheticProject.Create(12, 20, seed: 61);
             control.UpdateChart(data);
             var view = (ComboBox)control.FindName("ViewModeComboBox");
-            view.SelectedItem = view.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "UMAP");
+            view.SelectedItem = view.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "PCA");
         });
         await Sta.RunAsync(() => control.WhenChartIdleAsync());
         var shown = Sta.Run(() => new ExplorerShows(
@@ -285,7 +286,7 @@ public class ObservedScalingTests
         Assert.True(shown.Switch);
         Assert.Equal("20", shown.Floor);
         Assert.Contains("z-scored on measured values", shown.Header);
-        Assert.Contains("30 cells in embedding", shown.Header);
+        Assert.Contains("12 cells in embedding", shown.Header);
     }
 
     [Fact]

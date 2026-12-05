@@ -960,17 +960,57 @@ namespace SCPBrowser
             SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
         }
 
+        /// <summary>The project the Explorer reads and writes: the path of the database it was given; null after a reset.</summary>
+        public string? ProjectPath => _databaseService?.DatabasePath;
+
         /// <summary>
-        /// Forgets what the Explorer holds of the previous project and that would otherwise outlive the switch: the
-        /// lasso and the legend state. Called when another project opens, before any of its data arrives (a project
-        /// without data never sends any, so new data alone cannot be the signal).
+        /// Forgets everything the Explorer holds of the project that is going, so that none of it reaches the next one:
+        /// the lasso and the legend state, the predictions and every colour map with what was drawn from them, the module
+        /// overlay, the three sliders (back where a new project starts, a change still waiting to be applied dropped)
+        /// and the database handle. It is the Explorer's project reset: it runs when another project opens, before that
+        /// project's session exists (a project without data never sends any, so new data alone cannot be the signal),
+        /// and when a project is closed. It applies nothing and redraws nothing; the next project's data does.
         /// </summary>
         public void ResetForNewProject()
         {
+            // The database handle first, so that nothing below can write to the project that is going.
+            _databaseService = null;
+
             ScatterPlot.ClearLasso();
             _isLassoActive = false;
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
+
+            // The predictions and the colour maps, and what came from them: cluster labels and colours, GO terms, plate
+            // names, a classification failure still noted in the header, the module overlay.
+            _cellTypePredictions = null;
+            _cellTypeColorMap = null;
+            _bioConditionColorMap = null;
+            _plateColorMap = null;
+            _goEnrichmentResults = null;
+            _goTermColorMap = null;
+            _clusterColorsById.Clear();
+            _clusterColorMap.Clear();
+            _persistedClusterLabels = null;
+            ScatterPlot.ClearClusterColors();
+            _plateIdToName.Clear();
+            _plateMappingPerFile = null;
+            _classificationFailure = null;
+            ShowBioTesseraModuleScores(null, null);
+
+            // The three sliders. The confidence threshold: no predictions are left, so moving it applies nothing; a
+            // commit still waiting is dropped. The contaminant cutoff: off, and recorded as applied, so no filter pass
+            // starts. The guided weight, with the other embedding settings: the defaults, until the next project's own
+            // settings arrive with its database.
+            _confidenceSliderDebounce?.Cancel();
+            ConfidenceThresholdSlider.Value = Settings.Default.ClassificationConfidenceThreshold;
+            ConfidenceThresholdLabel.Text = $"{ConfidenceThresholdSlider.Value:P0}";
+            _contaminantCutoffDebounce?.Stop();
+            _lastAppliedContaminantCutoff = 1.0;
+            _pendingContaminantCutoff = 1.0;
+            ContaminantCutoffSlider.Value = ContaminantCutoffSlider.Maximum;
+            _dimRedSettings = DimensionReductionSettings.CreateDefaults();
+            ApplySettingsToUI(_dimRedSettings);
         }
 
         public void UpdateChart(ProteomicsData data)

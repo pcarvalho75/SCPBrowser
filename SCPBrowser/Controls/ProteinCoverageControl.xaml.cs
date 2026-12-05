@@ -36,7 +36,12 @@ namespace SCPBrowser.Controls
         private List<ProteinFeature> _currentFeatures;
         private Dictionary<string, FastaParserService.ProteinAnnotation> _annotations;
         private bool _isLoading;
-        private bool _isExporting;
+
+        // What the drawing shows: the protein group it was computed for and the cells it was computed from. Copy and
+        // Export PNG name these, whatever the protein box holds now; choosing another protein marks the drawing stale.
+        private string _loadedProteinGroup;
+        private int? _loadedCellCount;
+        private string _loadedAnnotation = string.Empty;
 
         // Zoom/pan state
         private int _viewStart;
@@ -101,7 +106,7 @@ namespace SCPBrowser.Controls
 
             SizeChanged += (s, e) =>
             {
-                if (_currentResult != null && ActualWidth > 0 && !_isExporting)
+                if (_currentResult != null && ActualWidth > 0)
                     RedrawAll();
             };
 
@@ -135,7 +140,11 @@ namespace SCPBrowser.Controls
 
             // A coverage drawn from the previous data (before a reload or a negative-control re-apply) must not stay up.
             _currentResult = null;
+            _loadedProteinGroup = null;
+            _loadedCellCount = null;
+            _loadedAnnotation = string.Empty;
             if (CoveragePanel != null) CoveragePanel.Visibility = Visibility.Collapsed;
+            UpdateStaleNote();
 
             PopulateProteinList();
         }
@@ -206,7 +215,61 @@ namespace SCPBrowser.Controls
 
         private void ProteinComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            // No auto-load on selection change, user clicks Load
+            // No auto-load on selection change, user clicks Load; until then the drawing is of the loaded protein.
+            UpdateStaleNote();
+        }
+
+        private void ProteinComboBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateStaleNote();
+
+        /// <summary>
+        /// Says, above the drawing, when the protein box names another protein than the one drawn: the drawing, Copy and
+        /// Export PNG stay with the drawn protein until Load is pressed.
+        /// </summary>
+        private void UpdateStaleNote()
+        {
+            if (StaleText == null || ProteinComboBox == null)
+                return;
+            string chosen = _currentResult == null ? null : GetSelectedProteinGroup();
+            bool stale = _loadedProteinGroup != null && !string.IsNullOrEmpty(ProteinComboBox.Text)
+                         && !string.Equals(chosen, _loadedProteinGroup, StringComparison.Ordinal);
+            StaleText.Text = stale
+                ? $"Showing {_loadedProteinGroup}. Press Load to show {(chosen ?? ProteinComboBox.Text.Trim())}."
+                : string.Empty;
+            StaleText.Visibility = stale ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>The stats line of the drawn coverage: the protein, its coverage and the cells it was computed from.</summary>
+        private static string StatsLine(string proteinGroup, ProteinCoverageResult result, int? cellCount, IFormatProvider culture)
+        {
+            string cells = cellCount.HasValue ? $" from {cellCount.Value.ToString(culture)} cells" : " from all cells";
+            return $"{proteinGroup}: {result.CoveragePercent.ToString("F1", culture)}% coverage | "
+                 + $"{result.UniquePeptideCount.ToString(culture)} peptides | {result.SequenceLength.ToString(culture)} aa{cells}";
+        }
+
+        /// <summary>
+        /// What Copy puts on the clipboard: the drawn protein, its annotation and its stats line. Null when nothing is
+        /// drawn.
+        /// </summary>
+        public string CopyText() =>
+            _currentResult == null ? null
+            : $"{_loadedProteinGroup}\n{_loadedAnnotation}\n{StatsLine(_loadedProteinGroup, _currentResult, _loadedCellCount, System.Globalization.CultureInfo.CurrentCulture)}";
+
+        /// <summary>The caption written above the coverage in a saved PNG, with invariant numbers. Null when nothing is drawn.</summary>
+        public string ExportCaption()
+        {
+            if (_currentResult == null)
+                return null;
+            string stats = StatsLine(_loadedProteinGroup, _currentResult, _loadedCellCount, System.Globalization.CultureInfo.InvariantCulture);
+            return _loadedAnnotation.Length > 0 ? $"{stats}\n{_loadedAnnotation}" : stats;
+        }
+
+        /// <summary>The file name Export PNG proposes: the drawn protein and the DPI.</summary>
+        public string ExportFileName(int dpi)
+        {
+            string proteinName = _loadedProteinGroup ?? "protein";
+            foreach (char c in System.IO.Path.GetInvalidFileNameChars())
+                proteinName = proteinName.Replace(c, '_');
+            return $"{proteinName}_coverage_{dpi}dpi.png";
         }
 
         private void ProteinComboBox_KeyDown(object sender, KeyEventArgs e)
@@ -271,6 +334,8 @@ namespace SCPBrowser.Controls
 
                 _currentResult = result;
                 _currentFeatures = null;
+                _loadedProteinGroup = proteinGroup;
+                _loadedCellCount = runsForCoverage?.Count;
                 _viewStart = 0;
                 _viewEnd = result.SequenceLength;
                 UpdateZoomInfo();
@@ -286,10 +351,11 @@ namespace SCPBrowser.Controls
                     annInfo = string.Join(" | ", parts);
                 }
                 ProteinInfoText.Text = annInfo;
+                _loadedAnnotation = annInfo;
 
-                string runInfo = runsForCoverage != null ? $" from {runsForCoverage.Count} cells" : " from all cells";
-                StatsText.Text = $"{result.CoveragePercent:F1}% coverage | {result.UniquePeptideCount} peptides | {result.SequenceLength} aa{runInfo}";
+                StatsText.Text = StatsLine(proteinGroup, result, _loadedCellCount, System.Globalization.CultureInfo.CurrentCulture);
                 CopyStatsButton.Visibility = Visibility.Visible;
+                UpdateStaleNote();
 
                 // Draw everything
                 PlaceholderText.Visibility = Visibility.Collapsed;
@@ -988,12 +1054,7 @@ namespace SCPBrowser.Controls
         {
             if (_currentResult == null) return;
 
-            string proteinGroup = GetSelectedProteinGroup() ?? "";
-            string info = ProteinInfoText.Text ?? "";
-            string stats = StatsText.Text ?? "";
-
-            string clipText = $"{proteinGroup}\n{info}\n{stats}";
-            Clipboard.SetText(clipText);
+            Clipboard.SetText(CopyText());
 
             // Brief visual feedback
             CopyStatsButton.Content = "Copied!";
@@ -1010,14 +1071,9 @@ namespace SCPBrowser.Controls
             if (DpiComboBox.SelectedItem is ComboBoxItem dpiItem && int.TryParse(dpiItem.Content?.ToString(), out int parsed))
                 dpi = parsed;
 
-            string proteinName = GetSelectedProteinGroup() ?? "protein";
-            // Clean filename
-            foreach (char c in System.IO.Path.GetInvalidFileNameChars())
-                proteinName = proteinName.Replace(c, '_');
-
             var dlg = new SaveFileDialog
             {
-                FileName = $"{proteinName}_coverage_{dpi}dpi.png",
+                FileName = ExportFileName(dpi),
                 Filter = "PNG Image|*.png",
                 Title = "Export Coverage Image"
             };
@@ -1041,64 +1097,87 @@ namespace SCPBrowser.Controls
 
         private void ExportPanelToPng(string filePath, int dpi)
         {
-            _isExporting = true;
-            var target = CoveragePanel;
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(RenderExportImage(dpi)));
+            using var fs = new FileStream(filePath, FileMode.Create);
+            encoder.Save(fs);
+        }
 
-            // Hide UI-only elements during export
-            var zoomBar = ZoomInfoText.Parent as StackPanel;
-            var zoomBorder = zoomBar?.Parent as Border;
-            Visibility savedZoomVis = Visibility.Visible;
-            if (zoomBorder != null)
+        /// <summary>
+        /// The coverage as Export PNG saves it: drawn again with its panel 1200 units wide (the drawings are placed by the
+        /// width they are drawn at, so the screen's drawing would be cut or stop short), on white, under a caption naming
+        /// the drawn protein and its stats. It is drawn on an off-screen copy of this control: the panel on screen sits in
+        /// a scroll viewer that lays it out at the window's width again, whatever width it is given. The screen is not
+        /// touched.
+        /// </summary>
+        public BitmapSource RenderExportImage(int dpi)
+        {
+            const double panelWidth = 1200;
+            var copy = new ProteinCoverageControl
             {
-                savedZoomVis = zoomBorder.Visibility;
-                zoomBorder.Visibility = Visibility.Collapsed;
-            }
+                _currentResult = _currentResult,
+                _currentFeatures = _currentFeatures,
+                _viewStart = _viewStart,
+                _viewEnd = _viewEnd,
+                _loadedProteinGroup = _loadedProteinGroup,
+                _loadedCellCount = _loadedCellCount,
+                _loadedAnnotation = _loadedAnnotation,
+            };
+            var panel = copy.CoveragePanel;
+            copy.PlaceholderText.Visibility = Visibility.Collapsed;
+            panel.Visibility = Visibility.Visible;
+            copy.DomainPanel.Visibility = DomainPanel.Visibility;
+            if (copy.ZoomInfoText.Parent is FrameworkElement zoomBar && zoomBar.Parent is Border zoomBorder)
+                zoomBorder.Visibility = Visibility.Collapsed;   // zoom controls are for the screen only
 
-            try
+            // The copy is a root element, so the width it is laid out at is kept: widen it until its panel is panelWidth.
+            double width = panelWidth;
+            void LayOut()
             {
-                // Measure and arrange at a fixed width for consistent output
-                double renderWidth = 1200;
-                target.Measure(new Size(renderWidth, double.PositiveInfinity));
-                target.Arrange(new Rect(0, 0, renderWidth, target.DesiredSize.Height));
-                target.UpdateLayout();
-
-                double scale = dpi / 96.0;
-                int pixelWidth = (int)(renderWidth * scale);
-                int pixelHeight = (int)(target.DesiredSize.Height * scale);
-
-                var rtb = new RenderTargetBitmap(pixelWidth, pixelHeight, dpi, dpi, PixelFormats.Pbgra32);
-
-                // Draw white background
-                var dv = new DrawingVisual();
-                using (var dc = dv.RenderOpen())
-                {
-                    dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, renderWidth, target.DesiredSize.Height));
-                }
-                rtb.Render(dv);
-                rtb.Render(target);
-
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(rtb));
-
-                using (var fs = new FileStream(filePath, FileMode.Create))
-                {
-                    encoder.Save(fs);
-                }
+                copy.Measure(new Size(width, double.PositiveInfinity));
+                copy.Arrange(new Rect(0, 0, width, copy.DesiredSize.Height));
+                copy.UpdateLayout();
             }
-            finally
+            LayOut();
+            width += panelWidth - panel.ActualWidth;
+            LayOut();
+            copy.RedrawAll();
+            LayOut();
+
+            double scale = dpi / 96.0;
+            var whole = new RenderTargetBitmap((int)Math.Ceiling(width * scale), (int)Math.Ceiling(copy.ActualHeight * scale),
+                dpi, dpi, PixelFormats.Pbgra32);
+            whole.Render(copy);
+            Rect bounds = panel.TransformToAncestor(copy).TransformBounds(new Rect(panel.RenderSize));
+            var panelPixels = new Int32Rect(
+                (int)Math.Round(bounds.X * scale), (int)Math.Round(bounds.Y * scale),
+                (int)Math.Round(bounds.Width * scale), (int)Math.Round(bounds.Height * scale));
+            panelPixels.Width = Math.Min(panelPixels.Width, whole.PixelWidth - panelPixels.X);
+            panelPixels.Height = Math.Min(panelPixels.Height, whole.PixelHeight - panelPixels.Y);
+            var panelImage = new CroppedBitmap(whole, panelPixels);
+
+            var caption = new FormattedText(ExportCaption() ?? string.Empty, System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, new SolidColorBrush(Color.FromRgb(51, 65, 85)), 1.0)
             {
-                // Restore zoom bar visibility
-                if (zoomBorder != null)
-                    zoomBorder.Visibility = savedZoomVis;
+                MaxTextWidth = panelWidth - 16
+            };
+            double captionHeight = caption.Height + 12;
+            double panelHeight = panelPixels.Height / scale;
+            double totalHeight = captionHeight + panelHeight;
 
-                _isExporting = false;
-
-                // Re-layout and redraw to restore visual state
-                target.InvalidateMeasure();
-                target.InvalidateArrange();
-                target.UpdateLayout();
-                RedrawAll();
+            // White background, the caption, then the panel below it.
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, panelWidth, totalHeight));
+                dc.DrawText(caption, new Point(8, 6));
+                dc.DrawImage(panelImage, new Rect(0, captionHeight, panelPixels.Width / scale, panelHeight));
             }
+            var image = new RenderTargetBitmap((int)Math.Ceiling(panelWidth * scale), (int)Math.Ceiling(totalHeight * scale),
+                dpi, dpi, PixelFormats.Pbgra32);
+            image.Render(dv);
+            image.Freeze();
+            return image;
         }
 
         private void ResetZoomButton_Click(object sender, RoutedEventArgs e)

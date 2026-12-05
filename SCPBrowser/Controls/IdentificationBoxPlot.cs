@@ -130,6 +130,27 @@ namespace SCPBrowser
         {
             ClipToBounds = true;
             SnapsToDevicePixels = true;
+            AddVisualChild(_hoverLayer);
+        }
+
+        // The hover ring and label are drawn in this child visual over the figure, so moving the mouse redraws only
+        // them; the figure itself (every box and dot) is drawn again only when its data, style or size change.
+        private readonly DrawingVisual _hoverLayer = new();
+
+        // The layout of the figure on screen as last drawn, which the hover layer draws against.
+        private Layout? _screenLayout;
+
+        protected override int VisualChildrenCount => 1;
+
+        protected override Visual GetVisualChild(int index) =>
+            index == 0 ? _hoverLayer : throw new ArgumentOutOfRangeException(nameof(index));
+
+        /// <summary>Draws the hover layer for the dot or box under the mouse (nothing when there is none).</summary>
+        private void RedrawHover()
+        {
+            using var dc = _hoverLayer.RenderOpen();
+            if (_screenLayout != null)
+                DrawHover(dc, _screenLayout);
         }
 
         /// <summary>Raised with the category key when a box or its slot is clicked.</summary>
@@ -293,17 +314,24 @@ namespace SCPBrowser
                 double bandwidth = 0.9 * spread * Math.Pow(n, -0.2);
                 if (bandwidth > 0)
                 {
-                    var density = new double[n];
-                    for (int i = 0; i < n; i++)
+                    // The kernel density at each run's value, taken once per distinct value with each value weighted by
+                    // its number of runs: the same sum as over every pair of runs, but identification counts are whole
+                    // numbers and a large condition repeats many of them.
+                    var distinct = values.GroupBy(v => v).Select(g => (Value: g.Key, Weight: g.Count())).ToArray();
+                    var densityAt = new Dictionary<double, double>(distinct.Length);
+                    foreach (var (value, _) in distinct)
                     {
                         double sum = 0;
-                        for (int j = 0; j < n; j++)
+                        foreach (var (other, weight) in distinct)
                         {
-                            double z = (values[i] - values[j]) / bandwidth;
-                            sum += Math.Exp(-0.5 * z * z);
+                            double z = (value - other) / bandwidth;
+                            sum += weight * Math.Exp(-0.5 * z * z);
                         }
-                        density[i] = sum;
+                        densityAt[value] = sum;
                     }
+                    var density = new double[n];
+                    for (int i = 0; i < n; i++)
+                        density[i] = densityAt[values[i]];
                     double maxDensity = density.Max();
                     for (int i = 0; i < n; i++)
                         jitter[i] *= 0.15 + 0.85 * density[i] / maxDensity;
@@ -584,9 +612,10 @@ namespace SCPBrowser
 
         protected override void OnRender(DrawingContext dc)
         {
-            if (ActualWidth <= 0 || ActualHeight <= 0)
-                return;
-            Draw(dc, new Size(ActualWidth, ActualHeight), VisualTreeHelper.GetDpi(this).PixelsPerDip, forExport: false);
+            _screenLayout = null;
+            if (ActualWidth > 0 && ActualHeight > 0)
+                Draw(dc, new Size(ActualWidth, ActualHeight), VisualTreeHelper.GetDpi(this).PixelsPerDip, forExport: false);
+            RedrawHover();
         }
 
         /// <summary>
@@ -660,6 +689,7 @@ namespace SCPBrowser
 
             if (!forExport)
             {
+                _screenLayout = layout;
                 _plotArea = layout.Plot;
                 // Above and below the plot (the n= row and the labels) a box's whole column shows its summary,
                 // which a box crowded with dots would otherwise only show between them.
@@ -698,8 +728,6 @@ namespace SCPBrowser
                         layout.SlotWidth, size.Height - layout.Plot.Top), category));
             }
 
-            if (!forExport)
-                DrawHover(dc, layout);
         }
 
         private void DrawBackground(DrawingContext dc, Size size, bool forExport)
@@ -1001,7 +1029,12 @@ namespace SCPBrowser
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            var p = e.GetPosition(this);
+            HoverAt(e.GetPosition(this));
+        }
+
+        /// <summary>Takes the dot or box under <paramref name="p"/> as hovered and redraws the hover layer if it changed.</summary>
+        private void HoverAt(Point p)
+        {
 
             BoxPlotRun? run = null;
             BoxGeometry? box = null;
@@ -1025,7 +1058,7 @@ namespace SCPBrowser
             {
                 _hoverRun = run;
                 _hoverBox = box;
-                InvalidateVisual();
+                RedrawHover();
             }
         }
 
@@ -1036,7 +1069,7 @@ namespace SCPBrowser
             {
                 _hoverRun = null;
                 _hoverBox = null;
-                InvalidateVisual();
+                RedrawHover();
             }
         }
 

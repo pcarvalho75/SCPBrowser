@@ -29,8 +29,8 @@ namespace SCPBrowser
         public string Detail { get; init; } = string.Empty;
 
         /// <summary>
-        /// Drawn as a ring in its own color, and still part of the box and of n: a blank run left out of the
-        /// negative-control background estimate.
+        /// Drawn as a ring in its own color and, like an excluded run, left out of the box and of n: a blank run left
+        /// out of the negative-control background estimate.
         /// </summary>
         public bool IsHollow { get; init; }
 
@@ -200,7 +200,7 @@ namespace SCPBrowser
                 for (int b = 0; b < category.Boxes.Count; b++)
                 {
                     var box = category.Boxes[b];
-                    var included = box.Runs.Where(r => !r.IsExcluded).Select(r => r.Value).ToArray();
+                    var included = box.Runs.Where(r => !r.IsExcluded && !r.IsHollow).Select(r => r.Value).ToArray();
                     _boxes.Add(new BoxGeometry
                     {
                         Category = category,
@@ -781,8 +781,8 @@ namespace SCPBrowser
                     case PlotPoints.None:
                         yield break;
                     case PlotPoints.OutliersOnly:
-                        // Classic box plot: only the runs beyond the whiskers (excluded runs are not outliers).
-                        if (box.Stats is { } s && !runs[i].IsExcluded && (runs[i].Value < s.LowWhisker || runs[i].Value > s.HighWhisker))
+                        // Classic box plot: only the runs beyond the whiskers (runs outside the box statistics are not outliers).
+                        if (box.Stats is { } s && !runs[i].IsExcluded && !runs[i].IsHollow && (runs[i].Value < s.LowWhisker || runs[i].Value > s.HighWhisker))
                             yield return i;
                         break;
                     default:

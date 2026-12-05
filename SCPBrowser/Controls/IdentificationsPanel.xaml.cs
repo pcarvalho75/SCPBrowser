@@ -529,7 +529,7 @@ namespace SCPBrowser
             if (leftOut > 0 && ShowingBars)
                 parts.Add($"Blanks are marked B; {Plural(leftOut, "blank")} left out of the background estimate {(leftOut == 1 ? "is" : "are")} drawn hollow.");
             else if (leftOut > 0 && points == PlotPoints.All)
-                parts.Add($"{Plural(leftOut, "blank " + unit)} left out of the background estimate {(leftOut == 1 ? "is" : "are")} drawn hollow and stay in the box; click a blank to leave it out or use it.");
+                parts.Add($"{Plural(leftOut, "blank " + unit)} left out of the background estimate {(leftOut == 1 ? "is" : "are")} drawn hollow and left out of the box and n; click a blank to leave it out or use it.");
             if (notShown > 0)
                 parts.Add($"{Plural(notShown, unit)} {notShownReason} {(notShown == 1 ? "is" : "are")} not shown.");
             if (notLoaded > 0)

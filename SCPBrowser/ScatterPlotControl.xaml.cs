@@ -804,6 +804,8 @@ namespace SCPBrowser
             public double DepthPcCorrelation => _embedding?.DepthPcCorrelation ?? double.NaN;
             /// <summary>Set when batch correction was skipped, fell back to plate-only, or failed in the stored embedding.</summary>
             public string BatchCorrectionWarning => _embedding?.BatchCorrectionWarning;
+            /// <summary>Cells the HVP ranking of the stored embedding was computed on; 0 without the HVP filter.</summary>
+            public int HvpRankedOnCells => _embedding?.HvpRankedOnCells ?? 0;
 
                     private void DrawUmapChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
         {

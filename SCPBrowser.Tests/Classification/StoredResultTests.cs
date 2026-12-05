@@ -66,7 +66,7 @@ public class StoredResultTests(ITestOutputHelper output)
             ORDER BY rf.raw_file_name";
         using var r = await command.ExecuteReaderAsync();
         while (await r.ReadAsync())
-            rows.Add(new StoredRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5),
+            rows.Add(new StoredRow(r.GetString(0), r.GetString(1), r.GetString(2), Real(r, 3), Real(r, 4), Real(r, 5),
                                    r.IsDBNull(6) ? null : r.GetString(6)));
         SqliteConnection.ClearPool(connection);
         return rows;
@@ -100,12 +100,15 @@ public class StoredResultTests(ITestOutputHelper output)
                 Same(score.Channels[1], s.SignatureRank);
                 Same(score.Channels[2], s.Auroc);
                 Same(score.Channels[3], s.Detection);
+                // QScore computes no specificity, enrichment p-value or marker coverage: they are stored as not computed.
+                Assert.True(double.IsNaN(s.Specificity) && double.IsNaN(s.PValue) && double.IsNaN(s.Coverage));
             }
         }
 
         var rows = await ReadRowsAsync(path);
         Assert.Equal(data.RawFileNames.Count, rows.Count);
         Assert.All(rows, row => Assert.Equal("Quantitative", row.Method));
+        Assert.All(rows, row => Assert.True(double.IsNaN(row.Coverage)));
         using var parameters = JsonDocument.Parse(rows[0].Parameters);
         Assert.Equal("Quantitative", parameters.RootElement.GetProperty("method").GetString());
         Assert.Equal(["C0", "C1", "C2"], parameters.RootElement.GetProperty("reference_classes").EnumerateArray().Select(e => e.GetString()));
@@ -134,6 +137,7 @@ public class StoredResultTests(ITestOutputHelper output)
             Assert.True(double.IsNaN(s.SignatureRank) && double.IsNaN(s.Auroc) && double.IsNaN(s.Detection));
         }
         Assert.All(scores.Where(s => s.Rank == 0), s => Assert.Equal(predictions[s.Run].TopCellType, s.CellType));
+        Assert.All(scores, s => Assert.False(double.IsNaN(s.Specificity) || double.IsNaN(s.PValue) || double.IsNaN(s.Coverage)));
 
         var rows = await ReadRowsAsync(path);
         Assert.All(rows, row => Same(predictions[row.Run].TopScore.MarkerCoverage, row.Coverage));
@@ -242,5 +246,8 @@ public class StoredResultTests(ITestOutputHelper output)
         Assert.Equal(90, predictions.Count);
         Assert.Equal(450, scores.Count);
         Assert.Equal(90, (await ReadRowsAsync(path)).Count);
+        // A value QScore does not compute is NULL, not the Standard method's neutral 0 or 1.
+        Assert.All(scores, s => Assert.True(double.IsNaN(s.Specificity) && double.IsNaN(s.PValue) && double.IsNaN(s.Coverage)));
+        Assert.All(scores, s => Assert.False(double.IsNaN(s.Composite) || double.IsNaN(s.Spearman) || double.IsNaN(s.Auroc)));
     }
 }

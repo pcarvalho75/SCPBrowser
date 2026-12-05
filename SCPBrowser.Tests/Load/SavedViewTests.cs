@@ -34,7 +34,7 @@ public sealed class SavedViewTests : IDisposable
             MainWindow window = ProjectWindow.Create();
             try
             {
-                await ProjectWindow.OpenAsync(window, project);
+                await LoadProject.OpenAsync(window, project);
                 var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
                 await explorer.WhenChartIdleAsync();
                 view = TagOf(ProjectWindow.Field<ComboBox>(explorer, "ViewModeComboBox"));

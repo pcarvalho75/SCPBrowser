@@ -342,7 +342,12 @@ namespace SCPBrowser.Services
 
         // ---- Channel implementations ---------------------------------------------------------------------------
 
-        private static double Spearman(Dictionary<string, double> abundances, Dictionary<string, double> profile)
+        /// <summary>
+        /// Spearman correlation between a cell's abundances and one class profile, over the cell's genes that the profile
+        /// holds above zero; 0 with fewer than 3 such genes or when the correlation cannot be computed. This is the
+        /// profile correlation, the first channel of this scorer.
+        /// </summary>
+        public static double Spearman(Dictionary<string, double> abundances, Dictionary<string, double> profile)
         {
             var common = abundances.Keys.Where(g => profile.TryGetValue(g, out var m) && m > 0).ToList();
             if (common.Count < 3) return 0;

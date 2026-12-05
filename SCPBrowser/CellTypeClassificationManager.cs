@@ -52,8 +52,9 @@ namespace SCPBrowser
         public bool HasPredictions => _cachedPredictions != null && _cachedPredictions.Count > 0;
         public bool IsReady => IsLoaded && _classifier != null;
 
-        /// <summary>"Standard" (shipped CellTypePredictor) or "Quantitative" (redesign). Set from the project setting
-        /// before classifying; changing it rebuilds the active classifier over the loaded reference.</summary>
+        /// <summary>"Profile" (profile correlation), "Quantitative" (QScore) or "Standard" (shipped CellTypePredictor),
+        /// as <see cref="ClassifierMethods"/> names them. Set from the project setting before classifying; changing it
+        /// rebuilds the active classifier over the loaded reference.</summary>
         public string ClassificationMethod { get; private set; } = "Standard";
 
         public CellTypeClassificationManager()
@@ -64,7 +65,7 @@ namespace SCPBrowser
         /// <summary>Selects the classifier method and rebuilds it over the loaded reference (no-op if unchanged).</summary>
         public void SetClassificationMethod(string method)
         {
-            method = string.Equals(method, "Quantitative", StringComparison.OrdinalIgnoreCase) ? "Quantitative" : "Standard";
+            method = ClassifierMethods.Normalize(method, ClassifierMethods.Standard);
             if (method == ClassificationMethod && _classifier != null) return;
 
             if (_database != null)
@@ -89,11 +90,9 @@ namespace SCPBrowser
         {
             try
             {
-                // The quantitative scorer requires at least two reference classes; a degenerate single-class
+                // The Profile and QScore classifiers require at least two reference classes; a degenerate single-class
                 // reference transparently falls back to Standard (which tolerates it) rather than throwing.
-                if (method == "Quantitative" && (_database?.CellTypeProfiles?.Count ?? 0) >= 2)
-                    return new QuantitativeClassifier(_database);
-                return new StandardClassifier(_database);
+                return ClassifierMethods.Create(method, _database);
             }
             catch
             {

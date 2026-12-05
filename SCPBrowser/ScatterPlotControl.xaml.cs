@@ -2438,9 +2438,6 @@ namespace SCPBrowser
 
         private void RedrawSelectionFromDataCoordinates(bool updateSelection = true)
         {
-            var stackTrace = new System.Diagnostics.StackTrace();
-            var callingMethod = stackTrace.GetFrame(1)?.GetMethod()?.Name;
-
             if (_selectionManager.PolygonPointsData.Count < 3)
             {
 
@@ -2460,9 +2457,6 @@ namespace SCPBrowser
 
         private void UpdateSelectionVisuals()
         {
-            var stackTrace = new System.Diagnostics.StackTrace();
-            var callingMethod = stackTrace.GetFrame(1)?.GetMethod()?.Name;
-
             var selectedPoints = new List<DataPoint>();
 
             foreach (var point in _dataPoints)

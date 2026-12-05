@@ -266,7 +266,10 @@ namespace SCPBrowser
                 // Nothing on screen may refer to the data or marker store from before this load.
                 ClearCellTypeDetails();
 
-                // The project's stored exclusions and apply flag (its key markers and weights were set just before).
+                // The project's stored exclusions, apply flag and marker options (its key markers and weights were set
+                // just before). A change made here whose save is still queued is stored first, so the reload reads it
+                // back instead of the value it replaced.
+                await _settingsSaves;
                 _databasePath = databasePath;
                 var stored = await ClassificationSettingsStore.LoadAsync(databasePath);
                 _excludedCellTypes = stored.ExcludedCellTypes;

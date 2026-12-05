@@ -40,6 +40,12 @@ namespace SCPBrowser.Models
         public double Confidence { get; set; }
 
         public int MarkersFound { get; set; }
+
+        /// <summary>The second-best eligible class, or null when only one class (or none) was eligible.</summary>
+        public string? RunnerUp { get; set; }
+
+        /// <summary>The runner-up's normalised score on the same 0 to 1 scale as <see cref="Confidence"/> (0 when none).</summary>
+        public double RunnerUpConfidence { get; set; }
     }
 
     /// <summary>Diagnostics for a marker-classification run: per-class cell counts + per-marker statistics.</summary>

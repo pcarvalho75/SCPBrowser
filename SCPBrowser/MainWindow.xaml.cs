@@ -1653,7 +1653,7 @@ namespace SCPBrowser
         /// </summary>
         private async void EvaluateClassifier_Click(object sender, RoutedEventArgs e)
         {
-            var data = MainControlTab?.GetCurrentData();
+            var (data, datasetName) = EvaluationInput();
             if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
             {
                 MessageBox.Show(
@@ -1680,14 +1680,35 @@ namespace SCPBrowser
             }
             catch { method = "Quantitative"; }
 
-            // The report names the data it was run on, including the negative controls that cleaned it.
-            string note = MainControlTab.BackgroundRemoval?.ShortNote() ?? string.Empty;
-            var dialog = new ClassifierEvaluationDialog(data, note.Length > 0 ? $"{Path.GetFileNameWithoutExtension(_currentProjectPath)} ({note})" : null) { Owner = this };
+            var dialog = new ClassifierEvaluationDialog(data, datasetName) { Owner = this };
             dialog.PreselectScorer(method);
             var removal = MainControlTab.BackgroundRemoval;
             if (removal != null)
                 dialog.UntickConditions(removal.Plan.Settings.Conditions);
             dialog.ShowDialog();
+        }
+
+        /// <summary>
+        /// The data the classifier benchmark runs on, and the name its report carries. The cells are those the filters
+        /// keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the Explorer's embedding;
+        /// the proteins are all those the classifier sees, so the analysis data is cut to those runs. The main tab's
+        /// own copy ignored every filter but the plates, so moving a cutoff did not change the benchmark.
+        /// </summary>
+        private (ProteomicsData? Data, string? DatasetName) EvaluationInput()
+        {
+            var filtered = _dataFilterService?.FilteredData;
+            var analysis = MainControlTab?.AnalysisData ?? MainControlTab?.GetCurrentData();
+            if (filtered == null || analysis == null)
+                return (null, null);
+
+            var data = _dataFilterService!.SubsetRuns(analysis, filtered.RawFileNames);
+
+            // The report names the cells it was run on, and the negative controls that cleaned them.
+            string name = $"{_currentProjectName}, {_dataFilterService.DescribeCohort()}";
+            string note = MainControlTab?.BackgroundRemoval?.ShortNote() ?? string.Empty;
+            if (note.Length > 0)
+                name += $", {note}";
+            return (data, name);
         }
 
         /// <summary>

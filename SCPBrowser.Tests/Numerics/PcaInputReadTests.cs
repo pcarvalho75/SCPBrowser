@@ -9,12 +9,13 @@ using Xunit.Abstractions;
 namespace SCPBrowser.Tests.Numerics;
 
 /// <summary>
-/// The PCA input is read from a dense proteins-by-runs view of the data instead of two dictionary lookups per value:
-/// the view holds exactly the data's values, and the PCA input built through it is the same to the bit. Run alone: a test
-/// running at the same time may clear the views (ScatterPlotControl.InvalidateCaches), and these tests check when one is built.
+/// The PCA input is read from each kept protein's own row through the cohort's run index, instead of two dictionary
+/// lookups for every cell and protein: the same input to the bit, and nothing larger than the matrix is allocated, so a
+/// small cohort of a huge sparse project prepares as cheaply as before. Run alone: the allocation check reads the
+/// process's allocation counter.
 /// </summary>
 [Collection(RunsAloneCollection.Name)]
-public class DenseQuantMatrixTests(ITestOutputHelper output)
+public class PcaInputReadTests(ITestOutputHelper output)
 {
     // 50 runs by 80 proteins, each value present with a probability that falls with the protein index.
     private static ProteomicsData Sparse(int seed)
@@ -40,44 +41,6 @@ public class DenseQuantMatrixTests(ITestOutputHelper output)
         }
         data.TotalRawFiles = 50;
         return data;
-    }
-
-    [Fact]
-    public void TheViewHoldsEveryValueOfTheDataAndIsBuiltOncePerDataObject()
-    {
-        var data = Sparse(31);
-        var dense = DenseQuantMatrix.Of(data);
-
-        Assert.Same(dense, DenseQuantMatrix.Of(data));
-        Assert.NotSame(dense, DenseQuantMatrix.Of(Sparse(31)));
-        Assert.Equal(data.RawFileNames, dense.Runs);
-        Assert.Equal(data.ProteinQuantMatrix.Keys, dense.Proteins);
-        foreach (var (protein, row) in data.ProteinQuantMatrix)
-            foreach (var run in data.RawFileNames)
-            {
-                int p = dense.ProteinIndex[protein], r = dense.RunIndex[run];
-                bool held = row.TryGetValue(run, out double expected);
-                Assert.Equal(held, dense.TryGet(p, r, out double value));
-                if (held)
-                    Assert.Equal(BitConverter.DoubleToInt64Bits(expected), BitConverter.DoubleToInt64Bits(value));
-                else
-                    Assert.True(double.IsNaN(dense[p, r]));
-            }
-    }
-
-    [Fact]
-    public void AViewIsBuiltAgainOnceTheEngineIsToldTheDataChangedInPlace()
-    {
-        var data = Sparse(33);
-        var before = DenseQuantMatrix.Of(data);
-        string run = data.ProteinQuantMatrix["P00"].Keys.First();
-        data.ProteinQuantMatrix["P00"][run] *= 50;
-
-        EmbeddingEngine.ForgetContentKeys();
-        var after = DenseQuantMatrix.Of(data);
-        Assert.NotSame(before, after);
-        Assert.True(after.TryGet(after.ProteinIndex["P00"], after.RunIndex[run], out double value));
-        Assert.Equal(data.ProteinQuantMatrix["P00"][run], value);
     }
 
     // The PCA input of these settings written out from the dictionaries: proteins measured in at least the floor's share
@@ -107,11 +70,14 @@ public class DenseQuantMatrixTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void PcaInputIsTheSameToTheBitAsOneReadFromTheDictionaries(bool totalIntensity)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void PcaInputIsTheSameToTheBitAsOneReadFromTheDictionaries(bool totalIntensity, bool aRunListedTwice)
     {
         var data = Sparse(32);
+        if (aRunListedTwice)
+            data.RawFileNames.Insert(20, data.RawFileNames[7]);
         var settings = DimensionReductionSettings.CreateDefaults();
         settings.Normalization = totalIntensity ? CellNormalization.TotalIntensity : CellNormalization.None;
         settings.MissingValues = MissingValueMode.Zero;
@@ -126,6 +92,51 @@ public class DenseQuantMatrixTests(ITestOutputHelper output)
         for (int i = 0; i < expected.GetLength(0); i++)
             for (int j = 0; j < expected.GetLength(1); j++)
                 Assert.Equal(BitConverter.DoubleToInt64Bits(expected[i, j]), BitConverter.DoubleToInt64Bits(actual[i, j]));
+    }
+
+    [Fact]
+    public void ASmallCohortOfAHugeSparseProjectAllocatesOnlyItsOwnMatrix()
+    {
+        // 40,000 runs by 60,000 protein groups, Hide Grey Dots keeping a population of 100 runs. 30 proteins are measured
+        // in every kept run; the others hold two values each, in runs outside the population. All proteins by all runs
+        // would be 2.4 billion values, beyond the largest array the runtime allows; the kept corner is 100 by 30.
+        const int runs = 40_000, proteins = 60_000, kept = 100;
+        var rng = new Random(77);
+        var data = new ProteomicsData();
+        var predictions = new Dictionary<string, CellTypePredictionResult>();
+        for (int i = 0; i < runs; i++)
+        {
+            string run = $"r{i:D5}";
+            data.RawFileNames.Add(run);
+            data.ProteinCountPerFile[run] = i < kept ? 30 : 0;
+            predictions[run] = new CellTypePredictionResult { TopCellType = i < kept ? "Kept" : "Hidden", Confidence = 0.9 };
+        }
+        for (int p = 0; p < proteins; p++)
+        {
+            var row = new Dictionary<string, double>();
+            if (p < 30)
+                for (int i = 0; i < kept; i++) row[$"r{i:D5}"] = Math.Exp(10 + 3 * rng.NextDouble());
+            else
+                for (int k = 0; k < 2; k++) row[$"r{rng.Next(kept, runs):D5}"] = 1000;
+            data.ProteinQuantMatrix[$"G{p:D5}"] = row;
+        }
+        data.TotalRawFiles = runs;
+        data.TotalProteinGroups = proteins;
+        Assert.True((long)runs * proteins > Array.MaxLength);
+
+        var settings = DimensionReductionSettings.CreateDefaults();
+        settings.MinDetectionRate = 0.2;
+        var options = new ScatterPlotOptions { DimRedSettings = settings, CellTypePredictions = predictions, CheckedCellTypes = ["Kept"] };
+        var engine = new EmbeddingEngine(options, null, hideUnselected: true);
+        long before = GC.GetTotalAllocatedBytes(precise: true);
+        var input = engine.PreparePcaInput(data, out var used, out var cohort);
+        long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        output.WriteLine($"{cohort.Count} x {used.Count} input, {allocated / 1048576.0:F1} MB allocated while preparing it");
+
+        Assert.Equal(kept, cohort.Count);
+        Assert.Equal(30, used.Count);
+        Assert.Equal(kept, input.GetLength(0));
+        Assert.True(allocated < 64L << 20, $"{allocated:N0} bytes allocated");
     }
 
     private static string Hash(double[,] m)

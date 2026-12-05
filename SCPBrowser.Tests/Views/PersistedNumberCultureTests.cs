@@ -39,7 +39,7 @@ public class PersistedNumberCultureTests
     {
         string path = Path.Combine(TestData.NewScratchFolder("numbers"), "project.db");
         await new ProjectDatabaseService(path).CreateProjectAsync("test project", "");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         return path;
     }
 
@@ -47,7 +47,7 @@ public class PersistedNumberCultureTests
     private static async Task<string?> StoredTextAsync(string project, string key)
     {
         string? text = await new ProjectDatabaseService(project).GetSettingAsync(key);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         return text;
     }
 
@@ -86,7 +86,7 @@ public class PersistedNumberCultureTests
     {
         string project = await NewProjectAsync();
         await new ProjectDatabaseService(project).SetSettingAsync("ClassificationConfidenceThreshold", "0.75");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
 
         double shown = await Sta.RunAsync(async () =>
         {
@@ -176,7 +176,7 @@ public class PersistedNumberCultureTests
         var db = new ProjectDatabaseService(project);
         await db.SetSettingAsync("GOPValueCutoff", storedPValue);
         await db.SetSettingAsync("GOMinimumOverlap", storedOverlap);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
 
         // The parameters LoadGoEnrichmentAsync hands to the enrichment (a GO database is needed past this point).
         var (pValue, overlap) = await Sta.RunAsync(async () =>
@@ -198,7 +198,7 @@ public class PersistedNumberCultureTests
         var db = new ProjectDatabaseService(project);
         await db.SetSettingAsync("GOPValueCutoff", pValue);
         await db.SetSettingAsync("ClassificationConfidenceThreshold", threshold);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         var saved = (P: AppSettings.Get<double>("GOPValueCutoff"), O: AppSettings.Get<int>("GOMinimumOverlap"),
                      C: AppSettings.Get<double>("ClassificationConfidenceThreshold"));
 

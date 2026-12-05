@@ -665,11 +665,25 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Sets the excluded run names (loaded from database on project open)
+        /// Sets the excluded run names (loaded from database on project open). The labels shown are those of the runs not
+        /// excluded, so they are derived again.
         /// </summary>
         public void SetExcludedRuns(HashSet<string> excludedRunNames)
         {
             _excludedRunNames = excludedRunNames ?? new HashSet<string>();
+            if (_storedPredictions != null && _cellTypePredictions != null)
+                ShowLabels(ConfidenceThresholdSlider.Value);
+        }
+
+        /// <summary>
+        /// Derives the labels shown from three inputs, in this order: the stored labels, the confidence threshold (a cell
+        /// below it shown as such, see ConfidenceThresholdView), and the runs not excluded (an excluded run keeps its
+        /// stored label but is not counted).
+        /// </summary>
+        private void ShowLabels(double threshold)
+        {
+            var shown = ConfidenceThresholdView.Apply(_storedPredictions, threshold);
+            _cellTypePredictions = shown?.Where(p => !_excludedRunNames.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value, shown.Comparer);
         }
 
         /// <summary>
@@ -1080,7 +1094,7 @@ namespace SCPBrowser
         public void SetCellTypePredictions(Dictionary<string, CellTypePredictionResult> predictions, Dictionary<string, Color> colorMap, bool selectCellTypeMode = false)
         {
             _storedPredictions = predictions;
-            _cellTypePredictions = predictions;
+            ShowLabels(ConfidenceThresholdSlider.Value);
             _cellTypeColorMap = colorMap;
             bool hasPredictions = predictions != null && predictions.Count > 0;
             if (hasPredictions && _classificationFailure != null)
@@ -1216,7 +1230,7 @@ namespace SCPBrowser
         {
             // A view derived from the stored labels: the stored results are never relabelled, so a later, lower threshold
             // shows every cell with its classified type again.
-            _cellTypePredictions = ConfidenceThresholdView.Apply(_storedPredictions, threshold);
+            ShowLabels(threshold);
 
             var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             if (selectedItem?.Tag?.ToString() == "CellType")
@@ -2072,6 +2086,9 @@ namespace SCPBrowser
 
                 RefreshLegend(colorMode);
                 var options = BuildPlotOptions(viewMode, colorMode);
+                // Only an embedding uses the key markers; a failed read fails this redraw instead of dropping them.
+                if (options.UsePcaView || options.UseUmapView)
+                    options.AlwaysKeepProteins = await EmbeddingEngine.KeyMarkerGenesAsync(_databaseService);
                 if (!await PrepareEmbeddingAsync(options, generation))
                     return;
                 RenderPlot(options);
@@ -2195,6 +2212,7 @@ namespace SCPBrowser
             HvpResults = GetFilteredHvpResults(),
             DimRedSettings = _dimRedSettings,
             ContaminantRatioExcludedRuns = _contaminantRatioExcludedRuns,
+            ExcludedByHandRuns = _excludedRunNames,
             ContaminantRatioCutoff = _lastAppliedContaminantCutoff
         };
 
@@ -2604,6 +2622,9 @@ namespace SCPBrowser
                 int floorDropped = ScatterPlot.CoverageFloorDropped;
                 if (floorDropped > 0)
                     baseHeader += $"  |  -{floorDropped:N0} below detection floor";
+                int rescued = ScatterPlot.MarkersRescued;
+                if (rescued > 0)
+                    baseHeader += $"  |  {rescued:N0} key-marker protein group{(rescued == 1 ? "" : "s")} kept below the floor";
                 if (ScatterPlot.DepthRegressed)
                     baseHeader += "  |  depth regressed";
                 int smoothK = ScatterPlot.SmoothingApplied;

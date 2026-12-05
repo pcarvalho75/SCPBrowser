@@ -81,7 +81,7 @@ public class BaselineTimingTests(ITestOutputHelper output)
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var (large, rows) = await LargeProject.CreateAsync(Path.Combine(folder, "large"));
         await new ProjectDatabaseService(large).SetSettingAsync("dimred.ShowPcaView", "True");
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        SqlitePools.Release(gt2, large);
         output.WriteLine($"generated the large project in {watch.Elapsed.TotalSeconds:0} s: {rows:N0} precursor rows");
         var big = Time("large", $"generated, 3,000 runs by 5,000 proteins on 8 plates, {rows:N0} rows", large, folder);
 
@@ -132,7 +132,7 @@ public class BaselineTimingTests(ITestOutputHelper output)
         var (project, rows) = await LargeProject.CreateAsync(folder, runs: 40, proteins: 60, seed: 7);
         var data = await new ParquetDataService(project).LoadParquetFileAsync(Path.Combine(folder, "imports", "report.parquet"), Views.SyntheticReport.Mapping);
         var stored = await new ParquetDataService(project).GetRawFilesAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
 
         Assert.Equal(40, data.RawFileNames.Count);
         Assert.Equal(rows, data.ProteinCountPerFile.Values.Sum());

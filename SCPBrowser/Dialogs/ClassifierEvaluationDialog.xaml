@@ -57,9 +57,13 @@
                 <CheckBox x:Name="StabilityCheck" Content="Protein-subset stability" IsChecked="True" Margin="0,2"/>
                 <CheckBox x:Name="ChannelCheck" Content="Per-channel diagnostic" IsChecked="True" Margin="0,2"/>
                 <Separator Margin="0,6"/>
-                <CheckBox x:Name="QuantScorerCheck" Content="QScore classifier" IsChecked="True" Margin="0,2"
-                          ToolTip="Checked: QScore — a quantitative classifier: margin-based specificity, rank enrichment (AUROC), detection likelihood, fused as a product of experts.&#x0a;Unchecked: the Standard classifier SCPBrowser has shipped — Spearman + specificity + marker enrichment + coverage, averaged."/>
-                <TextBlock Text="unchecked = Standard classifier" FontSize="10" Foreground="#94a3b8" Margin="20,0,0,0"/>
+                <TextBlock Text="Classifier" FontSize="11" Margin="0,2,0,2"/>
+                <ComboBox x:Name="ScorerBox" SelectedIndex="1" Margin="0,2"
+                          ToolTip="Profile: the Spearman correlation of each cell with each class profile.&#x0a;QScore: margin-based specificity, rank enrichment (AUROC) and detection likelihood, fused as a product of experts.&#x0a;Standard: Spearman, specificity, marker enrichment and coverage, averaged.">
+                    <ComboBoxItem Content="Profile" Tag="Profile"/>
+                    <ComboBoxItem Content="QScore" Tag="Quantitative"/>
+                    <ComboBoxItem Content="Standard" Tag="Standard"/>
+                </ComboBox>
             </StackPanel>
         </Grid>
 

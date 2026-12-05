@@ -80,6 +80,12 @@ namespace SCPBrowser.Services
             public bool UseQuantitativeScorer { get; set; } = true;
 
             /// <summary>
+            /// Score with the app's Profile method (<see cref="ProfileMethodClassifier"/>, the Spearman correlation of the
+            /// cell with each class profile) instead of QScore or Standard. A candidate scorer, when set, comes first.
+            /// </summary>
+            public bool UseProfileMethod { get; set; }
+
+            /// <summary>
             /// Calibrate the redesign's channel weights by inner CV on each fold's training cells. TRUE reflects the
             /// benchmark (labels available); FALSE (equal weights) reflects what LIVE classification would actually
             /// run, since the production path has no calibration step and no labels for unknown cells. This flag is
@@ -120,6 +126,13 @@ namespace SCPBrowser.Services
 
             /// <summary>True when any stress option differs from the normal evaluation.</summary>
             public bool IsStressed => QueryCut != QueryCutMode.None || ReferenceCellsPerClass.HasValue || LeaveOneClassOut;
+
+            /// <summary>
+            /// The plate of each run (any label; a run without one is unknown). When every class has cells on two or more
+            /// plates, the normal evaluation also leaves each plate out of the reference in turn and scores its cells
+            /// against the other plates only, beside the results whose reference holds cells of the scored cell's plate.
+            /// </summary>
+            public IReadOnlyDictionary<string, string> RunPlates { get; set; }
 
             /// <summary>One line describing the stress options, for the report header.</summary>
             public string DescribeStress()
@@ -296,6 +309,21 @@ namespace SCPBrowser.Services
             /// <summary>Leave-one-class-out results, one per class left out (empty otherwise).</summary>
             public List<OpenSetClass> OpenSet { get; set; } = new List<OpenSetClass>();
 
+            /// <summary>
+            /// Leave-one-plate-out: every cell scored against a reference built from the other plates only. Null when it
+            /// was not run (no plates given, a stress test, or a class on one plate only; see <see cref="LeaveOnePlateOutNote"/>).
+            /// </summary>
+            public double? LeaveOnePlateOutAccuracy { get; set; }
+            public int LeaveOnePlateOutCorrect { get; set; }
+            public int LeaveOnePlateOutTotal { get; set; }
+            public double LeaveOnePlateOutCiLow { get; set; }
+            public double LeaveOnePlateOutCiHigh { get; set; }
+            public int PlateCount { get; set; }
+            public List<CellPrediction> LeaveOnePlateOutPerCell { get; set; } = new List<CellPrediction>();
+
+            /// <summary>Why leave-one-plate-out was not run although plates were given; null otherwise.</summary>
+            public string LeaveOnePlateOutNote { get; set; }
+
             /// <summary>Cells skipped because detected genes exceeded the reference universe (unguarded throw upstream).</summary>
             public int SkippedNGreaterThanN { get; set; }
             public List<string> Warnings { get; set; } = new List<string>();
@@ -320,17 +348,21 @@ namespace SCPBrowser.Services
             {
                 Labels = labels,
                 TotalCells = labelMap.Count,
-                IsQuantitativeScorer = options.UseQuantitativeScorer && options.Candidate == CandidateScorer.None,
+                IsQuantitativeScorer = options.UseQuantitativeScorer && !options.UseProfileMethod && options.Candidate == CandidateScorer.None,
                 ScorerName = options.Candidate == CandidateScorer.PerProteinLog
                     ? "Per-protein log score (Pearson on log2, across-class mean removed per protein; candidate)"
                     : options.Candidate == CandidateScorer.ProfileCorrelationAndPerProteinLog
                     ? "Mean of the profile correlation and the per-protein log score (candidate)"
                     : options.Candidate == CandidateScorer.ProfileCorrelation
                     ? "Profile correlation (Spearman of the cell against each class profile)"
+                    : options.UseProfileMethod
+                    ? "Profile classifier (the app's Profile method: Spearman correlation of the cell with each class profile)"
                     : options.UseQuantitativeScorer
                     ? "QScore classifier (margin specificity + AUROC + detection likelihood, product-of-experts fusion)"
                     : "Standard 4-metric (Spearman + specificity + enrichment + coverage, arithmetic mean)",
-                ChannelNames = options.UseQuantitativeScorer
+                ChannelNames = options.UseProfileMethod && options.Candidate == CandidateScorer.None
+                    ? new[] { "ProfileCorrelation" }
+                    : options.UseQuantitativeScorer
                     ? new[] { "Spearman", "SignatureRank", "AUROC", "DetectionLL" }
                     : new[] { "Spearman", "Specificity", "Enrichment", "Coverage" }
             };
@@ -428,6 +460,10 @@ namespace SCPBrowser.Services
                 }
                 progress?.Report($"  LOOCV accuracy: {report.LoocvAccuracy:P1} ({correct}/{n})");
             }
+
+            // ---- Leave one plate out ------------------------------------------------------------------------
+            if (!options.IsStressed && options.RunPlates is { Count: > 0 } runPlates)
+                LeaveOnePlateOut(cache, labelMap, byClass, runPlates, report, progress, options);
 
             // ---- Learning curve ------------------------------------------------------------------------------
             // Every draw of every size is scored in parallel; the sizes are then reported in order.
@@ -558,6 +594,55 @@ namespace SCPBrowser.Services
         private sealed record FoldResult(List<CellPrediction> Predictions, int Skipped, string Warning);
 
         /// <summary>Runs <paramref name="count"/> independent jobs on all processors; the results keep the job order.</summary>
+        /// <summary>
+        /// Scores the cells of each plate against a reference built from the cells of the other plates, when every class
+        /// has cells on two or more plates (otherwise leaving a plate out would take a class out of the reference); else
+        /// records why it was not run.
+        /// </summary>
+        private static void LeaveOnePlateOut(RunCache cache, Dictionary<string, string> labelMap, Dictionary<string, List<string>> byClass,
+            IReadOnlyDictionary<string, string> runPlates, Report report, IProgress<string> progress, Options options)
+        {
+            string PlateOf(string run) => runPlates.TryGetValue(run, out var plate) && !string.IsNullOrWhiteSpace(plate) ? plate : null;
+
+            int unknown = labelMap.Keys.Count(r => PlateOf(r) == null);
+            if (unknown > 0)
+            {
+                report.LeaveOnePlateOutNote = $"not run: {unknown} of {labelMap.Count} cells have no plate.";
+                return;
+            }
+            var plates = labelMap.Keys.Select(PlateOf).Distinct(StringComparer.Ordinal).OrderBy(p => p, StringComparer.Ordinal).ToList();
+            report.PlateCount = plates.Count;
+            if (plates.Count < 2)
+            {
+                report.LeaveOnePlateOutNote = $"not run: every cell is on one plate ({plates[0]}).";
+                return;
+            }
+            var onOnePlate = byClass.Where(c => c.Value.Select(PlateOf).Distinct(StringComparer.Ordinal).Count() < 2)
+                                    .Select(c => c.Key).OrderBy(c => c, StringComparer.Ordinal).ToList();
+            if (onOnePlate.Count > 0)
+            {
+                report.LeaveOnePlateOutNote = $"not run: {string.Join(", ", onOnePlate)} {(onOnePlate.Count == 1 ? "has" : "have")} " +
+                                              "cells on one plate only, so leaving that plate out would take the class out of the reference.";
+                return;
+            }
+
+            progress?.Report($"Leave one plate out: {plates.Count} plates...");
+            var results = InParallel(plates.Count, i =>
+            {
+                var test = new HashSet<string>(labelMap.Keys.Where(r => PlateOf(r) == plates[i]), StringComparer.OrdinalIgnoreCase);
+                var train = labelMap.Where(kv => !test.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                return ScoreCells(cache, train, test, labelMap, -3, i, options.MinPercentExpressing, options);
+            });
+            report.LeaveOnePlateOutPerCell.AddRange(Merge(report, results));
+            int correct = report.LeaveOnePlateOutPerCell.Count(p => p.Correct), n = report.LeaveOnePlateOutPerCell.Count;
+            report.LeaveOnePlateOutCorrect = correct;
+            report.LeaveOnePlateOutTotal = n;
+            report.LeaveOnePlateOutAccuracy = n > 0 ? (double)correct / n : (double?)null;
+            if (n > 0)
+                (report.LeaveOnePlateOutCiLow, report.LeaveOnePlateOutCiHigh) = WilsonInterval(correct, n);
+            progress?.Report($"  Leave-one-plate-out accuracy: {report.LeaveOnePlateOutAccuracy:P1} ({correct}/{n})");
+        }
+
         private static FoldResult[] InParallel(int count, Func<int, FoldResult> job)
         {
             var results = new FoldResult[count];
@@ -628,7 +713,8 @@ namespace SCPBrowser.Services
             Options optionsForCalibration = null)
         {
             var candidate = optionsForCalibration?.Candidate ?? CandidateScorer.None;
-            bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None;
+            bool useProfile = optionsForCalibration?.UseProfileMethod == true && candidate == CandidateScorer.None;
+            bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None && !useProfile;
             var results = new List<CellPrediction>();
             int skipped = 0;
 
@@ -637,7 +723,10 @@ namespace SCPBrowser.Services
                 return new FoldResult(results, 0, $"Fold {fold} (repeat {repeat}) produced an empty reference and was skipped.");
 
             int universeSize = UniverseFromDb(db).Count;
-            var predictor = !useQuant && candidate == CandidateScorer.None ? new CellTypePredictor(db, -1, minPercentExpressing) : null;
+            var predictor = !useQuant && !useProfile && candidate == CandidateScorer.None ? new CellTypePredictor(db, -1, minPercentExpressing) : null;
+            var profile = useProfile && db.CellTypeProfiles.Count >= 2 ? new ProfileMethodClassifier(db) : null;
+            if (useProfile && profile == null)
+                return new FoldResult(results, 0, $"Fold {fold} (repeat {repeat}) has fewer than two classes in its reference and was skipped.");
 
             // The redesign's channel weights are learned by an INNER CV over this fold's TRAINING cells only, so the
             // held-out cells never influence them. Without labels this calibration is impossible — which is exactly
@@ -664,7 +753,7 @@ namespace SCPBrowser.Services
                 // calls Hypergeometric(N, K, n) with n = ALL detected genes and N = reference universe. n > N is
                 // mathematically undefined and Math.NET throws (no try/catch upstream). The quantitative scorer has
                 // no such call and is safe at any gene count, so only skip on the Standard path.
-                if (!useQuant && candidate == CandidateScorer.None && abundances.Count > universeSize)
+                if (!useQuant && !useProfile && candidate == CandidateScorer.None && abundances.Count > universeSize)
                 {
                     skipped++;
                     continue;
@@ -696,6 +785,27 @@ namespace SCPBrowser.Services
                     {
                         cp.ClassScores[kv.Key] = kv.Value;
                         cp.RawMetrics[kv.Key] = new[] { kv.Value };
+                    }
+                }
+                else if (useProfile)
+                {
+                    // Exactly what the app's Profile method calls, with no key markers, exclusions or priors.
+                    var pr = profile.PredictCellType(abundances, null, null, null);
+                    if (pr?.TopCellType == null) continue;
+                    cp = new CellPrediction
+                    {
+                        RunName = run,
+                        TrueLabel = labelMap.TryGetValue(run, out var tp) ? tp : "",
+                        PredictedLabel = pr.TopCellType,
+                        Repeat = repeat,
+                        Fold = fold,
+                        TopProbability = pr.Confidence,
+                        DetectedGenes = abundances.Count
+                    };
+                    foreach (var kv in pr.Scores)
+                    {
+                        cp.ClassScores[kv.Key] = kv.Value.CompositeScore;
+                        cp.RawMetrics[kv.Key] = new[] { kv.Value.SpearmanCorrelation };
                     }
                 }
                 else if (useQuant)
@@ -939,12 +1049,14 @@ namespace SCPBrowser.Services
 
                 // Subset stability must use the SAME scorer the report is branded with, or the "uncertainty" figure
                 // silently measures a different classifier than everything else in the report.
-                bool useQuant = options.UseQuantitativeScorer;
+                bool useProfile = options.UseProfileMethod;
+                bool useQuant = options.UseQuantitativeScorer && !useProfile;
                 var db = BuildReference(cache, trainMap);
                 if (db == null || db.CellTypeProfiles.Count < 2) continue;
                 int universe = UniverseFromDb(db).Count;
 
-                var stdPredictor = useQuant ? null : new CellTypePredictor(db, -1, options.MinPercentExpressing);
+                var profileClassifier = useProfile ? new ProfileMethodClassifier(db) : null;
+                var stdPredictor = useQuant || useProfile ? null : new CellTypePredictor(db, -1, options.MinPercentExpressing);
                 var quantScorer = useQuant ? new QuantitativeCellTypeScorer(db) : null;
 
                 // Calibrate exactly as ScoreCells does, from this fold's TRAINING cells only. Without this the
@@ -956,7 +1068,8 @@ namespace SCPBrowser.Services
                     quantScorer.SetChannelWeights(CalibrateQuantViaInnerCv(cache, trainMap, options, f));
 
                 Func<Dictionary<string, double>, string> topClass = subset =>
-                    useQuant ? quantScorer.Score(subset)?.TopClass : stdPredictor.PredictCellType(subset)?.TopCellType;
+                    useProfile ? profileClassifier.PredictCellType(subset, null, null, null)?.TopCellType
+                    : useQuant ? quantScorer.Score(subset)?.TopClass : stdPredictor.PredictCellType(subset)?.TopCellType;
 
                 foreach (var run in testRuns)
                 {
@@ -972,7 +1085,7 @@ namespace SCPBrowser.Services
                             if (rng.NextDouble() < options.SubsetFraction) subset[kv.Key] = kv.Value;
 
                         if (subset.Count < 10) continue;
-                        if (!useQuant && subset.Count > universe) continue; // n>N guard is only for the shipped hypergeometric
+                        if (!useQuant && !useProfile && subset.Count > universe) continue; // n>N guard is only for the shipped hypergeometric
 
                         var top = topClass(subset);
                         if (top != null) calls.Add(top);
@@ -1051,6 +1164,13 @@ namespace SCPBrowser.Services
             sb.AppendLine($"  single CV pass : {r.SinglePassAccuracy:P2}  ({r.SinglePassCorrect}/{r.SinglePassTotal})  Wilson 95% CI [{r.SinglePassCiLow:P1}, {r.SinglePassCiHigh:P1}]");
             if (r.LoocvAccuracy.HasValue)
                 sb.AppendLine($"  LOOCV          : {r.LoocvAccuracy.Value:P2}  ({r.LoocvCorrect}/{r.LoocvTotal})  Wilson 95% CI [{r.LoocvCiLow:P1}, {r.LoocvCiHigh:P1}]");
+            if (r.LeaveOnePlateOutAccuracy.HasValue)
+            {
+                sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutAccuracy.Value:P2}  ({r.LeaveOnePlateOutCorrect}/{r.LeaveOnePlateOutTotal})  Wilson 95% CI [{r.LeaveOnePlateOutCiLow:P1}, {r.LeaveOnePlateOutCiHigh:P1}]");
+                sb.AppendLine($"                   (reference from the other {r.PlateCount - 1} of {r.PlateCount} plates only; the lines above draw it from every plate, the scored cell's own included)");
+            }
+            else if (r.LeaveOnePlateOutNote != null)
+                sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutNote}");
             if (r.RepeatAccuracies.Count > 1)
                 sb.AppendLine($"  fold-partition SD across {r.RepeatAccuracies.Count} repeats: {r.FoldPartitionSd:P2}  (reshuffle stability — NOT a CI on accuracy)");
             sb.AppendLine();

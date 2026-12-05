@@ -232,7 +232,7 @@ public class ObservedCombatTests(ITestOutputHelper output)
         switched.CombatOnObservedValues = true;
         await switched.SaveAsync(new ProjectDatabaseService(old));
         var reloaded = await DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(old));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(created, old);
 
         Assert.True(fresh.CombatOnObservedValues);
         Assert.False(stored.CombatOnObservedValues);
@@ -268,7 +268,7 @@ public class ObservedCombatTests(ITestOutputHelper output)
         var shown = Sta.Run(() => new ExplorerShows(
             ((CheckBox)control.FindName("ObservedCombatCheckBox")).IsChecked,
             ((TextBlock)control.FindName("PlotGroupBoxHeader")).Text));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(projectPath);
         return shown;
     }
 
@@ -279,7 +279,7 @@ public class ObservedCombatTests(ITestOutputHelper output)
         await new ProjectDatabaseService(created).CreateProjectAsync("combat", "");
         string old = Path.Combine(TestData.NewScratchFolder("combat-explorer-old"), "project.db");
         await new ProjectDatabaseService(old).CreateSchemaOnlyAsync();
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(created, old);
 
         var fresh = await ExplorerWithBatchCorrectionAsync(created);
         var stored = await ExplorerWithBatchCorrectionAsync(old);

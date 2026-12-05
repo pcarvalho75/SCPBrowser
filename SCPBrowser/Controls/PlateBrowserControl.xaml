@@ -78,7 +78,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                 <TextBlock TextWrapping="Wrap" MaxWidth="300">
                                     <Bold>Total Raw Files</Bold>
                                     <LineBreak/>
-                                    Total number of MS raw files across all plates. Each raw file represents one sample or well.
+                                    Total number of MS raw files across all plates, every run as imported. Each raw file represents one sample or well.
                                 </TextBlock>
                             </ToolTip>
                         </Border.ToolTip>
@@ -178,7 +178,8 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                                    FontSize="10"
                                                    Foreground="#94a3b8"
                                                    Margin="0,2,0,0">
-                                            <Run Text="{Binding FileCount, StringFormat='{}{0} files'}"/>
+                                            <Run Text="{Binding FileCount, StringFormat='{}{0} raw files'}"
+                                                 ToolTip="Every run imported into this plate, from any report (counted from the raw files, not the report files)"/>
                                         </TextBlock>
                                     </Grid>
                                 </Border>
@@ -247,17 +248,16 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
 
                             <StackPanel Grid.Column="1" 
                                         Orientation="Horizontal">
-                                <TextBlock FontSize="11" Margin="0,0,20,0">
+                                <TextBlock FontSize="11" Margin="0,0,20,0"
+                                           ToolTip="Every run imported into this plate, from any report">
                                     <Run Text="Raw Files: " Foreground="#64748b"/>
                                     <Run x:Name="SelectedPlateRawFilesText" Text="0" FontWeight="SemiBold"/>
                                 </TextBlock>
-                                <TextBlock FontSize="11" Margin="0,0,20,0"
-                                           ToolTip="Protein groups identified in at least one of this plate's runs, each counted once, with the same filtering as the Explorer. n/a if the project data has not finished loading">
+                                <TextBlock x:Name="SelectedPlateProteinsLabel" FontSize="11" Margin="0,0,20,0">
                                     <Run Text="Distinct Proteins: " Foreground="#64748b"/>
                                     <Run x:Name="SelectedPlateProteinsText" Text="0" FontWeight="SemiBold"/>
                                 </TextBlock>
-                                <TextBlock FontSize="11" Margin="0,0,20,0"
-                                           ToolTip="Peptide sequences identified in at least one of this plate's runs, each counted once, with the same filtering as the Explorer. n/a for gene-matrix imports, or if the project data has not finished loading">
+                                <TextBlock x:Name="SelectedPlatePeptidesLabel" FontSize="11" Margin="0,0,20,0">
                                     <Run Text="Distinct Peptides: " Foreground="#64748b"/>
                                     <Run x:Name="SelectedPlatePeptidesText" Text="0" FontWeight="SemiBold"/>
                                 </TextBlock>

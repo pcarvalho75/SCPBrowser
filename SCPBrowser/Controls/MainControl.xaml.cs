@@ -151,10 +151,10 @@ namespace SCPBrowser
                         var importId = await new Services.ParquetDataService(databasePath).GetMostRecentImportIdAsync();
                         if (importId.HasValue)
                         {
-                            var existing = await classificationService.LoadCellTypeClassificationsAsync(importId.Value);
+                            var existing = await classificationService.LoadCellTypeClassificationsAsync();
                             if (existing != null && existing.Count > 0)
                             {
-                                await classificationService.DeleteAllCellTypeClassificationsAsync(importId.Value);
+                                await classificationService.DeleteAllCellTypeClassificationsAsync();
                                 clearedClassifications = true;
                             }
                         }

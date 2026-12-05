@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>SCPBrowser.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <!--
+    Tests that read GroundTruth2 or any other real data find it through the environment variable SCPBROWSER_DATA and
+    skip with a message when it is unset (see Infrastructure/TestData.cs). No data file belongs in this repository.
+    Tests that take more than about 20 seconds carry [Trait(TestCategory.Name, TestCategory.Slow)] so that a quick run
+    can leave them out with: dotnet test filter Category!=Slow.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SCPBrowser\SCPBrowser.csproj" />
+  </ItemGroup>
+
+  <!-- WPF projects leave System.IO out of the implicit usings (Path would clash with System.Windows.Shapes.Path);
+       tests use files far more often than shapes, so it is brought back here. -->
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

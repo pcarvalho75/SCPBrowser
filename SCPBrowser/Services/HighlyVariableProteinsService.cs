@@ -89,6 +89,38 @@ namespace SCPBrowser.Services
         #region Public Methods
 
         /// <summary>
+        /// The ranking the Explorer's HVP filter uses, computed over <paramref name="cells"/> only: the same parameters as
+        /// the filter pass (a pool of 2000, LOESS span 0.3, detected in at least 5% of the cells and in 20 of them),
+        /// then the <paramref name="count"/> scored proteins with the highest standardised variance, as the Explorer
+        /// takes them. Null when no protein could be scored on these cells (too few cells or proteins), so the caller
+        /// keeps the ranking it had rather than an arbitrary selection.
+        /// </summary>
+        public static HashSet<string> TopProteinsOver(ProteomicsData data, IReadOnlyCollection<string> cells, int count)
+        {
+            if (data == null || cells == null || cells.Count == 0)
+                return null;
+            var keep = cells as ISet<string> ?? new HashSet<string>(cells, StringComparer.Ordinal);
+            var matrix = new Dictionary<string, Dictionary<string, double>>();
+            foreach (var (protein, row) in data.ProteinQuantMatrix)
+            {
+                var inner = new Dictionary<string, double>();
+                foreach (var (run, value) in row)
+                    if (keep.Contains(run)) inner[run] = value;
+                if (inner.Count > 0)
+                    matrix[protein] = inner;
+            }
+            var results = new HighlyVariableProteinsService().FindHighlyVariableProteins(
+                matrix, nTopProteins: 2000, loessSpan: 0.3, minDetectionRate: 0.05, minAbsoluteDetections: 20);
+            if (!results.Any(h => h.IsScored))
+                return null;
+            return results.Where(h => h.IsScored)
+                .OrderByDescending(h => h.VarianceStandardized)
+                .Take(count)
+                .Select(h => h.ProteinId)
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        /// <summary>
         /// Identifies highly variable proteins using the Seurat v3 VST method.
         /// </summary>
         /// <param name="proteinMatrix">

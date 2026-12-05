@@ -95,6 +95,39 @@ namespace SCPBrowser.Tests.Plot
             Assert.Equal(1, pens);
         }
 
+        [Fact]
+        public void VisiblePoints_AreWhatTheLayerDraws_GreyWhileShown_NoneForAFrame()
+        {
+            var data = SyntheticProject.Create(20, 10, seed: 213);
+            for (int i = 0; i < data.RawFileNames.Count; i++)
+                data.BiologicalConditionPerFile[data.RawFileNames[i]] = i < 12 ? "A" : "B";
+            var options = new ScatterPlotOptions
+            {
+                UseLogLog = true, UseBioConditionColoring = true, BioConditionPerFile = data.BiologicalConditionPerFile,
+                BioConditionColorMap = new Dictionary<string, Color> { ["A"] = Colors.SteelBlue, ["B"] = Colors.IndianRed },
+                CheckedBioConditions = new HashSet<string> { "A" },
+            };
+
+            var (greyShown, greyHidden, hiddenConditions, frame) = Sta.Run(() =>
+            {
+                var plot = LaidOutPlot();
+                plot.UpdatePlot(data, options);
+                int shown = plot.VisiblePoints.Count;
+                plot.SetHideUnselected(true);
+                var visible = plot.VisiblePoints;
+                var conditions = visible.Select(p => p.BiologicalCondition).Distinct().ToList();
+                // A UMAP of 10 cells cannot be computed: the view is a frame that says why, with no point on it.
+                var small = LaidOutPlot();
+                small.UpdatePlot(SyntheticProject.Create(10, 10), new ScatterPlotOptions { UseUmapView = true });
+                return (shown, visible.Count, conditions, small.VisiblePoints.Count);
+            });
+
+            Assert.Equal(20, greyShown);
+            Assert.Equal(12, greyHidden);
+            Assert.Equal(new[] { "A" }, hiddenConditions);
+            Assert.Equal(0, frame);
+        }
+
         public static IEnumerable<object[]> PointStates() => new[]
         {
             // Inside, outline, opacity, diameter: an included point, a grey dot, a grey dot with a module colour inside,

@@ -133,6 +133,14 @@ namespace SCPBrowser
         private List<DataPoint> _dataPoints;
         /// <summary>Draws every point of the view as one visual; the points carry their drawing state.</summary>
         private readonly PointLayer _pointLayer = new();
+
+        /// <summary>
+        /// The points on screen now: those the point layer draws, while it is on the canvas. Hidden points (grey dots
+        /// with Hide Grey Dots on) are not among them, and a view drawn as a message frame (an embedding that could not
+        /// be computed) has none. Reads only.
+        /// </summary>
+        public IReadOnlyList<DataPoint> VisiblePoints =>
+            ReferenceEquals(_pointLayer.Parent, PlotCanvas) ? _pointLayer.DrawnPoints : Array.Empty<DataPoint>();
         private PlotRenderer _plotRenderer;
         /// <summary>
         /// The embedding on screen: a finished computation, adopted on the UI thread and not changed afterwards, so the

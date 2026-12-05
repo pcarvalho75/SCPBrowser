@@ -58,7 +58,7 @@ public class DecisionMarginTests(ITestOutputHelper output)
         Assert.Equal("decision margin 0.013 (0.912 H1975 against 0.899 R67)", ClassifierMethods.DescribeConfidence(result));
 
         result.Scores.Remove("R67");
-        Assert.Equal("decision margin 0.013 (0.912 H1975, no other class scored)", ClassifierMethods.DescribeConfidence(result));
+        Assert.Equal("decision margin 0.013 (0.912 H1975; runner-up not available)", ClassifierMethods.DescribeConfidence(result));
 
         // A Profile result stored before the margin had its own field: its confidence held the margin.
         var old = new CellTypePredictionResult { ScorerMethod = "Profile", Confidence = 0.02 };
@@ -66,6 +66,68 @@ public class DecisionMarginTests(ITestOutputHelper output)
 
         var qscore = new CellTypePredictionResult { ScorerMethod = "Quantitative", Confidence = 0.912 };
         Assert.Equal($"{0.912:P1} confidence", ClassifierMethods.DescribeConfidence(qscore));
+    }
+
+    /// <summary>
+    /// A result shown as Undetermined under the confidence threshold keeps its stored order, so its runner-up is still the
+    /// second class, never the classifier's own call.
+    /// </summary>
+    [Fact]
+    public void TheRunnerUpIsTheSecondStoredClassWhateverLabelIsShown()
+    {
+        var stored = new CellTypePredictionResult { ScorerMethod = "Standard", TopCellType = "A", Confidence = 0.55 };
+        stored.Scores["A"] = new CellTypeScore { CompositeScore = 0.55 };
+        stored.Scores["B"] = new CellTypeScore { CompositeScore = 0.45 };
+        stored.TopScore = stored.Scores["A"];
+
+        var shown = ConfidenceThresholdView.Apply(new Dictionary<string, CellTypePredictionResult> { ["run"] = stored }, 0.60)!["run"];
+
+        Assert.Equal("Undetermined", shown.TopCellType);
+        Assert.Equal("B", ClassifierMethods.RunnerUp(shown).Class);
+        Assert.Equal(0.45, ClassifierMethods.RunnerUp(shown).Score.CompositeScore);
+        Assert.Null(ClassifierMethods.RunnerUp(new CellTypePredictionResult()).Class);
+    }
+
+    /// <summary>
+    /// The real export path: the diagnostics are written from the labels as shown, here a QScore classification under a
+    /// threshold above every confidence, so every cell is shown as Undetermined; the runner-up columns still name the
+    /// second stored class and its score, and the decision margin column stays blank for a method that has none.
+    /// </summary>
+    [Fact]
+    public async Task TheExportUnderAThresholdNamesTheStoredRunnerUp()
+    {
+        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 5, genes: 100, seed: 91);
+        var labels = data.BiologicalConditionPerFile.ToDictionary(kv => kv.Key, kv => kv.Value);
+        var reference = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, labels));
+        string path = await TestProjects.CreateWithReferenceAsync(reference);
+        await TestProjects.AddRunsAsync(path, data.RawFileNames, "Quantitative");
+        string export = Path.Combine(Path.GetDirectoryName(path)!, "diagnostics.tsv");
+
+        var stored = await Task.Run(async () =>
+        {
+            var manager = new CellTypeClassificationManager();
+            await manager.LoadDatabaseAsync(path);
+            var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, forceRecompute: true);
+            var shown = ConfidenceThresholdView.Apply(predictions, 1.01)!;
+            await manager.ExportClassificationDiagnosticsAsync(export, shown, data);
+            return predictions;
+        });
+        SqlitePools.Release(path);
+
+        var lines = File.ReadAllLines(export);
+        var header = lines[0].Split('\t');
+        int predicted = Array.IndexOf(header, "PredictedCellType"), runnerUp = Array.IndexOf(header, "RunnerUp"),
+            runnerUpScore = Array.IndexOf(header, "RunnerUpScore"), margin = Array.IndexOf(header, "DecisionMargin");
+        foreach (var row in lines.Skip(1).Select(l => l.Split('\t')))
+        {
+            var result = stored[row[0]];
+            var second = result.Scores.Skip(1).First();
+            Assert.Equal("Undetermined", row[predicted]);
+            Assert.NotEqual(result.TopCellType, row[runnerUp]);
+            Assert.Equal(second.Key, row[runnerUp]);
+            Assert.Equal(second.Value.CompositeScore.ToString("F4", CultureInfo.InvariantCulture), row[runnerUpScore]);
+            Assert.Equal("", row[margin]);
+        }
     }
 
     /// <summary>
@@ -188,7 +250,7 @@ public class DecisionMarginTests(ITestOutputHelper output)
         {
             Assert.True(double.IsNaN(p.DecisionMargin));
             Assert.Equal(0.02, p.Confidence);
-            Assert.Equal("decision margin 0.020 (0.900 C0, no other class scored)", ClassifierMethods.DescribeConfidence(p));
+            Assert.Equal("decision margin 0.020 (0.900 C0; runner-up not available)", ClassifierMethods.DescribeConfidence(p));
         });
     }
 

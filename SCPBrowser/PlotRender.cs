@@ -337,6 +337,9 @@ namespace SCPBrowser
             IsHitTestVisible = false;
         }
 
+        /// <summary>The points this layer draws: those it was given that are not hidden, in drawing order.</summary>
+        public IReadOnlyList<DataPoint> DrawnPoints => _points.Where(p => p != null && !p.IsHidden).ToList();
+
         /// <summary>Draws these points from now on; their drawing state is read at each render.</summary>
         public void Show(IReadOnlyList<DataPoint> points)
         {

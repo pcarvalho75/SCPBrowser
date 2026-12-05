@@ -74,14 +74,225 @@ namespace SCPBrowser
         public HashSet<string> CheckedCellTypes => _checkedCellTypes;
         public HashSet<string> CheckedPlates => _checkedPlates;
 
+        // The values the user has unticked, per legend category. Every other value is ticked, including values that
+        // appear later (a condition imported afterwards, a cell type from a new classification), so "all ticked" is an
+        // empty unticked set: stated, never inferred from an empty ticked set. The ticked sets above are derived from
+        // these on every refresh and are what the plot applies; an empty ticked set means none is ticked.
+        private readonly HashSet<string> _untickedCellTypes = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _untickedBioConditions = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _untickedPlates = new(StringComparer.Ordinal);
+
+        // A project saved before the unticked values were kept stored the ticked values instead. Those lists wait here
+        // until the category's values are known, and are then turned into unticked values and saved in the new form.
+        private HashSet<string> _restoredTickedCellTypes;
+        private HashSet<string> _restoredTickedBioConditions;
+        private HashSet<string> _restoredTickedPlates;
+
+        /// <summary>Setting keys of the unticked values (escaped lists, see <see cref="SerializeLegendValues"/>).</summary>
+        public const string UntickedCellTypesKey = "UntickedCellTypes";
+        public const string UntickedBioConditionsKey = "UntickedBioConditions";
+        public const string UntickedPlatesKey = "UntickedPlates";
+
+        private HashSet<string> UntickedOf(HashSet<string> ticked) =>
+            ReferenceEquals(ticked, _checkedCellTypes) ? _untickedCellTypes
+            : ReferenceEquals(ticked, _checkedPlates) ? _untickedPlates
+            : _untickedBioConditions;
+
+        private HashSet<string> RestoredTickedOf(HashSet<string> ticked) =>
+            ReferenceEquals(ticked, _checkedCellTypes) ? _restoredTickedCellTypes
+            : ReferenceEquals(ticked, _checkedPlates) ? _restoredTickedPlates
+            : _restoredTickedBioConditions;
+
+        private void SetRestoredTicked(HashSet<string> ticked, HashSet<string> value)
+        {
+            if (ReferenceEquals(ticked, _checkedCellTypes)) _restoredTickedCellTypes = value;
+            else if (ReferenceEquals(ticked, _checkedPlates)) _restoredTickedPlates = value;
+            else _restoredTickedBioConditions = value;
+        }
+
+        private IEnumerable<HashSet<string>> TickedSets => new[] { _checkedCellTypes, _checkedBioConditions, _checkedPlates };
+
+        /// <summary>Every value of every category ticked (new data, Select All).</summary>
+        private void TickAll()
+        {
+            foreach (var ticked in TickedSets)
+            {
+                UntickedOf(ticked).Clear();
+                SetRestoredTicked(ticked, null);
+            }
+        }
+
+        /// <summary>Every value shown in every category unticked (Clear Selection, an emptied selection).</summary>
+        private void UntickAllShown()
+        {
+            foreach (var ticked in TickedSets)
+            {
+                UntickedOf(ticked).UnionWith(LegendValues(ticked));
+                SetRestoredTicked(ticked, null);
+            }
+        }
+
+        /// <summary>The values a legend category can show now.</summary>
+        private List<string> LegendValues(HashSet<string> set)
+        {
+            if (ReferenceEquals(set, _checkedCellTypes))
+                return _cellTypeColorMap?.Keys.ToList() ?? new List<string>();
+            if (ReferenceEquals(set, _checkedPlates))
+                return _plateMappingPerFile != null ? GeneratePlateColorMap().Keys.ToList() : new List<string>();
+            return _currentData?.BiologicalConditionPerFile?.Values
+                .Where(c => !string.IsNullOrEmpty(c)).Distinct().ToList() ?? new List<string>();
+        }
+
+        /// <summary>
+        /// Makes each ticked set hold the values its category can show now, less the unticked ones. The sets are shared
+        /// with the plot's options, so they are filled in place. A ticked list restored from an older project becomes
+        /// unticked values here, once the category has values, and the new form is saved.
+        /// </summary>
+        private void SyncTickedSets()
+        {
+            var migrated = new List<HashSet<string>>();
+            foreach (var ticked in TickedSets)
+            {
+                var values = LegendValues(ticked);
+                var unticked = UntickedOf(ticked);
+                var restored = RestoredTickedOf(ticked);
+                if (restored != null && values.Count > 0)
+                {
+                    unticked.Clear();
+                    unticked.UnionWith(values.Where(v => !restored.Contains(v)));
+                    SetRestoredTicked(ticked, null);
+                    migrated.Add(ticked);
+                }
+
+                ticked.Clear();
+                foreach (var value in values)
+                    if (!unticked.Contains(value))
+                        ticked.Add(value);
+            }
+            if (migrated.Count > 0)
+                SaveLegendCategoriesAsync(migrated);
+        }
+
+        /// <summary>The setting keys of one legend category: its unticked values, and the ticked list older versions read.</summary>
+        private (string Unticked, string OldTicked) LegendKeysOf(HashSet<string> ticked) =>
+            ReferenceEquals(ticked, _checkedCellTypes) ? (UntickedCellTypesKey, "CheckedCellTypes")
+            : ReferenceEquals(ticked, _checkedPlates) ? (UntickedPlatesKey, "CheckedPlates")
+            : (UntickedBioConditionsKey, "CheckedBioConditions");
+
+        /// <summary>
+        /// Writes the legend keys of the given categories and nothing else: a category whose older ticked list is still
+        /// waiting for its values is skipped, so neither its new key nor its old list is written over before it has
+        /// been converted.
+        /// </summary>
+        private async Task SaveLegendKeysAsync(IEnumerable<HashSet<string>> categories)
+        {
+            if (_databaseService == null) return;
+            foreach (var ticked in categories.ToList())
+            {
+                if (RestoredTickedOf(ticked) != null)
+                    continue;
+                var (untickedKey, oldKey) = LegendKeysOf(ticked);
+                await _databaseService.SetSettingAsync(untickedKey, SerializeLegendValues(UntickedOf(ticked)));
+                // The ticked list in the form older versions of the app read.
+                await _databaseService.SetSettingAsync(oldKey, string.Join(",", ticked));
+            }
+        }
+
+        /// <summary>Saves the categories an older project's lists were just converted for; no other setting.</summary>
+        private async void SaveLegendCategoriesAsync(IEnumerable<HashSet<string>> categories)
+        {
+            try
+            {
+                await SaveLegendKeysAsync(categories);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[SaveLegendCategoriesAsync] {ex}");
+            }
+        }
+
+        /// <summary>After the user ticks or unticks one value in the legend.</summary>
+        private void NoteLegendTick(HashSet<string> ticked, string value, bool isTicked)
+        {
+            if (isTicked)
+                UntickedOf(ticked).Remove(value);
+            else
+                UntickedOf(ticked).Add(value);
+        }
+
+        /// <summary>A list of legend values for a setting: each value escaped, so a name holding a comma stays one value.</summary>
+        public static string SerializeLegendValues(IEnumerable<string> values) =>
+            string.Join(",", values.OrderBy(v => v, StringComparer.Ordinal).Select(Uri.EscapeDataString));
+
+        /// <summary>Reads a list written by <see cref="SerializeLegendValues"/>.</summary>
+        public static HashSet<string> ParseLegendValues(string text) =>
+            new(string.IsNullOrEmpty(text)
+                    ? Enumerable.Empty<string>()
+                    : text.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString),
+                StringComparer.Ordinal);
+
+        /// <summary>
+        /// Restores the legend saved with the project: the unticked values when the project has them, otherwise the
+        /// ticked lists older versions wrote (an empty list meant all ticked), which are converted once the values are
+        /// known. Values imported after the save are therefore ticked.
+        /// </summary>
+        public async Task RestoreLegendStateAsync(ProjectDatabaseService db)
+        {
+            if (db == null) return;
+
+            // Each category on its own: its unticked values when they were saved, otherwise the ticked list an older
+            // version wrote (comma separated and unescaped), otherwise nothing (all ticked).
+            var saved = new List<(HashSet<string> Ticked, string Unticked, string OldTicked)>();
+            foreach (var ticked in TickedSets.ToList())
+            {
+                var (untickedKey, oldKey) = LegendKeysOf(ticked);
+                string unticked = await db.GetSettingAsync(untickedKey);
+                string old = unticked == null ? await db.GetSettingAsync(oldKey) : null;
+                saved.Add((ticked, unticked, old));
+            }
+
+            _suppressCheckboxEvents = true;
+            try
+            {
+                foreach (var (ticked, untickedText, oldText) in saved)
+                {
+                    var unticked = UntickedOf(ticked);
+                    if (untickedText != null)
+                    {
+                        SetRestoredTicked(ticked, null);
+                        unticked.Clear();
+                        unticked.UnionWith(ParseLegendValues(untickedText));
+                    }
+                    else if (oldText != null)
+                    {
+                        // An empty list meant "all ticked"; a non-empty one is exactly what was ticked, converted once
+                        // the category's values are known.
+                        var oldList = new HashSet<string>(oldText.Split(',').Where(v => !string.IsNullOrEmpty(v)), StringComparer.Ordinal);
+                        unticked.Clear();
+                        SetRestoredTicked(ticked, oldList.Count == 0 ? null : oldList);
+                    }
+                    else
+                    {
+                        // Nothing saved for this category in this project: all ticked, whatever an earlier project left.
+                        SetRestoredTicked(ticked, null);
+                        unticked.Clear();
+                    }
+                }
+                SyncTickedSets();
+            }
+            finally
+            {
+                _suppressCheckboxEvents = false;
+            }
+            ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: false);
+        }
+
         private async void SaveCheckedStatesAsync()
         {
             try
             {
                 if (_databaseService == null) return;
-                await _databaseService.SetSettingAsync("CheckedCellTypes", string.Join(",", _checkedCellTypes));
-                await _databaseService.SetSettingAsync("CheckedBioConditions", string.Join(",", _checkedBioConditions));
-                await _databaseService.SetSettingAsync("CheckedPlates", string.Join(",", _checkedPlates));
+                await SaveLegendKeysAsync(TickedSets);
                 // Persisted with the checked sets because it belongs to the same decision: together they define
                 // WHICH cells the embedding is built from, so restoring one without the other would reopen the
                 // project showing a different cohort than the user left it in.
@@ -281,21 +492,16 @@ namespace SCPBrowser
                 // HashSet objects. If we replace them with new instances, the options
                 // object keeps pointing to the old ones, causing resize to use stale
                 // filter state (all items checked) instead of the restored state.
-                if (cellTypes != null)
+                // Ticked lists as older versions saved them: an empty list meant "all ticked", a non-empty list is
+                // exactly what was ticked, to be turned into unticked values once the category's values are known.
+                foreach (var (ticked, list) in new[] { (_checkedCellTypes, cellTypes), (_checkedBioConditions, bioConditions), (_checkedPlates, plates) })
                 {
-                    _checkedCellTypes.Clear();
-                    foreach (var ct in cellTypes) _checkedCellTypes.Add(ct);
+                    if (list == null)
+                        continue;
+                    UntickedOf(ticked).Clear();
+                    SetRestoredTicked(ticked, list.Count == 0 ? null : new HashSet<string>(list, StringComparer.Ordinal));
                 }
-                if (bioConditions != null)
-                {
-                    _checkedBioConditions.Clear();
-                    foreach (var bc in bioConditions) _checkedBioConditions.Add(bc);
-                }
-                if (plates != null)
-                {
-                    _checkedPlates.Clear();
-                    foreach (var p in plates) _checkedPlates.Add(p);
-                }
+                SyncTickedSets();
             }
             finally
             {
@@ -749,6 +955,19 @@ namespace SCPBrowser
             SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
         }
 
+        /// <summary>
+        /// Forgets what the Explorer holds of the previous project and that would otherwise outlive the switch: the
+        /// lasso and the legend state. Called when another project opens, before any of its data arrives (a project
+        /// without data never sends any, so new data alone cannot be the signal).
+        /// </summary>
+        public void ResetForNewProject()
+        {
+            ScatterPlot.ClearLasso();
+            _isLassoActive = false;
+            // The legend state, including an older list still waiting to be converted, belongs to the old project.
+            TickAll();
+        }
+
         public void UpdateChart(ProteomicsData data)
         {
             UpdateChart(data, clearSelections: true);
@@ -782,8 +1001,11 @@ namespace SCPBrowser
                 _checkedCellTypes.Clear();
                 _checkedBioConditions.Clear();
                 _checkedPlates.Clear();
+                TickAll();
                 _currentSelectedPoints.Clear();
                 _bioConditionColorMap = null;
+                // The lasso is a selection too: its cells may not exist in the new data.
+                ScatterPlot.ClearLasso();
             }
 
             _currentData = data;
@@ -1091,8 +1313,6 @@ namespace SCPBrowser
             if (colorMap == null || colorMap.Count == 0)
                 return;
 
-            // If no items are currently checked, check all by default
-            bool checkAllByDefault = _checkedPlates.Count == 0;
 
             // Sort by count descending, then alphabetically as tiebreaker
             var sortedItems = counts != null && counts.Count > 0
@@ -1102,12 +1322,9 @@ namespace SCPBrowser
 
             foreach (var item in sortedItems)
             {
-                bool isChecked = checkAllByDefault || _checkedPlates.Contains(item.Key);
-
-                if (checkAllByDefault)
-                {
+                bool isChecked = !_untickedPlates.Contains(item.Key);
+                if (isChecked)
                     _checkedPlates.Add(item.Key);
-                }
 
                 var checkBox = new CheckBox
                 {
@@ -1124,9 +1341,8 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         _checkedPlates.Add(key);
-                        ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
-                        UpdateExcludedRunsGrid();
-                        SaveCheckedStatesAsync();
+                        NoteLegendTick(_checkedPlates, key, isTicked: true);
+                        OnLegendChecksChanged();
                     }
                 };
 
@@ -1138,9 +1354,8 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         _checkedPlates.Remove(key);
-                        ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
-                        UpdateExcludedRunsGrid();
-                        SaveCheckedStatesAsync();
+                        NoteLegendTick(_checkedPlates, key, isTicked: false);
+                        OnLegendChecksChanged();
                     }
                 };
 
@@ -1454,7 +1669,20 @@ namespace SCPBrowser
         private Dictionary<string, Color> GenerateBioConditionColorMap()
         {
             if (_bioConditionColorMap != null && _bioConditionColorMap.Count > 0)
+            {
+                // A condition that appeared since the map was made (an import into the open project) gets a colour too,
+                // so the legend has a box for every condition on the plot; the existing colours are kept.
+                if (_currentData?.BiologicalConditionPerFile != null)
+                {
+                    foreach (var condition in _currentData.BiologicalConditionPerFile.Values
+                                 .Where(c => !string.IsNullOrEmpty(c)).Distinct().OrderBy(c => c))
+                    {
+                        if (!_bioConditionColorMap.ContainsKey(condition))
+                            _bioConditionColorMap[condition] = _colorPalette[_bioConditionColorMap.Count % _colorPalette.Length];
+                    }
+                }
                 return _bioConditionColorMap;
+            }
 
             if (_currentData == null || _currentData.BiologicalConditionPerFile.Count == 0)
                 return new Dictionary<string, Color>();
@@ -1550,8 +1778,6 @@ namespace SCPBrowser
             if (colorMap == null || colorMap.Count == 0)
                 return;
 
-            // If no items are currently checked, check all by default
-            bool checkAllByDefault = checkedItems.Count == 0;
 
             // Sort by count descending, then alphabetically as tiebreaker
             var sortedItems = counts != null && counts.Count > 0
@@ -1561,14 +1787,9 @@ namespace SCPBrowser
 
             foreach (var item in sortedItems)
             {
-                // Check by default if no previous selection, otherwise use existing state
-                bool isChecked = checkAllByDefault || checkedItems.Contains(item.Key);
-
-                // Add to checkedItems if checking by default
-                if (checkAllByDefault)
-                {
+                bool isChecked = !UntickedOf(checkedItems).Contains(item.Key);
+                if (isChecked)
                     checkedItems.Add(item.Key);
-                }
 
                 var checkBox = new CheckBox
                 {
@@ -1585,9 +1806,8 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         checkedItems.Add(key);
-                        ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
-                        UpdateExcludedRunsGrid();
-                        SaveCheckedStatesAsync();
+                        NoteLegendTick(checkedItems, key, isTicked: true);
+                        OnLegendChecksChanged();
                     }
                 };
 
@@ -1599,9 +1819,8 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         checkedItems.Remove(key);
-                        ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
-                        UpdateExcludedRunsGrid();
-                        SaveCheckedStatesAsync();
+                        NoteLegendTick(checkedItems, key, isTicked: false);
+                        OnLegendChecksChanged();
                     }
                 };
 
@@ -1808,29 +2027,9 @@ namespace SCPBrowser
             var selectedColorItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             string colorMode = selectedColorItem?.Tag?.ToString() ?? "TargetRatio";
 
-            // Initialize ALL checked sets with all available values if they're empty
-            // This ensures filters work correctly even before user opens that category's panel
-            if (_checkedBioConditions.Count == 0 && _currentData.BiologicalConditionPerFile != null)
-            {
-                var uniqueConditions = _currentData.BiologicalConditionPerFile.Values
-                    .Where(c => !string.IsNullOrEmpty(c))
-                    .Distinct();
-                foreach (var condition in uniqueConditions)
-                    _checkedBioConditions.Add(condition);
-            }
-
-            if (_checkedPlates.Count == 0 && _plateMappingPerFile != null)
-            {
-                var plateColorMap = GeneratePlateColorMap();
-                foreach (var plateName in plateColorMap.Keys)
-                    _checkedPlates.Add(plateName);
-            }
-
-            if (_checkedCellTypes.Count == 0 && _cellTypeColorMap != null)
-            {
-                foreach (var cellType in _cellTypeColorMap.Keys)
-                    _checkedCellTypes.Add(cellType);
-            }
+            // Each category's ticked set: every value it can show now less the unticked ones, so new values arrive
+            // ticked. An empty set is not read as "all": it means nothing is ticked, and the plot greys accordingly.
+            SyncTickedSets();
 
             // The k selector is only relevant in k-means mode.
             KMeansPanel.Visibility = colorMode == "KMeans" ? Visibility.Visible : Visibility.Collapsed;
@@ -1842,8 +2041,7 @@ namespace SCPBrowser
                 CheckboxScrollViewer.Visibility = Visibility.Visible;
                 ContaminantRatioLegendPanel.Visibility = Visibility.Collapsed;
                 DistributionPieChart.Visibility = Visibility.Visible;
-                if (BioConditionCheckboxes.Children.Count == 0)
-                    PopulateBioConditionCheckboxes();
+                RebuildLegend(PopulateBioConditionCheckboxes);
                 UpdatePieChart("BioCondition");
                 BioConditionPanel.Visibility = Visibility.Visible;
             }
@@ -1853,8 +2051,7 @@ namespace SCPBrowser
                 CheckboxScrollViewer.Visibility = Visibility.Visible;
                 ContaminantRatioLegendPanel.Visibility = Visibility.Collapsed;
                 DistributionPieChart.Visibility = Visibility.Visible;
-                if (BioConditionCheckboxes.Children.Count == 0)
-                    PopulateCellTypeCheckboxes();
+                RebuildLegend(PopulateCellTypeCheckboxes);
                 UpdatePieChart("CellType");
                 BioConditionPanel.Visibility = Visibility.Visible;
             }
@@ -1864,8 +2061,7 @@ namespace SCPBrowser
                 CheckboxScrollViewer.Visibility = Visibility.Visible;
                 ContaminantRatioLegendPanel.Visibility = Visibility.Collapsed;
                 DistributionPieChart.Visibility = Visibility.Visible;
-                if (BioConditionCheckboxes.Children.Count == 0)
-                    PopulatePlateCheckboxes();
+                RebuildLegend(PopulatePlateCheckboxes);
                 UpdatePieChart("Plate");
                 BioConditionPanel.Visibility = Visibility.Visible;
             }
@@ -2010,6 +2206,21 @@ namespace SCPBrowser
                 // A redraw that failed leaves the previous picture under a header that no longer describes it: say so.
                 _drawFailure = ex.GetBaseException().Message;
                 RewriteHeader();
+            }
+        }
+
+        /// <summary>The legend is rebuilt from the sets on every pass, so its boxes always show what the plot applies.</summary>
+        private void RebuildLegend(Action populate)
+        {
+            bool suppressed = _suppressCheckboxEvents;
+            _suppressCheckboxEvents = true;
+            try
+            {
+                populate();
+            }
+            finally
+            {
+                _suppressCheckboxEvents = suppressed;
             }
         }
 
@@ -2322,7 +2533,8 @@ namespace SCPBrowser
                 // Clear polygon selection
                 ScatterPlot.ClearSelection();
 
-                // Clear checkbox selections
+                // Clear checkbox selections: nothing is ticked now, and a refresh keeps it that way.
+                UntickAllShown();
                 _checkedCellTypes.Clear();
                 _checkedBioConditions.Clear();
                 _checkedPlates.Clear();
@@ -2357,29 +2569,21 @@ namespace SCPBrowser
 
             try
             {
-                ScatterPlot.SelectAll();
-
-                // Determine which checked set the current checkboxes belong to
-                var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
-                string colorMode = selectedItem?.Tag?.ToString() ?? "TargetRatio";
-
-                HashSet<string> activeSet = colorMode switch
+                // Every category, not only the one on screen: a population unticked under another colour mode would
+                // otherwise stay greyed after Select All.
+                TickAll();
+                SyncTickedSets();
+                RebuildLegend(RefreshCheckboxUI);
+                if (LegendChecksDefineEmbeddingCohort())
                 {
-                    "CellType" => _checkedCellTypes,
-                    "Plate" => _checkedPlates,
-                    _ => _checkedBioConditions
-                };
-
-                activeSet.Clear();
-
-                foreach (var child in BioConditionCheckboxes.Children)
+                    // With grey dots hidden in PCA or UMAP the populations unticked before are missing from the
+                    // embedding itself: the refresh path recomputes it with every cell, as a legend tick does.
+                    ScatterPlot.ClearLasso();
+                    RefreshChart();
+                }
+                else
                 {
-                    if (child is CheckBox cb)
-                    {
-                        cb.IsChecked = true;
-                        if (cb.Tag is string tag)
-                            activeSet.Add(tag);
-                    }
+                    ScatterPlot.SelectAll();
                 }
 
                 _isLassoActive = false;
@@ -2390,6 +2594,36 @@ namespace SCPBrowser
             {
                 _suppressCheckboxEvents = false;
             }
+            SaveCheckedStatesAsync();
+        }
+
+        /// <summary>
+        /// After a legend tick changed which populations are checked. With grey dots hidden in PCA or UMAP the checked
+        /// populations decide which cells build the embedding, so the change goes through the refresh path, which
+        /// recomputes the embedding from the cells left; otherwise only the greying changes.
+        /// </summary>
+        private void OnLegendChecksChanged()
+        {
+            if (LegendChecksDefineEmbeddingCohort())
+            {
+                // The pass redraws, recomputes and rebuilds the excluded-runs grid itself.
+                RefreshChart();
+            }
+            else
+            {
+                ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
+                UpdateExcludedRunsGrid();
+            }
+            SaveCheckedStatesAsync();
+        }
+
+        /// <summary>True when the legend's checked populations decide which cells enter the embedding on screen.</summary>
+        private bool LegendChecksDefineEmbeddingCohort()
+        {
+            if (_currentData == null || HideGreyDotsCheckBox.IsChecked != true)
+                return false;
+            string viewMode = (ViewModeComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+            return viewMode == "PCA" || viewMode == "UMAP";
         }
 
         private bool _hideGreyRecomputing;
@@ -2612,18 +2846,18 @@ namespace SCPBrowser
             }
             else
             {
-                // Selection is empty - clear ALL filter sets if any were checked.
-                // All three sets must be cleared together for consistency.
-                // The Clear button handler (ClearSelectionButton_Click) already clears
-                // all three; this keeps the SelectionChanged path in sync.
+                // Selection is empty. Only a clear the user asked for (a click on blank plot area) erases the legend
+                // choices, as the Clear button does; an empty intersection of the legend's own choices is a cohort
+                // like any other, and erasing it would lose choices that re-ticking one box should bring back.
                 bool hadCheckedItems = _checkedCellTypes.Count > 0 || _checkedBioConditions.Count > 0 || _checkedPlates.Count > 0;
 
-                if (hadCheckedItems)
+                if (hadCheckedItems && e.ClearedByUser)
                 {
 
                     _suppressCheckboxEvents = true;
                     try
                     {
+                        UntickAllShown();
                         _checkedCellTypes.Clear();
                         _checkedBioConditions.Clear();
                         _checkedPlates.Clear();

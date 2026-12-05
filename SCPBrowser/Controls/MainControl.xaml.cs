@@ -750,6 +750,30 @@ namespace SCPBrowser
         /// What the Protein Groups tab shows: its per-run bar chart (the runs, the bars greyed out, plates and plate
         /// colours) and the cutoff boxes. Reads only.
         /// </summary>
+        /// <summary>
+        /// Forgets what the Protein Groups tab keeps of the open project (its data, file paths, classifications, GO
+        /// results, database and plate maps) and clears its charts, so nothing of it shows under the next project.
+        /// Registered as this tab's reset for a project switch.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            _currentData = null;
+            _loadedData = null;
+            AnalysisData = null;
+            BackgroundRemoval = null;
+            _currentFilePath = null;
+            _currentFileDirectory = null;
+            _allParquetFilePaths = null;
+            _cellTypePredictions = null;
+            _goEnrichmentResults = null;
+            _projectDatabasePath = null;
+            _databaseService = null;
+            _rawFileToPlateId = null;
+            _plateIdToName = null;
+            ProteinHistogram.Clear();
+            ProteinDistribution.Clear();
+        }
+
         public Models.ViewState DescribeState()
         {
             var state = ProteinHistogram.DescribeState("Protein Groups");

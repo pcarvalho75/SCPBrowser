@@ -68,6 +68,8 @@ namespace PCANipals
             int[] iterations = new int[nComponents];
             int[,] supportPerScore = new int[n, nComponents];
             bool allConverged = true;
+            bool[] componentConverged = new bool[nComponents];
+            Array.Fill(componentConverged, true);
 
             // Buffers
             double[] t = new double[n];
@@ -102,6 +104,7 @@ namespace PCANipals
                 {
                     iterations[h] = 0;
                     allConverged = false; // could not initialize a valid component
+                    componentConverged[h] = false;
                     break;
                 }
 
@@ -141,7 +144,11 @@ namespace PCANipals
                 }
 
                 iterations[h] = converged ? Math.Min(iter + 1, maxIterations) : Math.Min(iter + 1, maxIterations);
-                if (!converged) allConverged = false;
+                if (!converged)
+                {
+                    allConverged = false;
+                    componentConverged[h] = false;
+                }
 
                 // Store component (even if not converged, caller can inspect Converged/Iterations)
                 for (int i = 0; i < n; i++) scores[i, h] = t[i];
@@ -158,6 +165,7 @@ namespace PCANipals
                     // Clamp and mark as non-converged overall (pathological missingness / degeneracy)
                     sseAfter = sseBefore;
                     allConverged = false;
+                    componentConverged[h] = false;
                 }
 
                 residualSse = sseAfter;
@@ -185,6 +193,7 @@ namespace PCANipals
                 VarianceExplained = varianceExplained,
                 Iterations = iterations,
                 Converged = allConverged,
+                ComponentConverged = componentConverged,
 
                 Means = means,
                 StandardDeviations = stds,

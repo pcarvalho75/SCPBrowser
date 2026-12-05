@@ -894,6 +894,7 @@ namespace SCPBrowser
             // Bar chart shows plate-filtered data (all bars) with visual cutoff
             var dataForBarChart = _dataFilterService.PlateFilteredData ?? _dataFilterService.FilteredData;
             MainControlTab.SetExcludedRuns(_dataFilterService.ManuallyExcludedRuns);
+            MainControlTab.SetContaminantExclusions(_dataFilterService.ContaminantRatioExcludedRuns, _dataFilterService.ContaminantRatioCutoff);
             MainControlTab.UpdateChart(dataForBarChart, _dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
 
             // Pass HVP results to PeptideTicTab before updating chart

@@ -56,6 +56,7 @@ namespace SCPBrowser
         /// </summary>
         private bool _hvpUnscored;
         private Dictionary<string, int> _plateMappingPerFile;
+        private readonly Dictionary<int, string> _plateIdToName = new Dictionary<int, string>();
         private HashSet<string> _checkedPlates = new HashSet<string>();
         private ProjectDatabaseService _databaseService;
         private DimensionReductionSettings? _dimRedSettings;
@@ -415,12 +416,27 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Sets the plate mapping for batch effect correction (plate = batch)
+        /// Sets each run's plate id (batch correction uses it as the batch) and each plate id's name, both taken from
+        /// the filter service, so the Explorer puts a run on the same plate as the histogram does.
         /// </summary>
-        public void SetPlateMapping(Dictionary<string, int> plateMapping)
+        public void SetPlateMapping(Dictionary<string, int> plateMapping, IReadOnlyDictionary<int, string> plateIdToName)
         {
             _plateMappingPerFile = plateMapping ?? new Dictionary<string, int>();
+            _plateIdToName.Clear();
+            if (plateIdToName != null)
+                foreach (var kvp in plateIdToName)
+                    _plateIdToName[kvp.Key] = kvp.Value;
         }
+
+        /// <summary>The plate name of each run, as the Explorer colours, filters and lists it.</summary>
+        public Dictionary<string, string> GetPlateNamePerRun() => GeneratePlatePerFile();
+
+        /// <summary>
+        /// Name shown for a plate id: its registered name, or "Plate {id}" when the id has none (the rule the
+        /// histogram legend uses).
+        /// </summary>
+        public static string PlateDisplayName(int plateId, IReadOnlyDictionary<int, string> plateIdToName) =>
+            plateIdToName != null && plateIdToName.TryGetValue(plateId, out var name) ? name : $"Plate {plateId}";
 
         public void SetContaminantRatioExcludedRuns(HashSet<string> excludedRuns)
         {
@@ -1460,7 +1476,7 @@ namespace SCPBrowser
             for (int i = 0; i < uniquePlateIds.Count; i++)
             {
                 int plateId = uniquePlateIds[i];
-                string plateName = $"Plate {plateId}";
+                string plateName = PlateDisplayName(plateId, _plateIdToName);
                 colorMap[plateName] = PlateFilterControl.PlateColorPalette[i % PlateFilterControl.PlateColorPalette.Length];
             }
 
@@ -1977,28 +1993,11 @@ namespace SCPBrowser
             if (_plateMappingPerFile == null || _plateMappingPerFile.Count == 0)
                 return platePerFile;
 
-            // Get plate names from the color map keys, or fall back to "Plate {id}"
-            var plateIdToName = new Dictionary<int, string>();
-
-            if (_plateColorMap != null)
-            {
-                // Color map keys are plate names
-                var uniquePlateIds = _plateMappingPerFile.Values.Distinct().OrderBy(id => id).ToList();
-                var plateNames = _plateColorMap.Keys.ToList();
-
-                for (int i = 0; i < uniquePlateIds.Count && i < plateNames.Count; i++)
-                {
-                    plateIdToName[uniquePlateIds[i]] = plateNames[i];
-                }
-            }
-
+            // Names by plate id from the filter service, the source the histogram uses. Pairing the sorted ids with the
+            // colour map's key order put runs on the wrong plate whenever the two orders differed ("Plate 8" and
+            // "Plate 10" sort one way by id and the other way by name).
             foreach (var kvp in _plateMappingPerFile)
-            {
-                string plateName = plateIdToName.TryGetValue(kvp.Value, out var name)
-                    ? name
-                    : $"Plate {kvp.Value}";
-                platePerFile[kvp.Key] = plateName;
-            }
+                platePerFile[kvp.Key] = PlateDisplayName(kvp.Value, _plateIdToName);
 
             return platePerFile;
         }

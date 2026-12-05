@@ -203,6 +203,11 @@ namespace SCPBrowser.Services
                     await command.ExecuteNonQueryAsync();
                 }
             }
+
+            // A new project starts with the current negative-control and embedding defaults; a project with none
+            // saved (made before them) keeps the older defaults when it is opened.
+            await BackgroundRemovalService.SaveNewProjectSettingsAsync(this);
+            await DimensionReductionSettings.NewProjectDefaults().SaveAsync(this);
         }
 
         /// <summary>

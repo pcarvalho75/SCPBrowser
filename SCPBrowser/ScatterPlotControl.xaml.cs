@@ -102,7 +102,24 @@ namespace SCPBrowser
     public class PlotSelectionChangedEventArgs : EventArgs
     {
         public List<DataPoint> SelectedPoints { get; set; } = new();
+
+        /// <summary>
+        /// True when the user cleared the selection on purpose (a click on blank plot area). An empty selection that
+        /// the legend's choices merely produce (an intersection with no runs) is not a clear.
+        /// </summary>
+        public bool ClearedByUser { get; set; }
     }
+
+    /// <summary>What an exported figure carries besides the plot: the header lines and the legend shown beside it.</summary>
+    public sealed class PlotExportInfo
+    {
+        public IReadOnlyList<string> HeaderLines { get; init; } = Array.Empty<string>();
+        public string LegendTitle { get; init; }
+        public IReadOnlyList<PlotLegendEntry> Legend { get; init; } = Array.Empty<PlotLegendEntry>();
+    }
+
+    /// <summary>One legend line of an exported figure; an entry not shown on the plot is marked as hidden.</summary>
+    public sealed record PlotLegendEntry(string Label, Color Colour, bool Shown);
 
     public class PointInteractionEventArgs : EventArgs
     {
@@ -115,14 +132,22 @@ namespace SCPBrowser
         private ScatterPlotOptions _currentOptions;
         private List<DataPoint> _dataPoints;
         private PlotRenderer _plotRenderer;
-        private PcaResult _pcaResult;
-        private List<string> _pcaProteinNames;
-        private float[][] _umapResult;
-        private double? _labelPurity;
-        private List<string> _dimRedRawFiles;
+        /// <summary>
+        /// The embedding on screen: a finished computation, adopted on the UI thread and not changed afterwards, so the
+        /// drawing code reads it without locks. Null when none is stored (not computed yet, or dropped because its
+        /// inputs changed).
+        /// </summary>
+        private EmbeddingEngine _embedding;
+        /// <summary>
+        /// Bumped when the stored embedding is dropped and when a computation starts. A computation adopts its result
+        /// only if its number is still the current one when it finishes, on the UI thread.
+        /// </summary>
+        private int _embeddingGeneration;
+        private PcaResult StoredPca => _embedding?.PcaResult;
+        private float[][] StoredUmap => _embedding?.UmapResult;
+        private List<string> StoredRawFiles => _embedding?.DimRedRawFiles;
         private SelectionManager _selectionManager;
         private bool _isRefreshing = false;
-        private DimensionReductionSettings? _previousDimRedSettings;
         private const double HoverTolerance = 12;
         private bool _suppressSelectionEvents = false;
         private IReadOnlyDictionary<string, int> _lastRunToCluster;
@@ -147,10 +172,77 @@ namespace SCPBrowser
         public event EventHandler<PlotSelectionChangedEventArgs> SelectionChanged;
         public event EventHandler<PointInteractionEventArgs> PointHovered;
         public event EventHandler<PointInteractionEventArgs> PointClicked;
-        public double? LabelPurity => _labelPurity;
+        /// <summary>The label purity of the layout on screen for the labels on screen (see EmbeddingEngine.LabelPurityFor).</summary>
+        public double? LabelPurity => _embedding?.LabelPurityFor(_currentOptions?.CellTypePredictions);
         public IReadOnlyList<DataPoint> DataPoints => _dataPoints;
-        public bool NeedsPcaCompute => _pcaResult == null;
-        public bool NeedsUmapCompute => _umapResult == null;
+        public bool NeedsPcaCompute => StoredPca == null;
+        public bool NeedsUmapCompute => StoredUmap == null;
+
+        /// <summary>
+        /// The data-to-screen transform of the view drawn last (its own ranges, margins and inset); null when nothing
+        /// was plotted. The lasso and the hit test convert through it, never through another view's.
+        /// </summary>
+        private PlotTransform _viewTransform;
+
+        /// <summary>The cells of the current lasso, by run name; null when there is no lasso.</summary>
+        private HashSet<string> _lassoRunNames;
+        /// <summary>The axes the lasso outline was drawn on (see <see cref="CurrentAxesKey"/>); shown only on them.</summary>
+        private string _lassoAxesKey;
+
+        /// <summary>The run names the current lasso selected, or null when there is no lasso.</summary>
+        public IReadOnlyCollection<string> LassoRunNames => _lassoRunNames;
+
+        /// <summary>The lasso outline in screen coordinates as last drawn (empty when hidden or absent).</summary>
+        public IReadOnlyList<Point> LassoOutline => _selectionManager.PolygonPointsScreen;
+
+        /// <summary>True when the outline of the current lasso is on screen (it is only on the axes it was drawn on).</summary>
+        public bool IsLassoOutlineShown => _selectionManager.GetSelectionPolygon().Visibility == Visibility.Visible;
+
+        /// <summary>
+        /// Names the axes currently drawn: the Peptide/TIC view with its scale, or the one computed PCA or UMAP layout
+        /// on screen (a recomputed layout is new axes, a cached one is the same). A lasso outline is valid only on the
+        /// axes it was drawn on.
+        /// </summary>
+        private string CurrentAxesKey()
+        {
+            var o = _currentOptions;
+            if (o == null) return "";
+            if (o.UsePcaView) return "pca#" + LayoutId(StoredPca);
+            if (o.UseUmapView) return "umap#" + LayoutId(StoredUmap);
+            return o.UseLogLog ? "qc-log" : "qc-linear";
+        }
+
+        // A number for each computed layout object (a PCA result, a UMAP layout), given the first time it is drawn. A
+        // layout taken back from the embedding cache keeps its number, so a lasso outline matches exactly the layout it
+        // was drawn on, whatever was computed in between.
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, System.Runtime.CompilerServices.StrongBox<int>> _layoutIds = new();
+        private int _nextLayoutId;
+
+        private int LayoutId(object layout) =>
+            layout == null ? 0 : _layoutIds.GetValue(layout, _ => new System.Runtime.CompilerServices.StrongBox<int>(++_nextLayoutId)).Value;
+
+        /// <summary>
+        /// Selects the cells inside a polygon given in screen coordinates of the current view, as drawing a lasso does.
+        /// Fewer than three points clear the selection.
+        /// </summary>
+        public void SelectByLasso(IReadOnlyList<Point> screenPolygon)
+        {
+            _selectionManager.SetScreenPolygon(screenPolygon);
+            if (_selectionManager.PolygonPointsScreen.Count < 3)
+            {
+                ClearSelection();
+                return;
+            }
+            CompleteLasso();
+        }
+
+        /// <summary>Forgets the lasso (its cells and outline) without restyling the points: new data or a new project.</summary>
+        public void ClearLasso()
+        {
+            _lassoRunNames = null;
+            _lassoAxesKey = null;
+            _selectionManager.ClearSelection();
+        }
 
         /// <summary>
         /// Raised when the plot needs a full redraw that it must not do itself: a resize found the embedding of the
@@ -164,150 +256,157 @@ namespace SCPBrowser
         public int PcaComputeCount => Volatile.Read(ref _pcaComputeCount);
         /// <summary>How many times this control has started a UMAP layout (a diagnostic for redundant work).</summary>
         public int UmapComputeCount => Volatile.Read(ref _umapComputeCount);
-        public bool PreviousApplyBatchCorrection => _previousApplyBatchCorrection;
-        public DimensionReductionSettings? PreviousDimRedSettings => _previousDimRedSettings;
         public ProteomicsData CurrentData => _currentData;
 
         /// <summary>
-        /// Force-clears PCA/UMAP caches so the next UpdatePlot recomputes from scratch.
+        /// Forgets every stored embedding and what was read of the data, so the next draw computes afresh from the data's
+        /// current values (the settings dialog's Apply). A data object is otherwise taken as fixed once drawn: a caller
+        /// that changes one in place calls this before drawing it again.
         /// </summary>
         public void InvalidateCaches()
         {
-            _pcaResult = null;
-            _pcaProteinNames = null;
-            _umapResult = null;
-            _labelPurity = null;
-            _dimRedRawFiles = null;
+            _embeddingCache.Clear();
+            EmbeddingEngine.ForgetContentKeys();
+            ClearEmbedding();
         }
-        private bool _previousApplyBatchCorrection = false;
-        private HashSet<string> _hvpProteinIds;
+
+        /// <summary>Drops the stored embedding and what was said about it (failure reasons, convergence).</summary>
+        private void ClearEmbedding()
+        {
+            _embedding = null;
+            _embeddingKey = null;
+            _embeddingGeneration++;
+        }
+
+        /// <summary>Content key of the stored embedding (see EmbeddingEngine.ContentKey); null when none is stored.</summary>
+        private string _embeddingKey;
+
+        /// <summary>The finished embeddings of the last few inputs, most recent first, so going back to one is free.</summary>
+        private readonly List<(string Key, EmbeddingEngine Engine)> _embeddingCache = new();
+        private const int EmbeddingCacheSize = 3;
+
+        private EmbeddingEngine CachedEmbedding(string key) =>
+            _embeddingCache.FirstOrDefault(c => string.Equals(c.Key, key, StringComparison.Ordinal)).Engine;
+
+        private void RememberEmbedding(string key, EmbeddingEngine engine)
+        {
+            _embeddingCache.RemoveAll(c => string.Equals(c.Key, key, StringComparison.Ordinal));
+            _embeddingCache.Insert(0, (key, engine));
+            if (_embeddingCache.Count > EmbeddingCacheSize)
+                _embeddingCache.RemoveRange(EmbeddingCacheSize, _embeddingCache.Count - EmbeddingCacheSize);
+        }
 
         /// <summary>
-        /// Fraction of the last embedding's matrix that was NOT measured and had to be filled in. Surfaced so the
-        /// user can see how much of the picture is imputed rather than observed - at 60% missingness the embedding
-        /// is substantially a statement about detection, not abundance.
+        /// Takes the inputs of a draw and makes the stored embedding the one they call for: the one already stored, a
+        /// cached one with the same content, or none yet (to be computed). The Peptide/TIC view needs no embedding and
+        /// leaves the stored one and the cache alone, so going back to PCA or UMAP finds them.
         /// </summary>
-        private double _missingRate;
-        public double LastMissingRate => _missingRate;
+        private void SelectEmbeddingFor(ProteomicsData data, ScatterPlotOptions options)
+        {
+            _hvpProteinIds = HvpIdsOf(options);
+            _currentData = data;
+            _currentOptions = options;
+            if (data == null || options == null || !(options.UsePcaView || options.UseUmapView))
+                return;
 
-        /// <summary>Cells left out of the last embedding because their population was unchecked AND grey dots are hidden.</summary>
-        private int _excludedByPopulationFilter;
-        public int LastExcludedByPopulationFilter => _excludedByPopulationFilter;
+            string key = EmbeddingEngine.ContentKey(data, options, _hvpProteinIds, _hideUnselected);
+            if (_embedding != null && string.Equals(key, _embeddingKey, StringComparison.Ordinal))
+                return;
 
-        /// <summary>Signature of the cohort the last embedding was computed over; a change forces a recompute.</summary>
-        private string _previousCohortKey;
+            var cached = CachedEmbedding(key);
+            ClearEmbedding();
+            _embeddingKey = key;
+            if (cached != null)
+            {
+                _embedding = cached;
+                RememberEmbedding(key, cached);
+            }
+        }
 
-        /// <summary>True when the last attempt had too few cells to embed (fewer than 3).</summary>
-        private bool _cohortTooSmall;
-        public bool LastCohortTooSmall => _cohortTooSmall;
+        private static HashSet<string> HvpIdsOf(ScatterPlotOptions options) =>
+            options?.HvpResults != null && options.HvpResults.Count > 0
+                ? new HashSet<string>(options.HvpResults.Where(h => h.IsHighlyVariable).Select(h => h.ProteinId))
+                : null;
 
-        /// <summary>Why the last PCA gave no result (null when it gave one or was not attempted).</summary>
-        private string _pcaFailure;
-        /// <summary>Why the last UMAP gave no layout although its PCA did (null when it gave one or was not attempted).</summary>
-        private string _umapFailure;
-        /// <summary>Set when the last PCA kept components that did not converge; null when all converged.</summary>
-        private string _pcaConvergenceWarning;
+        /// <summary>
+        /// True when the embedding the view needs for these inputs is stored or cached already, so drawing them computes
+        /// nothing (the host shows its wait screen otherwise).
+        /// </summary>
+        public bool HasEmbeddingFor(ProteomicsData data, ScatterPlotOptions options)
+        {
+            if (data == null || options == null || !(options.UsePcaView || options.UseUmapView))
+                return true;
+            string key = EmbeddingEngine.ContentKey(data, options, HvpIdsOf(options), _hideUnselected);
+            var engine = string.Equals(key, _embeddingKey, StringComparison.Ordinal) && _embedding != null
+                ? _embedding
+                : CachedEmbedding(key);
+            if (engine == null)
+                return false;
+            return options.UseUmapView ? engine.UmapResult != null : engine.PcaResult != null;
+        }
 
-        /// <summary>Iteration limit of the NIPALS PCA behind the PCA and UMAP views.</summary>
-        private const int PcaMaxIterations = 500;
+        /// <summary>
+        /// Starts a computation from a snapshot of the current inputs: a new PCA (and UMAP), or a UMAP that reuses the
+        /// stored PCA. The snapshot is copied, so later changes to the shared legend sets or settings cannot reach it.
+        /// </summary>
+        private EmbeddingEngine StartEmbedding(ScatterPlotOptions options, bool freshPca, out int generation, out string key)
+        {
+            generation = ++_embeddingGeneration;
+            key = _embeddingKey;
+            return freshPca || _embedding == null
+                ? new EmbeddingEngine(options, _hvpProteinIds, _hideUnselected, CountPcaStarted, CountUmapStarted)
+                : EmbeddingEngine.ContinueFrom(_embedding, options, CountUmapStarted);
+        }
+
+        private static void RunEmbedding(EmbeddingEngine engine, ProteomicsData data, bool computePca, bool computeUmap)
+        {
+            if (computePca)
+                engine.ComputePca(data);
+            if (computeUmap)
+                engine.ComputeUmap(data);
+        }
+
+        /// <summary>
+        /// Keeps a finished computation if nothing dropped or replaced the embedding since it started, and remembers it
+        /// under its content key.
+        /// </summary>
+        private void AdoptEmbedding(EmbeddingEngine engine, int generation, string key)
+        {
+            if (generation != _embeddingGeneration)
+                return;
+            _embedding = engine;
+            _embeddingKey = key;
+            if (key != null)
+                RememberEmbedding(key, engine);
+        }
+
+        private void CountPcaStarted() => Interlocked.Increment(ref _pcaComputeCount);
+        private void CountUmapStarted() => Interlocked.Increment(ref _umapComputeCount);
+        private HashSet<string> _hvpProteinIds;
+
+        /// <summary>Fraction of the stored embedding's matrix that was imputed rather than measured.</summary>
+        public double LastMissingRate => _embedding?.LastMissingRate ?? 0;
+
+        /// <summary>Cells left out of the stored embedding because their population was unchecked AND grey dots are hidden.</summary>
+        public int LastExcludedByPopulationFilter => _embedding?.LastExcludedByPopulationFilter ?? 0;
+
+
+        /// <summary>True when the stored attempt had too few cells to embed (fewer than 3).</summary>
+        public bool LastCohortTooSmall => _embedding?.LastCohortTooSmall ?? false;
 
         /// <summary>
         /// Why the embedding of the PCA view (or, with <paramref name="umapView"/>, the UMAP view) could not be computed,
-        /// or null when it was. A UMAP whose PCA failed fails for the PCA's reason.
+        /// or null when it was or was not attempted. A UMAP whose PCA failed fails for the PCA's reason.
         /// </summary>
-        public string EmbeddingFailure(bool umapView) => umapView ? (_pcaFailure ?? _umapFailure) : _pcaFailure;
+        public string EmbeddingFailure(bool umapView) => _embedding?.EmbeddingFailure(umapView);
 
-        /// <summary>Names the PCA components that did not converge in the last PCA; null when all converged.</summary>
-        public string PcaConvergenceWarning => _pcaConvergenceWarning;
+        /// <summary>Names the PCA components that did not converge in the stored PCA; null when all converged.</summary>
+        public string PcaConvergenceWarning => _embedding?.PcaConvergenceWarning;
 
-        /// <summary>
-        /// Header note for components that did not converge, e.g. "PCA: PC2 and PC4 did not converge within 500
-        /// iterations"; null when every component converged.
-        /// </summary>
-        public static string PcaConvergenceNote(bool[] componentConverged, int maxIterations)
-        {
-            if (componentConverged == null) return null;
-            var failed = new List<string>();
-            for (int h = 0; h < componentConverged.Length; h++)
-                if (!componentConverged[h]) failed.Add($"PC{h + 1}");
-            if (failed.Count == 0) return null;
-            string names = failed.Count == 1
-                ? failed[0]
-                : string.Join(", ", failed.Take(failed.Count - 1)) + " and " + failed[^1];
-            return $"PCA: {names} did not converge within {maxIterations} iterations";
-        }
+        /// <summary>See <see cref="EmbeddingEngine.PcaConvergenceNote"/>.</summary>
+        public static string PcaConvergenceNote(bool[] componentConverged, int maxIterations) =>
+            EmbeddingEngine.PcaConvergenceNote(componentConverged, maxIterations);
 
-        /// <summary>
-        /// Identifies WHICH cells will enter the embedding.
-        ///
-        /// While grey dots are shown, unchecked populations are still on screen and still legitimately define the
-        /// axes, so the cohort is simply "everything" and toggling a legend checkbox must NOT trigger an expensive
-        /// recompute. Once grey dots are hidden those cells are gone from the figure, so the checked sets become
-        /// part of the cohort's identity and any change to them has to invalidate the embedding.
-        /// </summary>
-        /// <summary>
-        /// Whether these options would change the set of cells entering the embedding, and therefore force a
-        /// recompute. The caller needs this BEFORE calling UpdatePlot so it can put the work on a background
-        /// thread behind the wait screen - otherwise the recompute runs on the UI thread and the window freezes.
-        /// </summary>
-        public bool WillCohortChange(ScatterPlotOptions options)
-            => !string.Equals(CohortKey(options), _previousCohortKey, StringComparison.Ordinal);
-
-        private string CohortKey(ScatterPlotOptions options)
-        {
-            if (!_hideUnselected) return "ALL";
-
-            string Join(HashSet<string> s) =>
-                s == null || s.Count == 0 ? "-" : string.Join("", s.OrderBy(x => x, StringComparer.Ordinal));
-
-            return "HIDE|" + Join(options?.CheckedCellTypes)
-                 + "|" + Join(options?.CheckedBioConditions)
-                 + "|" + Join(options?.CheckedPlates);
-        }
-
-        /// <summary>
-        /// Whether a run survives the legend's checked-population filters, using EXACTLY the rule
-        /// UpdateSelectionWithFilters applies when it decides what to grey: a run with no value for a category
-        /// always passes that category; a run WITH a value passes only if that value is checked. Sharing the rule
-        /// is the point - if the embedding dropped a different set than the display greys, the two would disagree.
-        /// </summary>
-        private bool PassesCheckedPopulationFilters(string rawFile, ProteomicsData data)
-        {
-            var o = _currentOptions;
-            if (o == null) return true;
-
-            // Cell type
-            string cellType = null;
-            if (o.CellTypePredictions != null && o.CellTypePredictions.TryGetValue(rawFile, out var pred))
-                cellType = pred?.TopCellType;
-            if (!string.IsNullOrEmpty(cellType))
-            {
-                if (o.CheckedCellTypes == null || o.CheckedCellTypes.Count == 0 || !o.CheckedCellTypes.Contains(cellType))
-                    return false;
-            }
-
-            // Biological condition
-            string condition = null;
-            if (data?.BiologicalConditionPerFile != null)
-                data.BiologicalConditionPerFile.TryGetValue(rawFile, out condition);
-            if (!string.IsNullOrEmpty(condition))
-            {
-                if (o.CheckedBioConditions == null || o.CheckedBioConditions.Count == 0 || !o.CheckedBioConditions.Contains(condition))
-                    return false;
-            }
-
-            // Plate
-            string plate = null;
-            if (o.PlatePerFile != null)
-                o.PlatePerFile.TryGetValue(rawFile, out plate);
-            if (!string.IsNullOrEmpty(plate))
-            {
-                if (o.CheckedPlates == null || o.CheckedPlates.Count == 0 || !o.CheckedPlates.Contains(plate))
-                    return false;
-            }
-
-            return true;
-        }
         private Dictionary<string, int> _plateMappingPerFile;
 
         // Selection styling constants
@@ -447,7 +546,7 @@ namespace SCPBrowser
         /// CODEMERGER NOTE: If you add a new code path that fires SelectionChanged,
         /// use RaiseSelectionChanged instead of SelectionChanged?.Invoke directly.
         /// </summary>
-        private void RaiseSelectionChanged(List<DataPoint> selectedPoints)
+        private void RaiseSelectionChanged(List<DataPoint> selectedPoints, bool clearedByUser = false)
         {
             if (_suppressSelectionEvents)
             {
@@ -456,7 +555,11 @@ namespace SCPBrowser
             }
 
 
-            SelectionChanged?.Invoke(this, new PlotSelectionChangedEventArgs { SelectedPoints = selectedPoints });
+            SelectionChanged?.Invoke(this, new PlotSelectionChangedEventArgs
+            {
+                SelectedPoints = selectedPoints,
+                ClearedByUser = clearedByUser,
+            });
         }
 
         private bool _hideUnselected = false;
@@ -487,57 +590,34 @@ namespace SCPBrowser
             if (data == null || data.PeptideCountPerFile.Count == 0)
                 return;
 
-            // Mirror the cache invalidation logic from UpdatePlot
-            HashSet<string> newHvpIds = null;
-            if (options?.HvpResults != null && options.HvpResults.Count > 0)
-            {
-                newHvpIds = new HashSet<string>(
-                    options.HvpResults
-                        .Where(h => h.IsHighlyVariable)
-                        .Select(h => h.ProteinId));
-            }
+            SelectEmbeddingFor(data, options);
 
-            bool hvpChanged = !HvpSetsEqual(_hvpProteinIds, newHvpIds);
-            bool batchCorrectionChanged = (options?.ApplyBatchCorrection ?? false) != _previousApplyBatchCorrection;
-            var currentDimRedSettings = options?.DimRedSettings;
-            bool dimRedSettingsChanged = currentDimRedSettings != null &&
-                (currentDimRedSettings.DiffersFrom(_previousDimRedSettings));
-
-            // Cohort change = the SET OF CELLS entering the embedding changed (grey dots hidden with a different
-            // set of populations checked). That invalidates the embedding just as surely as a settings change.
-            string cohortKey = CohortKey(options);
-            bool cohortChanged = !string.Equals(cohortKey, _previousCohortKey, StringComparison.Ordinal);
-
-            if (_currentData != data || hvpChanged || batchCorrectionChanged || dimRedSettingsChanged || cohortChanged)
-            {
-                _pcaResult = null;
-                _pcaProteinNames = null;
-                _umapResult = null;
-                _labelPurity = null;
-                _dimRedRawFiles = null;
-            }
-
-            // Update tracking fields so UpdatePlot won't re-invalidate
-            _hvpProteinIds = newHvpIds;
-            _previousApplyBatchCorrection = options?.ApplyBatchCorrection ?? false;
-            _previousDimRedSettings = currentDimRedSettings?.Clone();
-            _previousCohortKey = cohortKey;
-            _currentData = data;
-            _currentOptions = options;
-
-            bool needsPca = (options.UsePcaView || options.UseUmapView) && _pcaResult == null;
-            bool needsUmap = options.UseUmapView && _umapResult == null;
+            bool needsPca = (options.UsePcaView || options.UseUmapView) && StoredPca == null;
+            bool needsUmap = options.UseUmapView && StoredUmap == null;
 
             if (needsPca || needsUmap)
             {
-                await Task.Run(() =>
-                {
-                    if (needsPca)
-                        ComputePca(data);
-                    if (needsUmap)
-                        ComputeUmap(data);
-                });
+                // A pure computation on a pool thread over a snapshot of the inputs; the result is adopted back here, on
+                // the UI thread, only if nothing dropped the embedding meanwhile.
+                var engine = StartEmbedding(options, freshPca: needsPca, out int generation, out string key);
+                await Task.Run(() => RunEmbedding(engine, data, needsPca, needsUmap));
+                AdoptEmbedding(engine, generation, key);
             }
+        }
+
+        /// <summary>
+        /// When the label purity of the UMAP layout these inputs call for is not known yet for their labels (a layout
+        /// reused under new labels), computes it on a worker thread, so drawing does not.
+        /// </summary>
+        public Task PrepareLabelPurityAsync(ProteomicsData data, ScatterPlotOptions options)
+        {
+            SelectEmbeddingFor(data, options);
+            var engine = _embedding;
+            if (options?.UseUmapView != true || engine?.UmapResult == null)
+                return Task.CompletedTask;
+            var labels = options.CellTypePredictions?.ToDictionary(
+                kv => kv.Key, kv => new CellTypePredictionResult { TopCellType = kv.Value?.TopCellType });
+            return Task.Run(() => engine.LabelPurityFor(labels));
         }
 
         public void UpdatePlot(ProteomicsData data, ScatterPlotOptions options)
@@ -547,65 +627,57 @@ namespace SCPBrowser
                 return;
             }
 
+            SelectEmbeddingFor(data, options);
+
+            if (data != null && data.PeptideCountPerFile.Count > 0)
+            {
+                // Compute here, on the UI thread, only what the refresh path did not compute ahead.
+                bool needsPca = options.UsePcaView && StoredPca == null;
+                bool needsUmap = options.UseUmapView && StoredUmap == null;
+                if (needsPca || needsUmap)
+                {
+                    var engine = StartEmbedding(options, freshPca: StoredPca == null, out int generation, out string key);
+                    RunEmbedding(engine, data, needsPca, needsUmap);
+                    AdoptEmbedding(engine, generation, key);
+                }
+            }
+
+            Redraw();
+        }
+
+        private int _redrawCount;
+        /// <summary>Set when the last draw was skipped because the canvas had no size yet.</summary>
+        private bool _drawSkippedForSize;
+        /// <summary>The canvas size of the last redraw; a resize redraws once the size has moved away from it.</summary>
+        private Size _drawnSize;
+        /// <summary>How many times this control has redrawn its canvas (a diagnostic for redundant work).</summary>
+        public int RedrawCount => _redrawCount;
+
+        /// <summary>
+        /// Draws the current data and options from the stored embedding and coordinates. It never computes an
+        /// embedding: a view whose embedding is missing draws the frame that says why.
+        /// </summary>
+        private void Redraw()
+        {
+            if (_isRefreshing)
+            {
+                return;
+            }
+
             _isRefreshing = true;
             _suppressSelectionEvents = true;
+            _redrawCount++;
+            _drawSkippedForSize = false;
+            _drawnSize = new Size(PlotCanvas.ActualWidth, PlotCanvas.ActualHeight);
 
             // Capture generation so deferred closures can detect staleness.
             // See _updateGeneration field comments for full explanation.
             int gen = ++_updateGeneration;
+            var data = _currentData;
+            var options = _currentOptions;
 
             try
             {
-                // Extract HVP protein IDs from options
-                HashSet<string> newHvpIds = null;
-                if (options?.HvpResults != null && options.HvpResults.Count > 0)
-                {
-                    newHvpIds = new HashSet<string>(
-                        options.HvpResults
-                            .Where(h => h.IsHighlyVariable)
-                            .Select(h => h.ProteinId));
-                }
-
-                // Clear PCA/UMAP if data changed OR if HVP set changed OR if batch correction toggled OR if dim red settings changed
-                bool hvpChanged = !HvpSetsEqual(_hvpProteinIds, newHvpIds);
-                bool batchCorrectionChanged = (options?.ApplyBatchCorrection ?? false) != _previousApplyBatchCorrection;
-                var currentDimRedSettings = options?.DimRedSettings;
-                bool dimRedSettingsChanged = currentDimRedSettings != null && 
-                    (currentDimRedSettings.DiffersFrom(_previousDimRedSettings));
-
-                string cohortKey = CohortKey(options);
-                bool cohortChanged = !string.Equals(cohortKey, _previousCohortKey, StringComparison.Ordinal);
-
-                if (_currentData != data || hvpChanged || batchCorrectionChanged || dimRedSettingsChanged || cohortChanged)
-                {
-                    _pcaResult = null;
-                    _pcaProteinNames = null;
-                    _umapResult = null;
-                    _labelPurity = null;
-                    _dimRedRawFiles = null;
-
-                    if (hvpChanged)
-                    {
-
-                    }
-                    if (batchCorrectionChanged)
-                    {
-
-                    }
-                    if (dimRedSettingsChanged)
-                    {
-
-                    }
-                }
-
-                _hvpProteinIds = newHvpIds;
-                _previousApplyBatchCorrection = options?.ApplyBatchCorrection ?? false;
-                _previousDimRedSettings = currentDimRedSettings?.Clone();
-                _previousCohortKey = cohortKey;
-
-                _currentData = data;
-                _currentOptions = options;
-
                 bool hadSelection = _selectionManager.PolygonPointsData.Count > 0;
                 var savedDataCoordinates = _selectionManager.PolygonPointsData.ToList();
 
@@ -617,27 +689,16 @@ namespace SCPBrowser
                 PlotCanvas.Children.Add(_selectionManager.GetSelectionPolygon());
                 PlotCanvas.Children.Add(_selectionManager.GetStartPointIndicator());
 
-                if (data == null || data.PeptideCountPerFile.Count == 0)
+                if (data == null || options == null || data.PeptideCountPerFile.Count == 0)
                 {
                     return;
-                }
-
-                // Compute PCA if needed
-                if (options.UsePcaView && _pcaResult == null)
-                {
-                    ComputePca(data);
-                }
-
-                // Compute UMAP if needed
-                if (options.UseUmapView && _umapResult == null)
-                {
-                    ComputeUmap(data);
                 }
 
                 DrawChart(data, options);
 
                 if (hadSelection && savedDataCoordinates.Count > 0)
                 {
+                    // On other axes the outline stays hidden and the cells it selected stay selected.
                     _selectionManager.SetPolygonPointsData(savedDataCoordinates);
                     RedrawSelectionFromDataCoordinates();
                 }
@@ -649,10 +710,7 @@ namespace SCPBrowser
                 if (options.CheckedCellTypes != null || options.CheckedBioConditions != null || options.CheckedPlates != null)
                 {
 
-                    UpdateSelectionWithFilters(
-                        options.CheckedCellTypes ?? new HashSet<string>(),
-                        options.CheckedBioConditions ?? new HashSet<string>(),
-                        options.CheckedPlates ?? new HashSet<string>());
+                    UpdateSelectionWithFilters(options.CheckedCellTypes, options.CheckedBioConditions, options.CheckedPlates);
                     int greyCount = _dataPoints.Count(p => !p.IsSelected);
 
                 }
@@ -706,737 +764,39 @@ namespace SCPBrowser
             }
         }
 
-        private bool HvpSetsEqual(HashSet<string> a, HashSet<string> b)
-        {
-            if (a == null && b == null) return true;
-            if (a == null || b == null) return false;
-            if (a.Count != b.Count) return false;
-            return a.SetEquals(b);
-        }
-
         /// <summary>
         /// Gets PCA loadings data for display. Returns null if PCA hasn't been computed.
         /// </summary>
         public (List<string> ProteinNames, double[,] Loadings, double[] VarianceExplained)? GetPcaLoadings()
         {
-            if (_pcaResult == null || _pcaProteinNames == null)
+            if (StoredPca == null || _embedding?.PcaProteinNames == null)
                 return null;
 
-                return (_pcaProteinNames, _pcaResult.Loadings, _pcaResult.VarianceExplained);
+                return (_embedding?.PcaProteinNames, StoredPca.Loadings, StoredPca.VarianceExplained);
             }
 
-            private string _batchCorrectionWarning;
-            private int _coverageFloorDropped;
-            private int _markersRescued;
-            private int _embeddingCohortSize;
-            private int _embeddingProteinCount;
-            private string _umapEngineUsed;
-            private string _umapEngineWarning;
-            private string _coverageFloorWarning;
-            private bool _depthRegressed;
-            private int _smoothingApplied;
-            private double _depthPcCorrelation = double.NaN;
-
-            /// <summary>Proteins removed by the detection-completeness floor in the last embedding.</summary>
-            public int CoverageFloorDropped => _coverageFloorDropped;
+            /// <summary>Proteins removed by the detection-completeness floor in the stored embedding.</summary>
+            public int CoverageFloorDropped => _embedding?.CoverageFloorDropped ?? 0;
             /// <summary>Set when the floor was ignored because it left too few proteins.</summary>
-            public string CoverageFloorWarning => _coverageFloorWarning;
+            public string CoverageFloorWarning => _embedding?.CoverageFloorWarning;
             /// <summary>Marker proteins kept despite falling below the detection floor.</summary>
-            public int MarkersRescued => _markersRescued;
-            /// <summary>
-            /// Number of cells the last embedding was actually computed on. This is not always the number of
-            /// points highlighted in the grid: population filters and Hide Grey Dots change the cohort the
-            /// axes are built from, and two embeddings on different cohorts are not comparable.
-            /// </summary>
-            public int EmbeddingCohortSize => _embeddingCohortSize;
-
-            /// <summary>Proteins that actually entered the last embedding, after HVP selection and the detection floor.</summary>
-            public int EmbeddingProteinCount => _embeddingProteinCount;
-
-            /// <summary>Human-readable UMAP engine actually used for the last layout (after any fallback).</summary>
-            public string UmapEngineUsed => _umapEngineUsed;
-
+            public int MarkersRescued => _embedding?.MarkersRescued ?? 0;
+            /// <summary>Number of cells the stored embedding was computed on.</summary>
+            public int EmbeddingCohortSize => _embedding?.EmbeddingCohortSize ?? 0;
+            /// <summary>Proteins that entered the stored embedding, after HVP selection and the detection floor.</summary>
+            public int EmbeddingProteinCount => _embedding?.EmbeddingProteinCount ?? 0;
+            /// <summary>UMAP engine actually used for the stored layout (after any fallback).</summary>
+            public string UmapEngineUsed => _embedding?.UmapEngineUsed;
             /// <summary>Set when uwot was requested but could not run, and the legacy engine was used instead.</summary>
-            public string UmapEngineWarning => _umapEngineWarning;
-            /// <summary>True when sequencing depth was regressed out of the last embedding.</summary>
-            public bool DepthRegressed => _depthRegressed;
-            /// <summary>k actually used for kNN smoothing in the last embedding (0 = not smoothed).</summary>
-            public int SmoothingApplied => _smoothingApplied;
-            /// <summary>
-            /// Largest |Spearman| between any of the leading principal components and the per-cell count of
-            /// quantified proteins. This is the number that says whether the picture is a proteome or a map of
-            /// how deeply each cell was measured; above roughly 0.5 the embedding should not be trusted as
-            /// biology. NaN until an embedding has been computed.
-            /// </summary>
-            public double DepthPcCorrelation => _depthPcCorrelation;
-            /// <summary>Non-null after the last preprocessing when batch correction was skipped, fell back to
-            /// plate-only, or failed — surfaced to the user by the host control. Null = clean correction (or none).</summary>
-            public string BatchCorrectionWarning => _batchCorrectionWarning;
-
-            /// <summary>Maps each run's biological condition to an integer covariate for ComBat to preserve, or null if
-            /// conditions are unavailable, incomplete, or single-valued (nothing to protect → fall back to plate-only).</summary>
-            private List<int> BuildConditionCovariate(List<string> rawFiles)
-            {
-                var perFile = _currentOptions?.BioConditionPerFile;
-                if (perFile == null) return null;
-
-                var conds = new List<string>(rawFiles.Count);
-                foreach (var rf in rawFiles)
-                {
-                    if (!perFile.TryGetValue(rf, out var c) || string.IsNullOrEmpty(c))
-                        return null; // incomplete labels → don't risk a partial covariate
-                    conds.Add(c);
-                }
-
-                var distinct = conds.Distinct().ToList();
-                if (distinct.Count < 2) return null; // only one condition → nothing to protect
-
-                var idx = new Dictionary<string, int>();
-                for (int i = 0; i < distinct.Count; i++) idx[distinct[i]] = i;
-                return conds.Select(c => idx[c]).ToList();
-            }
-
-            /// <summary>
-            /// Builds the preprocessed matrix for dimensionality reduction.
-            /// Pipeline: select proteins (HVP or all) → log2 transform → ComBat → z-score scaling → clip.
-            /// </summary>
-            private double[,] BuildPreprocessedMatrix(
-                ProteomicsData data,
-                DimensionReductionSettings settings,
-                out List<string> proteins,
-                out List<string> rawFiles)
-            {
-                    _batchCorrectionWarning = null; // cleared each run; set below if correction is skipped/falls back/fails
-                    rawFiles = data.RawFileNames.ToList();
-
-                    // Exclude contaminant-ratio-cutoff runs from dimensionality reduction
-                    var excluded = _currentOptions?.ContaminantRatioExcludedRuns;
-                    if (excluded != null && excluded.Count > 0)
-                    {
-                        rawFiles = rawFiles.Where(rf => !excluded.Contains(rf)).ToList();
-
-                    }
-
-                    // "Hide Grey Dots" means the unchecked populations are GONE, not merely dimmed - so they must
-                    // not shape the embedding either. While they are only greyed they remain part of the dataset
-                    // being displayed, and leaving them in the matrix is the honest choice: the axes are defined
-                    // by everything on screen. Once the user hides them, continuing to let them define the
-                    // variance structure, the HVP ranking, the per-protein z-scores and the UMAP neighbour graph
-                    // would place the surviving cells in a space partly built from data the user has removed.
-                    _excludedByPopulationFilter = 0;
-                    if (_hideUnselected)
-                    {
-                        int beforeChecked = rawFiles.Count;
-                        rawFiles = rawFiles.Where(rf => PassesCheckedPopulationFilters(rf, data)).ToList();
-                        _excludedByPopulationFilter = beforeChecked - rawFiles.Count;
-                    }
-
-                    // Determine which proteins to use - HVPs if available, otherwise all
-                if (_hvpProteinIds != null && _hvpProteinIds.Count > 0)
-                {
-                    proteins = data.ProteinQuantMatrix.Keys
-                        .Where(p => _hvpProteinIds.Contains(p))
-                        .ToList();
-
-                }
-                else
-                {
-                    proteins = data.ProteinQuantMatrix.Keys.ToList();
-
-                }
-
-                // Detection-completeness floor. Applied HERE, on the protein list this embedding uses, rather
-                // than in DataFilterService.ComputeHvpResults - those HVP results are shared with the protein
-                // matrix tab, and classification must stay untouched. A protein quantified in only a handful of
-                // cells contributes mostly imputed values, so its column encodes which cells detected it (their
-                // depth) instead of how much protein they held.
-                _coverageFloorDropped = 0;
-                _coverageFloorWarning = null;
-                if (settings != null && settings.MinDetectionRate > 0 && rawFiles.Count > 0)
-                {
-                    var fileSet = new HashSet<string>(rawFiles);
-                    int need = (int)Math.Ceiling(settings.MinDetectionRate * rawFiles.Count);
-                    var keepAlways = _currentOptions?.AlwaysKeepProteins;
-                    _markersRescued = 0;
-                    var surviving = proteins.Where(pr =>
-                    {
-                        if (!data.ProteinQuantMatrix.TryGetValue(pr, out var perFile)) return false;
-                        int seen = 0;
-                        foreach (var kv in perFile)
-                            if (kv.Value > 0 && fileSet.Contains(kv.Key)) seen++;
-                        if (seen >= need) return true;
-                        // Below the floor, but a declared marker: keep it and count it, so the header can say so.
-                        if (seen > 0 && keepAlways != null && keepAlways.Contains(pr)) { _markersRescued++; return true; }
-                        return false;
-                    }).ToList();
-
-                    // Never hand PCA a near-empty matrix because the floor was set too high; fall back to the
-                    // unfiltered list and say so rather than silently producing a meaningless embedding.
-                    if (surviving.Count >= 20)
-                    {
-                        _coverageFloorDropped = proteins.Count - surviving.Count;
-                        proteins = surviving;
-                    }
-                    else
-                    {
-                        _coverageFloorWarning = "Detection floor " + settings.MinDetectionRate.ToString("P0") +
-                            " left only " + surviving.Count + " proteins - floor ignored for this view.";
-                    }
-                }
-
-                int nSamples = rawFiles.Count;
-                int nProteins = proteins.Count;
-                _embeddingCohortSize = nSamples;
-                _embeddingProteinCount = nProteins;
-
-                // Build matrix: rows = samples, columns = proteins (log2 transformed).
-                // `observed` tracks which entries are real measurements, because in log2 space a written 0 is
-                // indistinguishable from a genuine abundance and must not be treated as one.
-                double[,] matrix = new double[nSamples, nProteins];
-                bool[,] observed = new bool[nSamples, nProteins];
-
-                // Optional per-cell scaling BEFORE the log: equalises how much material each cell contributed, so
-                // that input amount / cell size / depth does not masquerade as biology in the embedding.
-                var cellScale = new double[nSamples];
-                for (int i = 0; i < nSamples; i++) cellScale[i] = 1.0;
-                if (settings?.Normalization == Models.CellNormalization.TotalIntensity)
-                {
-                    var totals = new double[nSamples];
-                    for (int i = 0; i < nSamples; i++)
-                        for (int j = 0; j < nProteins; j++)
-                            if (data.ProteinQuantMatrix[proteins[j]].TryGetValue(rawFiles[i], out double v) && v > 0)
-                                totals[i] += v;
-                    var positive = totals.Where(t => t > 0).ToList();
-                    double reference = positive.Count > 0 ? positive.Average() : 0;
-                    for (int i = 0; i < nSamples; i++)
-                        cellScale[i] = (totals[i] > 0 && reference > 0) ? reference / totals[i] : 1.0;
-                }
-
-                for (int i = 0; i < nSamples; i++)
-                {
-                    string rawFile = rawFiles[i];
-                    for (int j = 0; j < nProteins; j++)
-                    {
-                        string protein = proteins[j];
-                        if (data.ProteinQuantMatrix[protein].TryGetValue(rawFile, out double value) && value > 0)
-                        {
-                            matrix[i, j] = Math.Log2(value * cellScale[i] + 1);
-                            observed[i, j] = true;
-                        }
-                        else
-                        {
-                            matrix[i, j] = 0;      // provisional; replaced below unless MissingValues == Zero
-                        }
-                    }
-                }
-
-                // Median-centre each cell over its OBSERVED proteins. Robust to missingness, and the standard
-                // single-cell choice: it removes the per-cell offset without letting undetected proteins vote.
-                if (settings?.Normalization == Models.CellNormalization.MedianCentre)
-                {
-                    for (int i = 0; i < nSamples; i++)
-                    {
-                        var vals = new List<double>(nProteins);
-                        for (int j = 0; j < nProteins; j++) if (observed[i, j]) vals.Add(matrix[i, j]);
-                        if (vals.Count == 0) continue;
-                        vals.Sort();
-                        double median = vals.Count % 2 == 1
-                            ? vals[vals.Count / 2]
-                            : (vals[vals.Count / 2 - 1] + vals[vals.Count / 2]) / 2.0;
-                        for (int j = 0; j < nProteins; j++) if (observed[i, j]) matrix[i, j] -= median;
-                    }
-                }
-
-                // Fill unobserved entries. Writing 0 makes "not measured" look like a measured low abundance, which
-                // with 40-70% missingness drags each protein's centre down and inflates its variance - so the
-                // default substitutes the protein's mean over the cells where it WAS seen, leaving that centre
-                // unchanged. Zero remains available to reproduce analyses made before this option existed.
-                _missingRate = 0;
-                int missingCount = 0;
-                for (int i = 0; i < nSamples; i++)
-                    for (int j = 0; j < nProteins; j++)
-                        if (!observed[i, j]) missingCount++;
-                if (nSamples > 0 && nProteins > 0)
-                    _missingRate = (double)missingCount / (nSamples * nProteins);
-
-                if (settings?.MissingValues == Models.MissingValueMode.ProteinMean)
-                {
-                    for (int j = 0; j < nProteins; j++)
-                    {
-                        double sum = 0; int n = 0;
-                        for (int i = 0; i < nSamples; i++) if (observed[i, j]) { sum += matrix[i, j]; n++; }
-                        if (n == 0) continue;                    // never observed: leave at 0 for every cell
-                        double mean = sum / n;
-                        for (int i = 0; i < nSamples; i++) if (!observed[i, j]) matrix[i, j] = mean;
-                    }
-                }
-
-                // Regress out sequencing depth (proteins quantified per cell). Depth is the dominant nuisance
-                // axis in single-cell proteomics: it routinely lands in the leading principal components, and
-                // when it also differs between experimental groups it produces a "difference" that is really a
-                // difference in how deeply each group was measured. Removing it linearly is the conservative
-                // standard fix, and costs almost nothing when depth carries no biology.
-                _depthRegressed = false;
-                if (settings != null && settings.RegressDepth && nSamples > 2 && nProteins > 0)
-                {
-                    // Depth is the cell's WHOLE-proteome protein count. Counting only within this embedding's
-                    // own protein list is nearly constant once a detection floor is on (every surviving protein is
-                    // seen in most cells), so it would regress out almost nothing while claiming to remove depth.
-                    var depth = new double[nSamples];
-                    for (int i = 0; i < nSamples; i++)
-                        depth[i] = CellDepth(data, rawFiles[i]);
-
-                    // When batch correction will run, regress only the WITHIN-plate part of depth. Plates usually
-                    // differ in depth, so one global slope also absorbs part of the plate effect; ComBat then removes
-                    // the plate means again and the two corrections fight, re-creating a depth axis. Centring depth
-                    // inside each plate leaves between-plate differences to ComBat, which is built for them.
-                    var plateOf = _currentOptions?.BatchLabelPerFile;
-                    if (_currentOptions?.ApplyBatchCorrection == true && plateOf != null)
-                    {
-                        var labels = rawFiles.Select(rf => plateOf.TryGetValue(rf, out int pid) ? pid : 0).ToArray();
-                        if (labels.Distinct().Count() >= 2)
-                        {
-                            foreach (var grp in Enumerable.Range(0, nSamples).GroupBy(i => labels[i]))
-                            {
-                                double m = grp.Average(i => depth[i]);
-                                foreach (int i in grp) depth[i] -= m;
-                            }
-                        }
-                    }
-                    double dMean = depth.Average();
-                    double dSs = 0;
-                    for (int i = 0; i < nSamples; i++) dSs += (depth[i] - dMean) * (depth[i] - dMean);
-                    if (dSs > 1e-12)
-                    {
-                        var x = new double[nSamples];
-                        for (int i = 0; i < nSamples; i++) x[i] = depth[i] - dMean;
-                        for (int j = 0; j < nProteins; j++)
-                        {
-                            double dot = 0;
-                            for (int i = 0; i < nSamples; i++) dot += x[i] * matrix[i, j];
-                            double beta = dot / dSs;
-                            for (int i = 0; i < nSamples; i++) matrix[i, j] -= beta * x[i];
-                        }
-                        _depthRegressed = true;
-                    }
-                }
-
-                // Apply batch correction if enabled. ComBat removes plate (batch) effects; we pass the biological
-                // condition as a covariate so real condition differences are preserved, and fall back to plate-only
-                // (with a warning) when condition can't be separated from plate.
-                if (_currentOptions?.ApplyBatchCorrection == true && _currentOptions.BatchLabelPerFile != null)
-                {
-                    var batchLabels = rawFiles
-                        .Select(rf => _currentOptions.BatchLabelPerFile.TryGetValue(rf, out int plateId) ? plateId : 0)
-                        .ToList();
-
-                    if (batchLabels.Distinct().Count() >= 2)
-                    {
-                        var combat = new ComBatService();
-                        var covariate = BuildConditionCovariate(rawFiles); // biological condition, or null if unusable
-
-                        var result = covariate != null
-                            ? combat.Apply(matrix, batchLabels, covariate)
-                            : combat.Apply(matrix, batchLabels);
-
-                        if (result.Success)
-                        {
-                            matrix = result.CorrectedData;
-                            if (covariate == null)
-                                _batchCorrectionWarning = "Batch correction: no biological condition set — corrected for plate only (biology not protected).";
-                        }
-                        else if (covariate != null)
-                        {
-                            // Condition is confounded with plate (singular design) → still remove plate effects, but warn.
-                            var batchOnly = combat.Apply(matrix, batchLabels);
-                            if (batchOnly.Success)
-                            {
-                                matrix = batchOnly.CorrectedData;
-                                _batchCorrectionWarning = "Batch correction: biological condition is confounded with plate — corrected for plate only; condition differences that align with plates may be removed.";
-                            }
-                            else
-                            {
-                                _batchCorrectionWarning = "Batch correction failed (" + batchOnly.ErrorMessage + ") — showing uncorrected data.";
-                            }
-                        }
-                        else
-                        {
-                            _batchCorrectionWarning = "Batch correction failed (" + result.ErrorMessage + ") — showing uncorrected data.";
-                        }
-                    }
-                }
-
-                // Optional kNN-graph smoothing (MAGIC-style diffusion), placed after batch correction so that
-                // neighbours are found in corrected space. Each cell becomes a distance-weighted average of
-                // itself and its k nearest neighbours, which suppresses per-cell sampling noise. It also makes
-                // clusters look more discrete than the underlying data supports, which is why it defaults to off
-                // and is surfaced in the plot header: a figure that used it has to say so.
-                _smoothingApplied = 0;
-                if (settings != null && settings.SmoothingNeighbors > 0 && nSamples > 3 && nProteins > 0)
-                {
-                    int k = Math.Min(settings.SmoothingNeighbors, nSamples - 1);
-                    int steps = Math.Max(1, settings.SmoothingSteps);
-
-                    // Neighbours are taken in the current feature space. With a few hundred cells the direct
-                    // O(n^2) distance computation is cheaper than building an index.
-                    var dist = new double[nSamples, nSamples];
-                    for (int i = 0; i < nSamples; i++)
-                        for (int j = i + 1; j < nSamples; j++)
-                        {
-                            double s2 = 0;
-                            for (int c = 0; c < nProteins; c++)
-                            {
-                                double d = matrix[i, c] - matrix[j, c];
-                                s2 += d * d;
-                            }
-                            double dd = Math.Sqrt(s2);
-                            dist[i, j] = dd; dist[j, i] = dd;
-                        }
-
-                    var w = new double[nSamples, nSamples];
-                    for (int i = 0; i < nSamples; i++)
-                    {
-                        var order = Enumerable.Range(0, nSamples).Where(j => j != i)
-                            .OrderBy(j => dist[i, j]).Take(k).ToList();
-                        double sigma = Math.Max(dist[i, order[order.Count - 1]], 1e-9);
-                        double sum = 1.0;               // the cell keeps weight 1 on itself
-                        w[i, i] = 1.0;
-                        foreach (int j in order)
-                        {
-                            double ww = Math.Exp(-Math.Pow(dist[i, j] / sigma, 2));
-                            w[i, j] = ww; sum += ww;
-                        }
-                        for (int j = 0; j < nSamples; j++) w[i, j] /= sum;
-                    }
-
-                    for (int s = 0; s < steps; s++)
-                    {
-                        var next = new double[nSamples, nProteins];
-                        for (int i = 0; i < nSamples; i++)
-                            for (int j = 0; j < nSamples; j++)
-                            {
-                                double wij = w[i, j];
-                                if (wij == 0) continue;
-                                for (int c = 0; c < nProteins; c++) next[i, c] += wij * matrix[j, c];
-                            }
-                        matrix = next;
-                    }
-                    _smoothingApplied = k;
-                }
-
-                // Z-score scaling per protein column (if enabled)
-                if (settings != null && settings.ZScoreScale)
-                {
-                    double clipMax = settings.ClipMaxValue;
-                    for (int j = 0; j < nProteins; j++)
-                    {
-                        // Compute mean
-                        double sum = 0;
-                        for (int i = 0; i < nSamples; i++)
-                            sum += matrix[i, j];
-                        double mean = sum / nSamples;
-
-                        // Compute std dev
-                        double sumSq = 0;
-                        for (int i = 0; i < nSamples; i++)
-                        {
-                            double diff = matrix[i, j] - mean;
-                            sumSq += diff * diff;
-                        }
-                        double std = Math.Sqrt(sumSq / nSamples);
-
-                        // Scale and clip
-                        if (std > 1e-12)
-                        {
-                            for (int i = 0; i < nSamples; i++)
-                            {
-                                double scaled = (matrix[i, j] - mean) / std;
-                                matrix[i, j] = Math.Clamp(scaled, -clipMax, clipMax);
-                            }
-                        }
-                        else
-                        {
-                            // Zero variance — set to 0
-                            for (int i = 0; i < nSamples; i++)
-                                matrix[i, j] = 0;
-                        }
-                    }
-
-                }
-
-                return matrix;
-            }
-
-            /// <summary>
-            /// Lays out the UMAP input with uwot, using its default (HNSW) neighbour search, which is deterministic for
-            /// a fixed seed. Do NOT set forceExactKnn: in UMAPuwotSharp 3.42.3 the exact path collapses the layout (220
-            /// cells landed on 15 distinct points), and it bought no reproducibility the default path lacks.
-            /// </summary>
-            private static float[][] RunUwot(float[][] x, int nNeighbors, DimensionReductionSettings s, out string label)
-            {
-                int n = x.Length, d = x[0].Length;
-                var input = new float[n, d];
-                for (int i = 0; i < n; i++)
-                    for (int j = 0; j < d; j++) input[i, j] = x[i][j];
-
-                float spread = (float)Math.Clamp(s.UmapSpread, 0.1, 10.0);
-                // min_dist above spread leaves the layout curve undefined; keep it just below.
-                float minDist = (float)Math.Clamp(s.UmapMinDist, 0.0, spread * 0.99);
-
-                using var model = new UMAPuwotSharp.UMapModel();
-                var e = model.Fit(input, embeddingDimension: 2, nNeighbors: nNeighbors,
-                                  minDist: minDist, spread: spread, nEpochs: 500,
-                                  metric: UMAPuwotSharp.DistanceMetric.Euclidean,
-                                  randomSeed: s.UmapSeed > 0 ? s.UmapSeed : -1);
-
-                var outp = new float[n][];
-                for (int i = 0; i < n; i++) outp[i] = new[] { e[i, 0], e[i, 1] };
-                label = string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                    "uwot, min_dist {0:0.###}, spread {1:0.###}", minDist, spread);
-                return outp;
-            }
-
-            private void ComputeUmap(ProteomicsData data)
-            {
-                Interlocked.Increment(ref _umapComputeCount);
-                _umapFailure = null;
-                if (data == null || data.ProteinQuantMatrix.Count == 0)
-                {
-                    _umapFailure = "UMAP has no protein quantities to work on";
-                    _umapResult = null;
-                    return;
-                }
-
-                try
-                {
-                    var settings = _currentOptions?.DimRedSettings ?? DimensionReductionSettings.CreateDefaults();
-
-                    // Ensure PCA is computed first — UMAP runs on PCA coordinates
-                    if (_pcaResult == null)
-                    {
-
-                        ComputePca(data);
-                    }
-
-                    if (_pcaResult == null)
-                    {
-
-                        _umapResult = null;
-                        return;
-                    }
-
-                    using var perf = PerfLog.Stage("umap", $"runs={_pcaResult.Scores.GetLength(0)}");
-                    _umapEngineUsed = null;
-                    _umapEngineWarning = null;
-
-                    int nSamples = _pcaResult.Scores.GetLength(0);
-                    int availablePCs = _pcaResult.Scores.GetLength(1);
-                    int nPcsToUse = Math.Min(settings.NumPcsForUmap, availablePCs);
-
-                    if (nSamples < 15)
-                    {
-                        _umapFailure = $"UMAP needs 15 cells ({nSamples} in the embedding)";
-                        _umapResult = null;
-                        return;
-                    }
-
-
-
-                    // Build UMAP input from PCA scores
-                    int nDimensions = nPcsToUse;
-
-                    // Guided embedding: append weighted one-hot cell type columns
-                    List<string> cellTypeLabels = null;
-                    string[] uniqueTypes = null;
-                    if (settings.UseGuidedEmbedding &&
-                        _currentOptions?.CellTypePredictions != null &&
-                        _currentOptions.CellTypePredictions.Count > 0)
-                    {
-                        var rawFiles = _dimRedRawFiles ?? data.RawFileNames.ToList();
-                        cellTypeLabels = new List<string>(nSamples);
-                        for (int i = 0; i < nSamples; i++)
-                        {
-                            string label = null;
-                            if (_currentOptions.CellTypePredictions.TryGetValue(rawFiles[i], out var pred))
-                                label = pred.TopCellType;
-                            cellTypeLabels.Add(label);
-                        }
-
-                        uniqueTypes = cellTypeLabels
-                            .Where(l => !string.IsNullOrEmpty(l))
-                            .Distinct()
-                            .OrderBy(t => t)
-                            .ToArray();
-
-                        if (uniqueTypes.Length >= 2)
-                        {
-                            nDimensions += uniqueTypes.Length;
-
-                        }
-                        else
-                        {
-                            cellTypeLabels = null;
-
-                        }
-                    }
-
-                    // Build float[][] matrix: PCA scores + optional one-hot
-                    float[][] umapMatrix = new float[nSamples][];
-                    for (int i = 0; i < nSamples; i++)
-                    {
-                        umapMatrix[i] = new float[nDimensions];
-
-                        // PCA scores
-                        for (int j = 0; j < nPcsToUse; j++)
-                            umapMatrix[i][j] = (float)_pcaResult.Scores[i, j];
-
-                        // Weighted one-hot cell type columns
-                        if (cellTypeLabels != null && uniqueTypes != null)
-                        {
-                            string label = cellTypeLabels[i];
-                            if (!string.IsNullOrEmpty(label))
-                            {
-                                int typeIdx = Array.IndexOf(uniqueTypes, label);
-                                if (typeIdx >= 0)
-                                    umapMatrix[i][nPcsToUse + typeIdx] = (float)settings.GuidedWeight;
-                            }
-                            // Unlabeled samples get zeros (neutral)
-                        }
-                    }
-
-                    // Run UMAP
-                    int neighbors = Math.Min(settings.UmapNeighbors, nSamples - 1);
-                    float[][] layout = null;
-
-                    if (settings.UmapEngine == UmapEngineKind.Uwot)
-                    {
-                        try
-                        {
-                            layout = RunUwot(umapMatrix, neighbors, settings, out string usedLabel);
-                            _umapEngineUsed = usedLabel;
-                        }
-                        catch (Exception ex)
-                        {
-                            // uwot is a native library. On a machine where it cannot load (a non-x64 runtime, a
-                            // missing C++ runtime) fall back rather than leave the user with no plot - and say so,
-                            // because the two engines do not produce the same picture.
-                            _umapEngineWarning = "uwot UMAP could not run here (" + ex.GetBaseException().Message +
-                                                 "); the legacy UMAP engine was used instead.";
-                            layout = null;
-                        }
-                    }
-
-                    if (layout == null)
-                    {
-                        var umap = new Umap(
-                            distance: Umap.DistanceFunctions.Euclidean,
-                            dimensions: 2,
-                            numberOfNeighbors: neighbors,
-                            random: settings.UmapSeed > 0 ? new SeededRandom(settings.UmapSeed) : new SeededRandom()
-                        );
-
-                        int epochs = umap.InitializeFit(umapMatrix);
-                        for (int i = 0; i < epochs; i++)
-                            umap.Step();
-
-                        layout = umap.GetEmbedding();
-                        _umapEngineUsed = "legacy engine";
-                    }
-
-                        _umapResult = layout;
-
-                            // Compute label purity in unsupervised PCA space
-                            _labelPurity = null;
-                            if (_currentOptions?.CellTypePredictions != null && _currentOptions.CellTypePredictions.Count > 0)
-                            {
-                                var rawFiles = _dimRedRawFiles ?? data.RawFileNames.ToList();
-                                _labelPurity = ComputeLabelPurity(rawFiles, nPcsToUse, neighbors);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            _umapFailure = "UMAP failed: " + ex.GetBaseException().Message;
-                            _umapResult = null;
-                            _labelPurity = null;
-                        }
-                        }
-
-                    /// <summary>
-                    /// Computes kNN label purity in unsupervised PCA space.
-                    /// For each labeled sample, checks how many of its k nearest neighbors (in PCA space)
-                    /// share the same cell type label. Returns average purity [0..1].
-                    /// This measures whether labels are consistent with data structure, independent of UMAP.
-                    /// </summary>
-                    private double? ComputeLabelPurity(List<string> rawFiles, int nPcs, int k)
-                    {
-                        try
-                        {
-                            if (_pcaResult == null || _currentOptions?.CellTypePredictions == null)
-                                return null;
-
-                            int nSamples = _pcaResult.Scores.GetLength(0);
-                            int availablePCs = _pcaResult.Scores.GetLength(1);
-                            int nPcsToUse = Math.Min(nPcs, availablePCs);
-
-                            // Build label array
-                            string[] labels = new string[nSamples];
-                            int labeledCount = 0;
-                            for (int i = 0; i < nSamples; i++)
-                            {
-                                if (_currentOptions.CellTypePredictions.TryGetValue(rawFiles[i], out var pred)
-                                    && !string.IsNullOrEmpty(pred.TopCellType))
-                                {
-                                    labels[i] = pred.TopCellType;
-                                    labeledCount++;
-                                }
-                            }
-
-                            if (labeledCount < k + 1)
-                            {
-
-                                return null;
-                            }
-
-                            // Compute pairwise squared Euclidean distances in PCA space
-                            int kActual = Math.Min(k, labeledCount - 1);
-                            double totalPurity = 0;
-                            int evaluated = 0;
-
-                            for (int i = 0; i < nSamples; i++)
-                            {
-                                if (labels[i] == null) continue;
-
-                                // Compute distances from i to all other labeled samples
-                                var distances = new List<(int idx, double dist)>();
-                                for (int j = 0; j < nSamples; j++)
-                                {
-                                    if (i == j || labels[j] == null) continue;
-                                    double dist = 0;
-                                    for (int p = 0; p < nPcsToUse; p++)
-                                    {
-                                        double d = _pcaResult.Scores[i, p] - _pcaResult.Scores[j, p];
-                                        dist += d * d;
-                                    }
-                                    distances.Add((j, dist));
-                                }
-
-                                // Get k nearest neighbors
-                                var neighbors = distances.OrderBy(d => d.dist).Take(kActual).ToList();
-                                int sameLabel = neighbors.Count(n => labels[n.idx] == labels[i]);
-                                totalPurity += (double)sameLabel / kActual;
-                                evaluated++;
-                            }
-
-                            double purity = evaluated > 0 ? totalPurity / evaluated : 0;
-
-                            return purity;
-                        }
-                        catch (Exception)
-                        {
-
-                            return null;
-                        }
-                    }
+            public string UmapEngineWarning => _embedding?.UmapEngineWarning;
+            /// <summary>True when sequencing depth was regressed out of the stored embedding.</summary>
+            public bool DepthRegressed => _embedding?.DepthRegressed ?? false;
+            /// <summary>k used for kNN smoothing in the stored embedding (0 = not smoothed).</summary>
+            public int SmoothingApplied => _embedding?.SmoothingApplied ?? 0;
+            /// <summary>Largest |Spearman| between a leading component and cell depth; NaN until an embedding exists.</summary>
+            public double DepthPcCorrelation => _embedding?.DepthPcCorrelation ?? double.NaN;
+            /// <summary>Set when batch correction was skipped, fell back to plate-only, or failed in the stored embedding.</summary>
+            public string BatchCorrectionWarning => _embedding?.BatchCorrectionWarning;
 
                     private void DrawUmapChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
         {
@@ -1454,8 +814,8 @@ namespace SCPBrowser
 
             for (int i = 0; i < rawFiles.Count; i++)
             {
-                umap1.Add(_umapResult[i][0]);
-                umap2.Add(_umapResult[i][1]);
+                umap1.Add(StoredUmap[i][0]);
+                umap2.Add(StoredUmap[i][1]);
             }
 
             // Calculate ranges with padding
@@ -1535,17 +895,18 @@ namespace SCPBrowser
             _dataPoints = new List<DataPoint>();
             const double MarkerSize = 10;
 
+            // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
+            // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
+            // the frame line, leaving half the marker hanging outside it on the right and at the top.
+            var transform = new PlotTransform(umap1Min, umap1Max, umap2Min, umap2Max, logScale: false,
+                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: MarkerSize / 2.0 + 1, canvasWidth, canvasHeight);
+            _viewTransform = transform;
+
             for (int i = 0; i < rawFiles.Count; i++)
             {
-                double xNorm = (umap1[i] - umap1Min) / (umap1Max - umap1Min);
-                double yNorm = (umap2[i] - umap2Min) / (umap2Max - umap2Min);
-
-                // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
-                // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
-                // the frame line, leaving half the marker hanging outside it on the right and at the top.
-                double pad = MarkerSize / 2.0 + 1;
-                double screenX = MarginLeft + pad + xNorm * Math.Max(1, plotWidth - 2 * pad);
-                double screenY = canvasHeight - MarginBottom - pad - yNorm * Math.Max(1, plotHeight - 2 * pad);
+                Point screen = transform.DataToScreen(umap1[i], umap2[i]);
+                double screenX = screen.X;
+                double screenY = screen.Y;
 
                 // Determine color
                 Color markerColor = Color.FromRgb(100, 149, 237); // Default: cornflower blue
@@ -1670,143 +1031,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// A cell's sequencing depth: the number of proteins quantified in it across the whole dataset. Uses the
-        /// count the Explorer filters and displays when available, so the header and the protein-count cutoff agree.
-        /// </summary>
-        private static double CellDepth(ProteomicsData data, string rawFile)
-        {
-            if (data?.ProteinCountPerFile != null && data.ProteinCountPerFile.TryGetValue(rawFile, out int c) && c > 0)
-                return c;
-            int seen = 0;
-            if (data?.ProteinQuantMatrix != null)
-                foreach (var kv in data.ProteinQuantMatrix)
-                    if (kv.Value.TryGetValue(rawFile, out double v) && v > 0) seen++;
-            return seen;
-        }
-
-        /// <summary>
-        /// Spearman rank correlation. Rank-based rather than Pearson because the relationship between a
-        /// principal component and sequencing depth is reliably monotonic but rarely linear.
-        /// </summary>
-        private static double SpearmanAbs(double[] a, double[] b)
-        {
-            int n = a.Length;
-            if (n < 3 || b.Length != n) return 0;
-            double[] ra = RankOf(a), rb = RankOf(b);
-            double ma = ra.Average(), mb = rb.Average();
-            double num = 0, da = 0, db = 0;
-            for (int i = 0; i < n; i++)
-            {
-                double x = ra[i] - ma, y = rb[i] - mb;
-                num += x * y; da += x * x; db += y * y;
-            }
-            return (da <= 1e-12 || db <= 1e-12) ? 0 : num / Math.Sqrt(da * db);
-        }
-
-        /// <summary>Fractional ranks with ties averaged, as Spearman requires.</summary>
-        private static double[] RankOf(double[] v)
-        {
-            int n = v.Length;
-            var idx = Enumerable.Range(0, n).OrderBy(i => v[i]).ToArray();
-            var r = new double[n];
-            int i0 = 0;
-            while (i0 < n)
-            {
-                int i1 = i0;
-                while (i1 + 1 < n && v[idx[i1 + 1]] == v[idx[i0]]) i1++;
-                double avg = (i0 + i1) / 2.0 + 1;
-                for (int k = i0; k <= i1; k++) r[idx[k]] = avg;
-                i0 = i1 + 1;
-            }
-            return r;
-        }
-
-        private void ComputePca(ProteomicsData data)
-        {
-            Interlocked.Increment(ref _pcaComputeCount);
-            _pcaFailure = null;
-            _pcaConvergenceWarning = null;
-            if (data == null || data.ProteinQuantMatrix.Count == 0)
-            {
-                _pcaFailure = "PCA has no protein quantities to work on";
-                _pcaResult = null;
-                _pcaProteinNames = null;
-                return;
-            }
-            using var perf = PerfLog.Stage("pca", $"runs={data.RawFileNames.Count} proteins={data.ProteinQuantMatrix.Count}");
-
-            try
-            {
-                var settings = _currentOptions?.DimRedSettings ?? DimensionReductionSettings.CreateDefaults();
-                var matrix = BuildPreprocessedMatrix(data, settings, out var proteins, out var rawFiles);
-
-                _dimRedRawFiles = rawFiles;
-                int nSamples = rawFiles.Count;
-                int nProteins = proteins.Count;
-
-                if (nSamples < 3 || nProteins < 2)
-                {
-                    // Too little left to embed. Record why so the header can say so - returning silently here
-                    // leaves the previous picture on screen and the user cannot tell the difference between
-                    // "nothing changed" and "this could not be computed".
-                    _cohortTooSmall = nSamples < 3;
-                    _pcaFailure = nSamples < 3
-                        ? $"PCA needs at least 3 cells ({nSamples} in the embedding)"
-                        : $"PCA needs at least 2 proteins ({nProteins} left after filtering)";
-                    _pcaResult = null;
-                    _pcaProteinNames = null;
-                    return;
-                }
-                _cohortTooSmall = false;
-
-                // Run NIPALS PCA - compute N components (capped by matrix dimensions)
-                int maxComponents = Math.Min(settings.NumPcaComponents, Math.Min(nSamples - 1, nProteins - 1));
-
-
-                _pcaResult = NipalsAlgorithm.Compute(
-                    matrix,
-                    nComponents: maxComponents,
-                    maxIterations: PcaMaxIterations,
-                    tolerance: 1e-9,
-                    center: true,
-                    scale: false);
-
-                _pcaProteinNames = proteins;
-                _pcaConvergenceWarning = PcaConvergenceNote(_pcaResult?.ComponentConverged, PcaMaxIterations);
-
-                // Depth diagnostic. The single most useful check on a single-cell embedding is whether its
-                // leading axes track how many proteins each cell yielded. When they do, the picture is a map of
-                // measurement depth wearing the clothes of biology, and no amount of colouring will fix it.
-                // Computed here because the scores are already in hand; surfaced in the plot header.
-                _depthPcCorrelation = double.NaN;
-                if (_pcaResult?.Scores != null)
-                {
-                    // Same definition of depth as the regression: the whole-proteome count, so the number in the
-                    // header measures what a reader means by sequencing depth even when a detection floor is on.
-                    var depth = new double[nSamples];
-                    for (int i = 0; i < nSamples; i++)
-                        depth[i] = CellDepth(data, rawFiles[i]);
-                    int pcs = Math.Min(5, _pcaResult.Scores.GetLength(1));
-                    double worst = 0;
-                    for (int c = 0; c < pcs; c++)
-                    {
-                        var score = new double[nSamples];
-                        for (int i = 0; i < nSamples; i++) score[i] = _pcaResult.Scores[i, c];
-                        double rho = Math.Abs(SpearmanAbs(depth, score));
-                        if (rho > worst) worst = rho;
-                    }
-                    _depthPcCorrelation = worst;
-                }
-            }
-            catch (Exception ex)
-            {
-                _pcaFailure = "PCA failed: " + ex.GetBaseException().Message;
-                _pcaResult = null;
-                _pcaProteinNames = null;
-            }
-        }
-
-        /// <summary>
         /// Updates point selection based on checkbox filters combined with existing polygon selection.
         /// </summary>
         /// <param name="checkedCellTypes">Set of checked cell types</param>
@@ -1817,14 +1041,15 @@ namespace SCPBrowser
             if (_dataPoints == null || _dataPoints.Count == 0)
                 return;
 
-            // If all filter sets are empty and this isn't a user interaction, keep all points selected
+            // A legend set holds the ticked values of its category: an empty set means none is ticked, and a null set
+            // means the category is not filtered. With no filter of any kind and no user action, keep all selected.
             bool hasContaminantExclusions = _currentOptions?.ContaminantRatioExcludedRuns != null &&
                 _currentOptions.ContaminantRatioExcludedRuns.Count > 0;
 
-            bool hasNoFilters = (checkedCellTypes == null || checkedCellTypes.Count == 0) &&
-                               (checkedBioConditions == null || checkedBioConditions.Count == 0) &&
-                               (checkedPlates == null || checkedPlates.Count == 0) &&
-                               _selectionManager.PolygonPointsScreen.Count < 3 &&
+            bool hasNoFilters = checkedCellTypes == null &&
+                               checkedBioConditions == null &&
+                               checkedPlates == null &&
+                               _lassoRunNames == null &&
                                !hasContaminantExclusions;
 
 
@@ -1836,7 +1061,8 @@ namespace SCPBrowser
             }
 
             var selectedPoints = new List<DataPoint>();
-            bool hasPolygonSelection = _selectionManager.PolygonPointsScreen.Count >= 3;
+            // The lasso is kept as the run names it selected, so it means the same cells in every view.
+            bool hasPolygonSelection = _lassoRunNames != null;
             double cutoffPercent = (_currentOptions?.ContaminantRatioCutoff ?? 1.0) * 100;
 
             foreach (var point in _dataPoints)
@@ -1858,8 +1084,7 @@ namespace SCPBrowser
                 bool isInPolygon = false;
                 if (hasPolygonSelection)
                 {
-                    Point testPoint = new Point(point.XScreen, point.YScreen);
-                    isInPolygon = _selectionManager.IsPointInSelection(testPoint);
+                    isInPolygon = _lassoRunNames.Contains(point.RunName);
                     if (!isInPolygon)
                     {
                         point.ExclusionReasons |= ExclusionReason.LassoExcluded;
@@ -1869,9 +1094,8 @@ namespace SCPBrowser
 
                 // Cell type check
                 bool hasCellTypeData = !string.IsNullOrEmpty(point.PredictedCellType);
-                bool matchesCellType = checkedCellTypes != null && checkedCellTypes.Count > 0 &&
-                    hasCellTypeData && checkedCellTypes.Contains(point.PredictedCellType);
-                bool passesCellTypeFilter = !hasCellTypeData || matchesCellType;
+                bool passesCellTypeFilter = !hasCellTypeData || checkedCellTypes == null ||
+                    checkedCellTypes.Contains(point.PredictedCellType);
                 if (!passesCellTypeFilter)
                 {
                     point.ExclusionReasons |= ExclusionReason.UncheckedCellType;
@@ -1880,9 +1104,8 @@ namespace SCPBrowser
 
                 // Bio condition check
                 bool hasBioConditionData = !string.IsNullOrEmpty(point.BiologicalCondition);
-                bool matchesBioCondition = checkedBioConditions != null && checkedBioConditions.Count > 0 &&
-                    hasBioConditionData && checkedBioConditions.Contains(point.BiologicalCondition);
-                bool passesBioConditionFilter = !hasBioConditionData || matchesBioCondition;
+                bool passesBioConditionFilter = !hasBioConditionData || checkedBioConditions == null ||
+                    checkedBioConditions.Contains(point.BiologicalCondition);
                 if (!passesBioConditionFilter)
                 {
                     point.ExclusionReasons |= ExclusionReason.UncheckedBioCondition;
@@ -1891,9 +1114,7 @@ namespace SCPBrowser
 
                 // Plate check
                 bool hasPlateData = !string.IsNullOrEmpty(point.PlateName);
-                bool matchesPlate = checkedPlates != null && checkedPlates.Count > 0 &&
-                    hasPlateData && checkedPlates.Contains(point.PlateName);
-                bool passesPlateFilter = !hasPlateData || matchesPlate;
+                bool passesPlateFilter = !hasPlateData || checkedPlates == null || checkedPlates.Contains(point.PlateName);
                 if (!passesPlateFilter)
                 {
                     point.ExclusionReasons |= ExclusionReason.UncheckedPlate;
@@ -1924,6 +1145,8 @@ namespace SCPBrowser
 
         public void ClearSelection()
         {
+            _lassoRunNames = null;
+            _lassoAxesKey = null;
             _selectionManager.ClearSelection();
 
             foreach (var point in _dataPoints)
@@ -1932,11 +1155,13 @@ namespace SCPBrowser
                 ApplySelectionStyling(point, false);
             }
 
-            RaiseSelectionChanged(new List<DataPoint>());
+            RaiseSelectionChanged(new List<DataPoint>(), clearedByUser: true);
         }
 
         public void SelectAll()
         {
+            _lassoRunNames = null;
+            _lassoAxesKey = null;
             _selectionManager.ClearSelection();
 
             foreach (var point in _dataPoints)
@@ -1971,23 +1196,29 @@ namespace SCPBrowser
             double canvasHeight = PlotCanvas.ActualHeight;
 
             if (canvasWidth < 100 || canvasHeight < 100)
+            {
+                // Not laid out yet (the Explorer tab has not been shown): nothing is drawn, so nothing that works on
+                // the drawn points (k-means, the counts read from them) has run either. See RedrawAfterResize.
+                _drawSkippedForSize = true;
                 return;
+            }
             using var perf = PerfLog.Stage("redraw", $"view={(options.UseUmapView ? "umap" : options.UsePcaView ? "pca" : "qc")} runs={data.PeptideCountPerFile.Count}");
+            _viewTransform = null;
 
             var rawFiles = data.PeptideCountPerFile.Keys.ToList();
 
             // PCA mode
-            if (options.UsePcaView && _pcaResult != null)
+            if (options.UsePcaView && StoredPca != null)
             {
-                var pcaRawFiles = _dimRedRawFiles ?? rawFiles;
+                var pcaRawFiles = StoredRawFiles ?? rawFiles;
                 DrawPcaChart(data, options, pcaRawFiles, canvasWidth, canvasHeight);
                 return;
             }
 
             // UMAP mode
-            if (options.UseUmapView && _umapResult != null)
+            if (options.UseUmapView && StoredUmap != null)
             {
-                var umapRawFiles = _dimRedRawFiles ?? rawFiles;
+                var umapRawFiles = StoredRawFiles ?? rawFiles;
                 DrawUmapChart(data, options, umapRawFiles, canvasWidth, canvasHeight);
                 return;
             }
@@ -2012,6 +1243,7 @@ namespace SCPBrowser
 
             _plotRenderer.IsGeneMatrix = data.IsGeneMatrix;
             _plotRenderer.CalculateAxisRanges(peptideCounts, ticValues, options.UseLogLog);
+            _viewTransform = _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             _plotRenderer.DrawAxesAndGrid(PlotCanvas, canvasWidth, canvasHeight);
 
             if (options.UseCellTypeColoring && options.CellTypePredictions != null)
@@ -2034,8 +1266,8 @@ namespace SCPBrowser
             }
             else // Default: Color by Contaminant Ratio
             {
-                _dataPoints = _plotRenderer.DrawDataPoints(PlotCanvas, rawFiles, peptideCounts, ticValues,
-                    proteinCounts, contaminantRatios, canvasWidth, canvasHeight);
+                _dataPoints = _plotRenderer.DrawDataPoints(PlotCanvas, _viewTransform, rawFiles, peptideCounts, ticValues,
+                    proteinCounts, contaminantRatios);
             }
 
             if (_selectionManager.PolygonPointsData.Count > 0)
@@ -2061,8 +1293,8 @@ namespace SCPBrowser
 
             for (int i = 0; i < rawFiles.Count; i++)
             {
-                pc1Scores.Add(_pcaResult.Scores[i, 0]);
-                pc2Scores.Add(_pcaResult.Scores[i, 1]);
+                pc1Scores.Add(StoredPca.Scores[i, 0]);
+                pc2Scores.Add(StoredPca.Scores[i, 1]);
             }
 
             // Calculate ranges with padding
@@ -2107,8 +1339,8 @@ namespace SCPBrowser
             PlotCanvas.Children.Add(yAxis);
 
             // Axis labels with variance explained
-            string pc1Label = $"PC1 ({_pcaResult.VarianceExplained[0]:P1})";
-            string pc2Label = $"PC2 ({_pcaResult.VarianceExplained[1]:P1})";
+            string pc1Label = $"PC1 ({StoredPca.VarianceExplained[0]:P1})";
+            string pc2Label = $"PC2 ({StoredPca.VarianceExplained[1]:P1})";
 
             var xLabel = new TextBlock
             {
@@ -2144,17 +1376,18 @@ namespace SCPBrowser
             _dataPoints = new List<DataPoint>();
             const double MarkerSize = 10;
 
+            // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
+            // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
+            // the frame line, leaving half the marker hanging outside it on the right and at the top.
+            var transform = new PlotTransform(pc1Min, pc1Max, pc2Min, pc2Max, logScale: false,
+                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: MarkerSize / 2.0 + 1, canvasWidth, canvasHeight);
+            _viewTransform = transform;
+
             for (int i = 0; i < rawFiles.Count; i++)
             {
-                double xNorm = (pc1Scores[i] - pc1Min) / (pc1Max - pc1Min);
-                double yNorm = (pc2Scores[i] - pc2Min) / (pc2Max - pc2Min);
-
-                // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
-                // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
-                // the frame line, leaving half the marker hanging outside it on the right and at the top.
-                double pad = MarkerSize / 2.0 + 1;
-                double screenX = MarginLeft + pad + xNorm * Math.Max(1, plotWidth - 2 * pad);
-                double screenY = canvasHeight - MarginBottom - pad - yNorm * Math.Max(1, plotHeight - 2 * pad);
+                Point screen = transform.DataToScreen(pc1Scores[i], pc2Scores[i]);
+                double screenX = screen.X;
+                double screenY = screen.Y;
 
                 // Determine color
                 Color markerColor = Color.FromRgb(100, 149, 237); // Default: cornflower blue
@@ -2293,7 +1526,7 @@ namespace SCPBrowser
                 if (ticValues[i] <= 0)
                     continue;
 
-                Point screenPos = _plotRenderer.DataToScreen(peptideCounts[i], ticValues[i], canvasWidth, canvasHeight);
+                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
 
                 Color markerColor = Color.FromRgb(200, 200, 200);
                 string cellType = null;
@@ -2368,7 +1601,7 @@ namespace SCPBrowser
                 if (ticValues[i] <= 0)
                     continue;
 
-                Point screenPos = _plotRenderer.DataToScreen(peptideCounts[i], ticValues[i], canvasWidth, canvasHeight);
+                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
 
                 Color markerColor = unassignedColor;
                 string plateName = null;
@@ -2448,7 +1681,7 @@ namespace SCPBrowser
                 if (ticValues[i] <= 0)
                     continue;
 
-                Point screenPos = _plotRenderer.DataToScreen(peptideCounts[i], ticValues[i], canvasWidth, canvasHeight);
+                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
 
                 Color markerColor = unassignedColor;
                 string condition = null;
@@ -2506,6 +1739,11 @@ namespace SCPBrowser
             return dataPoints;
         }
 
+        /// <summary>
+        /// Puts the lasso outline back on screen from its data coordinates, but only on the axes it was drawn on; on
+        /// any other axes it stays hidden (its cells stay selected). Every path that restores the outline (a redraw, a
+        /// click on a point) comes through here, so none can show it on the wrong axes.
+        /// </summary>
         private void RedrawSelectionFromDataCoordinates(bool updateSelection = true)
         {
             if (_selectionManager.PolygonPointsData.Count < 3)
@@ -2514,11 +1752,20 @@ namespace SCPBrowser
                 return;
             }
 
+            if (!string.Equals(_lassoAxesKey, CurrentAxesKey(), StringComparison.Ordinal))
+            {
+                _selectionManager.HideOutline();
+                if (updateSelection)
+                    UpdateSelectionVisuals();
+                return;
+            }
+
             double canvasWidth = PlotCanvas.ActualWidth;
             double canvasHeight = PlotCanvas.ActualHeight;
 
-            _selectionManager.RedrawSelectionFromDataCoordinates(
-                dataPoint => _plotRenderer.DataToScreen(dataPoint.X, dataPoint.Y, canvasWidth, canvasHeight));
+            // The outline is kept in axis units (see CompleteLasso), mapped back without the clamp of the data rule.
+            var transform = _viewTransform ?? _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
+            _selectionManager.RedrawSelectionFromDataCoordinates(transform.AxisToScreen);
 
 
             if (updateSelection)
@@ -2531,8 +1778,9 @@ namespace SCPBrowser
 
             foreach (var point in _dataPoints)
             {
-                Point testPoint = new Point(point.XScreen, point.YScreen);
-                bool isSelected = _selectionManager.IsPointInSelection(testPoint);
+                bool isSelected = _lassoRunNames != null
+                    ? _lassoRunNames.Contains(point.RunName)
+                    : _selectionManager.IsPointInSelection(new Point(point.XScreen, point.YScreen));
 
                 point.IsSelected = isSelected;
                 if (isSelected)
@@ -2551,7 +1799,8 @@ namespace SCPBrowser
         {
             var mousePos = e.GetPosition(PlotCanvas);
 
-            if (!_plotRenderer.IsPointInPlotArea(mousePos, PlotCanvas.ActualWidth, PlotCanvas.ActualHeight))
+            // The plot rectangle of the view on screen: PCA and UMAP have their own margins.
+            if (_viewTransform == null || !_viewTransform.IsInPlotArea(mousePos))
                 return;
 
             _selectionManager.StartDrawing(mousePos);
@@ -2582,14 +1831,31 @@ namespace SCPBrowser
                 return;
             }
 
+            CompleteLasso();
+        }
+
+        /// <summary>
+        /// A finished outline on screen becomes the lasso: its data coordinates (to redraw it on these axes), the run
+        /// names inside it (what it selects in every view), and the axes it was drawn on.
+        /// </summary>
+        private void CompleteLasso()
+        {
             double canvasWidth = PlotCanvas.ActualWidth;
             double canvasHeight = PlotCanvas.ActualHeight;
 
+            // Kept in axis units (log10 in log-log): a vertex dragged outside the plot or below 1 maps back to where it
+            // was drawn, which the data rule (values below 1 drawn at 1) would not do.
+            var transform = _viewTransform ?? _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             var dataCoordinates = _selectionManager.PolygonPointsScreen
-                .Select(screenPoint => _plotRenderer.ScreenToData(screenPoint, canvasWidth, canvasHeight))
+                .Select(transform.ScreenToAxis)
                 .ToList();
 
             _selectionManager.StoreDataCoordinates(dataCoordinates);
+            _lassoRunNames = new HashSet<string>(
+                _dataPoints.Where(p => _selectionManager.IsPointInSelection(new Point(p.XScreen, p.YScreen)))
+                           .Select(p => p.RunName),
+                StringComparer.Ordinal);
+            _lassoAxesKey = CurrentAxesKey();
 
             UpdateSelectionVisuals();
         }
@@ -2787,8 +2053,100 @@ namespace SCPBrowser
             TooltipBorder.Visibility = Visibility.Collapsed;
         }
 
+        /// <summary>
+        /// Supplies the header lines and the legend of an exported figure; set by the host that shows them on screen.
+        /// </summary>
+        public Func<PlotExportInfo> ExportInfoProvider { get; set; }
+
+        private const int ExportScale = 3;
+
+        /// <summary>
+        /// The figure the image export writes: the header lines above (what the figure was computed on, such as the
+        /// cells in the embedding), the plot as drawn, and the legend beside it. Laid out and ready to render; null when
+        /// the plot has no size.
+        /// </summary>
+        public FrameworkElement BuildExportFigure()
+        {
+            int width = (int)PlotCanvas.ActualWidth;
+            int height = (int)PlotCanvas.ActualHeight;
+            if (width <= 0 || height <= 0)
+                return null;
+
+            var info = ExportInfoProvider?.Invoke() ?? new PlotExportInfo();
+
+            // The plot as drawn, at the export resolution, without a hover tooltip.
+            var previousVisibility = TooltipBorder.Visibility;
+            TooltipBorder.Visibility = Visibility.Collapsed;
+            var plotBitmap = new RenderTargetBitmap(
+                width * ExportScale, height * ExportScale, 96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
+            try
+            {
+                plotBitmap.Render(PlotCanvas);
+            }
+            finally
+            {
+                TooltipBorder.Visibility = previousVisibility;
+            }
+
+            var legend = new StackPanel { Margin = new Thickness(12, 8, 12, 8), MinWidth = 120 };
+            if (!string.IsNullOrWhiteSpace(info.LegendTitle))
+                legend.Children.Add(new TextBlock { Text = info.LegendTitle, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+            foreach (var entry in info.Legend)
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 3) };
+                line.Children.Add(new Rectangle
+                {
+                    Width = 12,
+                    Height = 12,
+                    Fill = new SolidColorBrush(entry.Shown ? entry.Colour : UnselectedGray),
+                    Stroke = Brushes.Black,
+                    StrokeThickness = 1,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                line.Children.Add(new TextBlock
+                {
+                    Text = entry.Shown ? entry.Label : entry.Label + " (hidden)",
+                    Foreground = entry.Shown ? Brushes.Black : Brushes.Gray,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                legend.Children.Add(line);
+            }
+
+            var header = new StackPanel { Margin = new Thickness(8, 6, 8, 2) };
+            foreach (var text in info.HeaderLines.Where(t => !string.IsNullOrWhiteSpace(t)))
+                header.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
+
+            var figure = new Grid { Background = Brushes.White };
+            figure.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            figure.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            figure.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            figure.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var plotImage = new Image { Source = plotBitmap, Width = width, Height = height };
+            Grid.SetRow(header, 0);
+            Grid.SetColumnSpan(header, 2);
+            Grid.SetRow(plotImage, 1);
+            Grid.SetRow(legend, 1);
+            Grid.SetColumn(legend, 1);
+            figure.Children.Add(header);
+            figure.Children.Add(plotImage);
+            figure.Children.Add(legend);
+
+            // The header wraps within the figure's width rather than widening it.
+            legend.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            header.MaxWidth = width + legend.DesiredSize.Width;
+            figure.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            figure.Arrange(new Rect(figure.DesiredSize));
+            figure.UpdateLayout();
+            return figure;
+        }
+
         private void MenuSavePlotImage_Click(object sender, RoutedEventArgs e)
         {
+            var figure = BuildExportFigure();
+            if (figure == null)
+                return;
+
             var dlg = new SaveFileDialog
             {
                 Filter = "PNG Image|*.png",
@@ -2799,22 +2157,12 @@ namespace SCPBrowser
             if (dlg.ShowDialog() != true)
                 return;
 
-            const int scale = 3;
-            int width = (int)PlotCanvas.ActualWidth;
-            int height = (int)PlotCanvas.ActualHeight;
-
-            if (width <= 0 || height <= 0)
-                return;
-
-            // Hide tooltip so it doesn't render in the saved image
-            var previousVisibility = TooltipBorder.Visibility;
-            TooltipBorder.Visibility = Visibility.Collapsed;
-
             try
             {
                 var rtb = new RenderTargetBitmap(
-                    width * scale, height * scale, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-                rtb.Render(PlotCanvas);
+                    (int)Math.Ceiling(figure.ActualWidth * ExportScale), (int)Math.Ceiling(figure.ActualHeight * ExportScale),
+                    96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
+                rtb.Render(figure);
 
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(rtb));
@@ -2829,10 +2177,6 @@ namespace SCPBrowser
                 MessageBox.Show($"Failed to save image: {ex.Message}", "Save Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
-            finally
-            {
-                TooltipBorder.Visibility = previousVisibility;
-            }
         }
 
         /// <summary>
@@ -2840,48 +2184,78 @@ namespace SCPBrowser
         /// </summary>
         public bool HasPolygonSelection()
         {
-            return _selectionManager.PolygonPointsScreen.Count >= 3;
+            return _lassoRunNames != null;
         }
+
+        private System.Windows.Threading.DispatcherTimer _resizeDebounce;
 
         private void PlotCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-
-
+            // No early return while a redraw runs: the settled size is checked by the timer below, whose redraw has its
+            // own guard, so no size change is ever dropped.
             if (_currentData == null)
-            {
-
                 return;
-            }
-
-            if (_isRefreshing)
-            {
-
-                return;
-            }
 
             // Determine if this is an initialization resize (from 0x0)
             bool isInitialization = (e.PreviousSize.Width == 0 || e.PreviousSize.Height == 0);
 
-            // Check if size actually changed meaningfully
-            double widthChange = Math.Abs(e.NewSize.Width - e.PreviousSize.Width);
-            double heightChange = Math.Abs(e.NewSize.Height - e.PreviousSize.Height);
-
-            bool shouldRefresh = isInitialization || (widthChange > 2.0 || heightChange > 2.0);
-
-            if (shouldRefresh)
+            if (isInitialization && !_isRefreshing)
             {
-                // A resize redraws from the stored embedding. When the embedding of the current view is missing (a
-                // compute is still running, or the last one was invalidated) computing it is the host's refresh path's
-                // job, which runs one compute at a time; computing here would race it on the UI thread.
-                bool embeddingMissing = _currentOptions != null &&
-                    ((_currentOptions.UsePcaView && _pcaResult == null) || (_currentOptions.UseUmapView && _umapResult == null));
-                if (embeddingMissing && RedrawRequested != null)
-                {
-                    RedrawRequested(this, EventArgs.Empty);
-                    return;
-                }
-                UpdatePlot(_currentData, _currentOptions);
+                _resizeDebounce?.Stop();
+                RedrawAfterResize();
+                return;
             }
+
+            // Dragging a window edge raises this many times a second, often a pixel at a time: wait until the size has
+            // settled, then compare it with the size last drawn (not with the previous event), so many small steps add
+            // up to a redraw.
+            if (_resizeDebounce == null)
+            {
+                _resizeDebounce = new System.Windows.Threading.DispatcherTimer(
+                    System.Windows.Threading.DispatcherPriority.Normal, Dispatcher)
+                {
+                    Interval = TimeSpan.FromMilliseconds(100)
+                };
+                _resizeDebounce.Tick += (_, _) =>
+                {
+                    _resizeDebounce.Stop();
+                    bool sameAsDrawn = Math.Abs(PlotCanvas.ActualWidth - _drawnSize.Width) <= 2.0
+                                    && Math.Abs(PlotCanvas.ActualHeight - _drawnSize.Height) <= 2.0;
+                    if (!sameAsDrawn || _drawSkippedForSize)
+                        RedrawAfterResize();
+                };
+            }
+            _resizeDebounce.Stop();
+            _resizeDebounce.Start();
+        }
+
+        /// <summary>
+        /// A resize only re-projects: it redraws the stored coordinates at the new size and never computes an
+        /// embedding, whatever changed in the shared legend sets meanwhile. When the embedding of the current view is
+        /// missing without a known failure (a compute is still running, or it was invalidated), computing it is the
+        /// host's refresh path's job, which runs one compute at a time; the host is asked for a pass instead.
+        /// </summary>
+        private void RedrawAfterResize()
+        {
+            if (_currentData == null || _currentOptions == null || _isRefreshing)
+                return;
+
+            // The first layout after a draw that was skipped for want of size (a project opened while the Explorer
+            // tab was hidden): the host's pass draws and then runs what works on the drawn points (k-means, header).
+            if (_drawSkippedForSize && RedrawRequested != null)
+            {
+                RedrawRequested(this, EventArgs.Empty);
+                return;
+            }
+
+            bool umapView = _currentOptions.UseUmapView;
+            bool embeddingMissing = (_currentOptions.UsePcaView && StoredPca == null) || (umapView && StoredUmap == null);
+            if (embeddingMissing && EmbeddingFailure(umapView) == null && RedrawRequested != null)
+            {
+                RedrawRequested(this, EventArgs.Empty);
+                return;
+            }
+            Redraw();
         }
     }
 }

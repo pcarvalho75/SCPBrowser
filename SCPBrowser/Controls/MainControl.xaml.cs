@@ -690,15 +690,6 @@ namespace SCPBrowser
             // Store in memory for future use
             _cellTypePredictions = predictions;
 
-            // =================================================================
-            // === ADD THESE TWO LINES TO CALL THE DEBUG METHOD ===
-            var firstRunName = proteomicsData.RawFileNames.FirstOrDefault();
-            if (firstRunName != null)
-            {
-                _cellTypeClassificationManager.DiagnoseProteinGeneMapping(proteomicsData, firstRunName);
-            }
-            // =================================================================
-
             return predictions;
         }
 

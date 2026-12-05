@@ -3577,7 +3577,7 @@ namespace SCPBrowser
                 var excludedCellTypes = classification.ExcludedCellTypes;
 
                 var predictions = await ReclassifyAllRunsAsync(e.ClassificationMethod, keyMarkers, excludedCellTypes,
-                    classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay), classification.MarkerOptions);
+                    classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
                 if (predictions == null)
                 {
                     LoadingOverlay.Hide();
@@ -3619,8 +3619,7 @@ namespace SCPBrowser
             Dictionary<string, HashSet<string>>? keyMarkers,
             HashSet<string>? excludedCellTypes,
             Dictionary<string, double>? priorWeights,
-            IProgressReporter progress,
-            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>>? markerOptions = null)
+            IProgressReporter progress)
         {
             var proteomicsData = ClassificationData;
             if (proteomicsData == null)
@@ -3636,6 +3635,9 @@ namespace SCPBrowser
                 await new ProjectDatabaseService(_projectReferenceDatabasePath)
                     .SetSettingAsync("classification_method", method ?? "Quantitative");
 
+            // The key markers' strengths and directions, from the same settings the caller read the key markers from.
+            var markerOptions = keyMarkers == null ? null
+                : (await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser)).MarkerOptions;
             var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                 proteomicsData,
                 _projectReferenceDatabasePath,

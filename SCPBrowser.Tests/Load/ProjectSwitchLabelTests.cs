@@ -1,4 +1,5 @@
 using System.Reflection;
+using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
 using SCPBrowser.Tests.State;
 
@@ -88,5 +89,48 @@ public sealed class ProjectSwitchLabelTests : IDisposable
         Assert.NotEmpty(sessionLabels);
         Assert.All(sessionLabels.Values, label => Assert.Contains(label, new[] { "P", "Q" }));
         Assert.Equal(sessionLabels, explorerLabels);
+    }
+    [Fact]
+    public async Task AReclassifyOvertakenWhileItsPassRunsShowsNoErrorInTheProjectOpenedMeanwhile()
+    {
+        string a = await LoadProject.CreateTwoPlateProjectAsync(Directory.CreateDirectory(Path.Combine(_folder, "a")).FullName);
+        string b = await LoadProject.CreateTwoPlateProjectAsync(Directory.CreateDirectory(Path.Combine(_folder, "b")).FullName,
+            referenceClasses: ["P", "Q"]);
+
+        string[] problems = [];
+        Dictionary<string, string> sessionLabels = [];
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await LoadProject.OpenAsync(window, a);
+                int before = AppMessageBox.RecordedMessages.Count;
+
+                // The reference browser's Reclassify, for A: the handler returns once A's pass runs on its own thread.
+                typeof(MainWindow).GetMethod("ProjectBrowserDialog_ReclassifyRequested", Private)!
+                    .Invoke(window, [window, new ReclassifyRequestedEventArgs { ClassificationMethod = "Quantitative" }]);
+                // Opening B loads its reference, which overtakes every pass still running; it happens here first, so
+                // A's pass is overtaken for certain, then B opens while A's pass ends.
+                var main = ProjectWindow.Field<MainControl>(window, "MainControlTab");
+                var manager = ProjectWindow.Field<CellTypeClassificationManager>(main, "_cellTypeClassificationManager");
+                FieldInfo version = typeof(CellTypeClassificationManager).GetField("_passVersion", Private)!;
+                version.SetValue(manager, (long)version.GetValue(manager)! + 1);
+                await LoadProject.OpenAsync(window, b);
+                await Task.Delay(300);
+
+                problems = AppMessageBox.RecordedMessages.Skip(before).Where(m => m.IsProblem)
+                    .Select(m => $"{m.Caption}: {m.Text}").ToArray();
+                sessionLabels = LabelsOf(ProjectWindow.Field<ProjectSession>(window, "_session").Predictions);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Assert.Empty(problems);
+        Assert.NotEmpty(sessionLabels);
+        Assert.All(sessionLabels.Values, label => Assert.Contains(label, new[] { "P", "Q" }));
     }
 }

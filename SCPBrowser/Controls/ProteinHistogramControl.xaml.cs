@@ -59,6 +59,38 @@ namespace SCPBrowser.Controls
             _plateColorMap = colorMap;
         }
 
+        /// <summary>
+        /// What the per-run bar chart shows: one bar per run; grey (left out) when excluded by hand or outside the
+        /// protein-group range; each run's plate as the legend names it; the plate colours. Reads only.
+        /// </summary>
+        public Models.ViewState DescribeState(string view)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var state = new Models.ViewState { View = view, HasData = _cachedData != null };
+            state.Facts["proteinCutoff"] = _currentCutoff.ToString(inv);
+            state.Facts["upperProteinCutoff"] = _currentUpperCutoff.ToString(inv);
+            if (_cachedData == null)
+                return state;
+
+            var counts = _cachedData.ProteinCountPerFile;
+            state.RunsShown = Models.ViewState.Sorted(counts.Keys);
+            var outside = counts
+                .Where(kv => kv.Value < _currentCutoff || (_currentUpperCutoff < 99999 && kv.Value > _currentUpperCutoff))
+                .Select(kv => kv.Key);
+            state.RunSets["outsideProteinRange"] = Models.ViewState.Sorted(outside);
+            state.RunSets["excludedByHand"] = Models.ViewState.Sorted(_excludedRuns);
+            state.RunsExcluded = Models.ViewState.Sorted(outside.Concat(_excludedRuns.Where(counts.ContainsKey)));
+            state.DataVersion = Models.ViewState.Fingerprint(_cachedData);
+            state.ColourMapHash = Models.ViewState.ColourHash(_plateColorMap, _cachedPlateIdToName);
+
+            if (_cachedRawFileToPlateId != null)
+                foreach (string run in counts.Keys)
+                    if (_cachedRawFileToPlateId.TryGetValue(run, out int plateId))
+                        state.PlateOfRun[run] = _cachedPlateIdToName != null && _cachedPlateIdToName.TryGetValue(plateId, out string name)
+                            ? name : $"Plate {plateId}";
+            return state;
+        }
+
         private ScottPlot.Color ToScottPlotColor(int plateId)
         {
             if (_plateColorMap != null && _plateColorMap.TryGetValue(plateId, out var c))

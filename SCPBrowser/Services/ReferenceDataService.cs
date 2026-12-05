@@ -29,8 +29,10 @@ namespace SCPBrowser.Services
 
             var database = new TranscriptomicDatabase();
             var metadata = new Dictionary<string, string>();
-            var expressionMatrix = new Dictionary<string, Dictionary<string, double>>();
-            var detectionMatrix = new Dictionary<string, Dictionary<string, double>>();
+            // Rows are keyed with the shared gene-name comparer: two spellings of one gene are one row, and the row
+            // read last is kept, as for an exact duplicate.
+            var expressionMatrix = new Dictionary<string, Dictionary<string, double>>(GeneNameUtility.Comparer);
+            var detectionMatrix = new Dictionary<string, Dictionary<string, double>>(GeneNameUtility.Comparer);
             var cellTypes = new List<string>();
             var missingDetectionExamples = new List<string>();
             int missingDetectionCount = 0;
@@ -113,9 +115,9 @@ namespace SCPBrowser.Services
                 var profile = new CellTypeProfile
                 {
                     CellType = cellType,
-                    MedianExpression = new Dictionary<string, double>(),
-                    MeanExpression = new Dictionary<string, double>(),
-                    PercentExpressing = new Dictionary<string, double>()
+                    MedianExpression = new Dictionary<string, double>(GeneNameUtility.Comparer),
+                    MeanExpression = new Dictionary<string, double>(GeneNameUtility.Comparer),
+                    PercentExpressing = new Dictionary<string, double>(GeneNameUtility.Comparer)
                 };
 
                 foreach (var protein in expressionMatrix.Keys)
@@ -497,12 +499,14 @@ namespace SCPBrowser.Services
                                 }
 
                                 currentCellType = cellType;
+                                // Gene names are compared with the shared comparer; two spellings of one gene
+                                // become one entry and the row read last is kept, as for an exact duplicate.
                                 currentProfile = new CellTypeProfile
                                 {
                                     CellType = cellType,
-                                    MedianExpression = new Dictionary<string, double>(),
-                                    MeanExpression = new Dictionary<string, double>(),
-                                    PercentExpressing = new Dictionary<string, double>(),
+                                    MedianExpression = new Dictionary<string, double>(GeneNameUtility.Comparer),
+                                    MeanExpression = new Dictionary<string, double>(GeneNameUtility.Comparer),
+                                    PercentExpressing = new Dictionary<string, double>(GeneNameUtility.Comparer),
                                     CellCount = database.CellTypeMetadata.ContainsKey(cellType)
                                         ? database.CellTypeMetadata[cellType].CellCount
                                         : 0
@@ -558,7 +562,9 @@ namespace SCPBrowser.Services
 
                         foreach (var runName in runCellTypeMap.Keys)
                         {
-                            var abundances = new Dictionary<string, double>();
+                            // Same gene-name rule as the classifiers: names that differ only in case are one gene,
+                            // and the larger abundance is kept, as for two protein groups of the same gene.
+                            var abundances = new Dictionary<string, double>(GeneNameUtility.Comparer);
 
                             foreach (var proteinGroup in proteomicsData.ProteinQuantMatrix.Keys)
                             {
@@ -585,7 +591,7 @@ namespace SCPBrowser.Services
                         // Step 2: Collect all gene names across all runs
                         var allGenes = runGeneAbundances.Values
                             .SelectMany(d => d.Keys)
-                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .Distinct(GeneNameUtility.Comparer)
                             .ToList();
 
                         // Step 3: Group runs by cell type
@@ -602,9 +608,9 @@ namespace SCPBrowser.Services
                             string cellType = kvp.Key;
                             var runs = kvp.Value;
 
-                            var medianDict = new Dictionary<string, double>();
-                            var meanDict = new Dictionary<string, double>();
-                            var pctDict = new Dictionary<string, double>();
+                            var medianDict = new Dictionary<string, double>(GeneNameUtility.Comparer);
+                            var meanDict = new Dictionary<string, double>(GeneNameUtility.Comparer);
+                            var pctDict = new Dictionary<string, double>(GeneNameUtility.Comparer);
 
                             foreach (var gene in allGenes)
                             {

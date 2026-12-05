@@ -1124,9 +1124,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         _checkedPlates.Add(key);
-                        ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
-                        UpdateExcludedRunsGrid();
-                        SaveCheckedStatesAsync();
+                        OnLegendChecksChanged();
                     }
                 };
 
@@ -1138,9 +1136,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         _checkedPlates.Remove(key);
-                        ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
-                        UpdateExcludedRunsGrid();
-                        SaveCheckedStatesAsync();
+                        OnLegendChecksChanged();
                     }
                 };
 
@@ -1585,9 +1581,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         checkedItems.Add(key);
-                        ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
-                        UpdateExcludedRunsGrid();
-                        SaveCheckedStatesAsync();
+                        OnLegendChecksChanged();
                     }
                 };
 
@@ -1599,9 +1593,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         checkedItems.Remove(key);
-                        ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
-                        UpdateExcludedRunsGrid();
-                        SaveCheckedStatesAsync();
+                        OnLegendChecksChanged();
                     }
                 };
 
@@ -2390,6 +2382,35 @@ namespace SCPBrowser
             {
                 _suppressCheckboxEvents = false;
             }
+        }
+
+        /// <summary>
+        /// After a legend tick changed which populations are checked. With grey dots hidden in PCA or UMAP the checked
+        /// populations decide which cells build the embedding, so the change goes through the refresh path, which
+        /// recomputes the embedding from the cells left; otherwise only the greying changes.
+        /// </summary>
+        private void OnLegendChecksChanged()
+        {
+            if (LegendChecksDefineEmbeddingCohort())
+            {
+                // The pass redraws, recomputes and rebuilds the excluded-runs grid itself.
+                RefreshChart();
+            }
+            else
+            {
+                ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
+                UpdateExcludedRunsGrid();
+            }
+            SaveCheckedStatesAsync();
+        }
+
+        /// <summary>True when the legend's checked populations decide which cells enter the embedding on screen.</summary>
+        private bool LegendChecksDefineEmbeddingCohort()
+        {
+            if (_currentData == null || HideGreyDotsCheckBox.IsChecked != true)
+                return false;
+            string viewMode = (ViewModeComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+            return viewMode == "PCA" || viewMode == "UMAP";
         }
 
         private bool _hideGreyRecomputing;

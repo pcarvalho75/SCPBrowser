@@ -873,16 +873,17 @@ namespace SCPBrowser
             /// <summary>
             /// Batch correction on the measured values (<see cref="ComBatService.ApplyOnObserved"/>), with the biological
             /// condition protected when it can be, then the missing values filled from the corrected ones: each protein's
-            /// mean over the cells where it was measured, or 0 with <see cref="Models.MissingValueMode.Zero"/>. Writes
-            /// the corrected matrix into <paramref name="matrix"/> and any fallback or skipped protein into the warning.
+            /// mean over the cells where it was measured, or 0 with <see cref="Models.MissingValueMode.Zero"/>. Corrects
+            /// <paramref name="matrix"/> in place (a failed attempt writes nothing, so the fallback starts from the same
+            /// values) and writes any fallback or skipped protein into the warning.
             /// </summary>
             private void CorrectMeasuredBatches(double[,] matrix, bool[,] observed, List<int> batchLabels, List<int> covariate,
                 Models.MissingValueMode missingValues)
             {
                 var combat = new ComBatService();
                 var result = covariate != null
-                    ? combat.ApplyOnObserved(matrix, observed, batchLabels, covariate)
-                    : combat.ApplyOnObserved(matrix, observed, batchLabels);
+                    ? combat.CorrectObservedInPlace(matrix, observed, batchLabels, covariate)
+                    : combat.CorrectObservedInPlace(matrix, observed, batchLabels);
                 if (result.Success)
                 {
                     if (covariate == null)
@@ -890,7 +891,7 @@ namespace SCPBrowser
                 }
                 else if (covariate != null)
                 {
-                    result = combat.ApplyOnObserved(matrix, observed, batchLabels);
+                    result = combat.CorrectObservedInPlace(matrix, observed, batchLabels);
                     _batchCorrectionWarning = result.Success
                         ? "Batch correction: biological condition is confounded with plate, corrected for plate only; condition differences that align with plates may be removed."
                         : "Batch correction failed (" + result.ErrorMessage + "), showing uncorrected data.";
@@ -905,17 +906,16 @@ namespace SCPBrowser
                     _batchCorrectionWarning = (_batchCorrectionWarning == null ? "" : _batchCorrectionWarning + " ") +
                         $"Batch correction: {result.FeaturesNotCorrected} protein(s) measured in only one plate, or whose cells cannot separate condition from plate, were left uncorrected.";
 
-                var corrected = result.CorrectedData;
                 int nSamples = matrix.GetLength(0), nProteins = matrix.GetLength(1);
                 for (int j = 0; j < nProteins; j++)
                 {
                     double sum = 0;
                     int n = 0;
                     for (int i = 0; i < nSamples; i++)
-                        if (observed[i, j]) { sum += corrected[i, j]; n++; }
+                        if (observed[i, j]) { sum += matrix[i, j]; n++; }
                     double fill = missingValues == Models.MissingValueMode.ProteinMean && n > 0 ? sum / n : 0;
                     for (int i = 0; i < nSamples; i++)
-                        matrix[i, j] = observed[i, j] ? corrected[i, j] : fill;
+                        if (!observed[i, j]) matrix[i, j] = fill;
                 }
             }
 

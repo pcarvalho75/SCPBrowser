@@ -153,9 +153,24 @@ namespace SCPBrowser.Services
         /// A feature measured in fewer than two batches, or whose measured samples cannot separate the covariate from
         /// the batches, comes back unchanged and is counted in <see cref="ComBatResult.FeaturesNotCorrected"/>.
         /// </summary>
-        /// <param name="data">Data matrix [Samples x Features]; only measured entries are read.</param>
+        /// <param name="data">Data matrix [Samples x Features]; only measured entries are read. Left unchanged: the
+        /// result holds a corrected copy (see <see cref="CorrectObservedInPlace"/> for the same correction without it).</param>
         /// <param name="observed">True where the entry was measured, same shape as <paramref name="data"/>.</param>
         public ComBatResult ApplyOnObserved(double[,] data, bool[,] observed, List<int> batchLabels, List<int> biologicalCovariates = null)
+        {
+            if (data == null || observed == null)
+                return Fail("Data cannot be null.");
+            return CorrectObservedInPlace((double[,])data.Clone(), observed, batchLabels, biologicalCovariates);
+        }
+
+        /// <summary>
+        /// <see cref="ApplyOnObserved"/> written into <paramref name="data"/> itself, to the same bits, without a second
+        /// matrix: the measured entries of the features it corrects are overwritten, every other entry is left as it was,
+        /// and the result's <see cref="ComBatResult.CorrectedData"/> is <paramref name="data"/>. Nothing is written
+        /// unless the correction succeeds, so a caller may retry with other covariates after a failure. Each feature
+        /// keeps its standardised values only where it was measured, grouped by batch.
+        /// </summary>
+        public ComBatResult CorrectObservedInPlace(double[,] data, bool[,] observed, List<int> batchLabels, List<int> biologicalCovariates = null)
         {
             if (data == null || observed == null)
                 return Fail("Data cannot be null.");
@@ -174,13 +189,12 @@ namespace SCPBrowser.Services
 
             var uniqueBatches = batchLabels.Distinct().OrderBy(x => x).ToArray();
             int nBatches = uniqueBatches.Length;
-            var corrected = (double[,])data.Clone();
             if (nBatches < 2)
             {
                 return new ComBatResult
                 {
                     Success = true,
-                    CorrectedData = corrected,
+                    CorrectedData = data,
                     ErrorMessage = "Only one batch found, no correction applied.",
                     NumBatches = 1,
                     NumSamples = nSamples,
@@ -214,10 +228,11 @@ namespace SCPBrowser.Services
                 if (fit == null) continue;
                 for (int b = 0; b < nBatches; b++)
                 {
+                    int start = fit.BatchStart[b], end = fit.BatchStart[b + 1];
+                    int n = end - start;
                     double sum = 0;
-                    int n = 0;
-                    foreach (int s in fit.Rows)
-                        if (batchOf[s] == b) { sum += fit.SData[s]; n++; }
+                    for (int r = start; r < end; r++)
+                        sum += fit.SData[r];
                     nMeasured[b, f] = n;
                     if (n == 0) continue;
                     double mean = sum / n;
@@ -228,8 +243,7 @@ namespace SCPBrowser.Services
                         continue;
                     }
                     double sumSq = 0;
-                    foreach (int s in fit.Rows)
-                        if (batchOf[s] == b) { double d = fit.SData[s] - mean; sumSq += d * d; }
+                    for (int r = start; r < end; r++) { double d = fit.SData[r] - mean; sumSq += d * d; }
                     deltaHat[b, f] = sumSq / (n - 1);
                     if (deltaHat[b, f] < 1e-10) deltaHat[b, f] = 1e-10;
                 }
@@ -238,29 +252,32 @@ namespace SCPBrowser.Services
             // Step 4: empirical Bayes per batch, over the features measured in it.
             var gammaStar = new double[nBatches, nFeatures];
             var deltaStar = new double[nBatches, nFeatures];
-            Parallel.For(0, nBatches, b => ShrinkMeasured(b, fits, batchOf, gammaHat, deltaHat, nMeasured, gammaStar, deltaStar, nFeatures));
+            Parallel.For(0, nBatches, b => ShrinkMeasured(b, fits, gammaHat, deltaHat, nMeasured, gammaStar, deltaStar, nFeatures));
 
-            // Step 5: adjust the measured entries.
+            // Step 5: adjust the measured entries, in place. Every check that can fail the correction is behind us.
             int notCorrected = 0;
             for (int f = 0; f < nFeatures; f++)
             {
                 var fit = fits[f];
                 if (fit == null) { notCorrected++; continue; }
                 double sqrtVarPooled = Math.Sqrt(fit.VarPooled);
-                foreach (int s in fit.Rows)
+                for (int b = 0; b < nBatches; b++)
                 {
-                    int b = batchOf[s];
                     double sqrtDelta = Math.Sqrt(deltaStar[b, f]);
                     if (sqrtDelta < 1e-10) sqrtDelta = 1e-10;
-                    double adjusted = (fit.SData[s] - gammaStar[b, f]) / sqrtDelta;
-                    corrected[s, f] = adjusted * sqrtVarPooled + fit.StandMean(s, x);
+                    for (int r = fit.BatchStart[b]; r < fit.BatchStart[b + 1]; r++)
+                    {
+                        int s = fit.Rows[r];
+                        double adjusted = (fit.SData[r] - gammaStar[b, f]) / sqrtDelta;
+                        data[s, f] = adjusted * sqrtVarPooled + fit.StandMean(s, x);
+                    }
                 }
             }
 
             return new ComBatResult
             {
                 Success = true,
-                CorrectedData = corrected,
+                CorrectedData = data,
                 NumBatches = nBatches,
                 NumSamples = nSamples,
                 NumFeatures = nFeatures,
@@ -271,8 +288,9 @@ namespace SCPBrowser.Services
         // One feature's model on its measured samples.
         private sealed class FeatureFit
         {
-            public int[] Rows;            // measured samples, in sample order
-            public double[] SData;        // standardised value per sample (read at Rows only)
+            public int[] Rows;            // measured samples, grouped by batch, in sample order within a batch
+            public int[] BatchStart;      // Rows[BatchStart[b]..BatchStart[b + 1]) are batch b's measured samples
+            public double[] SData;        // standardised value of each of Rows, at the same position
             public double VarPooled;
             public double GrandMean;
             public int[] CovariateColumns; // design columns of covariate levels seen among the measured samples
@@ -342,24 +360,34 @@ namespace SCPBrowser.Services
             double varPooled = sumSq / rows.Count;
             if (varPooled < 1e-10) varPooled = 1e-10;
 
+            // The measured samples grouped by batch, each batch in sample order, so every pass over a batch reads one run of
+            // the arrays and sums its values in the order a pass over all samples would.
+            var grouped = new int[rows.Count];
+            var batchStart = new int[nBatches + 1];
+            foreach (int s in rows) batchStart[batchOf[s] + 1]++;
+            for (int b = 0; b < nBatches; b++) batchStart[b + 1] += batchStart[b];
+            var next = (int[])batchStart.Clone();
+            foreach (int s in rows) grouped[next[batchOf[s]]++] = s;
+
             var fit = new FeatureFit
             {
-                Rows = rows.ToArray(),
-                SData = new double[nSamples],
+                Rows = grouped,
+                BatchStart = batchStart,
+                SData = new double[grouped.Length],
                 VarPooled = varPooled,
                 GrandMean = grandMean,
                 CovariateColumns = covariateColumns.ToArray(),
                 CovariateCoefficients = covariateCoefficients.ToArray()
             };
             double sqrtVar = Math.Sqrt(varPooled);
-            foreach (int s in fit.Rows)
-                fit.SData[s] = (data[s, f] - fit.StandMean(s, x)) / sqrtVar;
+            for (int r = 0; r < grouped.Length; r++)
+                fit.SData[r] = (data[grouped[r], f] - fit.StandMean(grouped[r], x)) / sqrtVar;
             return fit;
         }
 
         // Priors from the batch's estimates over the features measured in it, then the iterative posterior means with
         // each feature's own number of measured samples in the batch.
-        private static void ShrinkMeasured(int b, FeatureFit[] fits, int[] batchOf, double[,] gammaHat, double[,] deltaHat,
+        private static void ShrinkMeasured(int b, FeatureFit[] fits, double[,] gammaHat, double[,] deltaHat,
             int[,] nMeasured, double[,] gammaStar, double[,] deltaStar, int nFeatures)
         {
             var features = Enumerable.Range(0, nFeatures).Where(f => fits[f] != null && nMeasured[b, f] > 0).ToArray();
@@ -399,8 +427,7 @@ namespace SCPBrowser.Services
                     int f = features[k];
                     var fit = fits[f];
                     double sumSq = 0;
-                    foreach (int s in fit.Rows)
-                        if (batchOf[s] == b) { double d = fit.SData[s] - gNew[k]; sumSq += d * d; }
+                    for (int r = fit.BatchStart[b]; r < fit.BatchStart[b + 1]; r++) { double d = fit.SData[r] - gNew[k]; sumSq += d * d; }
                     dNew[k] = (0.5 * sumSq + bPrior) / (nMeasured[b, f] / 2.0 + aPrior - 1.0);
                     if (dNew[k] < 1e-10) dNew[k] = 1e-10;
                 }

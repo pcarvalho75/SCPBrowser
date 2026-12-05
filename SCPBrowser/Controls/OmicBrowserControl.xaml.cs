@@ -127,7 +127,7 @@ namespace SCPBrowser
         {
             if (sender is TextBox textBox && textBox.Tag is string cellType)
             {
-                if (double.TryParse(textBox.Text, out double weight) && weight >= 0)
+                if (PersistedNumber.TryRead(textBox.Text, out double weight) && weight >= 0)
                 {
                     _priorWeights[cellType] = weight;
 

@@ -43,6 +43,16 @@ namespace SCPBrowser.Controls
         private int? _loadedCellCount;
         private string _loadedAnnotation = string.Empty;
 
+        // Counts the drawings: a UniProt feature response is kept only if no other protein was loaded (and no new data
+        // set) since it was requested.
+        private int _loadGeneration;
+
+        /// <summary>
+        /// Where the domain features of an accession come from: UniProt, unless replaced (a test answers instead of the
+        /// network). Null or an empty list means none.
+        /// </summary>
+        public Func<string, Task<List<ProteinFeature>>> FeatureSource { get; set; }
+
         // Zoom/pan state
         private int _viewStart;
         private int _viewEnd;
@@ -103,6 +113,7 @@ namespace SCPBrowser.Controls
             InitializeComponent();
             _coverageService = new ProteinCoverageService();
             _uniProtService = new UniProtService();
+            FeatureSource = async accession => (await _uniProtService.GetProteinInfoAsync(accession))?.Features;
 
             SizeChanged += (s, e) =>
             {
@@ -143,6 +154,7 @@ namespace SCPBrowser.Controls
             _loadedProteinGroup = null;
             _loadedCellCount = null;
             _loadedAnnotation = string.Empty;
+            _loadGeneration++;
             if (CoveragePanel != null) CoveragePanel.Visibility = Visibility.Collapsed;
             UpdateStaleNote();
 
@@ -193,7 +205,22 @@ namespace SCPBrowser.Controls
                 ProteinComboBox.Items.Add(item);
             }
 
-            StatsText.Text = $"{proteins.Count} proteins available";
+            // The available choices go on the protein box; the stats line belongs to the drawing while there is one, and
+            // the drawn protein stays chosen when the new list still offers it.
+            string available = $"{proteins.Count} proteins available";
+            ProteinComboBox.ToolTip = available;
+            if (_currentResult != null && _loadedProteinGroup != null)
+            {
+                var drawn = ProteinComboBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == _loadedProteinGroup);
+                if (drawn != null)
+                    ProteinComboBox.SelectedItem = drawn;
+                StatsText.Text = StatsLine(_loadedProteinGroup, _currentResult, _loadedCellCount, System.Globalization.CultureInfo.CurrentCulture);
+                UpdateStaleNote();
+            }
+            else
+            {
+                StatsText.Text = available;
+            }
         }
 
         /// <summary>
@@ -334,6 +361,9 @@ namespace SCPBrowser.Controls
 
                 _currentResult = result;
                 _currentFeatures = null;
+                int generation = ++_loadGeneration;
+                DomainCanvas.Children.Clear();
+                DomainLegendPanel.Children.Clear();
                 _loadedProteinGroup = proteinGroup;
                 _loadedCellCount = runsForCoverage?.Count;
                 _viewStart = 0;
@@ -364,7 +394,7 @@ namespace SCPBrowser.Controls
                 RedrawAll();
 
                 // Fetch UniProt features in background
-                _ = FetchDomainFeaturesAsync(accession);
+                _ = FetchDomainFeaturesAsync(accession, generation);
             }
             catch (Exception ex)
             {
@@ -405,7 +435,12 @@ namespace SCPBrowser.Controls
             return null;
         }
 
-        private async Task FetchDomainFeaturesAsync(string accession)
+        /// <summary>
+        /// Fetches the features of the drawn protein and draws them. A response for an earlier drawing (another protein
+        /// was loaded, or the data replaced, while it was on its way) is dropped, so features are never shown or
+        /// exported under another protein.
+        /// </summary>
+        private async Task FetchDomainFeaturesAsync(string accession, int generation)
         {
             try
             {
@@ -415,11 +450,13 @@ namespace SCPBrowser.Controls
                     DomainStatusText.Text = "(loading from UniProt...)";
                 });
 
-                var entry = await _uniProtService.GetProteinInfoAsync(accession);
+                var features = FeatureSource == null ? null : await FeatureSource(accession);
+                if (generation != _loadGeneration)
+                    return;
 
-                if (entry?.Features != null && entry.Features.Count > 0)
+                if (features != null && features.Count > 0)
                 {
-                    _currentFeatures = entry.Features;
+                    _currentFeatures = features;
                     Dispatcher.Invoke(() =>
                     {
                         DomainStatusText.Text = $"({_currentFeatures.Count} features)";
@@ -437,6 +474,8 @@ namespace SCPBrowser.Controls
             }
             catch
             {
+                if (generation != _loadGeneration)
+                    return;
                 Dispatcher.Invoke(() =>
                 {
                     DomainStatusText.Text = "(fetch failed)";

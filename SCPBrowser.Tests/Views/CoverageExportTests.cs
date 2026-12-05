@@ -59,22 +59,36 @@ public class CoverageExportTests
     /// A coverage control laid out 600 units wide on the screen, with protein A loaded through Load and drawn at that
     /// width. Call on the STA thread.
     /// </summary>
-    private static async Task<ProteinCoverageControl> LoadedAsync(string fasta, string report, ProteomicsData data)
+    private static async Task<ProteinCoverageControl> LoadedAsync(string fasta, string report, ProteomicsData data,
+        Func<string, Task<List<ProteinFeature>>>? features = null, Func<HashSet<string>?>? selectedRuns = null)
     {
-        var control = new ProteinCoverageControl();
+        var control = new ProteinCoverageControl
+        {
+            FeatureSource = features ?? (_ => Task.FromResult<List<ProteinFeature>>(null!)),
+        };
         LayOut(control, 600);
-        control.Initialize(fasta, new List<string> { report }, data, null, () => null);
-        Choose(control, "P11111");
-        typeof(ProteinCoverageControl).GetMethod("LoadCoverage", Private)!.Invoke(control, null);
+        control.Initialize(fasta, new List<string> { report }, data, null, () => selectedRuns?.Invoke()!);
+        await LoadAsync(control, "P11111");
+        return control;
+    }
+
+    /// <summary>Chooses <paramref name="proteinGroup"/> and presses Load, waiting until it is drawn at 600 units.</summary>
+    private static async Task LoadAsync(ProteinCoverageControl control, string proteinGroup)
+    {
+        Choose(control, proteinGroup);
         var result = typeof(ProteinCoverageControl).GetField("_currentResult", Private)!;
-        for (int i = 0; i < 200 && result.GetValue(control) == null; i++)
+        var before = result.GetValue(control);
+        typeof(ProteinCoverageControl).GetMethod("LoadCoverage", Private)!.Invoke(control, null);
+        for (int i = 0; i < 200 && ReferenceEquals(result.GetValue(control), before); i++)
             await Task.Delay(25);
-        Assert.NotNull(result.GetValue(control));
+        Assert.NotSame(before, result.GetValue(control));
         LayOut(control, 600);
         typeof(ProteinCoverageControl).GetMethod("RedrawAll", Private)!.Invoke(control, null);
         LayOut(control, 600);
-        return control;
     }
+
+    private static List<ProteinFeature>? ShownFeatures(ProteinCoverageControl control) =>
+        (List<ProteinFeature>?)typeof(ProteinCoverageControl).GetField("_currentFeatures", Private)!.GetValue(control);
 
     /// <summary>
     /// The right end, in pixels, of the coverage bar in an exported image: the first band of rows holding the bar's
@@ -138,5 +152,74 @@ public class CoverageExportTests
 
         // At 96 DPI the image is 1200 pixels wide; the full-coverage bar spans its canvas, not the 600-unit screen.
         Assert.True(right > 1100, $"the coverage bar ends at x = {right} of 1200");
+    }
+
+    [Fact]
+    public async Task RefreshingTheProteinListForANewSelectionKeepsTheDrawingsStatsLine()
+    {
+        var (fasta, report, data) = await FixtureAsync();
+        HashSet<string>? selection = null;
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            var control = await LoadedAsync(fasta, report, data, selectedRuns: () => selection);
+            var stats = (TextBlock)control.FindName("StatsText");
+            string drawn = stats.Text;
+
+            // The Explorer selection changes while Coverage is shown: its refresh route repopulates the list.
+            selection = new HashSet<string> { "r1" };
+            control.RefreshForSelection();
+
+            var combo = (ComboBox)control.FindName("ProteinComboBox");
+            return (Drawn: drawn, After: stats.Text, Chosen: (string?)((ComboBoxItem?)combo.SelectedItem)?.Tag,
+                    Available: combo.ToolTip as string, Stale: ((TextBlock)control.FindName("StaleText")).Visibility);
+        });
+
+        Assert.StartsWith("P11111: 100", result.Drawn);
+        Assert.Equal(result.Drawn, result.After);
+        Assert.Equal("P11111", result.Chosen);
+        Assert.Equal("2 proteins available", result.Available);
+        Assert.Equal(Visibility.Collapsed, result.Stale);
+    }
+
+    [Fact]
+    public async Task AFeatureResponseForAnEarlierProteinIsNotShownOrExportedUnderTheNextOne()
+    {
+        var (fasta, report, data) = await FixtureAsync();
+        var pending = new Dictionary<string, TaskCompletionSource<List<ProteinFeature>>>();
+        Task<List<ProteinFeature>> Source(string accession)
+        {
+            var request = new TaskCompletionSource<List<ProteinFeature>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            pending[accession] = request;
+            return request.Task;
+        }
+        var featuresOfA = new List<ProteinFeature> { new() { Type = "Domain", Description = "A domain", Start = 60, End = 120 } };
+        var featuresOfB = new List<ProteinFeature> { new() { Type = "Domain", Description = "B domain", Start = 1, End = 50 } };
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            var control = await LoadedAsync(fasta, report, data, Source);   // A requested, still on its way
+            await LoadAsync(control, "P22222");                               // B loaded, its request on its way too
+
+            pending["P11111"].SetResult(featuresOfA);                         // A's answer arrives first
+            await Task.Delay(50);
+            var afterA = ShownFeatures(control);
+
+            pending["P22222"].SetResult(featuresOfB);
+            await Task.Delay(50);
+            var afterB = ShownFeatures(control);
+
+            pending.Remove("P11111");
+            await LoadAsync(control, "P11111");                               // load A again: B's features go with B
+            var reloadedA = ShownFeatures(control);
+            return (afterA, afterB, reloadedA, Caption: control.ExportCaption(),
+                    Status: ((TextBlock)control.FindName("DomainStatusText")).Text);
+        });
+
+        Assert.Null(result.afterA);
+        Assert.Same(featuresOfB, result.afterB);
+        Assert.Null(result.reloadedA);
+        Assert.StartsWith("P11111:", result.Caption);
+        Assert.Equal("(loading from UniProt...)", result.Status);
     }
 }

@@ -66,35 +66,20 @@ namespace SCPBrowser
             var confidence = await _databaseService.GetSettingAsync("ClassificationConfidenceThreshold");
             var proteinCutoff = await _databaseService.GetSettingAsync(SettingKeyProteinCutoff);
 
-            PValueUpDown.Value = pValue != null && TryParsePersistedDouble(pValue, out var p)
+            PValueUpDown.Value = pValue != null && PersistedNumber.TryRead(pValue, out double p)
                 ? p : Settings.Default.GOPValueCutoff;
 
-            MinOverlapUpDown.Value = minOverlap != null && int.TryParse(minOverlap, NumberStyles.Integer,
-                CultureInfo.InvariantCulture, out var m)
+            MinOverlapUpDown.Value = minOverlap != null && PersistedNumber.TryRead(minOverlap, out int m)
                 ? m : Settings.Default.GOMinimumOverlap;
 
-            ConfidenceThresholdUpDown.Value = confidence != null && TryParsePersistedDouble(confidence, out var c)
+            ConfidenceThresholdUpDown.Value = confidence != null && PersistedNumber.TryRead(confidence, out double c)
                 ? c : Settings.Default.ClassificationConfidenceThreshold;
 
-            _loadedProteinCutoff = proteinCutoff != null && int.TryParse(proteinCutoff, NumberStyles.Integer,
-                CultureInfo.InvariantCulture, out var pc)
+            _loadedProteinCutoff = proteinCutoff != null && PersistedNumber.TryRead(proteinCutoff, out int pc)
                 ? pc : DataFilterService.DefaultProteinCutoff;
             ProteinCutoffUpDown.Value = _loadedProteinCutoff;
         }
 
-        /// <summary>
-        /// Parses a persisted decimal setting. New values are written with InvariantCulture, but a project saved
-        /// before that fix holds whatever the machine's culture produced ("0,05" on a comma-decimal machine).
-        /// Falling straight through to the hardcoded default would silently change an existing analysis, so the
-        /// current culture is tried as a fallback for those legacy values.
-        /// </summary>
-        private static bool TryParsePersistedDouble(string raw, out double value)
-        {
-            if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-                return true;
-
-            return double.TryParse(raw, NumberStyles.Float, CultureInfo.CurrentCulture, out value);
-        }
 
         private async void SaveSettings_Click(object sender, RoutedEventArgs e)
         {
@@ -141,14 +126,13 @@ namespace SCPBrowser
             Settings.Default.ClassificationConfidenceThreshold = conf;
             Settings.Default.Save();
 
-            // Save to project DB when a project is open. Write with InvariantCulture so the values survive a
-            // reload on a comma-decimal machine - the current culture stores "0,05", which does not parse back.
+            // Save to project DB when a project is open, written the same on every computer (PersistedNumber).
             if (_databaseService != null)
             {
-                await _databaseService.SetSettingAsync("GOPValueCutoff", pVal.ToString(CultureInfo.InvariantCulture));
-                await _databaseService.SetSettingAsync("GOMinimumOverlap", minOvl.ToString(CultureInfo.InvariantCulture));
-                await _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", conf.ToString(CultureInfo.InvariantCulture));
-                await _databaseService.SetSettingAsync(SettingKeyProteinCutoff, proteinCutoff.ToString(CultureInfo.InvariantCulture));
+                await _databaseService.SetSettingAsync("GOPValueCutoff", PersistedNumber.Write(pVal));
+                await _databaseService.SetSettingAsync("GOMinimumOverlap", PersistedNumber.Write(minOvl));
+                await _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(conf));
+                await _databaseService.SetSettingAsync(SettingKeyProteinCutoff, PersistedNumber.Write(proteinCutoff));
             }
 
             ShowStatusMessage("✓ Settings saved successfully!", true);

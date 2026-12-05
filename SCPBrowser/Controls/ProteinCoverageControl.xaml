@@ -26,6 +26,7 @@
                 <ComboBox Grid.Column="1" x:Name="ProteinComboBox" 
                           IsEditable="True" IsTextSearchEnabled="True"
                           SelectionChanged="ProteinComboBox_SelectionChanged"
+                          TextBoxBase.TextChanged="ProteinComboBox_TextChanged"
                           KeyDown="ProteinComboBox_KeyDown"
                           FontSize="12" VerticalContentAlignment="Center"/>
 
@@ -84,6 +85,8 @@
                     <!-- Zoom info bar -->
                     <Border Background="White" CornerRadius="4" Margin="0,0,0,4" Padding="8,4">
                         <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="StaleText" Visibility="Collapsed" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="#B45309" VerticalAlignment="Center" Margin="0,0,12,0"/>
                             <TextBlock x:Name="ZoomInfoText" Text="Full sequence" 
                                        FontSize="10" Foreground="#64748B" VerticalAlignment="Center"/>
                             <Button x:Name="ResetZoomButton" Content="Reset Zoom" 

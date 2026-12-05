@@ -639,6 +639,13 @@ namespace SCPBrowser
         /// (a difference of correlations). NaN for the other methods and for results stored before it was kept.
         /// </summary>
         public double DecisionMargin { get; set; } = double.NaN;
+
+        /// <summary>
+        /// The Profile call's decision margin as a percentile (0 to 1) of the margins the call's own reference cells
+        /// reach, when the reference was built from the project's runs; the confidence then holds the same value. NaN
+        /// when there is no such scale (a reference given as profiles, another method, or a result stored before).
+        /// </summary>
+        public double MarginPercentile { get; set; } = double.NaN;
     }
 
     /// <summary>

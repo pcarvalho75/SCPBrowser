@@ -615,36 +615,24 @@ namespace SCPBrowser.Services
                         ProteomicsData proteomicsData,
                         Dictionary<string, string> runCellTypeMap)
                     {
-                        // Step 1: For each run, extract gene → log2(intensity+1) 
-                        var runGeneAbundances = new Dictionary<string, Dictionary<string, double>>();
+                        // Step 1: For each run, its gene intensities, built in one pass with the same rules as the
+                        // classifiers (a value above zero counts; names that differ only in case are one gene and the
+                        // larger value is kept, as for two protein groups of the same gene).
+                        return BuildProteomicReference(
+                            CellTypeClassificationManager.ExtractGeneAbundances(proteomicsData, runCellTypeMap.Keys),
+                            runCellTypeMap);
+                    }
 
-                        foreach (var runName in runCellTypeMap.Keys)
-                        {
-                            // Same gene-name rule as the classifiers: names that differ only in case are one gene,
-                            // and the larger abundance is kept, as for two protein groups of the same gene.
-                            var abundances = new Dictionary<string, double>(GeneNameUtility.Comparer);
-
-                            foreach (var proteinGroup in proteomicsData.ProteinQuantMatrix.Keys)
-                            {
-                                if (!proteomicsData.ProteinQuantMatrix[proteinGroup].TryGetValue(runName, out double intensity))
-                                    continue;
-                                if (intensity <= 0)
-                                    continue;
-
-                                double logValue = Math.Log2(intensity + 1);
-
-                                var geneNames = GeneNameUtility.ExtractGeneNames(proteomicsData, proteinGroup);
-                                foreach (var geneName in geneNames)
-                                {
-                                    if (!abundances.ContainsKey(geneName))
-                                        abundances[geneName] = logValue;
-                                    else
-                                        abundances[geneName] = Math.Max(abundances[geneName], logValue);
-                                }
-                            }
-
-                            runGeneAbundances[runName] = abundances;
-                        }
+                    /// <summary>
+                    /// Builds the profiles from per-run gene intensities already extracted (as
+                    /// CellTypeClassificationManager.ExtractGeneAbundances gives them) for every run of the map, so one
+                    /// extraction can serve many references. Profiles hold log2(intensity + 1).
+                    /// </summary>
+                    public ParsedTranscriptomicData BuildProteomicReference(
+                        IReadOnlyDictionary<string, Dictionary<string, double>> runIntensities,
+                        Dictionary<string, string> runCellTypeMap)
+                    {
+                        var runGeneAbundances = runCellTypeMap.Keys.ToDictionary(run => run, run => runIntensities[run]);
 
                         // Step 2: Collect all gene names across all runs
                         var allGenes = runGeneAbundances.Values
@@ -677,8 +665,8 @@ namespace SCPBrowser.Services
 
                                 foreach (var run in runs)
                                 {
-                                    if (runGeneAbundances[run].TryGetValue(gene, out double val))
-                                        detectedValues.Add(val);
+                                    if (runGeneAbundances[run].TryGetValue(gene, out double intensity))
+                                        detectedValues.Add(Math.Log2(intensity + 1));
                                 }
 
                                 // Skip genes not detected in any run of this cell type

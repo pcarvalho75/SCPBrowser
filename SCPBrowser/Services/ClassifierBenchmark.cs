@@ -84,6 +84,13 @@ namespace SCPBrowser.Services
             public int Skipped { get; init; }
             public double AccuracyPercent => Predictions > 0 ? 100.0 * Correct / Predictions : double.NaN;
 
+            /// <summary>
+            /// Standard error of the accuracy, in points: over the draws for a k-cell regime and over the cut draws for
+            /// a random cut (the spread of the per-draw accuracies divided by the square root of their number), and
+            /// binomial over the scored cells for leave-one-out.
+            /// </summary>
+            public double StandardErrorPoints { get; init; } = double.NaN;
+
             public string ScorerName => Channel is int m
                 ? $"{Scorer} channel alone: {(Scorer == Scorer.QScore ? QScoreChannels : StandardChannels)[m]}"
                 : Scorer switch
@@ -162,6 +169,7 @@ namespace SCPBrowser.Services
         private static List<Row> RunOne(ProteomicsData data, HashSet<string> include, Regime regime, Scorer scorer, int seed, bool channelsAlone)
         {
             var predictions = new List<CellPrediction>();
+            var passes = new List<List<CellPrediction>>();   // the predictions of each random cut draw
             int skipped = 0;
             int cutDraws = regime.Cut == QueryCutMode.Random ? Math.Max(1, regime.CutDraws) : 1;
             for (int draw = 0; draw < cutDraws; draw++)
@@ -174,22 +182,52 @@ namespace SCPBrowser.Services
                 options.ReferenceCellsPerClass = regime.ReferenceCellsPerClass;
 
                 var report = ClassifierEvaluationService.Run(data, options);
-                predictions.AddRange(regime.ReferenceCellsPerClass.HasValue ? report.PerCell : report.LoocvPerCell);
+                var pass = regime.ReferenceCellsPerClass.HasValue ? report.PerCell : report.LoocvPerCell;
+                predictions.AddRange(pass);
+                passes.Add(pass);
                 skipped += report.SkippedNGreaterThanN;
             }
 
-            var rows = new List<Row>
+            Row MakeRow(int? channel)
             {
-                new Row { Scorer = scorer, Regime = regime, Predictions = predictions.Count, Correct = predictions.Count(p => p.Correct), Skipped = skipped }
-            };
+                Func<CellPrediction, bool> right = channel is int m
+                    ? p => string.Equals(ChannelWinner(p, m, scorer), p.TrueLabel, StringComparison.OrdinalIgnoreCase)
+                    : p => p.Correct;
+                List<List<CellPrediction>> groups =
+                    regime.ReferenceCellsPerClass.HasValue ? predictions.GroupBy(p => p.Repeat).Select(g => g.ToList()).ToList()
+                    : regime.Cut == QueryCutMode.Random ? passes
+                    : null;
+                return new Row
+                {
+                    Scorer = scorer, Channel = channel, Regime = regime, Predictions = predictions.Count, Skipped = skipped,
+                    Correct = predictions.Count(right),
+                    StandardErrorPoints = groups != null ? SpreadError(groups.Select(g => g.Count == 0 ? double.NaN : 100.0 * g.Count(right) / g.Count))
+                                                         : BinomialError(predictions.Count(right), predictions.Count)
+                };
+            }
+
+            var rows = new List<Row> { MakeRow(null) };
             if (channelsAlone && scorer != Scorer.PerProteinLog)
                 for (int m = 0; m < 4; m++)
-                    rows.Add(new Row
-                    {
-                        Scorer = scorer, Channel = m, Regime = regime, Predictions = predictions.Count, Skipped = skipped,
-                        Correct = predictions.Count(p => string.Equals(ChannelWinner(p, m, scorer), p.TrueLabel, StringComparison.OrdinalIgnoreCase))
-                    });
+                    rows.Add(MakeRow(m));
             return rows;
+        }
+
+        /// <summary>Standard deviation (n - 1) of per-draw accuracies divided by the square root of their number.</summary>
+        private static double SpreadError(IEnumerable<double> accuracies)
+        {
+            var values = accuracies.Where(v => !double.IsNaN(v)).ToList();
+            if (values.Count < 2) return double.NaN;
+            double mean = values.Average();
+            return Math.Sqrt(values.Sum(v => (v - mean) * (v - mean)) / (values.Count - 1)) / Math.Sqrt(values.Count);
+        }
+
+        /// <summary>Binomial standard error of an accuracy over independent cells, in points.</summary>
+        private static double BinomialError(int correct, int total)
+        {
+            if (total == 0) return double.NaN;
+            double p = (double)correct / total;
+            return 100.0 * Math.Sqrt(p * (1 - p) / total);
         }
 
         /// <summary>
@@ -217,7 +255,7 @@ namespace SCPBrowser.Services
             static string Q(string s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
 
             var sb = new StringBuilder();
-            sb.AppendLine("scorer,regime,reference_cells_per_class,draws,query_cut,query_fraction,cut_draws,predictions,correct,skipped,accuracy_percent,review_percent,difference_points");
+            sb.AppendLine("scorer,regime,reference_cells_per_class,draws,query_cut,query_fraction,cut_draws,predictions,correct,skipped,accuracy_percent,standard_error_points,review_percent,difference_points");
             foreach (var r in rows)
             {
                 // Rounded first, and + 0.0 turns a negative zero into "0.0".
@@ -233,6 +271,7 @@ namespace SCPBrowser.Services
                   .Append(r.Correct.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(r.Skipped.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(Number(r.AccuracyPercent)).Append(',')
+                  .Append(Number(r.StandardErrorPoints, "0.00")).Append(',')
                   .Append(Number(r.ReviewPercent)).Append(',')
                   .Append(Number(difference)).AppendLine();
             }
@@ -258,7 +297,7 @@ namespace SCPBrowser.Services
             sb.AppendLine(".r{display:block;color:#64748b;font-size:11px}tr.main td{font-weight:600}</style></head><body>");
             sb.AppendLine("<h1>Classifier benchmark</h1>");
             sb.Append("<p>").Append(E(subtitle)).AppendLine("</p>");
-            sb.AppendLine("<p>Accuracy in percent of the predictions of each regime. Under a number, in grey: the value the review measured with its Python port, where it measured one. Channel rows use the same predictions as their scorer: the class with the best value of that channel alone.</p>");
+            sb.AppendLine("<p>Accuracy in percent of the predictions of each regime, with its standard error after the &plusmn; (over the draws for the k-cell regimes and the random cut; binomial over the scored cells for leave-one-out). Under a number, in grey: the value the review measured with its Python port, where it measured one. Channel rows use the same predictions as their scorer: the class with the best value of that channel alone.</p>");
 
             sb.Append("<table><tr><th>Scorer</th>");
             foreach (var regime in regimes)
@@ -280,6 +319,7 @@ namespace SCPBrowser.Services
                     if (row != null)
                     {
                         sb.Append(Number(row.AccuracyPercent));
+                        if (!double.IsNaN(row.StandardErrorPoints)) sb.Append(" &plusmn; ").Append(Number(row.StandardErrorPoints, "0.0"));
                         if (row.ReviewPercent.HasValue) sb.Append("<span class=\"r\">").Append(Number(row.ReviewPercent)).Append("</span>");
                         if (row.Skipped > 0) sb.Append("<span class=\"r\">").Append(row.Skipped).Append(" skipped</span>");
                     }

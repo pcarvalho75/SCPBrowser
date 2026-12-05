@@ -52,7 +52,6 @@ namespace SCPBrowser.Services
         private int _upperProteinCutoff = NoUpperProteinCutoff;
         private double _contaminantRatioCutoff = 1.0; // 0.0–1.0 fraction; 1.0 = no filtering
         private List<int> _selectedPlateIds = new List<int>();
-        private HashSet<string> _manuallyExcludedRuns = new HashSet<string>();
 
         // Public read-only access to data
         public ProteomicsData OriginalData => _originalData;
@@ -88,6 +87,54 @@ namespace SCPBrowser.Services
             _storedExclusions = loaded;   // swapped whole, never edited in place: a pass may be reading the old one
         }
 
+        /// <summary>The reason recorded for a run a user leaves out by hand (histogram or Explorer grid).</summary>
+        public const string ExcludedByHandReason = "excluded by hand";
+
+        /// <summary>
+        /// The runs left out of the analyses, as one set every view is given: the project's excluded_runs table. Every
+        /// exclude, restore and clear of any view goes through <see cref="ExcludeRunAsync"/>, <see cref="RestoreRunAsync"/>
+        /// and <see cref="ClearExclusionsAsync"/>, which write the table and then read it back, so the set never says
+        /// what the project does not. A fresh copy on every call.
+        /// </summary>
+        public HashSet<string> ExcludedRuns => new HashSet<string>(_storedExclusions.Keys, StringComparer.Ordinal);
+
+        /// <summary>Leaves <paramref name="run"/> out of the analyses, in the project and in this set; the next filter pass applies it.</summary>
+        public async Task ExcludeRunAsync(ProjectDatabaseService database, string run, string reason = ExcludedByHandReason)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            if (!await database.ExcludeRunAsync(run, reason))
+                throw new InvalidOperationException($"The project has no run named \"{run}\".");
+            await LoadStoredExclusionsAsync(database);
+        }
+
+        /// <summary>Takes <paramref name="run"/> back into the analyses, in the project and in this set.</summary>
+        public async Task RestoreRunAsync(ProjectDatabaseService database, string run)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            await database.RestoreRunAsync(run);
+            await LoadStoredExclusionsAsync(database);
+        }
+
+        /// <summary>Takes every excluded run back into the analyses, whatever it was excluded for.</summary>
+        public async Task ClearExclusionsAsync(ProjectDatabaseService database)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            await database.ClearExcludedRunsAsync();
+            await LoadStoredExclusionsAsync(database);
+        }
+
+        /// <summary>
+        /// Reads the table again after a view that writes it on its own (the Cell Plate Viewer) has; true when the set
+        /// changed, so the caller knows a filter pass is due.
+        /// </summary>
+        public async Task<bool> ReloadExclusionsAsync(ProjectDatabaseService database)
+        {
+            var before = _storedExclusions;
+            await LoadStoredExclusionsAsync(database);
+            var after = _storedExclusions;
+            return before.Count != after.Count || before.Keys.Any(run => !after.ContainsKey(run));
+        }
+
         // Filter settings properties
         public int ProteinCutoff
         {
@@ -114,24 +161,6 @@ namespace SCPBrowser.Services
                 }
             }
         }
-
-        public void ExcludeRun(string rawFileName)
-        {
-            _manuallyExcludedRuns.Add(rawFileName);
-        }
-
-        public void RestoreRun(string rawFileName)
-        {
-            _manuallyExcludedRuns.Remove(rawFileName);
-        }
-
-        public void ClearManualExclusions()
-        {
-            _manuallyExcludedRuns.Clear();
-
-        }
-
-        public HashSet<string> ManuallyExcludedRuns => _manuallyExcludedRuns;
 
         public List<int> SelectedPlateIds
         {
@@ -382,11 +411,10 @@ namespace SCPBrowser.Services
             if (data == null)
                 return null;
 
-            // Get raw files that meet both lower and upper cutoffs and are not manually excluded
+            // Get raw files that meet both lower and upper cutoffs (the excluded runs leave at the last stage)
             var passingRawFiles = data.ProteinCountPerFile
                 .Where(kvp => kvp.Value >= cutoff
-                    && (_upperProteinCutoff >= NoUpperProteinCutoff || kvp.Value <= _upperProteinCutoff)
-                    && !_manuallyExcludedRuns.Contains(kvp.Key))
+                    && (_upperProteinCutoff >= NoUpperProteinCutoff || kvp.Value <= _upperProteinCutoff))
                 .Select(kvp => kvp.Key)
                 .ToHashSet();
 
@@ -458,7 +486,7 @@ namespace SCPBrowser.Services
                 : string.Format(inv, "contaminant ratio {0} or less ({1} runs above it)",
                     _contaminantRatioCutoff.ToString("R", inv), ContaminantRatioExcludedRuns.Count);
             var loaded = new HashSet<string>(_originalData.RawFileNames, StringComparer.Ordinal);
-            int byHand = _manuallyExcludedRuns.Union(_storedExclusions.Keys).Count(loaded.Contains);
+            int byHand = _storedExclusions.Keys.Count(loaded.Contains);
 
             return string.Format(inv, "filtered cohort: {0} of {1} runs ({2}; {3}; {4}; {5} runs excluded by hand)",
                 _filteredData.RawFileNames.Count, _originalData.RawFileNames.Count, plates, proteins, contaminants, byHand);
@@ -580,7 +608,6 @@ namespace SCPBrowser.Services
             _proteinCutoff = DefaultProteinCutoff;
             _upperProteinCutoff = NoUpperProteinCutoff;
             _contaminantRatioCutoff = 1.0;
-            _manuallyExcludedRuns.Clear();
             ContaminantRatioExcludedRuns.Clear();
             _storedExclusions = new Dictionary<string, string>(StringComparer.Ordinal);
             StoredExclusionExcludedRuns = new HashSet<string>();

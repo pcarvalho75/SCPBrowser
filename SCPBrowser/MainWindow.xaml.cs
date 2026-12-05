@@ -767,8 +767,9 @@ namespace SCPBrowser
                     await _projectDatabaseService.SetSettingAsync(SETTING_PROTEIN_CUTOFF, newCutoff.ToString());
                 }
 
-                // Apply filters via service
-                if (_dataFilterService.OriginalData != null)
+                // Apply filters via service. A load in progress runs its own one pass with the cutoffs the controls
+                // show; this one would be a second.
+                if (_dataFilterService.OriginalData != null && !IsLoadingProjectData)
                 {
                     _dataFilterService.ProteinCutoff = newCutoff;
                     await _dataFilterService.ApplyFiltersAsync(_parquetService);
@@ -804,8 +805,12 @@ namespace SCPBrowser
                     await _projectDatabaseService.SetSettingAsync(SETTING_UPPER_PROTEIN_CUTOFF, newUpperCutoff.ToString());
                 }
 
-                _dataFilterService.UpperProteinCutoff = newUpperCutoff;
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                // A load in progress runs its own one pass with the cutoffs the controls show; this one would be a second.
+                if (!IsLoadingProjectData)
+                {
+                    _dataFilterService.UpperProteinCutoff = newUpperCutoff;
+                    await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                }
             }
             catch (Exception ex)
             {
@@ -2656,10 +2661,11 @@ namespace SCPBrowser
 
             try
             {
-                // The view and colour mode saved with the project are read first, before any step below touches the
-                // Explorer: a change of either list writes it back to the project, so a later read could find what a
-                // step of this load selected (Cell Type, after classifying) instead of what the user saved.
-                var (savedView, savedColor) = await ReadSavedViewStateAsync();
+                // The view, colour mode and contaminant cutoff saved with the project are read first, before any step
+                // below touches the Explorer: a change of either list writes it back to the project, so a later read
+                // could find what a step of this load selected (Cell Type, after classifying) instead of what the user
+                // saved.
+                var saved = await ReadSavedExplorerStateAsync();
 
                 // Every Explorer view says when negative controls changed the data it shows.
                 var removal = MainControlTab.BackgroundRemoval;
@@ -2673,16 +2679,27 @@ namespace SCPBrowser
                 await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
                 _dataFilterService.SelectedPlateIds = PlateFilterControl.GetSelectedPlateIds();
 
-
-
-                // Apply initial filters
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
-
-                // When MainControlTab finishes loading, populate other tabs with the same data
-                LoadingOverlay.SetProgress("Building the Explorer...");
+                // One filter pass per load: every setting it depends on is in place before it runs. The cutoffs are
+                // set on the filter service directly, the contaminants and their ratios are known, and the views that
+                // draw from its event have their database.
+                await TakePendingProteinCutoffsAsync();
+                if (saved.ContaminantCutoff is double contaminantCutoff)
+                    _dataFilterService.ContaminantRatioCutoff = contaminantCutoff;
                 MainControlTab.SetDatabaseService(_projectDatabaseService);
                 PeptideTicTab.SetDatabaseService(_projectDatabaseService);
-                PeptideTicTab.UpdateChart(_dataFilterService.FilteredData);
+
+                // Load protein annotations (and the contaminants marked in the project) before the pass and the matrix.
+                LoadingOverlay.SetProgress("Loading protein annotations...");
+                await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);
+                SetContaminantRatios(originalData);
+
+                LoadingOverlay.SetProgress("Applying filters...");
+                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+
+                // When MainControlTab finishes loading, populate other tabs with the same data. The pass's event has
+                // already given the Explorer this data; this call also clears a selection left from before the load.
+                LoadingOverlay.SetProgress("Building the Explorer...");
+                PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
 
                 // Load raw file ID mapping for exclusion tracking
                 var rawFileIdMapping = await _parquetService.GetRawFileNameToIdMappingAsync();
@@ -2696,21 +2713,13 @@ namespace SCPBrowser
                 PeptideTicTab.SetExcludedRuns(excludedRunNames);
 
 
-                // Load protein annotations BEFORE updating matrix so descriptions are available
-                LoadingOverlay.SetProgress("Loading protein annotations...");
-                await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);
-
-                ProteinMatrixTab.UpdateMatrix(_dataFilterService.FilteredData, _dataFilterService.HvpResults);
+                ProteinMatrixTab.UpdateMatrix(ProteinMatrixData(), _dataFilterService.HvpResults);
 
                 // Initialize protein coverage panel
                 LoadingOverlay.SetProgress("Preparing protein coverage...");
                 await InitializeProteinCoverageAsync();
 
-            // Recalculate contaminant ratios on OriginalData (handles pre-loaded contaminants from DB)
-            // Started here and left running alongside the steps below, as before; the load only waits for it at the end.
-            var contaminantPass = RecomputeContaminantRatiosAsync();
-
-            // Subscribe to contaminant changes (unsubscribe first to avoid duplicates)
+                // Subscribe to contaminant changes (unsubscribe first to avoid duplicates)
                 ProteinMatrixTab.ContaminantsUpdated -= ProteinMatrixTab_ContaminantsUpdated;
                 ProteinMatrixTab.ContaminantsUpdated += ProteinMatrixTab_ContaminantsUpdated;
 
@@ -2731,22 +2740,18 @@ namespace SCPBrowser
 
 
 
-                // The saved view goes on before the cells are classified: turning the Explorer to Cell Type writes the
-                // view it shows at that moment to the project, and that has to be the saved view, not the default one.
-                if (!string.IsNullOrEmpty(savedView))
-                    PeptideTicTab.RestoreViewState(savedView, null);
-
-                // Auto-run cell type classification if reference database is loaded. The Explorer turns to Cell Type
-                // only in a project that saved no colour mode; otherwise the saved one is restored below.
+                // Auto-run cell type classification if reference database is loaded. The Explorer is not turned to Cell
+                // Type here: that choice writes the view and colour on screen to the project, and the saved ones are
+                // not on yet. The restore below turns it to Cell Type when the project saved no colour mode.
                 if (cellTypeAvailable)
                 {
                     LoadingOverlay.SetProgress("Classifying cell types...");
-                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: string.IsNullOrEmpty(savedColor));
+                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: false);
                 }
 
                 // Restore checkbox states from database
                 LoadingOverlay.SetProgress("Restoring the saved view...");
-                await RestoreCheckedStatesAsync(savedView, savedColor);
+                await RestoreCheckedStatesAsync(saved);
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.
@@ -2755,7 +2760,6 @@ namespace SCPBrowser
                 // The steps above redraw the Explorer without waiting for it (PCA/UMAP run in the background); the
                 // project is not ready until the last redraw has finished.
                 LoadingOverlay.SetProgress("Drawing the Explorer...");
-                await contaminantPass;
                 await PeptideTicTab.WhenChartIdleAsync();
 
                 // Views that hold their own copy are rebuilt from the new data when they are on screen (after the
@@ -2803,10 +2807,25 @@ namespace SCPBrowser
 
         private async Task RecomputeContaminantRatiosAsync()
         {
-            var contaminantIds = ProteinMatrixTab.ContaminantIds;
             var originalData = _dataFilterService?.OriginalData;
             if (originalData == null || !_hasOpenProject) return;
 
+            SetContaminantRatios(originalData);
+
+            // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants
+            await _dataFilterService.ApplyFiltersAsync(_parquetService);
+
+            // Refresh the Explorer chart with updated ratios
+            PeptideTicTab.UpdateChart(_dataFilterService.FilteredData);
+        }
+
+        /// <summary>
+        /// Gives <paramref name="originalData"/> the contaminants marked in the Protein Matrix and each run's contaminant
+        /// ratio, which the next filter pass uses for its contaminant stages.
+        /// </summary>
+        private void SetContaminantRatios(ProteomicsData originalData)
+        {
+            var contaminantIds = ProteinMatrixTab.ContaminantIds;
             originalData.ContaminantIds = new HashSet<string>(contaminantIds, StringComparer.OrdinalIgnoreCase);
 
             // The ratio is a QC of the sample as injected, so it comes from the data as loaded, for the runs the analyses
@@ -2840,27 +2859,88 @@ namespace SCPBrowser
 
             // Atomic swap - safe even if ApplyFiltersAsync is reading the old reference
             originalData.TargetProteinRatioPerFile = newRatios;
-
-            // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants
-            await _dataFilterService.ApplyFiltersAsync(_parquetService);
-
-            // Refresh the Explorer chart with updated ratios
-            PeptideTicTab.UpdateChart(_dataFilterService.FilteredData);
-        }
-
-        /// <summary>The Explorer view and colour mode saved with the project (null when none is saved).</summary>
-        private async Task<(string? View, string? Color)> ReadSavedViewStateAsync()
-        {
-            if (_projectDatabaseService == null) return (null, null);
-            return (await _projectDatabaseService.GetSettingAsync("ViewMode"),
-                    await _projectDatabaseService.GetSettingAsync("ColorMode"));
         }
 
         /// <summary>
-        /// Restores the Explorer's legend, colours, cutoff and the view and colour mode <paramref name="savedView"/> and
-        /// <paramref name="savedColor"/> read at the start of the load.
+        /// What the Protein Matrix shows after a load: the runs the filter pass keeps, with every protein row the loaded
+        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps them, because it is
+        /// where a contaminant is unmarked.
         /// </summary>
-        private async Task RestoreCheckedStatesAsync(string? savedView, string? savedColor)
+        private ProteomicsData ProteinMatrixData()
+        {
+            var filtered = _dataFilterService.FilteredData;
+            var loaded = _dataFilterService.OriginalData;
+            var runs = new HashSet<string>(filtered.RawFileNames, StringComparer.Ordinal);
+            var rows = new Dictionary<string, Dictionary<string, double>>(
+                filtered.ProteinQuantMatrix, filtered.ProteinQuantMatrix.Comparer);
+            foreach (string protein in loaded.ContaminantIds)
+            {
+                if (rows.ContainsKey(protein) || !loaded.ProteinQuantMatrix.TryGetValue(protein, out var perRun))
+                    continue;
+                var kept = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
+                if (kept.Count > 0)
+                    rows[protein] = kept;
+            }
+
+            return new ProteomicsData
+            {
+                RawFileNames = filtered.RawFileNames,
+                BiologicalConditionPerFile = filtered.BiologicalConditionPerFile,
+                ProteinToGeneMap = filtered.ProteinToGeneMap,
+                ContaminantIds = new HashSet<string>(loaded.ContaminantIds, StringComparer.OrdinalIgnoreCase),
+                ProteinQuantMatrix = rows,
+                IsGeneMatrix = filtered.IsGeneMatrix,
+                TotalRawFiles = filtered.RawFileNames.Count,
+                TotalProteinGroups = rows.Count,
+            };
+        }
+
+        /// <summary>
+        /// The protein cutoffs restored at open are set on the filter service directly, and moving their controls to the
+        /// same values started a debounced re-apply, which would run a second filter pass during the load. That re-apply
+        /// is cancelled; the filter service takes what the controls show, and a change still waiting is saved, as its
+        /// own pass would have saved it.
+        /// </summary>
+        private async Task TakePendingProteinCutoffsAsync()
+        {
+            bool lowerPending = _proteinCutoffDebounceTimer?.IsEnabled == true;
+            bool upperPending = _maxProteinCutoffDebounceTimer?.IsEnabled == true;
+            _proteinCutoffDebounceTimer?.Stop();
+            _maxProteinCutoffDebounceTimer?.Stop();
+
+            _dataFilterService.ProteinCutoff = MainControlTab.ProteinCutoff;
+            _dataFilterService.UpperProteinCutoff = MainControlTab.MaxProteinCutoff;
+            if (_projectDatabaseService == null)
+                return;
+            if (lowerPending)
+                await _projectDatabaseService.SetSettingAsync(SETTING_PROTEIN_CUTOFF, MainControlTab.ProteinCutoff.ToString());
+            if (upperPending)
+                await _projectDatabaseService.SetSettingAsync(SETTING_UPPER_PROTEIN_CUTOFF, MainControlTab.MaxProteinCutoff.ToString());
+        }
+
+        /// <summary>What the project saved about the Explorer: its view, its colour mode and the contaminant cutoff.</summary>
+        private sealed record SavedExplorerState(string? View, string? Color, double? ContaminantCutoff);
+
+        /// <summary>The Explorer state saved with the project (each part null when none is saved).</summary>
+        private async Task<SavedExplorerState> ReadSavedExplorerStateAsync()
+        {
+            if (_projectDatabaseService == null) return new SavedExplorerState(null, null, null);
+            string? cutoff = await _projectDatabaseService.GetSettingAsync("ContaminantRatioCutoff");
+            return new SavedExplorerState(
+                await _projectDatabaseService.GetSettingAsync("ViewMode"),
+                await _projectDatabaseService.GetSettingAsync("ColorMode"),
+                double.TryParse(cutoff, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double value) ? value : null);
+        }
+
+        /// <summary>
+        /// Restores the Explorer's legend, colours, contaminant cutoff, view and colour mode, the last three from
+        /// <paramref name="saved"/>, read at the start of the load. The legend, "Hide Grey Dots", the colour mode and the
+        /// view together decide which cells an embedding is built from, so they go on together, after the cells are
+        /// classified: a PCA or UMAP view is then computed once, from the saved cohort. A project that saved no colour
+        /// mode is shown in Cell Type when its cells have classes, without writing that choice to the project.
+        /// </summary>
+        private async Task RestoreCheckedStatesAsync(SavedExplorerState saved)
         {
             if (_projectDatabaseService == null) return;
 
@@ -2881,13 +2961,13 @@ namespace SCPBrowser
             // The view mode and Color-by mode decide what the Explorer is actually showing. Restoring the
             // dimensionality-reduction settings without them meant a project saved on a UMAP reopened on the
             // Peptides-vs-TIC scatter, looking nothing like the analysis that was saved.
-            var savedCutoff = await _projectDatabaseService.GetSettingAsync("ContaminantRatioCutoff");
-            if (double.TryParse(savedCutoff, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double cutoffValue))
+            // The cutoff is already in force in the filter service (the load set it before its pass); the slider only
+            // shows it.
+            if (saved.ContaminantCutoff is double cutoffValue)
                 PeptideTicTab.RestoreContaminantCutoff(cutoffValue);
 
-            if (!string.IsNullOrEmpty(savedView) || !string.IsNullOrEmpty(savedColor))
-                PeptideTicTab.RestoreViewState(savedView, savedColor);
+            // With no colour mode saved, Cell Type; it is taken only when its item is enabled (the cells have classes).
+            PeptideTicTab.RestoreViewState(saved.View, string.IsNullOrEmpty(saved.Color) ? "CellType" : saved.Color);
 
             // Restore color maps
             if (cellTypeColors != null || bioConditionColors != null || plateColors != null)

@@ -22,13 +22,27 @@ internal static class LoadProject
     /// <summary>Runs, and genes per run, of <see cref="CreateTwoPlateProjectAsync"/>.</summary>
     public const int Runs = 24, Genes = 120;
 
+    /// <summary>The protein marked as a contaminant in a project made with contaminated runs.</summary>
+    public const string Contaminant = "P0000";
+
+    /// <summary>
+    /// The runs (every fourth) whose contaminant makes up most of the signal in a project made with contaminated runs:
+    /// their contaminant ratio is above 0.6, every other run's below 0.05.
+    /// </summary>
+    public static IReadOnlyList<string> ContaminatedRuns =>
+        Enumerable.Range(0, Runs).Where(r => r % 4 == 3).Select(RunName).ToList();
+
+    private static string RunName(int r) => $"run{r:D2}";
+
     /// <summary>
     /// A project in <paramref name="folder"/> the main window opens as it opens any other: a DIA-NN style report of
     /// <see cref="Runs"/> runs in its imports folder, half of the runs on "Plate 1" and half on <see cref="SecondPlate"/>
     /// (two runs of each, so each plate holds both classes), a two-class reference (A, B) over the report's genes, and a
-    /// protein cutoff of 0 so the Explorer draws every run. Returns the path of project.db.
+    /// protein cutoff of 0 so the Explorer draws every run. With <paramref name="contaminatedRuns"/> the protein
+    /// <see cref="Contaminant"/> is marked as a contaminant and is 200 times higher in <see cref="ContaminatedRuns"/>.
+    /// Returns the path of project.db.
     /// </summary>
-    public static async Task<string> CreateTwoPlateProjectAsync(string folder)
+    public static async Task<string> CreateTwoPlateProjectAsync(string folder, bool contaminatedRuns = false)
     {
         string project = Path.Combine(folder, "project.db");
         await new ProjectDatabaseService(project).CreateProjectAsync("load test", "");
@@ -38,13 +52,15 @@ internal static class LoadProject
         int plate1 = await plates.CreatePlateAsync(new PlateInfo { PlateName = "Plate 1" });
         int plate2 = await plates.CreatePlateAsync(new PlateInfo { PlateName = SecondPlate });
 
-        string[] runs = Enumerable.Range(0, Runs).Select(r => $"run{r:D2}").ToArray();
+        string[] runs = Enumerable.Range(0, Runs).Select(RunName).ToArray();
         var rows = new List<ReportRow>();
         for (int r = 0; r < Runs; r++)
             for (int g = 0; g < Genes; g++)
             {
                 // Class A (even runs) is higher on every third gene, class B (odd runs) on the next one.
                 double lift = (g % 3) == r % 2 ? 3.0 : 1.0;
+                if (contaminatedRuns && g == 0 && r % 4 == 3)
+                    lift *= 200;
                 rows.Add(new ReportRow(runs[r], $"P{g:D4}", $"PEPTIDE{g:D4}K", 1000.0 * (Genes - g) * lift + 7 * r,
                     Genes: TestProjects.Gene(g)));
             }
@@ -62,6 +78,12 @@ internal static class LoadProject
             ExpressionScale = reference.ExpressionScale,
             DetectionScale = reference.DetectionScale,
         });
+        if (contaminatedRuns)
+        {
+            var db = new ProjectDatabaseService(project);
+            await db.EnsureProteinContaminantsTableExistsAsync();
+            await db.SaveContaminantsAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Contaminant });
+        }
         SqliteConnection.ClearAllPools();
         return project;
     }
@@ -79,6 +101,19 @@ internal static class LoadProject
         while (reader.Read())
             runs.Add(reader.GetString(0));
         return runs;
+    }
+
+    /// <summary>
+    /// Opens <paramref name="projectDbPath"/> as <see cref="ProjectWindow.OpenAsync"/> does, and fails with the program's
+    /// own words when the open raised an error or a warning (the hidden window records them instead of showing them).
+    /// </summary>
+    public static async Task OpenAsync(MainWindow window, string projectDbPath)
+    {
+        int before = AppMessageBox.RecordedMessages.Count;
+        await ProjectWindow.OpenAsync(window, projectDbPath);
+        var problems = AppMessageBox.RecordedMessages.Skip(before).Where(m => m.IsProblem).ToList();
+        if (problems.Count > 0)
+            throw new InvalidOperationException("The open raised: " + string.Join(" | ", problems.Select(m => $"{m.Caption}: {m.Text}")));
     }
 
     /// <summary>The window's filter service.</summary>

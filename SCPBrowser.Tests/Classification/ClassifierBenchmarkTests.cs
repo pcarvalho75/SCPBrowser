@@ -41,4 +41,42 @@ public class ClassifierBenchmarkTests(ITestOutputHelper output)
         Assert.InRange(Accuracy("Query keeps its top 25%"), 78.9 - 2, 78.9 + 2);
         Assert.Equal(1 + 2 * ClassifierBenchmark.ReviewRegimes.Count, File.ReadAllLines(csv).Length);   // header + one row per scorer and regime
     }
+
+    /// <summary>
+    /// The full table: Standard, QScore, each of their channels alone (QScore's Spearman channel alone is the profile
+    /// correlation), and the per-protein log score, under every regime, with 200 draws in each k-cell regime; plus each
+    /// class left out of the reference. The profile-correlation row must agree with the review's port within 2 points.
+    /// </summary>
+    [BenchmarkFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    public void TheFullBenchmarkTableAgreesWithThePortOnTheProfileCorrelation()
+    {
+        var watch = Stopwatch.StartNew();
+        ClassifierBenchmark.Scorer[] scorers = [ClassifierBenchmark.Scorer.Standard, ClassifierBenchmark.Scorer.QScore, ClassifierBenchmark.Scorer.PerProteinLog];
+        var rows = ClassifierBenchmark.Run(GroundTruth2.Data, GroundTruth2.Classes, ClassifierBenchmark.AllRegimes, scorers,
+            draws: 200, channelsAlone: true);
+        var openSet = ClassifierBenchmark.RunOpenSet(GroundTruth2.Data, GroundTruth2.Classes, scorers);
+        watch.Stop();
+
+        string folder = TestData.NewScratchFolder("benchmark-table");
+        string csv = Path.Combine(folder, "benchmark-table.csv"), html = Path.Combine(folder, "benchmark-table.html");
+        ClassifierBenchmark.WriteCsv(rows, csv);
+        ClassifierBenchmark.WriteHtml(rows, openSet, html,
+            $"GroundTruth2: 90 cells, 5 classes (A549, H1975, Hela, HepG2, R67); QScore at equal weights; 200 draws in each k-cell regime; {DateTime.Now:yyyy-MM-dd}.");
+        string? keep = Environment.GetEnvironmentVariable("SCPBROWSER_BENCH_OUT");
+        if (!string.IsNullOrWhiteSpace(keep) && Directory.Exists(keep))
+        {
+            File.Copy(csv, Path.Combine(keep, "benchmark-table.csv"), overwrite: true);
+            File.Copy(html, Path.Combine(keep, "benchmark-table.html"), overwrite: true);
+        }
+
+        output.WriteLine($"{rows.Count} rows and {openSet.Count} open-set rows in {watch.Elapsed.TotalSeconds:F0} s; {csv}");
+        foreach (var r in rows)
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{r.ScorerName,-55} {r.Regime.Name,-48} {r.AccuracyPercent,6:F1}%  review {(r.ReviewPercent.HasValue ? r.ReviewPercent.Value.ToString("F1", CultureInfo.InvariantCulture) : "-")}"));
+
+        foreach (var r in rows.Where(r => r.Scorer == ClassifierBenchmark.Scorer.QScore && r.Channel == 0 && r.ReviewPercent.HasValue))
+            Assert.InRange(r.AccuracyPercent, r.ReviewPercent!.Value - 2, r.ReviewPercent.Value + 2);
+        Assert.Equal(15, openSet.Count);
+    }
 }

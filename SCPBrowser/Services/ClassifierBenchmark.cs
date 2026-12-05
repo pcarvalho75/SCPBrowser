@@ -3,126 +3,218 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
+using System.Threading.Tasks;
 using static SCPBrowser.Services.ClassifierEvaluationService;
 
 namespace SCPBrowser.Services
 {
     /// <summary>
     /// The classification benchmark, run headless with the app's own evaluation code: each scorer under each regime
-    /// (full depth, shallow or partial query, small reference), written as one CSV. Nothing is persisted: every
-    /// reference is built in memory by <see cref="ClassifierEvaluationService"/>.
+    /// (full depth, shallow or partial query, small reference), and each channel of the two shipped scorers alone,
+    /// written as one CSV and one HTML table; plus, for each class left out of the reference, how well known cells
+    /// stand apart from it. Nothing is persisted: every reference is built in memory by
+    /// <see cref="ClassifierEvaluationService"/>.
     /// </summary>
     public static class ClassifierBenchmark
     {
-        /// <summary>The scorers the benchmark can run.</summary>
+        /// <summary>The scorers the benchmark runs; each channel of QScore and Standard alone is read from their runs.</summary>
         public enum Scorer
         {
             /// <summary>QScore at equal channel weights, as live classification runs it.</summary>
             QScore,
             /// <summary>The Standard 4-metric scorer.</summary>
-            Standard
+            Standard,
+            /// <summary>The per-protein log score, a candidate (see <see cref="ProfileScores.PerProteinLog"/>).</summary>
+            PerProteinLog
         }
+
+        /// <summary>Channel names of the two shipped scorers, in their order.</summary>
+        public static readonly string[] QScoreChannels = { "Spearman (profile correlation)", "Signature rank", "AUROC", "Detection likelihood" };
+        public static readonly string[] StandardChannels = { "Spearman", "Specificity", "Enrichment", "Coverage" };
 
         /// <summary>
         /// One stress regime. With <see cref="ReferenceCellsPerClass"/> set, the reference is built from that many cells
         /// per class in each of <see cref="Draws"/> draws and every other cell is scored; otherwise every cell is scored
         /// leave-one-out against all the others. <see cref="Cut"/> and <see cref="Fraction"/> cut each scored cell; a
-        /// random cut is drawn <see cref="CutDraws"/> times per cell (with different seeds).
-        /// <see cref="ReviewQScorePercent"/> is the value measured for QScore by the Python port of the review, if any.
+        /// random cut is drawn <see cref="CutDraws"/> times per cell (with different seeds). The review values are those
+        /// its Python port measured (QScore, and the profile correlation alone), when it measured this regime.
         /// </summary>
         public sealed record Regime(string Name, int? ReferenceCellsPerClass = null, int Draws = 1,
-            QueryCutMode Cut = QueryCutMode.None, double Fraction = 1.0, int CutDraws = 1, double? ReviewQScorePercent = null);
+            QueryCutMode Cut = QueryCutMode.None, double Fraction = 1.0, int CutDraws = 1,
+            double? ReviewQScorePercent = null, double? ReviewProfilePercent = null);
 
-        /// <summary>The regimes of the review's table "Measured baseline", in its order, with its QScore values.</summary>
+        /// <summary>The regimes of the review's table "Measured baseline", in its order, with its values.</summary>
         public static IReadOnlyList<Regime> ReviewRegimes { get; } = new[]
         {
-            new Regime("Leave-one-out, full depth", ReviewQScorePercent: 100.0),
-            new Regime("Query keeps its top 50% most abundant proteins", Cut: QueryCutMode.Top, Fraction: 0.50, ReviewQScorePercent: 86.7),
-            new Regime("Query keeps its top 25%", Cut: QueryCutMode.Top, Fraction: 0.25, ReviewQScorePercent: 78.9),
-            new Regime("Random half of the query proteins", Cut: QueryCutMode.Random, Fraction: 0.50, CutDraws: 5, ReviewQScorePercent: 95.1),
-            new Regime("Reference of 5 cells per class", ReferenceCellsPerClass: 5, Draws: 30, ReviewQScorePercent: 93.4),
-            new Regime("Reference of 3 cells per class", ReferenceCellsPerClass: 3, Draws: 30, ReviewQScorePercent: 91.8),
-            new Regime("Reference of 2 cells per class", ReferenceCellsPerClass: 2, Draws: 30, ReviewQScorePercent: 88.0),
-            new Regime("Reference of 1 cell per class", ReferenceCellsPerClass: 1, Draws: 40, ReviewQScorePercent: 79.9),
-            new Regime("2 reference cells, query top 25%", ReferenceCellsPerClass: 2, Draws: 30, Cut: QueryCutMode.Top, Fraction: 0.25, ReviewQScorePercent: 66.0),
-            new Regime("3 reference cells, query top 10%", ReferenceCellsPerClass: 3, Draws: 30, Cut: QueryCutMode.Top, Fraction: 0.10, ReviewQScorePercent: 61.3),
-            new Regime("Full reference, query top 5%", Cut: QueryCutMode.Top, Fraction: 0.05, ReviewQScorePercent: 71.1),
+            new Regime("Leave-one-out, full depth", ReviewQScorePercent: 100.0, ReviewProfilePercent: 100.0),
+            new Regime("Query keeps its top 50% most abundant proteins", Cut: QueryCutMode.Top, Fraction: 0.50, ReviewQScorePercent: 86.7, ReviewProfilePercent: 100.0),
+            new Regime("Query keeps its top 25%", Cut: QueryCutMode.Top, Fraction: 0.25, ReviewQScorePercent: 78.9, ReviewProfilePercent: 100.0),
+            new Regime("Random half of the query proteins", Cut: QueryCutMode.Random, Fraction: 0.50, CutDraws: 5, ReviewQScorePercent: 95.1, ReviewProfilePercent: 100.0),
+            new Regime("Reference of 5 cells per class", ReferenceCellsPerClass: 5, Draws: 30, ReviewQScorePercent: 93.4, ReviewProfilePercent: 100.0),
+            new Regime("Reference of 3 cells per class", ReferenceCellsPerClass: 3, Draws: 30, ReviewQScorePercent: 91.8, ReviewProfilePercent: 99.9),
+            new Regime("Reference of 2 cells per class", ReferenceCellsPerClass: 2, Draws: 30, ReviewQScorePercent: 88.0, ReviewProfilePercent: 99.6),
+            new Regime("Reference of 1 cell per class", ReferenceCellsPerClass: 1, Draws: 40, ReviewQScorePercent: 79.9, ReviewProfilePercent: 95.4),
+            new Regime("2 reference cells, query top 25%", ReferenceCellsPerClass: 2, Draws: 30, Cut: QueryCutMode.Top, Fraction: 0.25, ReviewQScorePercent: 66.0, ReviewProfilePercent: 99.8),
+            new Regime("3 reference cells, query top 10%", ReferenceCellsPerClass: 3, Draws: 30, Cut: QueryCutMode.Top, Fraction: 0.10, ReviewQScorePercent: 61.3, ReviewProfilePercent: 97.0),
+            new Regime("Full reference, query top 5%", Cut: QueryCutMode.Top, Fraction: 0.05, ReviewQScorePercent: 71.1, ReviewProfilePercent: 100.0),
         };
 
-        /// <summary>One line of the benchmark: a scorer under a regime.</summary>
+        /// <summary>Regimes the review measured outside its baseline table: the query without its abundant half.</summary>
+        public static IReadOnlyList<Regime> BottomRegimes { get; } = new[]
+        {
+            new Regime("Query keeps its bottom 50%", Cut: QueryCutMode.Bottom, Fraction: 0.50),
+            new Regime("Reference of 1 cell per class, query bottom 50%", ReferenceCellsPerClass: 1, Draws: 40, Cut: QueryCutMode.Bottom, Fraction: 0.50),
+        };
+
+        /// <summary>Every regime of the benchmark table.</summary>
+        public static IReadOnlyList<Regime> AllRegimes { get; } = ReviewRegimes.Concat(BottomRegimes).ToArray();
+
+        /// <summary>One line of the benchmark: a scorer (or one of its channels alone) under a regime.</summary>
         public sealed class Row
         {
             public Scorer Scorer { get; init; }
+            /// <summary>The channel used alone, or null for the scorer as a whole.</summary>
+            public int? Channel { get; init; }
             public Regime Regime { get; init; }
             public int Predictions { get; init; }
             public int Correct { get; init; }
             /// <summary>Cells the Standard scorer could not score (more detected genes than the reference holds).</summary>
             public int Skipped { get; init; }
             public double AccuracyPercent => Predictions > 0 ? 100.0 * Correct / Predictions : double.NaN;
-            /// <summary>The review's port value for this regime, for QScore rows only.</summary>
-            public double? ReviewPercent => Scorer == Scorer.QScore ? Regime.ReviewQScorePercent : null;
+
+            public string ScorerName => Channel is int m
+                ? $"{Scorer} channel alone: {(Scorer == Scorer.QScore ? QScoreChannels : StandardChannels)[m]}"
+                : Scorer switch
+                {
+                    Scorer.QScore => "QScore (equal weights)",
+                    Scorer.Standard => "Standard",
+                    _ => "Per-protein log score (candidate)"
+                };
+
+            /// <summary>The review's port value: QScore as a whole, or its Spearman channel alone (the profile correlation).</summary>
+            public double? ReviewPercent => Scorer == Scorer.QScore
+                ? (Channel == null ? Regime.ReviewQScorePercent : Channel == 0 ? Regime.ReviewProfilePercent : null)
+                : null;
+        }
+
+        /// <summary>For one scorer and one class left out of the reference: how its cells were called and told apart.</summary>
+        public sealed class OpenSetRow
+        {
+            public Scorer Scorer { get; init; }
+            public OpenSetClass Result { get; init; }
         }
 
         /// <summary>
-        /// Runs every scorer under every regime on the cells whose condition is in <paramref name="classes"/>.
+        /// Runs every scorer under every regime on the cells whose condition is in <paramref name="classes"/>, and, when
+        /// <paramref name="channelsAlone"/> is set, adds a row for each channel of QScore and Standard used alone (read
+        /// from the same predictions: the class with the best value of that channel). <paramref name="draws"/>, when
+        /// set, replaces each k-cell regime's own number of draws. Regimes run in parallel on
+        /// <see cref="Environment.ProcessorCount"/> threads; the rows come back in scorer, then regime order.
         /// </summary>
         public static List<Row> Run(ProteomicsData data, IEnumerable<string> classes, IEnumerable<Regime> regimes,
-            IEnumerable<Scorer> scorers, int seed = 42, IProgress<string> progress = null)
+            IEnumerable<Scorer> scorers, int seed = 42, int? draws = null, bool channelsAlone = false,
+            IProgress<string> progress = null)
         {
             var include = new HashSet<string>(classes, StringComparer.OrdinalIgnoreCase);
-            var rows = new List<Row>();
-            foreach (var scorer in scorers)
-                foreach (var regime in regimes)
-                {
-                    progress?.Report($"{scorer}: {regime.Name}...");
-                    rows.Add(RunOne(data, include, regime, scorer, seed));
-                }
-            return rows;
+            var jobs = scorers.SelectMany(s => regimes.Select(r => (scorer: s, regime: draws.HasValue && r.ReferenceCellsPerClass.HasValue ? r with { Draws = draws.Value } : r))).ToList();
+            var results = new List<Row>[jobs.Count];
+            Parallel.For(0, jobs.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, i =>
+            {
+                var (scorer, regime) = jobs[i];
+                progress?.Report($"{scorer}: {regime.Name}...");
+                results[i] = RunOne(data, include, regime, scorer, seed, channelsAlone);
+            });
+            return results.SelectMany(r => r).ToList();
         }
 
-        private static Row RunOne(ProteomicsData data, HashSet<string> include, Regime regime, Scorer scorer, int seed)
+        /// <summary>For each scorer, each class left out of the reference in turn (see <see cref="Options.LeaveOneClassOut"/>).</summary>
+        public static List<OpenSetRow> RunOpenSet(ProteomicsData data, IEnumerable<string> classes, IEnumerable<Scorer> scorers)
         {
-            int predictions = 0, correct = 0, skipped = 0;
+            var include = new HashSet<string>(classes, StringComparer.OrdinalIgnoreCase);
+            var list = scorers.ToList();
+            var results = new List<OpenSetRow>[list.Count];
+            Parallel.For(0, list.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, i =>
+            {
+                var options = BaseOptions(include, list[i], 42);
+                options.LeaveOneClassOut = true;
+                options.RunLoocv = false;
+                var report = ClassifierEvaluationService.Run(data, options);
+                results[i] = report.OpenSet.Select(o => new OpenSetRow { Scorer = list[i], Result = o }).ToList();
+            });
+            return results.SelectMany(r => r).ToList();
+        }
+
+        private static Options BaseOptions(HashSet<string> include, Scorer scorer, int seed) => new Options
+        {
+            IncludeConditions = include,
+            Folds = 5,
+            Repeats = 1,
+            Seed = seed,
+            LearningCurveSizes = new List<int>(),
+            RunSubsetStability = false,
+            UseQuantitativeScorer = scorer == Scorer.QScore,
+            CalibrateQuantWeights = false,
+            Candidate = scorer == Scorer.PerProteinLog ? CandidateScorer.PerProteinLog : CandidateScorer.None,
+        };
+
+        private static List<Row> RunOne(ProteomicsData data, HashSet<string> include, Regime regime, Scorer scorer, int seed, bool channelsAlone)
+        {
+            var predictions = new List<CellPrediction>();
+            int skipped = 0;
             int cutDraws = regime.Cut == QueryCutMode.Random ? Math.Max(1, regime.CutDraws) : 1;
             for (int draw = 0; draw < cutDraws; draw++)
             {
-                var options = new Options
-                {
-                    IncludeConditions = include,
-                    Folds = 5,
-                    Repeats = regime.ReferenceCellsPerClass.HasValue ? Math.Max(1, regime.Draws) : 1,
-                    Seed = seed + draw,
-                    RunLoocv = !regime.ReferenceCellsPerClass.HasValue,
-                    LearningCurveSizes = new List<int>(),
-                    RunSubsetStability = false,
-                    UseQuantitativeScorer = scorer == Scorer.QScore,
-                    CalibrateQuantWeights = false,
-                    QueryCut = regime.Cut,
-                    QueryFraction = regime.Fraction,
-                    ReferenceCellsPerClass = regime.ReferenceCellsPerClass,
-                };
+                var options = BaseOptions(include, scorer, seed + draw);
+                options.Repeats = regime.ReferenceCellsPerClass.HasValue ? Math.Max(1, regime.Draws) : 1;
+                options.RunLoocv = !regime.ReferenceCellsPerClass.HasValue;
+                options.QueryCut = regime.Cut;
+                options.QueryFraction = regime.Fraction;
+                options.ReferenceCellsPerClass = regime.ReferenceCellsPerClass;
+
                 var report = ClassifierEvaluationService.Run(data, options);
-                if (regime.ReferenceCellsPerClass.HasValue)
-                {
-                    predictions += report.PerCell.Count;
-                    correct += report.PerCell.Count(p => p.Correct);
-                }
-                else
-                {
-                    predictions += report.LoocvTotal;
-                    correct += report.LoocvCorrect;
-                }
+                predictions.AddRange(regime.ReferenceCellsPerClass.HasValue ? report.PerCell : report.LoocvPerCell);
                 skipped += report.SkippedNGreaterThanN;
             }
-            return new Row { Scorer = scorer, Regime = regime, Predictions = predictions, Correct = correct, Skipped = skipped };
+
+            var rows = new List<Row>
+            {
+                new Row { Scorer = scorer, Regime = regime, Predictions = predictions.Count, Correct = predictions.Count(p => p.Correct), Skipped = skipped }
+            };
+            if (channelsAlone && scorer != Scorer.PerProteinLog)
+                for (int m = 0; m < 4; m++)
+                    rows.Add(new Row
+                    {
+                        Scorer = scorer, Channel = m, Regime = regime, Predictions = predictions.Count, Skipped = skipped,
+                        Correct = predictions.Count(p => string.Equals(ChannelWinner(p, m, scorer), p.TrueLabel, StringComparison.OrdinalIgnoreCase))
+                    });
+            return rows;
         }
+
+        /// <summary>
+        /// The class with the best value of one channel for a prediction (ties go to the first class name). The
+        /// Standard enrichment channel is a p-value, so its best is the smallest.
+        /// </summary>
+        public static string ChannelWinner(CellPrediction p, int channel, Scorer scorer)
+        {
+            Func<double[], double> value = scorer == Scorer.Standard && channel == 2
+                ? v => -Math.Log10(Math.Max(v[2], 1e-300))
+                : v => v[channel];
+            return p.RawMetrics
+                .OrderByDescending(kv => value(kv.Value))
+                .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+                .Select(kv => kv.Key)
+                .FirstOrDefault();
+        }
+
+        private static string Number(double? v, string format = "0.0") =>
+            v.HasValue && !double.IsNaN(v.Value) ? v.Value.ToString(format, CultureInfo.InvariantCulture) : "";
 
         /// <summary>Writes the rows as one CSV (invariant numbers): scorer, regime, the regime's settings, counts, accuracy, the review's value.</summary>
         public static void WriteCsv(IEnumerable<Row> rows, string path)
         {
             static string Q(string s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
-            static string N(double? v) => v.HasValue && !double.IsNaN(v.Value) ? v.Value.ToString("0.0", CultureInfo.InvariantCulture) : "";
 
             var sb = new StringBuilder();
             sb.AppendLine("scorer,regime,reference_cells_per_class,draws,query_cut,query_fraction,cut_draws,predictions,correct,skipped,accuracy_percent,review_percent,difference_points");
@@ -130,7 +222,7 @@ namespace SCPBrowser.Services
             {
                 // Rounded first, and + 0.0 turns a negative zero into "0.0".
                 double? difference = r.ReviewPercent.HasValue ? Math.Round(r.AccuracyPercent - r.ReviewPercent.Value, 1) + 0.0 : null;
-                sb.Append(r.Scorer).Append(',')
+                sb.Append(Q(r.ScorerName)).Append(',')
                   .Append(Q(r.Regime.Name)).Append(',')
                   .Append(r.Regime.ReferenceCellsPerClass?.ToString(CultureInfo.InvariantCulture) ?? "all but the scored cell").Append(',')
                   .Append(r.Regime.ReferenceCellsPerClass.HasValue ? r.Regime.Draws.ToString(CultureInfo.InvariantCulture) : "").Append(',')
@@ -140,10 +232,81 @@ namespace SCPBrowser.Services
                   .Append(r.Predictions.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(r.Correct.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(r.Skipped.ToString(CultureInfo.InvariantCulture)).Append(',')
-                  .Append(N(r.AccuracyPercent)).Append(',')
-                  .Append(N(r.ReviewPercent)).Append(',')
-                  .Append(N(difference)).AppendLine();
+                  .Append(Number(r.AccuracyPercent)).Append(',')
+                  .Append(Number(r.ReviewPercent)).Append(',')
+                  .Append(Number(difference)).AppendLine();
             }
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        /// <summary>
+        /// Writes one self-contained HTML page: the accuracy table (a row per scorer or channel, a column per regime,
+        /// the review's port value under a number when there is one) and the leave-one-class-out table.
+        /// </summary>
+        public static void WriteHtml(IReadOnlyList<Row> rows, IReadOnlyList<OpenSetRow> openSet, string path, string subtitle)
+        {
+            static string E(string s) => WebUtility.HtmlEncode(s ?? "");
+            var regimes = rows.Select(r => r.Regime.Name).Distinct().ToList();
+            var regimeOf = rows.GroupBy(r => r.Regime.Name).ToDictionary(g => g.Key, g => g.First().Regime);
+            var names = rows.Select(r => r.ScorerName).Distinct().ToList();
+
+            var sb = new StringBuilder();
+            sb.AppendLine("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Classifier benchmark</title><style>");
+            sb.AppendLine("body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#0f172a;background:#fff}h1{font-size:20px}p{color:#475569;max-width:70em}");
+            sb.AppendLine("table{border-collapse:collapse;margin:12px 0 28px}th,td{border:1px solid #cbd5e1;padding:4px 8px;font-size:13px}");
+            sb.AppendLine("th{background:#f1f5f9;vertical-align:bottom}td.n{text-align:right;font-variant-numeric:tabular-nums}td.s{white-space:nowrap}");
+            sb.AppendLine(".r{display:block;color:#64748b;font-size:11px}tr.main td{font-weight:600}</style></head><body>");
+            sb.AppendLine("<h1>Classifier benchmark</h1>");
+            sb.Append("<p>").Append(E(subtitle)).AppendLine("</p>");
+            sb.AppendLine("<p>Accuracy in percent of the predictions of each regime. Under a number, in grey: the value the review measured with its Python port, where it measured one. Channel rows use the same predictions as their scorer: the class with the best value of that channel alone.</p>");
+
+            sb.Append("<table><tr><th>Scorer</th>");
+            foreach (var regime in regimes)
+            {
+                var r = regimeOf[regime];
+                string detail = r.ReferenceCellsPerClass.HasValue ? $"{r.Draws} draws" : "leave-one-out";
+                if (r.Cut == QueryCutMode.Random) detail += $", {r.CutDraws} cuts per cell";
+                sb.Append("<th>").Append(E(regime)).Append("<span class=\"r\">").Append(E(detail)).Append("</span></th>");
+            }
+            sb.AppendLine("</tr>");
+            foreach (var name in names)
+            {
+                bool main = rows.First(r => r.ScorerName == name).Channel == null;
+                sb.Append(main ? "<tr class=\"main\">" : "<tr>").Append("<td class=\"s\">").Append(E(name)).Append("</td>");
+                foreach (var regime in regimes)
+                {
+                    var row = rows.FirstOrDefault(r => r.ScorerName == name && r.Regime.Name == regime);
+                    sb.Append("<td class=\"n\">");
+                    if (row != null)
+                    {
+                        sb.Append(Number(row.AccuracyPercent));
+                        if (row.ReviewPercent.HasValue) sb.Append("<span class=\"r\">").Append(Number(row.ReviewPercent)).Append("</span>");
+                        if (row.Skipped > 0) sb.Append("<span class=\"r\">").Append(row.Skipped).Append(" skipped</span>");
+                    }
+                    sb.Append("</td>");
+                }
+                sb.AppendLine("</tr>");
+            }
+            sb.AppendLine("</table>");
+
+            if (openSet.Count > 0)
+            {
+                sb.AppendLine("<h1>Each class left out of the reference</h1>");
+                sb.AppendLine("<p>The cells of one class are scored against a reference of every other cell; the cells of the other classes are scored leave-one-out among themselves. AUROC: the chance that a known cell scores above a left-out one (0.5 = no separation), by the top probability (or score) and by the best raw correlation (first channel).</p>");
+                sb.AppendLine("<table><tr><th>Scorer</th><th>Left out</th><th>Cells</th><th>Called as</th><th>Median top value</th><th>Above 0.9</th><th>AUROC by top value</th><th>AUROC by best correlation</th></tr>");
+                foreach (var o in openSet)
+                {
+                    var r = o.Result;
+                    sb.Append("<tr><td class=\"s\">").Append(E(o.Scorer.ToString())).Append("</td><td>").Append(E(r.LeftOut)).Append("</td><td class=\"n\">").Append(r.Cells)
+                      .Append("</td><td>").Append(E(string.Join(", ", r.CalledAs.Select(kv => $"{kv.Key} {kv.Value}"))))
+                      .Append("</td><td class=\"n\">").Append(Number(r.MedianTopProbability, "0.00"))
+                      .Append("</td><td class=\"n\">").Append(Number(r.ShareAbove09 * 100, "0")).Append("%")
+                      .Append("</td><td class=\"n\">").Append(Number(r.AurocByTopProbability, "0.00"))
+                      .Append("</td><td class=\"n\">").Append(Number(r.AurocByBestCorrelation, "0.00")).AppendLine("</td></tr>");
+                }
+                sb.AppendLine("</table>");
+            }
+            sb.AppendLine("</body></html>");
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
         }
     }

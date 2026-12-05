@@ -24,6 +24,9 @@ namespace SCPBrowser.Controls
     /// </summary>
     public partial class CellPlateViewerControl : UserControl
     {
+        /// <summary>Raised after discards were written as run exclusions, so the window applies them at once.</summary>
+        public event EventHandler? RunsExcluded;
+
         private string? _projectDbPath;
         private CellenOneQueryService? _query;
         private List<IsolatedCell> _cells = new();
@@ -664,14 +667,15 @@ namespace SCPBrowser.Controls
                         $"{fresh} would be newly excluded ({toExclude.Count - fresh} already excluded).\n\n" +
                         "Keep/discard is recorded as an annotation only; excluding the run is what actually removes it " +
                         "from the analysis and the PLP export. You can undo this from the excluded-runs grid, and the " +
-                        "change takes effect the next time the project data is reloaded.",
+                        "change takes effect at once.",
                         "Apply discards as run exclusions", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                     return;
 
                 foreach (int id in toExclude)
                     await parquet.ExcludeRunAsync(id, "cellenONE QC: discarded");
+                RunsExcluded?.Invoke(this, EventArgs.Empty);
 
-                InfoText.Text = $"Excluded {fresh} run(s) from discarded cells ({toExclude.Count - fresh} were already excluded). Reload the project data to apply.";
+                InfoText.Text = $"Excluded {fresh} run(s) from discarded cells ({toExclude.Count - fresh} were already excluded).";
             }
             catch (Exception ex) { InfoText.Text = "Apply discards failed: " + ex.Message; }
             finally { RefreshFilterAndCounts(); } // restores the button's enabled state from the current counts

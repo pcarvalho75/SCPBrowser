@@ -2121,6 +2121,7 @@ namespace SCPBrowser
                         HvpResults = GetFilteredHvpResults(),
                         DimRedSettings = _dimRedSettings,
                         ContaminantRatioExcludedRuns = _contaminantRatioExcludedRuns,
+                        ExcludedByHandRuns = _excludedRunNames,
                         ContaminantRatioCutoff = _lastAppliedContaminantCutoff
                     };
 

@@ -278,6 +278,8 @@ namespace SCPBrowser
                 return;
             }
 
+            // The GO database load and the per-run enrichment, one line.
+            using var perf = PerfLog.Stage("enrichment", $"runs={_currentData?.RawFileNames.Count ?? 0}");
             try
             {
                 StatusText.Text = "Loading GO enrichment database...";
@@ -472,24 +474,30 @@ namespace SCPBrowser
                     : new List<string> { _currentFilePath };
                 bool isXlsx = loadPaths.Any(p => p != null && p.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase));
 
-                if (isXlsx)
+                using (var perf = PerfLog.Stage("parse"))
                 {
-                    if (mainWindow != null)
-                        mainWindow.LoadingOverlay.SetProgress("Reading Excel gene matrix...");
-                    var xlsxPaths = loadPaths.Where(p => p != null && p.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)).ToList();
-                    _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths));
-                }
-                else if (_allParquetFilePaths != null && _allParquetFilePaths.Count > 1)
-                {
-                    if (mainWindow != null)
+                    if (isXlsx)
                     {
-                        mainWindow.LoadingOverlay.SetProgress($"Loading {_allParquetFilePaths.Count} parquet files...");
+                        if (mainWindow != null)
+                            mainWindow.LoadingOverlay.SetProgress("Reading Excel gene matrix...");
+                        var xlsxPaths = loadPaths.Where(p => p != null && p.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)).ToList();
+                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths));
                     }
-                    _currentData = await _dataService.LoadMultipleParquetFilesAsync(_allParquetFilePaths, mapping);
-                }
-                else
-                {
-                    _currentData = await _dataService.LoadParquetFileAsync(_currentFilePath, mapping);
+                    else if (_allParquetFilePaths != null && _allParquetFilePaths.Count > 1)
+                    {
+                        if (mainWindow != null)
+                        {
+                            mainWindow.LoadingOverlay.SetProgress($"Loading {_allParquetFilePaths.Count} parquet files...");
+                        }
+                        _currentData = await _dataService.LoadMultipleParquetFilesAsync(_allParquetFilePaths, mapping);
+                    }
+                    else
+                    {
+                        _currentData = await _dataService.LoadParquetFileAsync(_currentFilePath, mapping);
+                    }
+
+                    perf.Detail = $"format={(isXlsx ? "xlsx" : "parquet")} files={loadPaths.Count} "
+                                + $"runs={_currentData?.RawFileNames.Count ?? 0} proteins={_currentData?.ProteinQuantMatrix.Count ?? 0}";
                 }
 
                 // Populate biological conditions from database if available
@@ -662,15 +670,22 @@ namespace SCPBrowser
             HashSet<string> excludedCellTypes = null,
             Dictionary<string, double> priorWeights = null)
         {
-            var predictions = await _cellTypeClassificationManager.GetOrComputePredictionsAsync(
-                proteomicsData,
-                projectDatabasePath,
-                importId,
-                progressReporter,
-                keyMarkers,
-                forceRecompute,
-                excludedCellTypes,
-                priorWeights);
+            // Stored predictions served without a recompute also write a line; the detail says whether one was asked for.
+            Dictionary<string, CellTypePredictionResult> predictions;
+            using (var perf = PerfLog.Stage("classification",
+                       $"runs={proteomicsData?.RawFileNames.Count ?? 0} forceRecompute={forceRecompute}"))
+            {
+                predictions = await _cellTypeClassificationManager.GetOrComputePredictionsAsync(
+                    proteomicsData,
+                    projectDatabasePath,
+                    importId,
+                    progressReporter,
+                    keyMarkers,
+                    forceRecompute,
+                    excludedCellTypes,
+                    priorWeights);
+                perf.Detail += $" labelled={predictions?.Count ?? 0}";
+            }
 
             // Store in memory for future use
             _cellTypePredictions = predictions;

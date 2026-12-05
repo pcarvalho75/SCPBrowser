@@ -292,8 +292,12 @@ namespace SCPBrowser.Services
                 PassResult result;
                 using (var perf = PerfLog.Stage("filter"))
                 {
+                    long allocatedBefore = GC.GetTotalAllocatedBytes(precise: false);
                     result = await Task.Run(() => RunStages(inputs));
-                    perf.Detail = $"runs in={inputs.Original.RawFileNames.Count} out={result.Filtered?.RawFileNames.Count ?? 0}";
+                    // Allocated in the whole process while the stages ran: the copies of the pass, and anything else that
+                    // ran at the same time.
+                    long allocatedMb = (GC.GetTotalAllocatedBytes(precise: false) - allocatedBefore) / (1024 * 1024);
+                    perf.Detail = $"runs in={inputs.Original.RawFileNames.Count} out={result.Filtered?.RawFileNames.Count ?? 0} allocated={allocatedMb} MB";
                 }
                 var hvp = await Task.Run(() => ComputeHvpResults(result.Filtered));
 
@@ -553,48 +557,40 @@ namespace SCPBrowser.Services
         /// </summary>
         private static ProteomicsData FilterDataByRawFiles(ProteomicsData source, HashSet<string> allowedRawFiles)
         {
+            // Each map is copied in the source's order with room for the runs kept, so a copy never grows and rehashes.
+            int kept = source.RawFileNames.Count(allowedRawFiles.Contains);
+            Dictionary<string, T> Kept<T>(Dictionary<string, T> map)
+            {
+                var copy = new Dictionary<string, T>(Math.Min(kept, map.Count));
+                foreach (var entry in map)
+                    if (allowedRawFiles.Contains(entry.Key))
+                        copy.Add(entry.Key, entry.Value);
+                return copy;
+            }
+
             var filtered = new ProteomicsData
             {
                 RawFileNames = source.RawFileNames.Where(rf => allowedRawFiles.Contains(rf)).ToList(),
-                ProteinCountPerFile = source.ProteinCountPerFile
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
-                PeptideCountPerFile = source.PeptideCountPerFile
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
-                TotalIonCurrentPerFile = source.TotalIonCurrentPerFile
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
-                TargetProteinRatioPerFile = source.TargetProteinRatioPerFile
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
-                BiologicalConditionPerFile = source.BiologicalConditionPerFile
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
+                ProteinCountPerFile = Kept(source.ProteinCountPerFile),
+                PeptideCountPerFile = Kept(source.PeptideCountPerFile),
+                TotalIonCurrentPerFile = Kept(source.TotalIonCurrentPerFile),
+                TargetProteinRatioPerFile = Kept(source.TargetProteinRatioPerFile),
+                BiologicalConditionPerFile = Kept(source.BiologicalConditionPerFile),
                 ProteinToGeneMap = new Dictionary<string, string>(source.ProteinToGeneMap),
-                ProteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>(),
+                ProteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>(source.ProteinQuantMatrix.Count),
                 ContaminantIds = new HashSet<string>(source.ContaminantIds, StringComparer.OrdinalIgnoreCase),
                 IsGeneMatrix = source.IsGeneMatrix, // preserve the gene-matrix flag through filtering (drives the axis relabel)
                 // The per-run identification lists (shared arrays, not copies), so the filtered data can still report
                 // distinct counts over its own runs, also after a second filter stage.
-                ProteinsPerFile = source.ProteinsPerFile
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
-                PeptidesPerFile = source.PeptidesPerFile
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
-                PeptideProteinGroupsPerFile = source.PeptideProteinGroupsPerFile
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value)
+                ProteinsPerFile = Kept(source.ProteinsPerFile),
+                PeptidesPerFile = Kept(source.PeptidesPerFile),
+                PeptideProteinGroupsPerFile = Kept(source.PeptideProteinGroupsPerFile)
             };
 
             // Filter protein quant matrix
             foreach (var protein in source.ProteinQuantMatrix)
             {
-                var filteredRawFiles = protein.Value
-                    .Where(kvp => allowedRawFiles.Contains(kvp.Key))
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-
+                var filteredRawFiles = Kept(protein.Value);
                 if (filteredRawFiles.Count > 0)
                 {
                     filtered.ProteinQuantMatrix[protein.Key] = filteredRawFiles;

@@ -2558,11 +2558,7 @@ namespace SCPBrowser
             {
                 // Every Explorer view says when negative controls changed the data it shows.
                 var removal = MainControlTab.BackgroundRemoval;
-                PeptideTicTab.NegativeControlTag =
-                    removal == null ? string.Empty
-                    : removal.Plan.Settings.RemovesBackground && removal.Plan.SelectedBlanks.Count > 0 ? "negative-control background removed"
-                    : removal.ExcludedBlankRuns.Count > 0 ? "blank runs left out"
-                    : string.Empty;
+                PeptideTicTab.NegativeControlTag = removal?.HeaderTag() ?? string.Empty;
 
                 // Store original data in filter service: the object the load built (a filter pass started during the
                 // load would already have replaced GetCurrentData with its plate-filtered copy of the previous data).

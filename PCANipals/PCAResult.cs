@@ -34,6 +34,13 @@ namespace PCANipals
         public bool Converged { get; set; }
 
         /// <summary>
+        /// Per component (length k): false when the component was attempted and did not converge within the iteration
+        /// limit, could not be initialised, or was degenerate. True otherwise, including components left unextracted
+        /// because no residual variance remained.
+        /// </summary>
+        public bool[] ComponentConverged { get; set; } = null!;
+
+        /// <summary>
         /// Column means used for centering (length p).
         /// Needed for projecting new samples consistently.
         /// </summary>

@@ -188,6 +188,42 @@ namespace SCPBrowser
         private bool _cohortTooSmall;
         public bool LastCohortTooSmall => _cohortTooSmall;
 
+        /// <summary>Why the last PCA gave no result (null when it gave one or was not attempted).</summary>
+        private string _pcaFailure;
+        /// <summary>Why the last UMAP gave no layout although its PCA did (null when it gave one or was not attempted).</summary>
+        private string _umapFailure;
+        /// <summary>Set when the last PCA kept components that did not converge; null when all converged.</summary>
+        private string _pcaConvergenceWarning;
+
+        /// <summary>Iteration limit of the NIPALS PCA behind the PCA and UMAP views.</summary>
+        private const int PcaMaxIterations = 500;
+
+        /// <summary>
+        /// Why the embedding of the PCA view (or, with <paramref name="umapView"/>, the UMAP view) could not be computed,
+        /// or null when it was. A UMAP whose PCA failed fails for the PCA's reason.
+        /// </summary>
+        public string EmbeddingFailure(bool umapView) => umapView ? (_pcaFailure ?? _umapFailure) : _pcaFailure;
+
+        /// <summary>Names the PCA components that did not converge in the last PCA; null when all converged.</summary>
+        public string PcaConvergenceWarning => _pcaConvergenceWarning;
+
+        /// <summary>
+        /// Header note for components that did not converge, e.g. "PCA: PC2 and PC4 did not converge within 500
+        /// iterations"; null when every component converged.
+        /// </summary>
+        public static string PcaConvergenceNote(bool[] componentConverged, int maxIterations)
+        {
+            if (componentConverged == null) return null;
+            var failed = new List<string>();
+            for (int h = 0; h < componentConverged.Length; h++)
+                if (!componentConverged[h]) failed.Add($"PC{h + 1}");
+            if (failed.Count == 0) return null;
+            string names = failed.Count == 1
+                ? failed[0]
+                : string.Join(", ", failed.Take(failed.Count - 1)) + " and " + failed[^1];
+            return $"PCA: {names} did not converge within {maxIterations} iterations";
+        }
+
         /// <summary>
         /// Identifies WHICH cells will enter the embedding.
         ///
@@ -1149,8 +1185,10 @@ namespace SCPBrowser
 
             private void ComputeUmap(ProteomicsData data)
             {
+                _umapFailure = null;
                 if (data == null || data.ProteinQuantMatrix.Count == 0)
                 {
+                    _umapFailure = "UMAP has no protein quantities to work on";
                     _umapResult = null;
                     return;
                 }
@@ -1182,7 +1220,7 @@ namespace SCPBrowser
 
                     if (nSamples < 15)
                     {
-
+                        _umapFailure = $"UMAP needs 15 cells ({nSamples} in the embedding)";
                         _umapResult = null;
                         return;
                     }
@@ -1300,9 +1338,9 @@ namespace SCPBrowser
                                 _labelPurity = ComputeLabelPurity(rawFiles, nPcsToUse, neighbors);
                             }
                         }
-                        catch (Exception)
+                        catch (Exception ex)
                         {
-
+                            _umapFailure = "UMAP failed: " + ex.GetBaseException().Message;
                             _umapResult = null;
                             _labelPurity = null;
                         }
@@ -1670,8 +1708,11 @@ namespace SCPBrowser
 
         private void ComputePca(ProteomicsData data)
         {
+            _pcaFailure = null;
+            _pcaConvergenceWarning = null;
             if (data == null || data.ProteinQuantMatrix.Count == 0)
             {
+                _pcaFailure = "PCA has no protein quantities to work on";
                 _pcaResult = null;
                 _pcaProteinNames = null;
                 return;
@@ -1692,6 +1733,9 @@ namespace SCPBrowser
                     // leaves the previous picture on screen and the user cannot tell the difference between
                     // "nothing changed" and "this could not be computed".
                     _cohortTooSmall = nSamples < 3;
+                    _pcaFailure = nSamples < 3
+                        ? $"PCA needs at least 3 cells ({nSamples} in the embedding)"
+                        : $"PCA needs at least 2 proteins ({nProteins} left after filtering)";
                     _pcaResult = null;
                     _pcaProteinNames = null;
                     return;
@@ -1705,12 +1749,13 @@ namespace SCPBrowser
                 _pcaResult = NipalsAlgorithm.Compute(
                     matrix,
                     nComponents: maxComponents,
-                    maxIterations: 500,
+                    maxIterations: PcaMaxIterations,
                     tolerance: 1e-9,
                     center: true,
                     scale: false);
 
                 _pcaProteinNames = proteins;
+                _pcaConvergenceWarning = PcaConvergenceNote(_pcaResult?.ComponentConverged, PcaMaxIterations);
 
                 // Depth diagnostic. The single most useful check on a single-cell embedding is whether its
                 // leading axes track how many proteins each cell yielded. When they do, the picture is a map of
@@ -1736,9 +1781,9 @@ namespace SCPBrowser
                     _depthPcCorrelation = worst;
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-
+                _pcaFailure = "PCA failed: " + ex.GetBaseException().Message;
                 _pcaResult = null;
                 _pcaProteinNames = null;
             }
@@ -1926,6 +1971,16 @@ namespace SCPBrowser
             {
                 var umapRawFiles = _dimRedRawFiles ?? rawFiles;
                 DrawUmapChart(data, options, umapRawFiles, canvasWidth, canvasHeight);
+                return;
+            }
+
+            // The embedding could not be computed: an empty frame that says why, never the Peptide/TIC scatter under
+            // a PCA or UMAP header.
+            if (options.UsePcaView || options.UseUmapView)
+            {
+                string reason = EmbeddingFailure(options.UseUmapView)
+                    ?? (options.UseUmapView ? "UMAP" : "PCA") + " could not be computed";
+                _plotRenderer.DrawMessageFrame(PlotCanvas, canvasWidth, canvasHeight, reason);
                 return;
             }
 

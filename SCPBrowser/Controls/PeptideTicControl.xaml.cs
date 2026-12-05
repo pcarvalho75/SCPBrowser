@@ -2507,7 +2507,7 @@ namespace SCPBrowser
                 {
                     bool filtered = options.DimRedSettings?.UseHvpFilter == true && !_hvpUnscored;
                     baseHeader += filtered
-                        ? $"  |  {used:N0} proteins in embedding (top HVPs)"
+                        ? (ScatterPlot.HvpRankedOnCells > 0 ? $"  |  {used:N0} proteins in embedding (top HVPs of {ScatterPlot.HvpRankedOnCells:N0} cells)" : $"  |  {used:N0} proteins in embedding (top HVPs)")
                         : $"  |  {used:N0} proteins in embedding";
                 }
 

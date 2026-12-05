@@ -94,9 +94,11 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// A result's confidence as shown to the user, with what it rests on: for the Profile method its raw decision
-        /// margin and the two raw correlations it separates, "decision margin 0.013 (0.912 H1975 against 0.899 R67)"
-        /// (the call first); for the other methods the text of <see cref="DescribeConfidence(string, double)"/>. A Profile
-        /// result stored before the margin had its own field shows its confidence, which then held the margin.
+        /// margin and the two raw correlations it separates, "decision margin 0.013 (0.912 H1975 against 0.899 R67)",
+        /// the classifier's call first and its runner-up second, as stored, whatever label the result is shown with;
+        /// "runner-up not available" when the runner-up was not stored (a row saved before the per-class values were).
+        /// For the other methods the text of <see cref="DescribeConfidence(string, double)"/>. A Profile result stored
+        /// before the margin had its own field shows its confidence, which then held the margin.
         /// </summary>
         public static string DescribeConfidence(CellTypePredictionResult result)
         {
@@ -106,29 +108,30 @@ namespace SCPBrowser.Services
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             double margin = double.IsNaN(result.DecisionMargin) ? result.Confidence : result.DecisionMargin;
             string text = "decision margin " + margin.ToString("F3", inv);
-            var top = result.TopScore;
-            if (top == null || result.TopCellType == null) return text;
-            var (runnerUp, runnerUpScore) = RunnerUp(result);
-            string call = top.SpearmanCorrelation.ToString("F3", inv) + " " + result.TopCellType;
+            var (call, callScore) = Ranked(result, 0);
+            if (call == null) return text;
+            var (runnerUp, runnerUpScore) = Ranked(result, 1);
+            string first = callScore.SpearmanCorrelation.ToString("F3", inv) + " " + call;
             return runnerUp == null
-                ? text + " (" + call + ", no other class scored)"
-                : text + " (" + call + " against " + runnerUpScore.SpearmanCorrelation.ToString("F3", inv) + " " + runnerUp + ")";
+                ? text + " (" + first + "; runner-up not available)"
+                : text + " (" + first + " against " + runnerUpScore.SpearmanCorrelation.ToString("F3", inv) + " " + runnerUp + ")";
         }
 
         /// <summary>
-        /// The runner-up of a result: the second class in the classifier's order (the call is first), with its scores;
-        /// null when only one class was scored. For the Profile method it is the other of the two leading classes, also
-        /// when the key markers turned the call.
+        /// The runner-up of a result: the second class of the classifier's stored order, in which its call comes first,
+        /// with its scores; null when no second class was scored or stored. It does not depend on the label the result
+        /// is shown with (under the confidence threshold a result shown as Undetermined keeps its order). For the Profile
+        /// method it is the other of the two leading classes, also when the key markers turned the call.
         /// </summary>
-        public static (string Class, CellTypeScore Score) RunnerUp(CellTypePredictionResult result)
+        public static (string Class, CellTypeScore Score) RunnerUp(CellTypePredictionResult result) => Ranked(result, 1);
+
+        /// <summary>The class at <paramref name="rank"/> of a result's stored order (0 is the classifier's call), or nulls.</summary>
+        private static (string Class, CellTypeScore Score) Ranked(CellTypePredictionResult result, int rank)
         {
             if (result?.Scores == null) return (null, null);
-            bool callSeen = false;
+            int i = 0;
             foreach (var (cls, score) in result.Scores)
-            {
-                if (!callSeen && string.Equals(cls, result.TopCellType, StringComparison.Ordinal)) { callSeen = true; continue; }
-                return (cls, score);
-            }
+                if (i++ == rank) return (cls, score);
             return (null, null);
         }
     }

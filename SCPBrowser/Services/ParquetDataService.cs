@@ -701,23 +701,21 @@ namespace SCPBrowser.Services
 
                             for (int row = 0; row < rawFileData.Length; row++)
                             {
-                                // Drop identifications above the FDR thresholds before anything counts them. A null
-                                // q-value is treated as failing: an identification with no confidence attached
+                                // Identifications above the FDR thresholds are dropped before anything counts them. A
+                                // null q-value is treated as failing: an identification with no confidence attached
                                 // should not silently enter the analysis as though it had passed.
-                                if (qPass != null && !qPass[row])
-                                { RowsFilteredByQValue++; continue; }
-                                if (pgQPass != null && !pgQPass[row])
-                                { RowsFilteredByQValue++; continue; }
+                                bool passes = (qPass == null || qPass[row]) && (pgQPass == null || pgQPass[row]);
+                                if (!passes)
+                                    RowsFilteredByQValue++;
 
                                 var rawFile = rawFileData[row];
                                 if (string.IsNullOrEmpty(rawFile))
                                     continue;
 
-                                var protein = proteinData[row];
-                                var peptide = peptideData[row];
-                                var proteinIds = proteinIdsStrings?[row];
-                                var genes = genesStrings?[row];
-
+                                // The run is registered from any of its rows, passing or not: a run with no passing
+                                // identification (an empty well, a failed injection) is still a run of the report, with
+                                // no protein, no peptide and no signal, and it must stay visible in QC and count among
+                                // the blanks when its condition is a negative control.
                                 rawFiles.Add(rawFile);
 
                                 // Reports are written run by run, so the per-run containers are looked up only when
@@ -732,6 +730,14 @@ namespace SCPBrowser.Services
                                     targetProteinTicByFile.TryAdd(rawFile, 0);
                                     lastRawFile = rawFile;
                                 }
+
+                                if (!passes)
+                                    continue;
+
+                                var protein = proteinData[row];
+                                var peptide = peptideData[row];
+                                var proteinIds = proteinIdsStrings?[row];
+                                var genes = genesStrings?[row];
 
                                 if (!string.IsNullOrEmpty(protein))
                                 {

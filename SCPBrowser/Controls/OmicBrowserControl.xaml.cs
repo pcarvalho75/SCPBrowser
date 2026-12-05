@@ -26,6 +26,7 @@ namespace SCPBrowser
         private CellTypeProfile _currentProfile;
         private TextBox _searchBox;
         private StackPanel _markersListPanel;
+        private StackPanel _markerCheckPanel;
         private Dictionary<string, double> _geneSpecificity;
         
         // Excluded cell types (not considered in classification)
@@ -33,6 +34,12 @@ namespace SCPBrowser
 
         // Prior weights per cell type
         private Dictionary<string, double> _priorWeights = new Dictionary<string, double>();
+
+        // The project whose settings this browser shows (set by LoadDataAsync), and whether its key markers are applied.
+        // The flag is kept here because the key-markers panel, its check box included, is rebuilt for every cell type.
+        private string _databasePath;
+        private bool _applyKeyMarkers = true;
+        private Task _settingsSaves = Task.CompletedTask;
 
         // Event to notify when markers change
         public event EventHandler<KeyMarkersChangedEventArgs> KeyMarkersChanged;
@@ -77,6 +84,46 @@ namespace SCPBrowser
         public void SetExcludedCellTypes(HashSet<string> excluded)
         {
             _excludedCellTypes = excluded ?? new HashSet<string>();
+            MarkIncluded(CellTypeListBox.ItemsSource as IEnumerable<CellTypeMetadata>);
+        }
+
+        /// <summary>Whether the key markers adjust the scores of the next classification.</summary>
+        public bool ApplyKeyMarkers => _applyKeyMarkers;
+
+        /// <summary>True when this browser shows the settings of the project at <paramref name="projectDbPath"/>.</summary>
+        public bool Holds(string projectDbPath) =>
+            !string.IsNullOrEmpty(_databasePath) && !string.IsNullOrEmpty(projectDbPath)
+            && string.Equals(System.IO.Path.GetFullPath(_databasePath), System.IO.Path.GetFullPath(projectDbPath), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>A copy of the settings shown: key markers, prior weights, excluded cell types and the apply flag.</summary>
+        public ClassificationSettings CurrentSettings() => new ClassificationSettings
+        {
+            KeyMarkers = _keyMarkers.ToDictionary(kv => kv.Key, kv => new HashSet<string>(kv.Value, kv.Value.Comparer)),
+            PriorWeights = new Dictionary<string, double>(_priorWeights),
+            ExcludedCellTypes = new HashSet<string>(_excludedCellTypes),
+            ApplyKeyMarkers = _applyKeyMarkers,
+        };
+
+        /// <summary>Completes when every change of the excluded cell types or of the apply flag made so far is stored.</summary>
+        public Task SettingsSaved => _settingsSaves;
+
+        /// <summary>Stores a settings change after the ones before it, so the project ends with the last one.</summary>
+        private void SaveSetting(Func<string, Task> save)
+        {
+            string path = _databasePath;
+            if (string.IsNullOrEmpty(path)) return;
+            _settingsSaves = _settingsSaves.ContinueWith(async _ =>
+            {
+                try { await save(path); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[OmicBrowser] settings not stored: {ex.Message}"); }
+            }, TaskScheduler.Default).Unwrap();
+        }
+
+        /// <summary>Gives each listed cell type the state of its check box from the excluded set.</summary>
+        private void MarkIncluded(IEnumerable<CellTypeMetadata> items)
+        {
+            foreach (var item in items ?? Enumerable.Empty<CellTypeMetadata>())
+                item.IsIncluded = !_excludedCellTypes.Contains(item.CellType);
         }
 
         /// <summary>
@@ -97,20 +144,18 @@ namespace SCPBrowser
         /// </summary>
         private void CellTypeEnabled_Changed(object sender, RoutedEventArgs e)
         {
-            if (sender is CheckBox checkBox && checkBox.Tag is string cellType)
+            if (sender is CheckBox checkBox && checkBox.DataContext is CellTypeMetadata item && item.CellType is string cellType)
             {
                 bool isEnabled = checkBox.IsChecked == true;
-                
-                if (isEnabled)
-                {
-                    _excludedCellTypes.Remove(cellType);
+                item.IsIncluded = isEnabled;
 
-                }
-                else
-                {
-                    _excludedCellTypes.Add(cellType);
+                // A recycled row taking on another cell type shows that type's own state: not an edit.
+                bool changed = isEnabled ? _excludedCellTypes.Remove(cellType) : _excludedCellTypes.Add(cellType);
+                if (!changed)
+                    return;
 
-                }
+                var excluded = new HashSet<string>(_excludedCellTypes);
+                SaveSetting(path => ClassificationSettingsStore.SaveExcludedCellTypesAsync(path, excluded));
 
                 // Fire event to notify listeners
                 ExclusionsChanged?.Invoke(this, new CellTypeExclusionsChangedEventArgs
@@ -153,6 +198,7 @@ namespace SCPBrowser
 
                         // Re-sort by descending prior weight
                         var sorted = metaList.OrderByDescending(m => m.PriorWeight).ThenBy(m => m.CellType).ToList();
+                        MarkIncluded(sorted);
                         CellTypeListBox.ItemsSource = sorted;
 
                         // Re-select the current cell type
@@ -197,6 +243,12 @@ namespace SCPBrowser
             {
                 // Nothing on screen may refer to the data or marker store from before this load.
                 ClearCellTypeDetails();
+
+                // The project's stored exclusions and apply flag (its key markers and weights were set just before).
+                _databasePath = databasePath;
+                var stored = await ClassificationSettingsStore.LoadAsync(databasePath);
+                _excludedCellTypes = stored.ExcludedCellTypes;
+                _applyKeyMarkers = stored.ApplyKeyMarkers;
 
 
                 // Load reference data (returns null if no profiles imported yet)
@@ -284,6 +336,7 @@ namespace SCPBrowser
             // Sort by descending prior weight
             cellTypeList = cellTypeList.OrderByDescending(m => m.PriorWeight).ThenBy(m => m.CellType).ToList();
 
+            MarkIncluded(cellTypeList);
             CellTypeListBox.ItemsSource = cellTypeList;
         }
 
@@ -495,6 +548,12 @@ namespace SCPBrowser
             };
             mainStack.Children.Add(countText);
 
+            // Each key marker held against the loaded reference: its level and detection per class, flagged when the
+            // reference does not place it highest in this type or does not hold it.
+            _markerCheckPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            mainStack.Children.Add(_markerCheckPanel);
+            RefreshMarkerCheck();
+
             // Search box
             var searchBorder = new Border
             {
@@ -588,11 +647,13 @@ namespace SCPBrowser
             _applyKeyMarkersCheckbox = new CheckBox
             {
                 Content = "Apply key marker adjustments to scoring",
-                IsChecked = true,
+                IsChecked = _applyKeyMarkers,
                 Margin = new Thickness(0, 10, 0, 5),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)) // slate-500
             };
+            _applyKeyMarkersCheckbox.Checked += ApplyKeyMarkers_Changed;
+            _applyKeyMarkersCheckbox.Unchecked += ApplyKeyMarkers_Changed;
             mainStack.Children.Add(_applyKeyMarkersCheckbox);
 
             // Classification-method selector. Quantitative = the redesigned scorer (margin specificity + rank
@@ -935,11 +996,7 @@ namespace SCPBrowser
             // Fire event for each added marker
             if (foundGenes.Count > 0)
             {
-                KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
-                {
-                    CellType = _currentCellType,
-                    Markers = new HashSet<string>(CurrentMarkers(), GeneNameUtility.Comparer)
-                });
+                OnKeyMarkersChanged(new HashSet<string>(CurrentMarkers(), GeneNameUtility.Comparer));
             }
 
             // Clear the textbox
@@ -966,17 +1023,22 @@ namespace SCPBrowser
                 RefreshMarkersCountText();
 
                 // Fire event
-                KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
-                {
-                    CellType = _currentCellType,
-                    Markers = new HashSet<string>()
-                });
+                OnKeyMarkersChanged(new HashSet<string>());
             }
+        }
+
+        private void ApplyKeyMarkers_Changed(object sender, RoutedEventArgs e)
+        {
+            bool apply = (sender as CheckBox)?.IsChecked == true;
+            if (apply == _applyKeyMarkers)
+                return;
+            _applyKeyMarkers = apply;
+            SaveSetting(path => ClassificationSettingsStore.SaveApplyKeyMarkersAsync(path, apply));
         }
 
         private void ReclassifyButton_Click(object sender, MouseButtonEventArgs e)
         {
-            bool applyMarkers = _applyKeyMarkersCheckbox?.IsChecked ?? false;
+            bool applyMarkers = _applyKeyMarkers;
             
             // Distinct marker genes across all cell types (a gene marking two types is still one marker)
             int totalMarkers = _keyMarkers.Values.SelectMany(m => m).Distinct(StringComparer.OrdinalIgnoreCase).Count();
@@ -1026,6 +1088,48 @@ namespace SCPBrowser
             if (_methodSelector == null) return;
             foreach (var item in _methodSelector.Items)
                 if (item is ComboBoxItem ci && (ci.Tag as string) == _classificationMethod) { _methodSelector.SelectedItem = ci; return; }
+        }
+
+        /// <summary>The check of each key marker of the cell type shown, by gene name.</summary>
+        public IReadOnlyList<MarkerCheckResult> MarkerChecks() =>
+            _currentCellType == null || _transcriptomicData == null
+                ? Array.Empty<MarkerCheckResult>()
+                : CurrentMarkers().OrderBy(g => g, StringComparer.OrdinalIgnoreCase)
+                                  .Select(g => MarkerCheck.Check(_transcriptomicData, _currentCellType, g)).ToList();
+
+        /// <summary>Lists the check of each key marker of the cell type shown, under the marker count.</summary>
+        private void RefreshMarkerCheck()
+        {
+            if (_markerCheckPanel == null)
+                return;
+            _markerCheckPanel.Children.Clear();
+            var flagged = new SolidColorBrush(Color.FromRgb(185, 28, 28));   // red-700
+            var agreed = new SolidColorBrush(Color.FromRgb(21, 128, 61));    // green-700
+            var detail = new SolidColorBrush(Color.FromRgb(120, 53, 15));    // amber-900
+            foreach (var check in MarkerChecks())
+            {
+                var line = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0), Tag = check };
+                line.Inlines.Add(new System.Windows.Documents.Run(check.Gene) { FontWeight = FontWeights.SemiBold });
+                line.Inlines.Add(new System.Windows.Documents.Run(": " + check.Summary) { Foreground = check.IsFlagged ? flagged : agreed });
+                _markerCheckPanel.Children.Add(line);
+                if (check.Outcome == MarkerCheckOutcome.AbsentFromReference)
+                    continue;
+                _markerCheckPanel.Children.Add(new TextBlock
+                {
+                    FontSize = 10,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = detail,
+                    Margin = new Thickness(12, 0, 0, 0),
+                    Text = string.Join("  ·  ", check.Classes.Select(c => $"{c.Class} {c.Level:0.##} ({c.Detection:P0} of cells)")),
+                });
+            }
+        }
+
+        /// <summary>Refreshes what depends on the key markers of the cell type shown and tells the listeners.</summary>
+        private void OnKeyMarkersChanged(HashSet<string> markers)
+        {
+            RefreshMarkerCheck();
+            KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs { CellType = _currentCellType, Markers = markers });
         }
 
         private void RefreshMarkersCountText()
@@ -1261,11 +1365,7 @@ namespace SCPBrowser
                 }
 
                 // Raise event to notify listeners
-                KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
-                {
-                    CellType = _currentCellType,
-                    Markers = new HashSet<string>(selectedMarkers, GeneNameUtility.Comparer)
-                });
+                OnKeyMarkersChanged(new HashSet<string>(selectedMarkers, GeneNameUtility.Comparer));
             }
         }
 

@@ -188,13 +188,14 @@ namespace SCPBrowser
                 };
                 canvas.Children.Add(tick);
 
-                string labelText = _useLogLog ? Math.Pow(10, value).ToString("N0") : value.ToString("N0");
+                double tickValue = _useLogLog ? Math.Pow(10, value) : value;
                 var label = new TextBlock
                 {
-                    Text = labelText,
+                    Text = tickValue.ToString("N0"),
                     FontSize = 10,
                     Foreground = axisBrush
                 };
+                ExportLabel.Set(label, tickValue.ToString("N0", CultureInfo.InvariantCulture), ExportLabel.Centred);
                 label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 Canvas.SetLeft(label, x - label.DesiredSize.Width / 2);
                 Canvas.SetTop(label, canvasHeight - PlotMarginBottom + 8);
@@ -231,13 +232,14 @@ namespace SCPBrowser
                 };
                 canvas.Children.Add(tick);
 
-                string labelText = _useLogLog ? Math.Pow(10, value).ToString("E1") : value.ToString("E1");
+                double tickValue = _useLogLog ? Math.Pow(10, value) : value;
                 var label = new TextBlock
                 {
-                    Text = labelText,
+                    Text = tickValue.ToString("E1"),
                     FontSize = 10,
                     Foreground = axisBrush
                 };
+                ExportLabel.Set(label, tickValue.ToString("E1", CultureInfo.InvariantCulture), ExportLabel.RightAligned);
                 label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 Canvas.SetLeft(label, PlotMarginLeft - label.DesiredSize.Width - 8);
                 Canvas.SetTop(label, y - label.DesiredSize.Height / 2);
@@ -311,6 +313,73 @@ namespace SCPBrowser
             }
 
             return dataPoints;
+        }
+    }
+
+    /// <summary>
+    /// The text a label of the plot shows in a saved or copied image when it differs from the screen. Numbers in an
+    /// exported figure are written with the invariant culture (ten thousand reads 10,000 on every machine), while the
+    /// screen keeps the user's own number format. Each label also says how it is anchored, so that a text of another
+    /// width stays centred under its tick or aligned against its axis.
+    /// </summary>
+    public static class ExportLabel
+    {
+        public const double LeftAligned = 0;
+        public const double Centred = 0.5;
+        public const double RightAligned = 1;
+
+        public static readonly DependencyProperty TextProperty = DependencyProperty.RegisterAttached(
+            "Text", typeof(string), typeof(ExportLabel), new PropertyMetadata(null));
+
+        public static readonly DependencyProperty AnchorProperty = DependencyProperty.RegisterAttached(
+            "Anchor", typeof(double), typeof(ExportLabel), new PropertyMetadata(LeftAligned));
+
+        /// <summary>Gives <paramref name="label"/> its exported text and how it is anchored (0 left, 0.5 centre, 1 right).</summary>
+        public static void Set(TextBlock label, string text, double anchor)
+        {
+            label.SetValue(TextProperty, text);
+            label.SetValue(AnchorProperty, anchor);
+        }
+
+        public static string GetText(TextBlock label) => (string)label.GetValue(TextProperty);
+
+        /// <summary>
+        /// Puts the exported text into every label of <paramref name="canvas"/> that has one, keeping it anchored, and
+        /// returns what puts the screen text and position back. The texts used are added to <paramref name="used"/>.
+        /// </summary>
+        public static Action Apply(Canvas canvas, List<string> used)
+        {
+            var restore = new List<Action>();
+            var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            foreach (var label in canvas.Children.OfType<TextBlock>())
+            {
+                string text = GetText(label);
+                if (text == null)
+                    continue;
+                used.Add(text);
+                if (text == label.Text)
+                    continue;
+                string screenText = label.Text;
+                double left = Canvas.GetLeft(label);
+                label.Measure(unbounded);
+                double screenWidth = label.DesiredSize.Width;
+                label.Text = text;
+                label.Measure(unbounded);
+                if (!double.IsNaN(left))
+                    Canvas.SetLeft(label, left + (screenWidth - label.DesiredSize.Width) * (double)label.GetValue(AnchorProperty));
+                restore.Add(() =>
+                {
+                    label.Text = screenText;
+                    Canvas.SetLeft(label, left);
+                });
+            }
+            canvas.UpdateLayout();
+            return () =>
+            {
+                foreach (var undo in restore)
+                    undo();
+                canvas.UpdateLayout();
+            };
         }
     }
 

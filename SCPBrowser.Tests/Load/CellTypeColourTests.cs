@@ -146,4 +146,50 @@ public sealed class CellTypeColourTests : IDisposable
 
         Assert.True(drawn.SetEquals([Chosen]), LastDrawn + " / " + string.Join(",", drawn));
     }
+    [Fact]
+    public async Task AReopenedProjectsMatrixHeadersTakeTheRestoredConditionColour()
+    {
+        // Runs of condition Cond1 (even) and Cond2 (odd); Cond1 saved in a colour the legend would not give it.
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={project};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE raw_files SET biological_condition = CASE raw_file_id % 2 WHEN 0 THEN 'Cond2' ELSE 'Cond1' END";
+            command.ExecuteNonQuery();
+        }
+        await new ProjectDatabaseService(project).SetSettingAsync("BioConditionColors", "Cond1=123456");
+        Color expected = Color.FromRgb(255 - (255 - 0x12) * 3 / 10, 255 - (255 - 0x34) * 3 / 10, 255 - (255 - 0x56) * 3 / 10);
+
+        Color? header = null;
+        string? cond1Run = null;
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await LoadProject.OpenAsync(window, project);
+                var tabs = ProjectWindow.Field<System.Windows.Controls.TabControl>(window, "MainTabControl");
+                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+                tabs.SelectedItem = tabs.Items.OfType<System.Windows.Controls.TabItem>().Single(t => ReferenceEquals(t.Content, matrix));
+                window.UpdateLayout();
+                await Task.Delay(100);
+
+                var conditions = ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").BiologicalConditionPerFile;
+                cond1Run = conditions.First(kv => kv.Value == "Cond1").Key;
+                var grid = ProjectWindow.Field<System.Windows.Controls.DataGrid>(matrix, "ProteinMatrixGrid");
+                var column = grid.Columns.Single(c => Equals(c.Header?.ToString(), cond1Run));
+                header = column.HeaderStyle?.Setters.OfType<System.Windows.Setter>()
+                    .Where(st => st.Property == System.Windows.Controls.Control.BackgroundProperty)
+                    .Select(st => ((SolidColorBrush)st.Value).Color).Cast<Color?>().SingleOrDefault();
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Assert.NotNull(cond1Run);
+        Assert.Equal(expected, header);
+    }
 }

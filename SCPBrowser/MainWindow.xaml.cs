@@ -2718,8 +2718,6 @@ namespace SCPBrowser
                 PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
 
 
-                ProteinMatrixTab.UpdateMatrix(ProteinMatrixData(), _dataFilterService.HvpResults);
-
                 // Initialize protein coverage panel
                 LoadingOverlay.SetProgress("Preparing protein coverage...");
                 await InitializeProteinCoverageAsync();
@@ -2764,6 +2762,10 @@ namespace SCPBrowser
                 // Restore checkbox states from database
                 LoadingOverlay.SetProgress("Restoring the saved view...");
                 await RestoreCheckedStatesAsync(saved);
+
+                // The Protein Matrix is filled after the restore: its condition headers take the Explorer's condition
+                // colours, which the restore has just put back, and it keeps them until it is filled again.
+                ProteinMatrixTab.UpdateMatrix(ProteinMatrixData(), _dataFilterService.HvpResults);
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.
@@ -3050,9 +3052,9 @@ namespace SCPBrowser
         /// </summary>
         private async Task AutoRunCellTypeClassificationAsync(bool selectCellTypeMode = true)
         {
+            var session = _session;
             try
             {
-                var session = _session;
                 var proteomicsData = ClassificationData;
                 if (proteomicsData == null)
                 {
@@ -3111,6 +3113,9 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                // A pass overtaken by a newer one (another reference or method, or another project) publishes nothing.
+                if (ex is OperationCanceledException || !IsCurrent(session))
+                    return;
                 // A background operation: no dialog, but the Explorer header says the classification failed and why.
                 PeptideTicTab.ShowClassificationFailure(ex.GetBaseException().Message);
             }
@@ -3150,6 +3155,7 @@ namespace SCPBrowser
 
         private async void PeptideTicTab_CellTypePredictionsRequested(object? sender, EventArgs e)
         {
+            var session = _session;
             try
             {
 
@@ -3158,7 +3164,6 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Analyzing protein expression patterns...");
                 LoadingOverlay.Show();
 
-                var session = _session;
                 var proteomicsData = ClassificationData;
                 if (proteomicsData == null)
                 {
@@ -3226,6 +3231,10 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                // A pass overtaken by a newer one (another reference or method, or another project) publishes nothing:
+                // no message, and the wait screen is left to the work that overtook it.
+                if (ex is OperationCanceledException || !IsCurrent(session))
+                    return;
                 LoadingOverlay.Hide();
                 MessageBox.Show($"Error computing cell type predictions:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -3613,6 +3622,7 @@ namespace SCPBrowser
 
         private async void ProjectBrowserDialog_ReclassifyRequested(object? sender, ReclassifyRequestedEventArgs e)
         {
+            var session = _session;
             try
             {
                 // The request's flag and the project's: the browser's close always asks for its markers, and the
@@ -3644,7 +3654,6 @@ namespace SCPBrowser
                 var keyMarkers = applyMarkers ? classification.KeyMarkers : null;
                 var excludedCellTypes = classification.ExcludedCellTypes;
 
-                var session = _session;
                 var predictions = await ReclassifyAllRunsAsync(e.ClassificationMethod, keyMarkers, excludedCellTypes,
                     classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
                 if (!IsCurrent(session))
@@ -3678,6 +3687,10 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                // A pass overtaken by a newer one (another reference or method, or another project) publishes nothing:
+                // no message, and the wait screen is left to the work that overtook it.
+                if (ex is OperationCanceledException || !IsCurrent(session))
+                    return;
                 LoadingOverlay.Hide();
                 MessageBox.Show($"Error during reclassification:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);

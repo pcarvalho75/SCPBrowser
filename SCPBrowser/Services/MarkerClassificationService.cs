@@ -315,6 +315,7 @@ namespace SCPBrowser.Services
             // the PLP export use) so a flagged protein group is excluded from marker classification too.
             var pdb = new ProjectDatabaseService(_projectDbPath);
             await pdb.EnsureProteinContaminantsTableExistsAsync();
+            await pdb.EnsureExcludedRunsTableExistsAsync();   // an excluded run is not scored (read in the query below)
             var contaminants = new HashSet<string>(await pdb.LoadContaminantsAsync(), StringComparer.OrdinalIgnoreCase);
 
             progress?.Report("Reading protein intensities per cell...");
@@ -326,7 +327,8 @@ namespace SCPBrowser.Services
                 cmd.CommandText = @"SELECT rf.raw_file_name, pqs.protein_id, pqs.median_intensity
                                     FROM protein_quant_summary pqs
                                     JOIN raw_files rf ON rf.raw_file_id = pqs.raw_file_id
-                                    WHERE pqs.median_intensity IS NOT NULL";
+                                    WHERE pqs.median_intensity IS NOT NULL
+                                      AND pqs.raw_file_id NOT IN (SELECT raw_file_id FROM excluded_runs)";
                 using var r = await cmd.ExecuteReaderAsync();
                 while (await r.ReadAsync())
                 {

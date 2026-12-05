@@ -13,7 +13,8 @@ namespace SCPBrowser
         UncheckedCellType = 2,
         UncheckedBioCondition = 4,
         UncheckedPlate = 8,
-        LassoExcluded = 16
+        LassoExcluded = 16,
+        ExcludedByHand = 32
     }
 
     public class DataPoint

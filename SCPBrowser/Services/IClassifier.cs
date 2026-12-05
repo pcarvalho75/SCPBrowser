@@ -73,7 +73,9 @@ namespace SCPBrowser.Services
                 ? abundances.Values.OrderBy(x => x).ElementAt(abundances.Count / 2) : 0.0;
 
             // Insert best-first so Scores.First() is the winner (matches CellTypePredictor's OrderByDescending pattern).
-            foreach (var kv in r.Probabilities.OrderByDescending(p => p.Value))
+            // The scorer's own winner goes first: on a tie it was chosen by the profile correlation, not by order.
+            foreach (var kv in r.Probabilities.OrderBy(p => string.Equals(p.Key, r.TopClass, StringComparison.Ordinal) ? 0 : 1)
+                                              .ThenByDescending(p => p.Value))
             {
                 string cls = kv.Key;
                 var score = new CellTypeScore

@@ -265,20 +265,28 @@ namespace SCPBrowser
             int totalRuns = proteomicsData.TotalRawFiles;
             var overlap = new GeneOverlap(ReferenceGenes());
 
-            foreach (var runName in proteomicsData.RawFileNames)
+            // Gene names are resolved once per protein group; abundances are built in one pass per block of runs, so
+            // memory stays bounded however many runs the project holds.
+            var geneNames = ResolveGeneNames(proteomicsData);
+            const int RunsPerPass = 256;
+            foreach (var block in proteomicsData.RawFileNames.Chunk(RunsPerPass))
             {
-                currentRun++;
-                progressReporter?.ReportProgress($"Classifying run {currentRun} of {totalRuns}: {runName}");
-
-                if (!IsLoaded || _classifier == null || string.IsNullOrEmpty(runName))
+                var abundancesByRun = ExtractGeneAbundances(proteomicsData, block.Where(r => !string.IsNullOrEmpty(r)), geneNames: geneNames);
+                foreach (var runName in block)
                 {
-                    predictions[runName] = new CellTypePredictionResult();
-                    continue;
-                }
+                    currentRun++;
+                    progressReporter?.ReportProgress($"Classifying run {currentRun} of {totalRuns}: {runName}");
 
-                var proteinAbundances = ExtractProteinAbundances(proteomicsData, runName);
-                overlap.Add(proteinAbundances.Keys);
-                predictions[runName] = _classifier.PredictCellType(proteinAbundances, keyMarkers, excludedCellTypes, priorWeights);
+                    if (!IsLoaded || _classifier == null || string.IsNullOrEmpty(runName))
+                    {
+                        predictions[runName] = new CellTypePredictionResult();
+                        continue;
+                    }
+
+                    var proteinAbundances = abundancesByRun[runName];
+                    overlap.Add(proteinAbundances.Keys);
+                    predictions[runName] = _classifier.PredictCellType(proteinAbundances, keyMarkers, excludedCellTypes, priorWeights);
+                }
             }
 
             // Labels from a reference that shares too few genes with the data mean nothing, so none is returned.
@@ -342,9 +350,13 @@ namespace SCPBrowser
             {
                 if (IsEnoughForMostCells) return;
 
-                int genes = Median(_cells.Select(c => c.genes));
-                int inReference = Median(_cells.Select(c => c.inReference));
-                int percent = (int)Math.Round(100.0 * Median(_cells.Select(c => (double)c.inReference / c.genes)));
+                // One real cell is quoted, the one with the median share of its genes in the reference, so the two
+                // counts and the percentage describe the same cell.
+                var (genes, inReference) = _cells
+                    .OrderBy(c => (double)c.inReference / c.genes)
+                    .ThenBy(c => c.genes)
+                    .ElementAt((_cells.Count - 1) / 2);
+                int percent = (int)Math.Round(100.0 * inReference / genes);
                 var referenceExamples = _referenceGenes.OrderBy(g => g, StringComparer.Ordinal).Take(3).ToList();
 
                 var message = new System.Text.StringBuilder();
@@ -359,17 +371,6 @@ namespace SCPBrowser
                 throw new GeneOverlapException(message.ToString());
             }
 
-            private static int Median(IEnumerable<int> values)
-            {
-                var sorted = values.OrderBy(v => v).ToList();
-                return sorted.Count == 0 ? 0 : sorted[(sorted.Count - 1) / 2];
-            }
-
-            private static double Median(IEnumerable<double> values)
-            {
-                var sorted = values.OrderBy(v => v).ToList();
-                return sorted.Count == 0 ? 0 : sorted[(sorted.Count - 1) / 2];
-            }
         }
 
         /// <summary>
@@ -421,44 +422,68 @@ namespace SCPBrowser
         /// through the exact same extraction the app uses, rather than a copy that could silently drift from it.
         /// </summary>
         public static Dictionary<string, double> ExtractProteinAbundances(ProteomicsData proteomicsData, string runName)
+            => ExtractGeneAbundances(proteomicsData, new[] { runName })[runName];
+
+        /// <summary>One run's gene abundances, with the gene names of every protein group already resolved.</summary>
+        public static Dictionary<string, double> ExtractProteinAbundances(ProteomicsData proteomicsData, string runName,
+            IReadOnlyDictionary<string, List<string>> geneNames)
+            => ExtractGeneAbundances(proteomicsData, new[] { runName }, geneNames: geneNames)[runName];
+
+        /// <summary>The gene names of every protein group of the data, resolved once (see GeneNameUtility.ExtractGeneNames).</summary>
+        public static Dictionary<string, List<string>> ResolveGeneNames(ProteomicsData proteomicsData)
         {
-            // Keyed with the shared gene-name comparer: names that differ only in case are one gene, and the larger
-            // abundance is kept, as for two protein groups of the same gene.
-            var abundances = new Dictionary<string, double>(GeneNameUtility.Comparer);
-
+            var names = new Dictionary<string, List<string>>(proteomicsData.ProteinQuantMatrix.Count, proteomicsData.ProteinQuantMatrix.Comparer);
             foreach (var proteinGroup in proteomicsData.ProteinQuantMatrix.Keys)
-            {
-                if (proteomicsData.ProteinQuantMatrix[proteinGroup].ContainsKey(runName))
-                {
-                    double abundance = proteomicsData.ProteinQuantMatrix[proteinGroup][runName];
+                names[proteinGroup] = GeneNameUtility.ExtractGeneNames(proteomicsData, proteinGroup);
+            return names;
+        }
 
-                    if (abundance > 0)
-                    {
-                        var geneNames = GeneNameUtility.ExtractGeneNames(proteomicsData, proteinGroup);
-                        foreach (var geneName in geneNames)
-                        {
-                            if (!abundances.ContainsKey(geneName))
-                            {
-                                abundances[geneName] = abundance;
-                            }
-                            else
-                            {
-                                abundances[geneName] = Math.Max(abundances[geneName], abundance);
-                            }
-                        }
-                    }
+        /// <summary>
+        /// The gene abundances of several runs, built in one pass over the protein groups. A value counts when it is
+        /// above zero (zero, negative and NaN are not detections). Gene names are keyed with the shared gene-name
+        /// comparer, and when several protein groups give the same gene the largest value is kept. Each run's genes
+        /// come in the order of the protein groups, exactly as a separate pass per run gives them.
+        /// <paramref name="transform"/> (log2, for a reference) is applied to every value kept; it must keep order.
+        /// <paramref name="geneNames"/> (from <see cref="ResolveGeneNames"/>) saves resolving names again; without it each
+        /// group's names are resolved once, the first time the group is met. A run with no value comes back empty.
+        /// </summary>
+        public static Dictionary<string, Dictionary<string, double>> ExtractGeneAbundances(ProteomicsData proteomicsData,
+            IEnumerable<string> runs, Func<double, double> transform = null,
+            IReadOnlyDictionary<string, List<string>> geneNames = null)
+        {
+            var result = new Dictionary<string, Dictionary<string, double>>(StringComparer.Ordinal);
+            foreach (var run in runs)
+                if (run != null && !result.ContainsKey(run))
+                    result[run] = new Dictionary<string, double>(GeneNameUtility.Comparer);
+            if (result.Count == 0) return result;
+
+            foreach (var (proteinGroup, perRun) in proteomicsData.ProteinQuantMatrix)
+            {
+                List<string> genes = null;
+                void Add(Dictionary<string, double> abundances, double value)
+                {
+                    if (!(value > 0)) return;
+                    genes ??= geneNames != null && geneNames.TryGetValue(proteinGroup, out var known)
+                        ? known
+                        : GeneNameUtility.ExtractGeneNames(proteomicsData, proteinGroup);
+                    double v = transform == null ? value : transform(value);
+                    foreach (var gene in genes)
+                        abundances[gene] = abundances.TryGetValue(gene, out double current) ? Math.Max(current, v) : v;
+                }
+
+                // Few runs: look each one up in the group. Many runs: walk the group's own values once.
+                if (result.Count <= perRun.Count)
+                {
+                    foreach (var (run, abundances) in result)
+                        if (perRun.TryGetValue(run, out double value)) Add(abundances, value);
+                }
+                else
+                {
+                    foreach (var (run, value) in perRun)
+                        if (result.TryGetValue(run, out var abundances)) Add(abundances, value);
                 }
             }
-
-            // DEBUG OUTPUT
-
-
-            if (abundances.Count > 0)
-            {
-
-            }
-
-            return abundances;
+            return result;
         }
 
         /// <summary>Most hues in one tier of <see cref="CellTypePalette"/>; more types add a darker, then a lighter tier.</summary>
@@ -545,176 +570,6 @@ namespace SCPBrowser
 
         }
 
-        // ================================================================
-        // === FULLY CORRECTED DIAGNOSTIC METHOD IS BELOW ===
-        // ================================================================
-
-        /// <summary>
-        /// Comprehensive diagnostic to analyze protein-to-gene mapping quality
-        /// </summary>
-        public void DiagnoseProteinGeneMapping(ProteomicsData proteomicsData, string runName)
-        {
-
-
-
-
-
-
-            // --- INCORRECT 'if' BLOCK REMOVED ---
-            // The check 'proteomicsData.ProteinQuantMatrix.ContainsKey(runName)'
-            // was incorrect because the dictionary keys are protein names, not run names.
-
-            // Step 1: Get all proteins for this run
-            var proteinsInRun = proteomicsData.ProteinQuantMatrix.Keys
-                .Where(protein => proteomicsData.ProteinQuantMatrix[protein].ContainsKey(runName))
-                .ToList();
-
-
-
-
-
-            // Step 2: Check how many have gene mappings
-            int proteinsWithMappings = 0;
-            int proteinsWithoutMappings = 0;
-            List<string> sampleUnmapped = new List<string>();
-
-            foreach (var protein in proteinsInRun)
-            {
-                if (proteomicsData.ProteinToGeneMap.ContainsKey(protein))
-                {
-                    proteinsWithMappings++;
-                }
-                else
-                {
-                    proteinsWithoutMappings++;
-                    if (sampleUnmapped.Count < 5)
-                        sampleUnmapped.Add(protein);
-                }
-            }
-
-
-
-
-
-            if (sampleUnmapped.Count > 0)
-            {
-
-            }
-
-            // Step 3: Extract all gene names
-            var extractedGenes = new Dictionary<string, string>(); // gene -> source protein
-            foreach (var protein in proteinsInRun)
-            {
-                if (proteomicsData.ProteinToGeneMap.TryGetValue(protein, out string genesString))
-                {
-                    var geneEntries = genesString.Split(';');
-                    foreach (var geneEntry in geneEntries)
-                    {
-                        var trimmed = geneEntry.Trim();
-                        if (string.IsNullOrEmpty(trimmed))
-                            continue;
-
-                        string geneName = trimmed;
-                        if (trimmed.Contains('_'))
-                        {
-                            geneName = trimmed.Substring(0, trimmed.IndexOf('_'));
-                        }
-
-                        if (!string.IsNullOrEmpty(geneName))
-                        {
-                            if (!extractedGenes.ContainsKey(geneName))
-                                extractedGenes[geneName] = protein;
-                        }
-                    }
-                }
-            }
-
-
-
-
-
-
-            // Step 4: Check how many exist in transcriptomic database
-            if (!IsLoaded)
-            {
-
-
-                return;
-            }
-
-            var allTranscriptomicGenes = new HashSet<string>();
-            foreach (var profile in _database.CellTypeProfiles.Values)
-            {
-                foreach (var gene in profile.MedianExpression.Keys)
-                {
-                    allTranscriptomicGenes.Add(gene);
-                }
-            }
-
-            var matchedGenes = new List<string>();
-            var unmatchedGenes = new List<string>();
-
-            foreach (var gene in extractedGenes.Keys)
-            {
-                if (allTranscriptomicGenes.Contains(gene))
-                {
-                    matchedGenes.Add(gene);
-                }
-                else
-                {
-                    if (unmatchedGenes.Count < 20) // Keep more samples of unmatched
-                        unmatchedGenes.Add(gene);
-                }
-            }
-
-
-
-
-
-
-
-            // Added safety check for divide-by-zero
-            if (extractedGenes.Count > 0)
-            {
-
-            }
-            else
-            {
-
-            }
-
-
-            if (matchedGenes.Count > 0)
-            {
-
-
-            }
-
-            if (unmatchedGenes.Count > 0)
-            {
-
-
-            }
-
-            // Step 5: Check marker overlap
-
-
-            foreach (var cellType in _database.CellTypeProfiles.Keys)
-            {
-                // Marker/signature sets of the active classifier (null for methods that don't expose them).
-                var markerSets = _classifier?.MarkerSets;
-                if (markerSets != null && markerSets.ContainsKey(cellType))
-                {
-                    var markers = markerSets[cellType];
-                    int overlap = matchedGenes.Count(g => markers.Contains(g));
-
-                }
-            }
-
-
-
-        }
-
         /// <summary>
         /// Exports detailed classification diagnostics to a TSV file for analysis
         /// </summary>
@@ -784,6 +639,7 @@ namespace SCPBrowser
 
             int processed = 0;
             int total = predictions.Count;
+            var geneNames = ResolveGeneNames(proteomicsData);
 
             foreach (var kvp in predictions.OrderBy(p => p.Key))
             {
@@ -797,7 +653,7 @@ namespace SCPBrowser
                 }
 
                 // Extract protein abundances for this run to check marker presence
-                var proteinAbundances = ExtractProteinAbundances(proteomicsData, runName);
+                var proteinAbundances = ExtractProteinAbundances(proteomicsData, runName, geneNames);
 
                 // Specificity / hypergeometric p / coverage exist ONLY in the Standard scorer. Every other method
                 // (Quantitative, Marker, or anything added later) leaves them at their neutral defaults, which must
@@ -915,6 +771,7 @@ namespace SCPBrowser
 
             int processed = 0;
             int total = predictions.Count;
+            var geneNames = ResolveGeneNames(proteomicsData);
 
             foreach (var kvp in predictions)
             {
@@ -925,7 +782,7 @@ namespace SCPBrowser
                 var ct = kvp.Value.TopCellType;
                 if (string.IsNullOrEmpty(ct) || ct == "Undetermined") continue;
 
-                var abundances = ExtractProteinAbundances(proteomicsData, kvp.Key);
+                var abundances = ExtractProteinAbundances(proteomicsData, kvp.Key, geneNames);
                 foreach (var gene in abundances.Keys)
                 {
                     allGenes.Add(gene);

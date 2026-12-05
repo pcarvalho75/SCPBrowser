@@ -58,6 +58,41 @@ public static class TestProjects
     }
 
     /// <summary>
+    /// Synthetic gene-keyed data of <paramref name="classes"/> classes (C0, C1, ...) with
+    /// <paramref name="cellsPerClass"/> cells each: a shared abundance backbone, each class four times higher on its own
+    /// genes (gene g belongs to class g mod classes), multiplicative noise and about 10% of values not detected, all
+    /// drawn from <paramref name="seed"/>. One protein group per gene; the class is the biological condition.
+    /// </summary>
+    public static ProteomicsData ClassData(int classes, int cellsPerClass, int genes, int seed)
+    {
+        var rng = new Random(seed);
+        var data = new ProteomicsData();
+        for (int c = 0; c < classes; c++)
+            for (int i = 0; i < cellsPerClass; i++)
+            {
+                string run = $"C{c}_cell{i:D2}";
+                data.RawFileNames.Add(run);
+                data.BiologicalConditionPerFile[run] = $"C{c}";
+            }
+        for (int g = 0; g < genes; g++)
+        {
+            string protein = $"P{g:D4}";
+            data.ProteinToGeneMap[protein] = Gene(g);
+            var perRun = new Dictionary<string, double>();
+            foreach (string run in data.RawFileNames)
+            {
+                if (rng.NextDouble() < 0.10) continue;
+                int c = run[1] - '0';
+                double level = 1000.0 * (genes - g) * (g % classes == c ? 4.0 : 1.0);
+                perRun[run] = level * (0.6 + 0.8 * rng.NextDouble());
+            }
+            data.ProteinQuantMatrix[protein] = perRun;
+        }
+        data.TotalRawFiles = data.RawFileNames.Count;
+        return data;
+    }
+
+    /// <summary>
     /// A two-class reference (A and B) over the given feature names, every feature detected in every cell of a class.
     /// </summary>
     public static TranscriptomicDatabase Reference(IReadOnlyList<string> features) => Reference(features, ["A", "B"]);

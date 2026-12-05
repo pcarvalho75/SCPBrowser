@@ -49,6 +49,9 @@ namespace SCPBrowser.Services
 
         private readonly double[] _channelWeight = { 1, 1, 1, 1 };
 
+        /// <summary>Pooled probabilities closer than this are a tie (decided by the profile correlation).</summary>
+        public const double TieTolerance = 1e-12;
+
         public IReadOnlyDictionary<string, double> Tau => _tau;
         public IReadOnlyDictionary<string, HashSet<string>> Signatures => _signature;
         public IReadOnlyList<double> ChannelWeights => _channelWeight;
@@ -323,9 +326,17 @@ namespace SCPBrowser.Services
             }
 
             result.Probabilities = probs;
-            var top = probs.OrderByDescending(kv => kv.Value).First();
-            result.TopClass = top.Key;
-            result.Confidence = top.Value;
+
+            // Pooled scores equal to within rounding go to the class whose profile correlates better with the cell
+            // (then to the first class name). With two classes every standardised channel value is plus or minus the
+            // same amount, so two channels against two is an exact tie, which order or rounding noise used to decide.
+            double best = probs.Values.Max();
+            string top = classes.Where(c => probs[c] >= best - TieTolerance)
+                                .OrderByDescending(c => result.Channels[c][0])
+                                .ThenBy(c => c, StringComparer.Ordinal)
+                                .First();
+            result.TopClass = top;
+            result.Confidence = probs[top];
             return result;
         }
 

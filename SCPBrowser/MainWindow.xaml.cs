@@ -63,6 +63,35 @@ namespace SCPBrowser
         /// </summary>
         private bool _projectLoadInProgress;
 
+        /// <summary>
+        /// How many loads are running (an open contains a data load, so they nest). While it is above zero the whole menu
+        /// bar, F5 and the welcome screen's open buttons are disabled: the wait screen covers only the content area, and
+        /// a reload, close or import started from the menu in the middle of a load ran a second load over the first.
+        /// </summary>
+        private int _busyDepth;
+
+        /// <summary>True while a project open, a data load or a reload is running.</summary>
+        public bool IsBusy => _busyDepth > 0;
+
+        private void BeginBusy()
+        {
+            if (_busyDepth++ == 0)
+                ApplyBusy(true);
+        }
+
+        private void EndBusy()
+        {
+            if (_busyDepth > 0 && --_busyDepth == 0)
+                ApplyBusy(false);
+        }
+
+        private void ApplyBusy(bool busy)
+        {
+            MainMenu.IsEnabled = !busy;
+            SetProjectEntryPointsEnabled(!busy);
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+        }
+
         /// <summary>Project name as shown in the title, kept so the title can be recomputed without it.</summary>
         private string _currentProjectName;
 
@@ -166,8 +195,6 @@ namespace SCPBrowser
 
             // Check GO database status
             CheckGoStatus();
-
-            Console.Clear();
         }
 
         // ==================== PROJECT MANAGEMENT ====================
@@ -233,7 +260,7 @@ namespace SCPBrowser
             }
 
             _projectLoadInProgress = true;
-            SetProjectEntryPointsEnabled(false);
+            BeginBusy();
             using var perf = PerfLog.Stage("open", $"project={projectDbPath}");
 
             try
@@ -418,7 +445,7 @@ namespace SCPBrowser
             finally
             {
                 _projectLoadInProgress = false;
-                SetProjectEntryPointsEnabled(true);
+                EndBusy();
             }
         }
 
@@ -2024,20 +2051,6 @@ namespace SCPBrowser
             return true;
         }
 
-        private void SubmitFeedback_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                var dialog = new FeedbackDialog { Owner = this };
-                dialog.ShowDialog();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Could not open feedback dialog: {ex.Message}",
-                    "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
         /// <summary>
         /// Opens the built-in user guide in the default browser. The guide ships next to the executable
         /// (Help\SCPBrowserHelp.html, copied by the build), so it works offline and in a ClickOnce install.
@@ -2440,6 +2453,7 @@ namespace SCPBrowser
         private async Task RunProjectLoadAsync(Func<Task> load)
         {
             _postLoadWork = Task.CompletedTask;
+            BeginBusy();
             IsLoadingProjectData = true;
             // Held for the whole load: steps inside it (the saved protein-cutoff filter fires from its debounce
             // timer mid-load) show and hide the screen for their own work, and a hide uncovered the window for most
@@ -2458,6 +2472,7 @@ namespace SCPBrowser
             {
                 LoadingOverlay.EndHold();
                 IsLoadingProjectData = false;
+                EndBusy();
             }
         }
 
@@ -3142,7 +3157,7 @@ namespace SCPBrowser
         /// </summary>
         private async void ReloadProjectData_Click(object sender, RoutedEventArgs e)
         {
-            if (!_hasOpenProject) return;
+            if (!_hasOpenProject || IsBusy) return;
 
             try
             {
@@ -3159,11 +3174,11 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// CanExecute for the F5 KeyBinding. Mirrors the menu item's IsEnabled state.
+        /// CanExecute for the F5 KeyBinding: a project is open and no load is running (the menu bar is disabled then too).
         /// </summary>
         private void ReloadProjectData_CanExecute(object sender, System.Windows.Input.CanExecuteRoutedEventArgs e)
         {
-            e.CanExecute = _hasOpenProject;
+            e.CanExecute = _hasOpenProject && !IsBusy;
         }
 
         /// <summary>
@@ -3176,6 +3191,7 @@ namespace SCPBrowser
         {
             if (!_hasOpenProject || _parquetService == null) return;
 
+            BeginBusy();
             try
             {
                 LoadingOverlay.SetMessage("Reloading Project Data");
@@ -3243,6 +3259,10 @@ namespace SCPBrowser
             {
                 LoadingOverlay.Hide();
                 throw;
+            }
+            finally
+            {
+                EndBusy();
             }
         }
 

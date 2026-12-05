@@ -212,7 +212,7 @@ namespace SCPBrowser
 
         private void CalculateGeneSpecificity()
         {
-            _geneSpecificity = new Dictionary<string, double>();
+            _geneSpecificity = new Dictionary<string, double>(GeneNameUtility.Comparer);
             
             if (_transcriptomicData == null || _transcriptomicData.CellTypeProfiles.Count == 0)
                 return;
@@ -220,7 +220,7 @@ namespace SCPBrowser
             int totalCellTypes = _transcriptomicData.CellTypeProfiles.Count;
 
             // Collect all genes
-            var allGenes = new HashSet<string>();
+            var allGenes = new HashSet<string>(GeneNameUtility.Comparer);
             foreach (var profile in _transcriptomicData.CellTypeProfiles.Values)
             {
                 foreach (var gene in profile.MedianExpression.Keys)
@@ -288,7 +288,7 @@ namespace SCPBrowser
 
             // Ensure markers set exists for this cell type
             if (!_keyMarkers.ContainsKey(_currentCellType))
-                _keyMarkers[_currentCellType] = new HashSet<string>();
+                _keyMarkers[_currentCellType] = new HashSet<string>(GeneNameUtility.Comparer);
 
             // Cell type name
             var nameBlock = new TextBlock
@@ -887,7 +887,7 @@ namespace SCPBrowser
                 KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
                 {
                     CellType = _currentCellType,
-                    Markers = new HashSet<string>(_keyMarkers[_currentCellType])
+                    Markers = new HashSet<string>(_keyMarkers[_currentCellType], GeneNameUtility.Comparer)
                 });
             }
 
@@ -1213,7 +1213,7 @@ namespace SCPBrowser
                 KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
                 {
                     CellType = _currentCellType,
-                    Markers = new HashSet<string>(selectedMarkers)
+                    Markers = new HashSet<string>(selectedMarkers, GeneNameUtility.Comparer)
                 });
             }
         }

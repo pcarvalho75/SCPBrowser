@@ -150,7 +150,7 @@ namespace SCPBrowser
         {
             get
             {
-                var allGenes = new HashSet<string>();
+                var allGenes = new HashSet<string>(GeneNameUtility.Comparer);
                 foreach (var profile in CellTypeProfiles.Values)
                 {
                     foreach (var gene in profile.MedianExpression.Keys)

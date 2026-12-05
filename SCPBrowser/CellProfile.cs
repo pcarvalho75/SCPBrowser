@@ -20,19 +20,20 @@ namespace SCPBrowser
 
         /// <summary>
         /// Gene expression profile: gene name -> median expression value
-        /// Only stores genes that are expressed (non-zero) in this cell type
+        /// Only stores genes that are expressed (non-zero) in this cell type.
+        /// Gene names are compared with <see cref="GeneNameUtility.Comparer"/> (case does not matter).
         /// </summary>
-        public Dictionary<string, double> MedianExpression { get; set; } = new Dictionary<string, double>();
+        public Dictionary<string, double> MedianExpression { get; set; } = new Dictionary<string, double>(GeneNameUtility.Comparer);
 
         /// <summary>
         /// Percentage of cells expressing each gene: gene name -> percentage (0-1)
         /// </summary>
-        public Dictionary<string, double> PercentExpressing { get; set; } = new Dictionary<string, double>();
+        public Dictionary<string, double> PercentExpressing { get; set; } = new Dictionary<string, double>(GeneNameUtility.Comparer);
 
         /// <summary>
         /// Optional: Mean expression (less robust than median but useful for some analyses)
         /// </summary>
-        public Dictionary<string, double> MeanExpression { get; set; } = new Dictionary<string, double>();
+        public Dictionary<string, double> MeanExpression { get; set; } = new Dictionary<string, double>(GeneNameUtility.Comparer);
 
         /// <summary>
         /// Total number of unique genes expressed in this cell type (median > 0)

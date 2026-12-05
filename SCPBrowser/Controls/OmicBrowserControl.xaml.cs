@@ -26,6 +26,7 @@ namespace SCPBrowser
         private CellTypeProfile _currentProfile;
         private TextBox _searchBox;
         private StackPanel _markersListPanel;
+        private StackPanel _markerCheckPanel;
         private Dictionary<string, double> _geneSpecificity;
         
         // Excluded cell types (not considered in classification)
@@ -547,6 +548,12 @@ namespace SCPBrowser
             };
             mainStack.Children.Add(countText);
 
+            // Each key marker held against the loaded reference: its level and detection per class, flagged when the
+            // reference does not place it highest in this type or does not hold it.
+            _markerCheckPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            mainStack.Children.Add(_markerCheckPanel);
+            RefreshMarkerCheck();
+
             // Search box
             var searchBorder = new Border
             {
@@ -989,11 +996,7 @@ namespace SCPBrowser
             // Fire event for each added marker
             if (foundGenes.Count > 0)
             {
-                KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
-                {
-                    CellType = _currentCellType,
-                    Markers = new HashSet<string>(CurrentMarkers(), GeneNameUtility.Comparer)
-                });
+                OnKeyMarkersChanged(new HashSet<string>(CurrentMarkers(), GeneNameUtility.Comparer));
             }
 
             // Clear the textbox
@@ -1020,11 +1023,7 @@ namespace SCPBrowser
                 RefreshMarkersCountText();
 
                 // Fire event
-                KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
-                {
-                    CellType = _currentCellType,
-                    Markers = new HashSet<string>()
-                });
+                OnKeyMarkersChanged(new HashSet<string>());
             }
         }
 
@@ -1089,6 +1088,48 @@ namespace SCPBrowser
             if (_methodSelector == null) return;
             foreach (var item in _methodSelector.Items)
                 if (item is ComboBoxItem ci && (ci.Tag as string) == _classificationMethod) { _methodSelector.SelectedItem = ci; return; }
+        }
+
+        /// <summary>The check of each key marker of the cell type shown, by gene name.</summary>
+        public IReadOnlyList<MarkerCheckResult> MarkerChecks() =>
+            _currentCellType == null || _transcriptomicData == null
+                ? Array.Empty<MarkerCheckResult>()
+                : CurrentMarkers().OrderBy(g => g, StringComparer.OrdinalIgnoreCase)
+                                  .Select(g => MarkerCheck.Check(_transcriptomicData, _currentCellType, g)).ToList();
+
+        /// <summary>Lists the check of each key marker of the cell type shown, under the marker count.</summary>
+        private void RefreshMarkerCheck()
+        {
+            if (_markerCheckPanel == null)
+                return;
+            _markerCheckPanel.Children.Clear();
+            var flagged = new SolidColorBrush(Color.FromRgb(185, 28, 28));   // red-700
+            var agreed = new SolidColorBrush(Color.FromRgb(21, 128, 61));    // green-700
+            var detail = new SolidColorBrush(Color.FromRgb(120, 53, 15));    // amber-900
+            foreach (var check in MarkerChecks())
+            {
+                var line = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0), Tag = check };
+                line.Inlines.Add(new System.Windows.Documents.Run(check.Gene) { FontWeight = FontWeights.SemiBold });
+                line.Inlines.Add(new System.Windows.Documents.Run(": " + check.Summary) { Foreground = check.IsFlagged ? flagged : agreed });
+                _markerCheckPanel.Children.Add(line);
+                if (check.Outcome == MarkerCheckOutcome.AbsentFromReference)
+                    continue;
+                _markerCheckPanel.Children.Add(new TextBlock
+                {
+                    FontSize = 10,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = detail,
+                    Margin = new Thickness(12, 0, 0, 0),
+                    Text = string.Join("  ·  ", check.Classes.Select(c => $"{c.Class} {c.Level:0.##} ({c.Detection:P0} of cells)")),
+                });
+            }
+        }
+
+        /// <summary>Refreshes what depends on the key markers of the cell type shown and tells the listeners.</summary>
+        private void OnKeyMarkersChanged(HashSet<string> markers)
+        {
+            RefreshMarkerCheck();
+            KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs { CellType = _currentCellType, Markers = markers });
         }
 
         private void RefreshMarkersCountText()
@@ -1324,11 +1365,7 @@ namespace SCPBrowser
                 }
 
                 // Raise event to notify listeners
-                KeyMarkersChanged?.Invoke(this, new KeyMarkersChangedEventArgs
-                {
-                    CellType = _currentCellType,
-                    Markers = new HashSet<string>(selectedMarkers, GeneNameUtility.Comparer)
-                });
+                OnKeyMarkersChanged(new HashSet<string>(selectedMarkers, GeneNameUtility.Comparer));
             }
         }
 

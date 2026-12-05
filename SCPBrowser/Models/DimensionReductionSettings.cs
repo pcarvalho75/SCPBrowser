@@ -62,6 +62,15 @@ namespace SCPBrowser.Models
         public bool ScaleOnObservedValues { get; set; } = false;
 
         /// <summary>
+        /// Estimate and apply batch correction (ComBat) on the measured values only, and fill the missing ones
+        /// afterwards from the corrected values. Off is the rule of projects made before this option: missing values
+        /// are filled first, which pulls every plate's mean toward the global mean, so at 60% missing only about 40% of
+        /// a plate offset is removed. Off for a project saved without this key; new projects start with it on
+        /// (<see cref="NewProjectDefaults"/>).
+        /// </summary>
+        public bool CombatOnObservedValues { get; set; } = false;
+
+        /// <summary>
         /// Per-cell normalisation applied to the log2 matrix BEFORE batch correction and z-scoring.
         ///
         /// Single-cell proteomes differ in input amount, cell size and depth, so without this two cells that differ
@@ -153,14 +162,15 @@ namespace SCPBrowser.Models
         public static DimensionReductionSettings CreateDefaults() => new DimensionReductionSettings();
 
         /// <summary>
-        /// The settings a new project is created with: the factory defaults, with z-scores on measured values and a
-        /// detection floor of 20%. Saved into the project when it is created, so a project made before them, which
+        /// The settings a new project is created with: the factory defaults, with z-scores and batch correction on
+        /// measured values and a detection floor of 20%. Saved into the project when it is created, so a project made before them, which
         /// has none of these keys, keeps the factory defaults.
         /// </summary>
         public static DimensionReductionSettings NewProjectDefaults()
         {
             var s = CreateDefaults();
             s.ScaleOnObservedValues = true;
+            s.CombatOnObservedValues = true;
             s.MinDetectionRate = 0.2;
             return s;
         }
@@ -176,6 +186,7 @@ namespace SCPBrowser.Models
             s.ZScoreScale = await ReadBoolAsync(db, "ZScoreScale", s.ZScoreScale);
             s.ClipMaxValue = await ReadDoubleAsync(db, "ClipMaxValue", s.ClipMaxValue);
             s.ScaleOnObservedValues = await ReadBoolAsync(db, "ScaleOnObservedValues", s.ScaleOnObservedValues);
+            s.CombatOnObservedValues = await ReadBoolAsync(db, "CombatOnObservedValues", s.CombatOnObservedValues);
             s.NumPcaComponents = await ReadIntAsync(db, "NumPcaComponents", s.NumPcaComponents);
             s.NumPcsForUmap = await ReadIntAsync(db, "NumPcsForUmap", s.NumPcsForUmap);
             s.UmapNeighbors = await ReadIntAsync(db, "UmapNeighbors", s.UmapNeighbors);
@@ -212,6 +223,7 @@ namespace SCPBrowser.Models
             // silently reverts the setting to its default - the saved figure stops being reproducible.
             await db.SetSettingAsync(KeyPrefix + "ClipMaxValue", ClipMaxValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             await db.SetSettingAsync(KeyPrefix + "ScaleOnObservedValues", ScaleOnObservedValues.ToString());
+            await db.SetSettingAsync(KeyPrefix + "CombatOnObservedValues", CombatOnObservedValues.ToString());
             await db.SetSettingAsync(KeyPrefix + "NumPcaComponents", NumPcaComponents.ToString());
             await db.SetSettingAsync(KeyPrefix + "NumPcsForUmap", NumPcsForUmap.ToString());
             await db.SetSettingAsync(KeyPrefix + "UmapNeighbors", UmapNeighbors.ToString());
@@ -243,6 +255,7 @@ namespace SCPBrowser.Models
             return ZScoreScale != other.ZScoreScale
                 || Math.Abs(ClipMaxValue - other.ClipMaxValue) > 1e-9
                 || ScaleOnObservedValues != other.ScaleOnObservedValues
+                || CombatOnObservedValues != other.CombatOnObservedValues
                 || NumPcaComponents != other.NumPcaComponents
                 || NumPcsForUmap != other.NumPcsForUmap
                 || UmapNeighbors != other.UmapNeighbors
@@ -273,6 +286,7 @@ namespace SCPBrowser.Models
                 ZScoreScale = ZScoreScale,
                 ClipMaxValue = ClipMaxValue,
                 ScaleOnObservedValues = ScaleOnObservedValues,
+                CombatOnObservedValues = CombatOnObservedValues,
                 NumPcaComponents = NumPcaComponents,
                 NumPcsForUmap = NumPcsForUmap,
                 UmapNeighbors = UmapNeighbors,

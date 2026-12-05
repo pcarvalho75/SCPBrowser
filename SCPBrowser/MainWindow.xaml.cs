@@ -181,6 +181,7 @@ namespace SCPBrowser
             ProjectBrowserDialog.NegativeControlsApplied += ProjectBrowserDialog_NegativeControlsApplied;
             ProjectBrowserDialog.PlateColorSource = () => PlateFilterControl.GetPlateColorMapById();
             ProjectBrowserDialog.ConditionColorSource = () => PeptideTicTab.GetBioConditionColorMap();
+            ProteinMatrixTab.ConditionColorSource = () => PeptideTicTab.GetBioConditionColorMap();
 
             // Subscribe to Settings changes
             SettingsDialog.SettingsSaved += (s, args) => PeptideTicTab.ApplyConfidenceThresholdFromSettings();
@@ -2964,18 +2965,7 @@ namespace SCPBrowser
             if (!string.IsNullOrEmpty(hideGrey) && bool.TryParse(hideGrey, out bool hideGreyValue))
                 PeptideTicTab.RestoreHideGreyDots(hideGreyValue);
 
-            // The view mode and Color-by mode decide what the Explorer is actually showing. Restoring the
-            // dimensionality-reduction settings without them meant a project saved on a UMAP reopened on the
-            // Peptides-vs-TIC scatter, looking nothing like the analysis that was saved.
-            // The cutoff is already in force in the filter service (the load set it before its pass); the slider only
-            // shows it.
-            if (saved.ContaminantCutoff is double cutoffValue)
-                PeptideTicTab.RestoreContaminantCutoff(cutoffValue);
-
-            // With no colour mode saved, Cell Type; it is taken only when its item is enabled (the cells have classes).
-            PeptideTicTab.RestoreViewState(saved.View, string.IsNullOrEmpty(saved.Color) ? "CellType" : saved.Color);
-
-            // Restore color maps
+            // The colours go on before the view and colour mode, so that whatever those draw is drawn in them.
             if (cellTypeColors != null || bioConditionColors != null || plateColors != null)
             {
                 PeptideTicTab.RestoreColorMaps(cellTypeColors, bioConditionColors, plateColors);
@@ -2983,27 +2973,7 @@ namespace SCPBrowser
                 // Also restore plate colors to PlateFilterControl (button rectangles)
                 if (!string.IsNullOrEmpty(plateColors))
                 {
-                    var plateColorMap = new Dictionary<string, System.Windows.Media.Color>();
-                    foreach (var entry in plateColors.Split(','))
-                    {
-                        var eq = entry.LastIndexOf('=');
-                        if (eq < 0) continue;
-                        string key = Uri.UnescapeDataString(entry.Substring(0, eq));
-                        string hex = entry.Substring(eq + 1);
-                        if (hex.Length != 6) continue;
-                        if (!byte.TryParse(hex.Substring(0, 2), System.Globalization.NumberStyles.HexNumber,
-                                System.Globalization.CultureInfo.InvariantCulture, out var r) ||
-                            !byte.TryParse(hex.Substring(2, 2), System.Globalization.NumberStyles.HexNumber,
-                                System.Globalization.CultureInfo.InvariantCulture, out var g) ||
-                            !byte.TryParse(hex.Substring(4, 2), System.Globalization.NumberStyles.HexNumber,
-                                System.Globalization.CultureInfo.InvariantCulture, out var b))
-                        {
-                            System.Diagnostics.Debug.WriteLine($"[Restore plate colors] Skipping malformed hex for '{key}': '{hex}'");
-                            continue;
-                        }
-                        plateColorMap[key] = System.Windows.Media.Color.FromRgb(r, g, b);
-                    }
-
+                    var plateColorMap = ParseSavedColours(plateColors);
                     if (plateColorMap.Count > 0)
                     {
                         PlateFilterControl.RestorePlateColors(plateColorMap);
@@ -3015,8 +2985,50 @@ namespace SCPBrowser
                 }
             }
 
-            // Refresh checkbox/legend UI to reflect restored states and colors
-            PeptideTicTab.RefreshCheckboxUI();
+            // The cutoff is already in force in the filter service (the load set it before its pass); the slider only
+            // shows it.
+            if (saved.ContaminantCutoff is double cutoffValue)
+                PeptideTicTab.RestoreContaminantCutoff(cutoffValue);
+
+            // The view mode and Color-by mode decide what the Explorer is actually showing. Restoring the
+            // dimensionality-reduction settings without them meant a project saved on a UMAP reopened on the
+            // Peptides-vs-TIC scatter, looking nothing like the analysis that was saved.
+            // With no colour mode saved, Cell Type; it is taken only when its item is enabled (the cells have classes).
+            PeptideTicTab.RestoreViewState(saved.View, string.IsNullOrEmpty(saved.Color) ? "CellType" : saved.Color);
+
+            // One redraw at the end, with the legend, colours, view and colour mode all in place: when the view and
+            // colour mode did not change, nothing else would draw the restored colours.
+            PeptideTicTab.RefreshAfterRestore();
+        }
+
+        /// <summary>
+        /// A colour map as the project saves it ("CellTypeColors", "BioConditionColors", "PlateColors"): comma separated
+        /// "key=RRGGBB" entries with escaped keys. Malformed entries are skipped.
+        /// </summary>
+        private static Dictionary<string, System.Windows.Media.Color> ParseSavedColours(string? saved)
+        {
+            var map = new Dictionary<string, System.Windows.Media.Color>();
+            if (string.IsNullOrEmpty(saved)) return map;
+            foreach (var entry in saved.Split(','))
+            {
+                var eq = entry.LastIndexOf('=');
+                if (eq < 0) continue;
+                string key = Uri.UnescapeDataString(entry.Substring(0, eq));
+                string hex = entry.Substring(eq + 1);
+                if (hex.Length != 6) continue;
+                if (!byte.TryParse(hex.Substring(0, 2), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out var r) ||
+                    !byte.TryParse(hex.Substring(2, 2), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out var g) ||
+                    !byte.TryParse(hex.Substring(4, 2), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out var b))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[ParseSavedColours] Skipping malformed hex for '{key}': '{hex}'");
+                    continue;
+                }
+                map[key] = System.Windows.Media.Color.FromRgb(r, g, b);
+            }
+            return map;
         }
 
         /// <summary>
@@ -3082,7 +3094,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab (this will also select Cell Type mode when asked)
-                ShowPredictions(predictions, colorMap, selectCellTypeMode);
+                await ShowPredictionsAsync(predictions, colorMap, selectCellTypeMode);
 
 
             }
@@ -3178,7 +3190,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab
-                ShowPredictions(predictions, colorMap);
+                await ShowPredictionsAsync(predictions, colorMap);
 
                 LoadingOverlay.Hide();
 
@@ -3256,7 +3268,7 @@ namespace SCPBrowser
             if (predictions == null || predictions.Count == 0) return false;
 
             PeptideTicTab.EnableCellTypeClassification(true);
-            ShowPredictions(predictions, BuildMarkerCellTypeColorMap(predictions), selectCellTypeMode);
+            await ShowPredictionsAsync(predictions, BuildMarkerCellTypeColorMap(predictions), selectCellTypeMode);
             return true;
         }
 
@@ -3266,6 +3278,28 @@ namespace SCPBrowser
         /// </summary>
         private Dictionary<string, CellTypePredictionResult>? ShownPredictions =>
             ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
+
+        /// <summary>
+        /// As <see cref="ShowPredictions"/>, with the cell types drawn in the colours saved with the project where the user
+        /// recoloured them (the project's "CellTypeColors"); the classifier's colours stand for the rest. A recolour so
+        /// survives a reclassify, as it survives a reopen.
+        /// </summary>
+        private async Task ShowPredictionsAsync(Dictionary<string, CellTypePredictionResult>? predictions,
+            Dictionary<string, System.Windows.Media.Color>? colorMap, bool selectCellTypeMode = false)
+        {
+            if (colorMap != null && _projectDatabaseService != null)
+            {
+                var saved = ParseSavedColours(await _projectDatabaseService.GetSettingAsync("CellTypeColors"));
+                if (saved.Count > 0)
+                {
+                    colorMap = new Dictionary<string, System.Windows.Media.Color>(colorMap, colorMap.Comparer);
+                    foreach (var (cellType, colour) in saved)
+                        if (colorMap.ContainsKey(cellType))
+                            colorMap[cellType] = colour;
+                }
+            }
+            ShowPredictions(predictions, colorMap, selectCellTypeMode);
+        }
 
         /// <summary>
         /// The one place the project's cell-type labels change: the session holds them for every view that shows or
@@ -3634,7 +3668,7 @@ namespace SCPBrowser
                 excludedCellTypes,
                 priorWeights);
 
-            ShowPredictions(predictions, MainControlTab.GetCellTypeColorMap());
+            await ShowPredictionsAsync(predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;
         }
 

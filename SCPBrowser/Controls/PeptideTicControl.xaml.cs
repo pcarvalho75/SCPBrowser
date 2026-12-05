@@ -2093,6 +2093,9 @@ namespace SCPBrowser
 
                 RefreshLegend(colorMode);
                 var options = BuildPlotOptions(viewMode, colorMode);
+                // Only an embedding uses the key markers; a failed read fails this redraw instead of dropping them.
+                if (options.UsePcaView || options.UseUmapView)
+                    options.AlwaysKeepProteins = await EmbeddingEngine.KeyMarkerGenesAsync(_databaseService);
                 if (!await PrepareEmbeddingAsync(options, generation))
                     return;
                 RenderPlot(options);
@@ -2626,6 +2629,9 @@ namespace SCPBrowser
                 int floorDropped = ScatterPlot.CoverageFloorDropped;
                 if (floorDropped > 0)
                     baseHeader += $"  |  -{floorDropped:N0} below detection floor";
+                int rescued = ScatterPlot.MarkersRescued;
+                if (rescued > 0)
+                    baseHeader += $"  |  {rescued:N0} key-marker protein group{(rescued == 1 ? "" : "s")} kept below the floor";
                 if (ScatterPlot.DepthRegressed)
                     baseHeader += "  |  depth regressed";
                 int smoothK = ScatterPlot.SmoothingApplied;

@@ -621,7 +621,7 @@ namespace SCPBrowser
                 // Prefer the saved table over the in-memory cache: marker-only classification writes straight to
                 // raw_file_cell_type_classifications without going through MainControl, so the cache alone would
                 // under-report. Failure here must not cost us the rest of the strip.
-                int classifiedCount = MainControlTab.GetCellTypePredictions()?.Count ?? 0;
+                int classifiedCount = _session?.Predictions?.Count ?? 0;
                 try
                 {
                     if (_cellTypeService != null && _parquetService != null)
@@ -1206,7 +1206,7 @@ namespace SCPBrowser
             // the session and the plot control holds its own copy, so without this the app carries on
             // displaying - and exporting - the classifications it just told the user it had cleared.
             MainControlTab.ClearCellTypePredictions();
-            PeptideTicTab.SetCellTypePredictions(null, null);
+            ShowPredictions(null, null);
 
             // Without labels the Explorer greys out Cell Type as if no reference existed. With a reference loaded it
             // stays choosable, because choosing it is how the cells are classified again.
@@ -2102,7 +2102,7 @@ namespace SCPBrowser
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-            var cellTypePredictions = MainControlTab.GetCellTypePredictions();
+            var cellTypePredictions = ShownPredictions;
             var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
             var plateIdToName = _dataFilterService?.PlateIdToName;
 
@@ -2731,6 +2731,13 @@ namespace SCPBrowser
                     LoadingOverlay.SetProgress("Classifying cell types...");
                     await AutoRunCellTypeClassificationAsync(selectCellTypeMode: false);
                 }
+                else if (await StoredLabelsAreMarkerLabelsAsync())
+                {
+                    // A project classified by marker classes alone has no reference to classify with again: the labels
+                    // it stored are shown as they are, as the reference browser shows them after classifying.
+                    LoadingOverlay.SetProgress("Loading marker classes...");
+                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: false);
+                }
 
                 // Restore checkbox states from database
                 LoadingOverlay.SetProgress("Restoring the saved view...");
@@ -3069,7 +3076,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab (this will also select Cell Type mode when asked)
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
+                ShowPredictions(predictions, colorMap, selectCellTypeMode);
 
 
             }
@@ -3077,6 +3084,22 @@ namespace SCPBrowser
             {
                 // A background operation: no dialog, but the Explorer header says the classification failed and why.
                 PeptideTicTab.ShowClassificationFailure(ex.GetBaseException().Message);
+            }
+        }
+
+        /// <summary>True when the labels stored with the project come from the marker classifier.</summary>
+        private async Task<bool> StoredLabelsAreMarkerLabelsAsync()
+        {
+            if (string.IsNullOrEmpty(_projectReferenceDatabasePath)) return false;
+            try
+            {
+                string? method = await new CellTypeClassificationService(_projectReferenceDatabasePath).GetStoredScorerMethodAsync();
+                return string.Equals(method, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[StoredLabelsAreMarkerLabelsAsync] {ex.Message}");
+                return false;
             }
         }
 
@@ -3148,7 +3171,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap);
+                ShowPredictions(predictions, colorMap);
 
                 LoadingOverlay.Hide();
 
@@ -3199,20 +3222,8 @@ namespace SCPBrowser
         {
             try
             {
-                if (string.IsNullOrEmpty(_projectReferenceDatabasePath) || _parquetService == null) return;
-                if (MainControlTab.GetCurrentData() == null) return;
-
-                int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!importId.HasValue) return;
-
-                var predictions = await new CellTypeClassificationService(_projectReferenceDatabasePath)
-                    .LoadCellTypeClassificationsAsync();
-                if (predictions == null || predictions.Count == 0) return;
-
-                var colorMap = BuildMarkerCellTypeColorMap(predictions);
-                PeptideTicTab.EnableCellTypeClassification(true);
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode: true);
-                await UpdatePipelineStatusAsync();
+                if (await ShowStoredMarkerLabelsAsync(selectCellTypeMode: true))
+                    await UpdatePipelineStatusAsync();
             }
             catch (Exception ex)
             {
@@ -3221,8 +3232,49 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Shows the labels a marker classification stored for the project's runs: they become the session's predictions
+        /// and the Explorer's, coloured by marker class, and Cell Type colouring becomes available. With
+        /// <paramref name="selectCellTypeMode"/> the Explorer turns to it. False when no labels are stored.
+        /// </summary>
+        private async Task<bool> ShowStoredMarkerLabelsAsync(bool selectCellTypeMode)
+        {
+            if (string.IsNullOrEmpty(_projectReferenceDatabasePath) || _parquetService == null) return false;
+            if (MainControlTab.GetCurrentData() == null) return false;
+
+            int? importId = await _parquetService.GetMostRecentImportIdAsync();
+            if (!importId.HasValue) return false;
+
+            var predictions = await new CellTypeClassificationService(_projectReferenceDatabasePath)
+                .LoadCellTypeClassificationsAsync(importId.Value);
+            if (predictions == null || predictions.Count == 0) return false;
+
+            PeptideTicTab.EnableCellTypeClassification(true);
+            ShowPredictions(predictions, BuildMarkerCellTypeColorMap(predictions), selectCellTypeMode);
+            return true;
+        }
+
+        /// <summary>
+        /// The project's labels as the Explorer shows them: the session's stored labels under the Explorer's confidence
+        /// threshold (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
+        /// </summary>
+        private Dictionary<string, CellTypePredictionResult>? ShownPredictions =>
+            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
+
+        /// <summary>
+        /// The one place the project's cell-type labels change: the session holds them for every view that shows or
+        /// exports them, and the Explorer draws the same object. Null clears them.
+        /// </summary>
+        private void ShowPredictions(Dictionary<string, CellTypePredictionResult>? predictions,
+            Dictionary<string, System.Windows.Media.Color>? colorMap, bool selectCellTypeMode = false)
+        {
+            if (_session != null)
+                _session.Predictions = predictions;
+            PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
+        }
+
+        /// <summary>
         /// Assigns each marker class name its colour from the palette the profile classes use, in name order: distinct
-        /// for up to 30 classes and never yellow. "Unassigned" is grey.
+        /// for up to 30 classes and never yellow. "Unassigned" is light grey and "Undetermined" a darker grey.
         /// </summary>
         private static Dictionary<string, System.Windows.Media.Color> BuildMarkerCellTypeColorMap(
             Dictionary<string, CellTypePredictionResult> predictions)
@@ -3240,6 +3292,9 @@ namespace SCPBrowser
                 map[classes[i]] = palette[i];
             foreach (var t in names.Except(classes, StringComparer.OrdinalIgnoreCase))
                 map[t] = System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8);
+            // Cells under the confidence threshold are shown as Undetermined, so the legend and the points need its
+            // colour too: the grey the profile classes use for it, apart from Unassigned's lighter grey.
+            map[ConfidenceThresholdView.Undetermined] = System.Windows.Media.Color.FromRgb(180, 180, 180);
             return map;
         }
 
@@ -3247,7 +3302,7 @@ namespace SCPBrowser
         {
             try
             {
-                var predictions = PeptideTicTab.GetCellTypePredictions();
+                var predictions = ShownPredictions;
 
                 if (predictions == null || predictions.Count == 0)
                 {
@@ -3303,7 +3358,7 @@ namespace SCPBrowser
         /// </summary>
         private async Task<string> ExportDiagnosticsFilesAsync(string path, IProgressReporter progress)
         {
-            var predictions = PeptideTicTab.GetCellTypePredictions();
+            var predictions = ShownPredictions;
             var proteomicsData = ClassificationData
                 ?? throw new InvalidOperationException("No proteomics data loaded.");
 
@@ -3569,7 +3624,7 @@ namespace SCPBrowser
                 excludedCellTypes,
                 priorWeights);
 
-            PeptideTicTab.SetCellTypePredictions(predictions, MainControlTab.GetCellTypeColorMap());
+            ShowPredictions(predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;
         }
 

@@ -9,7 +9,7 @@ using Xunit;
 namespace SCPBrowser.Tests.Plot
 {
     /// <summary>
-    /// Roadmap V14: the Explorer's confidence slider applies (and saves) its threshold once per user gesture, not once
+    /// The Explorer's confidence slider applies (and saves) its threshold once per user gesture, not once
     /// per snapped tick crossed during a drag.
     /// </summary>
     public class ConfidenceSliderDebounceTests

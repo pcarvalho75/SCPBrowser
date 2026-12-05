@@ -6,7 +6,7 @@ using Xunit;
 namespace SCPBrowser.Tests.Plot
 {
     /// <summary>
-    /// Roadmap D16: the Y axis of the QC view is the per-run sum of DIA-NN's Precursor.Quantity, and its title says so
+    /// The Y axis of the QC view is the per-run sum of DIA-NN's Precursor.Quantity, and its title says so
     /// instead of "Total Ion Current (MS1 Area)".
     /// </summary>
     public class QcAxisLabelTests

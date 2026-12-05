@@ -7,7 +7,7 @@ using Xunit;
 namespace SCPBrowser.Tests.Plot
 {
     /// <summary>
-    /// Roadmap D11: k-means in the Peptide/TIC view clusters the values the axes display, log10 when log-log is on,
+    /// K-means in the Peptide/TIC view clusters the values the axes display, log10 when log-log is on,
     /// and its basis text says so.
     /// </summary>
     public class KMeansDisplayedAxesTests

@@ -40,9 +40,11 @@ internal static class LoadProject
     /// (two runs of each, so each plate holds both classes), a two-class reference (A, B) over the report's genes, and a
     /// protein cutoff of 0 so the Explorer draws every run. With <paramref name="contaminatedRuns"/> the protein
     /// <see cref="Contaminant"/> is marked as a contaminant and is 200 times higher in <see cref="ContaminatedRuns"/>.
-    /// Returns the path of project.db.
+    /// Without <paramref name="withReference"/> the project has no reference profile, like a project classified by
+    /// marker classes alone. Returns the path of project.db.
     /// </summary>
-    public static async Task<string> CreateTwoPlateProjectAsync(string folder, bool contaminatedRuns = false)
+    public static async Task<string> CreateTwoPlateProjectAsync(string folder, bool contaminatedRuns = false,
+        bool withReference = true)
     {
         string project = Path.Combine(folder, "project.db");
         await new ProjectDatabaseService(project).CreateProjectAsync("load test", "");
@@ -70,14 +72,17 @@ internal static class LoadProject
         await SyntheticReport.StoreImportAsync(project, "report.parquet", plate1,
             runs.Select((run, r) => (run, plate: (r / 2) % 2 == 0 ? plate1 : plate2)).ToDictionary(p => p.run, p => p.plate));
 
-        TranscriptomicDatabase reference = TestProjects.Reference(Enumerable.Range(0, Genes).Select(TestProjects.Gene).ToList());
-        await new ReferenceDataService().WriteTranscriptomicDataAsync(project, new ParsedTranscriptomicData
+        if (withReference)
         {
-            CellTypeProfiles = reference.CellTypeProfiles.Values.ToList(),
-            CellTypeMetadata = reference.CellTypeMetadata.Values.ToList(),
-            ExpressionScale = reference.ExpressionScale,
-            DetectionScale = reference.DetectionScale,
-        });
+            TranscriptomicDatabase reference = TestProjects.Reference(Enumerable.Range(0, Genes).Select(TestProjects.Gene).ToList());
+            await new ReferenceDataService().WriteTranscriptomicDataAsync(project, new ParsedTranscriptomicData
+            {
+                CellTypeProfiles = reference.CellTypeProfiles.Values.ToList(),
+                CellTypeMetadata = reference.CellTypeMetadata.Values.ToList(),
+                ExpressionScale = reference.ExpressionScale,
+                DetectionScale = reference.DetectionScale,
+            });
+        }
         if (contaminatedRuns)
         {
             var db = new ProjectDatabaseService(project);
@@ -86,6 +91,27 @@ internal static class LoadProject
         }
         SqliteConnection.ClearAllPools();
         return project;
+    }
+
+    /// <summary>
+    /// Stores labels for the project's runs as the marker classifier stores them (tagged with its method), and returns
+    /// them: run i of <see cref="Runs"/> is "Alpha" when i is divisible by 3, "Beta" when i mod 3 is 1, else "Unassigned".
+    /// </summary>
+    public static async Task<Dictionary<string, string>> StoreMarkerLabelsAsync(string projectDbPath)
+    {
+        var labels = Enumerable.Range(0, Runs).ToDictionary(RunName,
+            r => r % 3 == 0 ? "Alpha" : r % 3 == 1 ? "Beta" : MarkerClassificationService.Unassigned);
+        var predictions = labels.ToDictionary(kv => kv.Key, kv => new CellTypePredictionResult
+        {
+            TopCellType = kv.Value,
+            Confidence = 1.0,
+            ScorerMethod = MarkerClassificationService.MarkerScorerMethod,
+        });
+        int importId = (await new ParquetDataService(projectDbPath).GetMostRecentImportIdAsync())!.Value;
+        await new CellTypeClassificationService(projectDbPath)
+            .SaveCellTypeClassificationsAsync(importId, predictions, MarkerClassificationService.MarkerScorerMethod);
+        SqliteConnection.ClearAllPools();
+        return labels;
     }
 
     /// <summary>Run names in the project's table of stored cell-type labels.</summary>

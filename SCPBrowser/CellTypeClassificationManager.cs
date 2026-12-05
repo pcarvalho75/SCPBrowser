@@ -220,7 +220,14 @@ namespace SCPBrowser
 
             progressReporter?.ReportMessage("Computing cell type predictions...");
 
-            var predictions = PredictCellTypesForAllRuns(proteomicsData, progressReporter, keyMarkers, excludedCellTypes, priorWeights);
+            // On a background task, so the window and its wait screen stay responsive. The user's settings are copied
+            // here first, so a change made while the task runs cannot reach it half way; progress messages go back to
+            // the thread that asked.
+            var markersCopy = keyMarkers?.ToDictionary(kv => kv.Key, kv => new HashSet<string>(kv.Value, GeneNameUtility.Comparer));
+            var excludedCopy = excludedCellTypes == null ? null : new HashSet<string>(excludedCellTypes, excludedCellTypes.Comparer);
+            var priorsCopy = priorWeights == null ? null : new Dictionary<string, double>(priorWeights, priorWeights.Comparer);
+            var reporter = OnCallingThread(progressReporter);
+            var predictions = await Task.Run(() => PredictCellTypesForAllRuns(proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy));
 
             // 5. Save to database (delete old ones first if forcing recompute)
             progressReporter?.ReportMessage("Saving classifications to database...");
@@ -261,37 +268,76 @@ namespace SCPBrowser
                 return predictions;
             }
 
-            int currentRun = 0;
+            var classifier = _classifier;               // one classifier for the whole pass, even if the method changes meanwhile
+            bool ready = IsLoaded && classifier != null;
+            var runs = proteomicsData.RawFileNames.ToList();
             int totalRuns = proteomicsData.TotalRawFiles;
+            var results = new CellTypePredictionResult[runs.Count];
+            var genesOfRun = new IReadOnlyCollection<string>[runs.Count];
             var overlap = new GeneOverlap(ReferenceGenes());
+            int done = 0, reportEvery = Math.Max(1, runs.Count / 100);
+            using var perf = PerfLog.Stage("classify runs",
+                $"runs={runs.Count} method={classifier?.MethodName ?? "none"} threads={Environment.ProcessorCount}");
 
             // Gene names are resolved once per protein group; abundances are built in one pass per block of runs, so
-            // memory stays bounded however many runs the project holds.
+            // memory stays bounded however many runs the project holds. Within a block, runs are classified in
+            // parallel: each run's result depends on that run alone, so it equals the result of one run at a time.
             var geneNames = ResolveGeneNames(proteomicsData);
             const int RunsPerPass = 256;
-            foreach (var block in proteomicsData.RawFileNames.Chunk(RunsPerPass))
+            for (int start = 0; start < runs.Count; start += RunsPerPass)
             {
-                var abundancesByRun = ExtractGeneAbundances(proteomicsData, block.Where(r => !string.IsNullOrEmpty(r)), geneNames: geneNames);
-                foreach (var runName in block)
+                int end = Math.Min(runs.Count, start + RunsPerPass);
+                var abundancesByRun = ExtractGeneAbundances(proteomicsData,
+                    runs.Skip(start).Take(end - start).Where(r => !string.IsNullOrEmpty(r)), geneNames: geneNames);
+                Parallel.For(start, end, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, i =>
                 {
-                    currentRun++;
-                    progressReporter?.ReportProgress($"Classifying run {currentRun} of {totalRuns}: {runName}");
-
-                    if (!IsLoaded || _classifier == null || string.IsNullOrEmpty(runName))
+                    string runName = runs[i];
+                    if (!ready || string.IsNullOrEmpty(runName))
                     {
-                        predictions[runName] = new CellTypePredictionResult();
-                        continue;
+                        results[i] = new CellTypePredictionResult();
                     }
+                    else
+                    {
+                        var proteinAbundances = abundancesByRun[runName];
+                        genesOfRun[i] = proteinAbundances.Keys;
+                        results[i] = classifier.PredictCellType(proteinAbundances, keyMarkers, excludedCellTypes, priorWeights);
+                    }
+                    int n = Interlocked.Increment(ref done);
+                    if (n == runs.Count || n % reportEvery == 0)
+                        progressReporter?.ReportProgress($"Classifying run {n} of {totalRuns}");
+                });
+            }
 
-                    var proteinAbundances = abundancesByRun[runName];
-                    overlap.Add(proteinAbundances.Keys);
-                    predictions[runName] = _classifier.PredictCellType(proteinAbundances, keyMarkers, excludedCellTypes, priorWeights);
-                }
+            // In run order, as before: the overlap count, then the results.
+            for (int i = 0; i < runs.Count; i++)
+            {
+                if (genesOfRun[i] != null) overlap.Add(genesOfRun[i]);
+                if (runs[i] != null) predictions[runs[i]] = results[i];
             }
 
             // Labels from a reference that shares too few genes with the data mean nothing, so none is returned.
             overlap.ThrowIfTooSmall();
             return predictions;
+        }
+
+        /// <summary>
+        /// A reporter that hands every message to <paramref name="reporter"/> on the calling thread (posted to its
+        /// synchronization context), so work on a background task can report to a window. Without a context, or
+        /// without a reporter, it returns the reporter as it is.
+        /// </summary>
+        private static IProgressReporter OnCallingThread(IProgressReporter reporter)
+        {
+            var context = System.Threading.SynchronizationContext.Current;
+            return reporter == null || context == null ? reporter : new PostingReporter(reporter, context);
+        }
+
+        private sealed class PostingReporter : IProgressReporter
+        {
+            private readonly IProgressReporter _inner;
+            private readonly System.Threading.SynchronizationContext _context;
+            public PostingReporter(IProgressReporter inner, System.Threading.SynchronizationContext context) { _inner = inner; _context = context; }
+            public void ReportMessage(string message) => _context.Post(_ => _inner.ReportMessage(message), null);
+            public void ReportProgress(string progressDetail) => _context.Post(_ => _inner.ReportProgress(progressDetail), null);
         }
 
         /// <summary>Every gene of the loaded reference, compared with the shared gene-name comparer.</summary>

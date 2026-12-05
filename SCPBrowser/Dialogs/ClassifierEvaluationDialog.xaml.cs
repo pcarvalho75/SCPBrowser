@@ -41,6 +41,7 @@ namespace SCPBrowser
         private readonly string _datasetName;
         private readonly ObservableCollection<ConditionItem> _conditions = new();
         private ClassifierEvaluationService.Report _report;
+        private Dictionary<string, string> _runPlates;
 
         public ClassifierEvaluationDialog(ProteomicsData data, string datasetName = null)
         {
@@ -85,6 +86,19 @@ namespace SCPBrowser
                 !string.Equals(classificationMethod, "Standard", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// The plate of each run, so the benchmark can also leave each plate out of the reference in turn. A plate without
+        /// a name is called "Plate" and its number. Null or empty maps leave the benchmark as it was.
+        /// </summary>
+        public void SetRunPlates(IReadOnlyDictionary<string, int> runToPlateId, IReadOnlyDictionary<int, string> plateNames)
+        {
+            _runPlates = runToPlateId == null || runToPlateId.Count == 0
+                ? null
+                : runToPlateId.ToDictionary(kv => kv.Key,
+                    kv => plateNames != null && plateNames.TryGetValue(kv.Value, out var name) && !string.IsNullOrWhiteSpace(name)
+                        ? name : $"Plate {kv.Value}");
+        }
+
         private async void Run_Click(object sender, RoutedEventArgs e)
         {
             var chosen = _conditions.Where(c => c.IsIncluded).Select(c => c.Name).ToList();
@@ -116,6 +130,7 @@ namespace SCPBrowser
                 RunLoocv = LoocvCheck.IsChecked == true,
                 RunSubsetStability = StabilityCheck.IsChecked == true,
                 UseQuantitativeScorer = QuantScorerCheck.IsChecked == true,
+                RunPlates = _runPlates,
                 // Learning-curve sizes must stay below the smallest class or it has no test cells left.
                 LearningCurveSizes = new List<int> { 2, 3, 5, 10 }.Where(k => k < smallest).ToList()
             };

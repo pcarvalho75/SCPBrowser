@@ -1214,7 +1214,7 @@ namespace SCPBrowser
             // the session and the plot control holds its own copy, so without this the app carries on
             // displaying - and exporting - the classifications it just told the user it had cleared.
             MainControlTab.ClearCellTypePredictions();
-            ShowPredictions(null, null);
+            ShowPredictions(_session, null, null);
 
             // Without labels the Explorer greys out Cell Type as if no reference existed. With a reference loaded it
             // stays choosable, because choosing it is how the cells are classified again.
@@ -3048,6 +3048,7 @@ namespace SCPBrowser
         {
             try
             {
+                var session = _session;
                 var proteomicsData = ClassificationData;
                 if (proteomicsData == null)
                 {
@@ -3057,7 +3058,7 @@ namespace SCPBrowser
 
                 // Get the most recent import ID
                 int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!importId.HasValue)
+                if (!importId.HasValue || !IsCurrent(session))
                 {
 
                     return;
@@ -3068,20 +3069,25 @@ namespace SCPBrowser
 
                 // Get predictions from MainControl (which uses CellTypeClassificationManager)
                 // The project's key markers, exclusions and weights, whether or not the reference browser was opened
-                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var classification = await ClassificationSettingsStore.CurrentAsync(session!.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
                 var keyMarkers = classification.MarkersToApply;
                 var excludedCellTypes = classification.ExcludedCellTypes;
                 var priorWeights = classification.PriorWeights;
                 bool recompute = await ReclassifyPendingAsync();
+                if (!IsCurrent(session))
+                    return;
                 var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                     proteomicsData,
-                    _projectReferenceDatabasePath,
+                    session.ReferenceDatabasePath,
                     importId.Value,
                     progressReporter,
                     keyMarkers,
                     forceRecompute: recompute,
                     excludedCellTypes,
                     priorWeights);
+                // Another project opened while the cells were classified: nothing of this one is written into it.
+                if (!IsCurrent(session))
+                    return;
                 if (recompute && predictions != null && predictions.Count > 0)
                     await SetReclassifyPendingAsync(false);
 
@@ -3095,7 +3101,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab (this will also select Cell Type mode when asked)
-                await ShowPredictionsAsync(predictions, colorMap, selectCellTypeMode);
+                await ShowPredictionsAsync(session, predictions, colorMap, selectCellTypeMode);
 
 
             }
@@ -3148,6 +3154,7 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Analyzing protein expression patterns...");
                 LoadingOverlay.Show();
 
+                var session = _session;
                 var proteomicsData = ClassificationData;
                 if (proteomicsData == null)
                 {
@@ -3158,6 +3165,11 @@ namespace SCPBrowser
 
                 // Get the most recent import ID
                 int? importId = await _parquetService.GetMostRecentImportIdAsync();
+                if (!IsCurrent(session))
+                {
+                    LoadingOverlay.Hide();
+                    return;
+                }
                 if (!importId.HasValue)
                 {
                     LoadingOverlay.Hide();
@@ -3170,20 +3182,31 @@ namespace SCPBrowser
 
                 // Get predictions from MainControl (which uses CellTypeClassificationManager)
                 // The project's key markers, exclusions and weights, whether or not the reference browser was opened
-                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var classification = await ClassificationSettingsStore.CurrentAsync(session!.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
                 var keyMarkers = classification.MarkersToApply;
                 var excludedCellTypes = classification.ExcludedCellTypes;
                 var priorWeights = classification.PriorWeights;
                 bool recompute = await ReclassifyPendingAsync();
+                if (!IsCurrent(session))
+                {
+                    LoadingOverlay.Hide();
+                    return;
+                }
                 var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                     proteomicsData,
-                    _projectReferenceDatabasePath,
+                    session.ReferenceDatabasePath,
                     importId.Value,
                     progressReporter,
                     keyMarkers,
                     forceRecompute: recompute,
                     excludedCellTypes,
                     priorWeights);
+                // Another project opened while the cells were classified: nothing of this one is written into it.
+                if (!IsCurrent(session))
+                {
+                    LoadingOverlay.Hide();
+                    return;
+                }
                 if (recompute && predictions != null && predictions.Count > 0)
                     await SetReclassifyPendingAsync(false);
 
@@ -3191,7 +3214,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab
-                await ShowPredictionsAsync(predictions, colorMap);
+                await ShowPredictionsAsync(session, predictions, colorMap);
 
                 LoadingOverlay.Hide();
 
@@ -3258,18 +3281,18 @@ namespace SCPBrowser
         /// </summary>
         private async Task<bool> ShowStoredMarkerLabelsAsync(bool selectCellTypeMode)
         {
-            if (string.IsNullOrEmpty(_projectReferenceDatabasePath) || _parquetService == null) return false;
-            if (MainControlTab.GetCurrentData() == null) return false;
+            var session = _session;
+            if (session == null || MainControlTab.GetCurrentData() == null) return false;
 
-            int? importId = await _parquetService.GetMostRecentImportIdAsync();
-            if (!importId.HasValue) return false;
+            int? importId = await session.Parquet.GetMostRecentImportIdAsync();
+            if (!importId.HasValue || !IsCurrent(session)) return false;
 
-            var predictions = await new CellTypeClassificationService(_projectReferenceDatabasePath)
+            var predictions = await new CellTypeClassificationService(session.ReferenceDatabasePath)
                 .LoadCellTypeClassificationsAsync();
-            if (predictions == null || predictions.Count == 0) return false;
+            if (predictions == null || predictions.Count == 0 || !IsCurrent(session)) return false;
 
             PeptideTicTab.EnableCellTypeClassification(true);
-            await ShowPredictionsAsync(predictions, BuildMarkerCellTypeColorMap(predictions), selectCellTypeMode);
+            await ShowPredictionsAsync(session, predictions, BuildMarkerCellTypeColorMap(predictions), selectCellTypeMode);
             return true;
         }
 
@@ -3285,12 +3308,17 @@ namespace SCPBrowser
         /// recoloured them (the project's "CellTypeColors"); the classifier's colours stand for the rest. A recolour so
         /// survives a reclassify, as it survives a reopen.
         /// </summary>
-        private async Task ShowPredictionsAsync(Dictionary<string, CellTypePredictionResult>? predictions,
+        private async Task ShowPredictionsAsync(ProjectSession? session, Dictionary<string, CellTypePredictionResult>? predictions,
             Dictionary<string, System.Windows.Media.Color>? colorMap, bool selectCellTypeMode = false)
         {
-            if (colorMap != null && _projectDatabaseService != null)
+            if (!IsCurrent(session))
+                return;
+            if (colorMap != null)
             {
-                var saved = ParseSavedColours(await _projectDatabaseService.GetSettingAsync("CellTypeColors"));
+                var saved = ParseSavedColours(await _readSavedCellTypeColours(session!));
+                // Another project opened during the read: these labels and colours are not written into it.
+                if (!IsCurrent(session))
+                    return;
                 if (saved.Count > 0)
                 {
                     colorMap = new Dictionary<string, System.Windows.Media.Color>(colorMap, colorMap.Comparer);
@@ -3299,20 +3327,32 @@ namespace SCPBrowser
                             colorMap[cellType] = colour;
                 }
             }
-            ShowPredictions(predictions, colorMap, selectCellTypeMode);
+            ShowPredictions(session, predictions, colorMap, selectCellTypeMode);
         }
 
         /// <summary>
         /// The one place the project's cell-type labels change: the session holds them for every view that shows or
-        /// exports them, and the Explorer draws the same object. Null clears them.
+        /// exports them, and the Explorer draws the same object. Null clears them. Labels of a <paramref name="session"/>
+        /// that is no longer the open project are dropped: they belong to a project closed or replaced meanwhile.
         /// </summary>
-        private void ShowPredictions(Dictionary<string, CellTypePredictionResult>? predictions,
+        private void ShowPredictions(ProjectSession? session, Dictionary<string, CellTypePredictionResult>? predictions,
             Dictionary<string, System.Windows.Media.Color>? colorMap, bool selectCellTypeMode = false)
         {
-            if (_session != null)
-                _session.Predictions = predictions;
+            if (!IsCurrent(session))
+                return;
+            session!.Predictions = predictions;
             PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
         }
+
+        /// <summary>
+        /// True while <paramref name="session"/> is the project open in the window. Work started for one project checks
+        /// it after each wait, so that nothing it finishes is written into a project opened since.
+        /// </summary>
+        private bool IsCurrent(ProjectSession? session) => session != null && ReferenceEquals(session, _session);
+
+        /// <summary>The read of a project's saved cell-type colours ("CellTypeColors"); a field, so that a test can hold it back.</summary>
+        private Func<ProjectSession, Task<string?>> _readSavedCellTypeColours =
+            async session => await session.Database.GetSettingAsync("CellTypeColors");
 
         /// <summary>
         /// Assigns each marker class name its colour from the palette the profile classes use, in name order: distinct
@@ -3600,8 +3640,15 @@ namespace SCPBrowser
                 var keyMarkers = applyMarkers ? classification.KeyMarkers : null;
                 var excludedCellTypes = classification.ExcludedCellTypes;
 
+                var session = _session;
                 var predictions = await ReclassifyAllRunsAsync(e.ClassificationMethod, keyMarkers, excludedCellTypes,
                     classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
+                if (!IsCurrent(session))
+                {
+                    // The project was replaced while its cells were classified; the new one has its own state.
+                    LoadingOverlay.Hide();
+                    return;
+                }
                 if (predictions == null)
                 {
                     LoadingOverlay.Hide();
@@ -3645,23 +3692,27 @@ namespace SCPBrowser
             Dictionary<string, double>? priorWeights,
             IProgressReporter progress)
         {
+            var session = _session;
             var proteomicsData = ClassificationData;
-            if (proteomicsData == null)
+            if (session == null || proteomicsData == null)
                 return null;
 
-            int? importId = await _parquetService.GetMostRecentImportIdAsync();
-            if (!importId.HasValue)
+            // Every step is checked against the project it started for: another one may be opened during a wait, and
+            // nothing of this project is written into it.
+            int? importId = await session.Parquet.GetMostRecentImportIdAsync();
+            if (!importId.HasValue || !IsCurrent(session))
                 return null;
 
             // Persist the selected classifier method to the SAME database the manager reads it from, so its
             // recompute below uses the chosen method.
-            if (!string.IsNullOrEmpty(_projectReferenceDatabasePath))
-                await new ProjectDatabaseService(_projectReferenceDatabasePath)
-                    .SetSettingAsync("classification_method", method ?? "Quantitative");
+            await new ProjectDatabaseService(session.ReferenceDatabasePath)
+                .SetSettingAsync("classification_method", method ?? "Quantitative");
+            if (!IsCurrent(session))
+                return null;
 
             var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                 proteomicsData,
-                _projectReferenceDatabasePath,
+                session.ReferenceDatabasePath,
                 importId.Value,
                 progress,
                 keyMarkers,
@@ -3669,7 +3720,7 @@ namespace SCPBrowser
                 excludedCellTypes,
                 priorWeights);
 
-            await ShowPredictionsAsync(predictions, MainControlTab.GetCellTypeColorMap());
+            await ShowPredictionsAsync(session, predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;
         }
 

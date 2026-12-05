@@ -1155,9 +1155,12 @@ namespace SCPBrowser
         {
             var result = MessageBox.Show(
                 "This will delete all saved cell type classifications.\n\n" +
-                "They are not computed again until you ask: choose Cell Type in the Explorer's Color by list " +
-                "(with a reference profile loaded), or run the marker classification again.\n\n" +
-                "Continue?",
+                (MainControlTab.IsTranscriptomicDatabaseLoaded()
+                    ? "With a reference profile loaded, the cells are classified again when you choose Cell Type in the " +
+                      "Explorer's Color by list, and automatically the next time the project is opened."
+                    : "No reference profile is loaded, so they come back only when you run the marker classification " +
+                      "again in the Project Browser, or import a reference.") +
+                "\n\nContinue?",
                 "Clear Classifications",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
@@ -1218,7 +1221,8 @@ namespace SCPBrowser
 
             return referenceLoaded
                 ? "Cell type classifications cleared.\n\n" +
-                  "To classify the cells again, choose Cell Type in the Explorer's Color by list."
+                  "The cells are classified again when you choose Cell Type in the Explorer's Color by list, and " +
+                  "automatically the next time the project is opened."
                 : "Cell type classifications cleared.\n\n" +
                   "No reference profile is loaded. To classify the cells again, import one (Import > Omic Profile...) " +
                   "or run the marker classification again in the Project Browser.";
@@ -1274,11 +1278,11 @@ namespace SCPBrowser
         private async Task SeedProjectSettingsAsync(ProjectDatabaseService db)
         {
             if (await db.GetSettingAsync("GOPValueCutoff") == null)
-                await db.SetSettingAsync("GOPValueCutoff", Settings.Default.GOPValueCutoff.ToString());
+                await db.SetSettingAsync("GOPValueCutoff", PersistedNumber.Write(Settings.Default.GOPValueCutoff));
             if (await db.GetSettingAsync("GOMinimumOverlap") == null)
-                await db.SetSettingAsync("GOMinimumOverlap", Settings.Default.GOMinimumOverlap.ToString());
+                await db.SetSettingAsync("GOMinimumOverlap", PersistedNumber.Write(Settings.Default.GOMinimumOverlap));
             if (await db.GetSettingAsync("ClassificationConfidenceThreshold") == null)
-                await db.SetSettingAsync("ClassificationConfidenceThreshold", Settings.Default.ClassificationConfidenceThreshold.ToString());
+                await db.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(Settings.Default.ClassificationConfidenceThreshold));
         }
 
         private void CloseProject()        {
@@ -2678,8 +2682,7 @@ namespace SCPBrowser
                 await InitializeProteinCoverageAsync();
 
             // Recalculate contaminant ratios on OriginalData (handles pre-loaded contaminants from DB)
-            // Started here and left running alongside the steps below, as before (classification reads whichever
-            // filtered copy is current, so this ordering is kept); the load only waits for it at the end.
+            // Started here and left running alongside the steps below, as before; the load only waits for it at the end.
             var contaminantPass = RecomputeContaminantRatiosAsync();
 
             // Subscribe to contaminant changes (unsubscribe first to avoid duplicates)
@@ -2890,13 +2893,21 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The data every cell-type classification runs on: all runs of the last load, after negative-control
+        /// background removal. Never the copy a filter pass leaves in the Explorer or the bar chart, which holds only
+        /// the runs of the ticked plates: the filters decide which classified runs are drawn, not which runs are
+        /// classified, so a run of an unticked plate keeps its stored class and has it again when the plate is ticked.
+        /// </summary>
+        private ProteomicsData? ClassificationData => MainControlTab.AnalysisData;
+
+        /// <summary>
         /// Automatically runs cell type classification when project loads
         /// </summary>
         private async Task AutoRunCellTypeClassificationAsync()
         {
             try
             {
-                var proteomicsData = MainControlTab.GetCurrentData();
+                var proteomicsData = ClassificationData;
                 if (proteomicsData == null)
                 {
 
@@ -2979,7 +2990,7 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Analyzing protein expression patterns...");
                 LoadingOverlay.Show();
 
-                var proteomicsData = MainControlTab.GetCurrentData();
+                var proteomicsData = ClassificationData;
                 if (proteomicsData == null)
                 {
                     LoadingOverlay.Hide();
@@ -3093,29 +3104,26 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>Assigns a distinct palette colour to each marker class name (grey for "Unassigned").</summary>
+        /// <summary>
+        /// Assigns each marker class name its colour from the palette the profile classes use, in name order: distinct
+        /// for up to 30 classes and never yellow. "Unassigned" is grey.
+        /// </summary>
         private static Dictionary<string, System.Windows.Media.Color> BuildMarkerCellTypeColorMap(
             Dictionary<string, CellTypePredictionResult> predictions)
         {
-            var palette = new[]
-            {
-                System.Windows.Media.Color.FromRgb(0x1f,0x77,0xb4), System.Windows.Media.Color.FromRgb(0xff,0x7f,0x0e),
-                System.Windows.Media.Color.FromRgb(0x2c,0xa0,0x2c), System.Windows.Media.Color.FromRgb(0xd6,0x27,0x28),
-                System.Windows.Media.Color.FromRgb(0x94,0x67,0xbd), System.Windows.Media.Color.FromRgb(0x8c,0x56,0x4b),
-                System.Windows.Media.Color.FromRgb(0xe3,0x77,0xc2), System.Windows.Media.Color.FromRgb(0x17,0xbe,0xcf),
-                System.Windows.Media.Color.FromRgb(0xbc,0xbd,0x22), System.Windows.Media.Color.FromRgb(0x39,0x9b,0x9b),
-            };
+            var names = predictions.Values.Select(p => p.TopCellType)
+                .Where(s => !string.IsNullOrEmpty(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var classes = names.Where(t => !string.Equals(t, "Unassigned", StringComparison.OrdinalIgnoreCase)).ToList();
+            var palette = CellTypeClassificationManager.CellTypePalette(classes.Count);
+
             var map = new Dictionary<string, System.Windows.Media.Color>(StringComparer.OrdinalIgnoreCase);
-            int i = 0;
-            foreach (var t in predictions.Values.Select(p => p.TopCellType)
-                         .Where(s => !string.IsNullOrEmpty(s))
-                         .Distinct(StringComparer.OrdinalIgnoreCase)
-                         .OrderBy(s => s, StringComparer.OrdinalIgnoreCase))
-            {
-                map[t] = string.Equals(t, "Unassigned", StringComparison.OrdinalIgnoreCase)
-                    ? System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8)
-                    : palette[i++ % palette.Length];
-            }
+            for (int i = 0; i < classes.Count; i++)
+                map[classes[i]] = palette[i];
+            foreach (var t in names.Except(classes, StringComparer.OrdinalIgnoreCase))
+                map[t] = System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8);
             return map;
         }
 
@@ -3124,7 +3132,6 @@ namespace SCPBrowser
             try
             {
                 var predictions = PeptideTicTab.GetCellTypePredictions();
-                var proteomicsData = PeptideTicTab.GetCurrentData();
 
                 if (predictions == null || predictions.Count == 0)
                 {
@@ -3133,7 +3140,7 @@ namespace SCPBrowser
                     return;
                 }
 
-                if (proteomicsData == null)
+                if (ClassificationData == null)
                 {
                     MessageBox.Show("No proteomics data loaded.", 
                         "Export Diagnostics", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -3155,24 +3162,8 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Preparing data...");
                 LoadingOverlay.Show();
 
-                var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
-
-                await MainControlTab.ExportClassificationDiagnosticsAsync(
-                    saveDialog.FileName,
-                    predictions,
-                    proteomicsData,
-                    progressReporter);
-
-                // Also export gene presence by cell type
-                var genePresencePath = System.IO.Path.Combine(
-                    System.IO.Path.GetDirectoryName(saveDialog.FileName),
-                    System.IO.Path.GetFileNameWithoutExtension(saveDialog.FileName) + "_GenePresence.tsv");
-
-                await MainControlTab.ExportGenePresenceByCellTypeAsync(
-                    genePresencePath,
-                    predictions,
-                    proteomicsData,
-                    progressReporter);
+                string genePresencePath = await ExportDiagnosticsFilesAsync(
+                    saveDialog.FileName, new LoadingOverlayProgressReporter(LoadingOverlay));
 
                 LoadingOverlay.Hide();
 
@@ -3185,6 +3176,28 @@ namespace SCPBrowser
                 MessageBox.Show($"Error exporting diagnostics:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>
+        /// Writes the classification diagnostics to <paramref name="path"/> and the gene presence by cell type beside it,
+        /// and returns the path of the second file. Both read each run's measurements from the data the cells were
+        /// classified on, so every predicted run is described by its own values whatever plates or cutoffs are set; the
+        /// Explorer's copy holds only the runs it draws, and a run outside it was written with no proteins. Shows no
+        /// message: the caller tells the user.
+        /// </summary>
+        private async Task<string> ExportDiagnosticsFilesAsync(string path, IProgressReporter progress)
+        {
+            var predictions = PeptideTicTab.GetCellTypePredictions();
+            var proteomicsData = ClassificationData
+                ?? throw new InvalidOperationException("No proteomics data loaded.");
+
+            await MainControlTab.ExportClassificationDiagnosticsAsync(path, predictions, proteomicsData, progress);
+
+            var genePresencePath = System.IO.Path.Combine(
+                System.IO.Path.GetDirectoryName(path),
+                System.IO.Path.GetFileNameWithoutExtension(path) + "_GenePresence.tsv");
+            await MainControlTab.ExportGenePresenceByCellTypeAsync(genePresencePath, predictions, proteomicsData, progress);
+            return genePresencePath;
         }
 
         private async void PeptideTicTab_ContaminantRatioCutoffChanged(object? sender, double cutoff)
@@ -3359,52 +3372,25 @@ namespace SCPBrowser
                 }
                 LoadingOverlay.Show();
 
-                var proteomicsData = MainControlTab.GetCurrentData();
-                if (proteomicsData == null)
+                if (ClassificationData == null)
                 {
                     LoadingOverlay.Hide();
                     MessageBox.Show("No data loaded.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
-                // Get the most recent import ID
-                int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!importId.HasValue)
+                // Get key markers only if applying them, and get excluded cell types
+                var keyMarkers = applyMarkers ? ProjectBrowserDialog.GetKeyMarkers() : null;
+                var excludedCellTypes = ProjectBrowserDialog.GetExcludedCellTypes();
+
+                var predictions = await ReclassifyAllRunsAsync(e.ClassificationMethod, keyMarkers, excludedCellTypes,
+                    e.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
+                if (predictions == null)
                 {
                     LoadingOverlay.Hide();
                     MessageBox.Show("No import data found.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-
-                // Create progress reporter
-                var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
-
-                // Persist the selected classifier method to the SAME database the manager reads it from, so its
-                // recompute below uses the chosen method.
-                if (!string.IsNullOrEmpty(_projectReferenceDatabasePath))
-                    await new ProjectDatabaseService(_projectReferenceDatabasePath)
-                        .SetSettingAsync("classification_method", e.ClassificationMethod ?? "Quantitative");
-
-                // Get key markers only if applying them, and get excluded cell types
-                var keyMarkers = applyMarkers ? ProjectBrowserDialog.GetKeyMarkers() : null;
-                var excludedCellTypes = ProjectBrowserDialog.GetExcludedCellTypes();
-                var priorWeights = e.PriorWeights;
-
-                var predictions = await MainControlTab.GetCellTypePredictionsAsync(
-                    proteomicsData,
-                    _projectReferenceDatabasePath,
-                    importId.Value,
-                    progressReporter,
-                    keyMarkers,
-                    forceRecompute: true,
-                    excludedCellTypes,
-                    priorWeights); // Pass prior weights
-
-                // Get color map
-                var colorMap = MainControlTab.GetCellTypeColorMap();
-
-                // Pass predictions to PeptideTicTab
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap);
 
                 LoadingOverlay.Hide();
                 await UpdatePipelineStatusAsync();
@@ -3428,6 +3414,46 @@ namespace SCPBrowser
                 MessageBox.Show($"Error during reclassification:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>
+        /// Classifies every loaded run again with <paramref name="method"/>, stores the result and hands it to the
+        /// Explorer. Returns the predictions, or null when there is no data or no import to store them under. Shows no
+        /// message: the caller tells the user.
+        /// </summary>
+        private async Task<Dictionary<string, CellTypePredictionResult>?> ReclassifyAllRunsAsync(
+            string? method,
+            Dictionary<string, HashSet<string>>? keyMarkers,
+            HashSet<string>? excludedCellTypes,
+            Dictionary<string, double>? priorWeights,
+            IProgressReporter progress)
+        {
+            var proteomicsData = ClassificationData;
+            if (proteomicsData == null)
+                return null;
+
+            int? importId = await _parquetService.GetMostRecentImportIdAsync();
+            if (!importId.HasValue)
+                return null;
+
+            // Persist the selected classifier method to the SAME database the manager reads it from, so its
+            // recompute below uses the chosen method.
+            if (!string.IsNullOrEmpty(_projectReferenceDatabasePath))
+                await new ProjectDatabaseService(_projectReferenceDatabasePath)
+                    .SetSettingAsync("classification_method", method ?? "Quantitative");
+
+            var predictions = await MainControlTab.GetCellTypePredictionsAsync(
+                proteomicsData,
+                _projectReferenceDatabasePath,
+                importId.Value,
+                progress,
+                keyMarkers,
+                forceRecompute: true,
+                excludedCellTypes,
+                priorWeights);
+
+            PeptideTicTab.SetCellTypePredictions(predictions, MainControlTab.GetCellTypeColorMap());
+            return predictions;
         }
 
         // ==================== LOADING OVERLAY PROGRESS REPORTER ====================

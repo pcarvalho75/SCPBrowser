@@ -1974,7 +1974,7 @@ namespace SCPBrowser
                         // Per-metric components are specific to the Standard 4-metric scorer. The Quantitative
                         // redesign has no specificity/hypergeometric/coverage analogue, so show only its Spearman
                         // rather than fake 0.00 / -0.0 for the others.
-                        if (point.FullPrediction.ScorerMethod == "Quantitative")
+                        if (!ClassifierMethods.HasStandardMetrics(point.FullPrediction.ScorerMethod))
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
                         else
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {-Math.Log10(Math.Max(score.HypergeometricPValue, 1e-300)):F1}, Cov: {score.MarkerCoverage:F3}";

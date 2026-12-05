@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace SCPBrowser.Services
+{
+    /// <summary>
+    /// The classification methods a project can use, under the names stored with its classifications and in its
+    /// "classification_method" setting: "Profile" (profile correlation with a second look at the two leading classes),
+    /// "Quantitative" (shown as QScore) and "Standard". One place that names them, builds their classifier and says
+    /// which displays apply to each, so a new method cannot be half known.
+    /// </summary>
+    public static class ClassifierMethods
+    {
+        public const string Profile = "Profile";
+        public const string QScore = "Quantitative";
+        public const string Standard = "Standard";
+
+        /// <summary>Every method, in the order the selector lists them.</summary>
+        public static IReadOnlyList<string> All { get; } = new[] { Profile, QScore, Standard };
+
+        /// <summary>
+        /// The stored name of a method written in any case, or <paramref name="fallback"/> when the text names none of
+        /// them (including null and empty).
+        /// </summary>
+        public static string Normalize(string method, string fallback)
+        {
+            foreach (string known in All)
+                if (string.Equals(method?.Trim(), known, StringComparison.OrdinalIgnoreCase)) return known;
+            return fallback;
+        }
+
+        /// <summary>The name shown to the user for a stored method name.</summary>
+        public static string DisplayName(string method) => Normalize(method, null) switch
+        {
+            Profile => "Profile correlation",
+            QScore => "QScore classifier",
+            Standard => "Standard (4-metric)",
+            _ => method ?? ""
+        };
+
+        /// <summary>
+        /// Builds the classifier of a method over a reference. Profile and QScore need at least two classes; with fewer
+        /// the Standard classifier is built, which tolerates them (its <see cref="IClassifier.MethodName"/> says so).
+        /// A name that is none of the three builds Standard.
+        /// </summary>
+        public static IClassifier Create(string method, TranscriptomicDatabase reference)
+        {
+            bool twoClasses = (reference?.CellTypeProfiles?.Count ?? 0) >= 2;
+            return Normalize(method, Standard) switch
+            {
+                Profile when twoClasses => new ProfileMethodClassifier(reference),
+                QScore when twoClasses => new QuantitativeClassifier(reference),
+                _ => new StandardClassifier(reference)
+            };
+        }
+
+        /// <summary>
+        /// True when a result of this method carries the Standard scorer's specificity, hypergeometric p-value and
+        /// coverage; every other method leaves them at neutral defaults, which must not be shown as measured.
+        /// </summary>
+        public static bool HasStandardMetrics(string method) => Normalize(method, null) == Standard;
+
+        /// <summary>
+        /// False for the Profile method, true for every other (QScore, Standard and marker results). The confidence
+        /// threshold control compares a probability between 0 and 1; the Profile method's confidence is its decision
+        /// margin, a difference of correlations, which that control does not measure, so it is not applied there.
+        /// </summary>
+        public static bool ConfidenceThresholdApplies(string method) => Normalize(method, null) != Profile;
+
+        /// <summary>
+        /// A result's confidence as shown to the user: a percentage for the methods whose confidence is a probability,
+        /// as it has always been shown, and "decision margin" with three decimals for the Profile method.
+        /// </summary>
+        public static string DescribeConfidence(string method, double confidence) =>
+            ConfidenceThresholdApplies(method)
+                ? $"{confidence:P1} confidence"
+                : "decision margin " + confidence.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The Profile method on the shared wire type: <see cref="ProfileClassifier"/> scores the cell against every class
+    /// that is not excluded, and <see cref="MarkerEvidence"/> takes its second look at the two leading classes with the
+    /// user's key markers (each a Normal marker expected high in its class; without markers the call is the profile's). <see cref="CellTypePredictionResult.Scores"/>
+    /// holds the scored classes, the call first and then by correlation, with the correlation as both the composite
+    /// score and the Spearman value; a class that could not be scored is left out rather than shown with a made-up
+    /// value. <see cref="CellTypePredictionResult.Confidence"/> is the decision margin: how far the decision value is
+    /// from turning the call over (the profile margin plus the second look), zero when only one class could be scored.
+    /// Prior weights are not applied to this method.
+    /// </summary>
+    public sealed class ProfileMethodClassifier : IClassifier
+    {
+        private readonly ProfileClassifier _classifier;
+        private readonly MarkerEvidenceOptions _secondLook;
+
+        /// <param name="reference">A reference with at least two class profiles.</param>
+        /// <param name="secondLook">Settings of the second look; the defaults when null.</param>
+        public ProfileMethodClassifier(TranscriptomicDatabase reference, MarkerEvidenceOptions secondLook = null)
+        {
+            _classifier = new ProfileClassifier(reference);
+            _secondLook = secondLook ?? MarkerEvidenceOptions.Default;
+        }
+
+        public string MethodName => ClassifierMethods.Profile;
+
+        /// <summary>The Profile method keeps no marker sets of its own.</summary>
+        public IReadOnlyDictionary<string, HashSet<string>> MarkerSets => null;
+
+        public CellTypePredictionResult PredictCellType(
+            Dictionary<string, double> abundances,
+            Dictionary<string, HashSet<string>> keyMarkers,
+            HashSet<string> excludedCellTypes,
+            Dictionary<string, double> priorWeights)
+        {
+            var result = new CellTypePredictionResult { ScorerMethod = ClassifierMethods.Profile };
+            abundances = GeneNameUtility.ToCellAbundances(abundances);
+            if (abundances == null || abundances.Count == 0) return result;
+
+            var profile = _classifier.Score(abundances, excludedCellTypes);
+            if (profile.TopClass == null) return result;
+
+            var markers = (keyMarkers ?? new Dictionary<string, HashSet<string>>())
+                .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .SelectMany(kv => (kv.Value ?? new HashSet<string>()).OrderBy(g => g, StringComparer.Ordinal)
+                                                                     .Select(g => new MarkerDeclaration(g, kv.Key)))
+                .ToList();
+            var look = MarkerEvidence.Evaluate(_classifier, profile, abundances, markers, _secondLook);
+
+            string call = look?.Call ?? profile.TopClass;
+            var scored = profile.Classes.Where(c => c.IsScored).ToList();
+            double median = abundances.Values.OrderBy(x => x).ElementAt(abundances.Count / 2);
+            foreach (var c in scored.OrderBy(c => string.Equals(c.Class, call, StringComparison.Ordinal) ? 0 : 1))
+            {
+                var score = new CellTypeScore
+                {
+                    CompositeScore = c.Correlation,
+                    SpearmanCorrelation = c.Correlation,
+                    SpecificityScore = 0.0,
+                    HypergeometricPValue = 1.0,
+                    MarkerCoverage = 0.0,
+                    KeyMarkerAdjustment = look == null ? 0.0 : MarkerShare(look, c.Class)
+                };
+                if (keyMarkers != null && keyMarkers.TryGetValue(c.Class, out var declared) && declared != null)
+                    foreach (string gene in declared)
+                    {
+                        if (abundances.TryGetValue(gene, out double value)) score.MarkersFound[gene] = value;
+                        else score.MarkersMissing.Add(gene);
+                    }
+                result.Scores[c.Class] = score;
+            }
+
+            result.TopCellType = call;
+            result.TopScore = result.Scores[call];
+            result.Confidence = look == null ? 0.0 : Math.Abs(look.DecisionValue);
+            return result;
+        }
+
+        /// <summary>What a class's own markers added in its favour (the second look's terms are signed toward the leader).</summary>
+        private static double MarkerShare(SecondLook look, string cls)
+        {
+            double sum = 0.0;
+            foreach (var term in look.Markers)
+                if (string.Equals(term.Marker.Class, cls, StringComparison.OrdinalIgnoreCase)) sum += term.Contribution;
+            return string.Equals(cls, look.Leader, StringComparison.OrdinalIgnoreCase) ? sum
+                 : string.Equals(cls, look.RunnerUp, StringComparison.OrdinalIgnoreCase) ? -sum
+                 : 0.0;
+        }
+    }
+}

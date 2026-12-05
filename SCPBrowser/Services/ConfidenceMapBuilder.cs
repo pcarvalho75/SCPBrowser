@@ -67,8 +67,7 @@ namespace SCPBrowser.Services
 
             var db = TranscriptomicDatabase.FromParsed(parsed);
 
-            IClassifier clf = string.Equals(method, "Quantitative", StringComparison.OrdinalIgnoreCase)
-                ? new QuantitativeClassifier(db) : new StandardClassifier(db);
+            IClassifier clf = ClassifierMethods.Create(method, db);
 
             var classes = db.CellTypeProfiles.Keys.OrderBy(c => c, StringComparer.Ordinal).ToList();
             int idxOf(string c) => classes.IndexOf(c);
@@ -112,7 +111,9 @@ namespace SCPBrowser.Services
                 Classes = classes,
                 Rows = rows,
                 Method = clf.MethodName,
-                ScorerLabel = clf.MethodName == "Quantitative"
+                ScorerLabel = clf.MethodName == ClassifierMethods.Profile
+                    ? "Profile correlation (Spearman against each class profile; key markers counted again for the two closest classes)"
+                    : clf.MethodName == "Quantitative"
                     ? "QScore classifier (margin specificity + rank enrichment + detection likelihood)"
                     : "Standard four-metric scorer"
             };
@@ -160,8 +161,7 @@ namespace SCPBrowser.Services
                 var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
                 if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
                 var db = TranscriptomicDatabase.FromParsed(parsed);
-                IClassifier clf = string.Equals(method, "Quantitative", StringComparison.OrdinalIgnoreCase)
-                    ? new QuantitativeClassifier(db) : new StandardClassifier(db);
+                IClassifier clf = ClassifierMethods.Create(method, db);
 
                 foreach (var run in testRuns)
                 {

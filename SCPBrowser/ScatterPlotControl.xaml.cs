@@ -1241,8 +1241,8 @@ namespace SCPBrowser
             }
             else // Default: Color by Contaminant Ratio
             {
-                _dataPoints = _plotRenderer.DrawDataPoints(PlotCanvas, rawFiles, peptideCounts, ticValues,
-                    proteinCounts, contaminantRatios, canvasWidth, canvasHeight);
+                _dataPoints = _plotRenderer.DrawDataPoints(PlotCanvas, _viewTransform, rawFiles, peptideCounts, ticValues,
+                    proteinCounts, contaminantRatios);
             }
 
             if (_selectionManager.PolygonPointsData.Count > 0)
@@ -1501,7 +1501,7 @@ namespace SCPBrowser
                 if (ticValues[i] <= 0)
                     continue;
 
-                Point screenPos = _plotRenderer.DataToScreen(peptideCounts[i], ticValues[i], canvasWidth, canvasHeight);
+                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
 
                 Color markerColor = Color.FromRgb(200, 200, 200);
                 string cellType = null;
@@ -1576,7 +1576,7 @@ namespace SCPBrowser
                 if (ticValues[i] <= 0)
                     continue;
 
-                Point screenPos = _plotRenderer.DataToScreen(peptideCounts[i], ticValues[i], canvasWidth, canvasHeight);
+                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
 
                 Color markerColor = unassignedColor;
                 string plateName = null;
@@ -1656,7 +1656,7 @@ namespace SCPBrowser
                 if (ticValues[i] <= 0)
                     continue;
 
-                Point screenPos = _plotRenderer.DataToScreen(peptideCounts[i], ticValues[i], canvasWidth, canvasHeight);
+                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
 
                 Color markerColor = unassignedColor;
                 string condition = null;
@@ -1738,8 +1738,9 @@ namespace SCPBrowser
             double canvasWidth = PlotCanvas.ActualWidth;
             double canvasHeight = PlotCanvas.ActualHeight;
 
+            // The outline is kept in axis units (see CompleteLasso), mapped back without the clamp of the data rule.
             var transform = _viewTransform ?? _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
-            _selectionManager.RedrawSelectionFromDataCoordinates(dataPoint => transform.DataToScreen(dataPoint.X, dataPoint.Y));
+            _selectionManager.RedrawSelectionFromDataCoordinates(transform.AxisToScreen);
 
 
             if (updateSelection)
@@ -1817,9 +1818,11 @@ namespace SCPBrowser
             double canvasWidth = PlotCanvas.ActualWidth;
             double canvasHeight = PlotCanvas.ActualHeight;
 
+            // Kept in axis units (log10 in log-log): a vertex dragged outside the plot or below 1 maps back to where it
+            // was drawn, which the data rule (values below 1 drawn at 1) would not do.
             var transform = _viewTransform ?? _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             var dataCoordinates = _selectionManager.PolygonPointsScreen
-                .Select(transform.ScreenToData)
+                .Select(transform.ScreenToAxis)
                 .ToList();
 
             _selectionManager.StoreDataCoordinates(dataCoordinates);

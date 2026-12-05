@@ -122,5 +122,94 @@ namespace SCPBrowser.Tests.Plot
             Assert.Contains(cells, c => c.Lassoed);
             Assert.All(cells, c => Assert.Equal(c.Lassoed, c.InOutline));
         }
+
+        [Theory]
+        [InlineData("contaminant")]
+        [InlineData("celltype")]
+        [InlineData("condition")]
+        [InlineData("plate")]
+        public void PeptideTicDraw_PlacesEveryPointThroughOneTransform(string colourMode)
+        {
+            int built = Sta.Run(() =>
+            {
+                var data = SyntheticProject.Create(30, 20, seed: 171);
+                var runs = data.RawFileNames;
+                var options = new ScatterPlotOptions { UseLogLog = true };
+                switch (colourMode)
+                {
+                    case "celltype":
+                        options.UseCellTypeColoring = true;
+                        options.CellTypePredictions = runs.ToDictionary(r => r, r => new CellTypePredictionResult { TopCellType = "T" });
+                        options.CellTypeColorMap = new Dictionary<string, System.Windows.Media.Color> { ["T"] = System.Windows.Media.Colors.SteelBlue };
+                        break;
+                    case "condition":
+                        options.UseBioConditionColoring = true;
+                        options.BioConditionPerFile = runs.ToDictionary(r => r, r => "A");
+                        options.BioConditionColorMap = new Dictionary<string, System.Windows.Media.Color> { ["A"] = System.Windows.Media.Colors.SteelBlue };
+                        break;
+                    case "plate":
+                        options.UsePlateColoring = true;
+                        options.PlatePerFile = runs.ToDictionary(r => r, r => "Plate 1");
+                        options.PlateColorMap = new Dictionary<string, System.Windows.Media.Color> { ["Plate 1"] = System.Windows.Media.Colors.SteelBlue };
+                        break;
+                }
+                var plot = new ScatterPlotControl();
+                Layout(plot, 800, 600);
+                int before = PlotTransform.CreatedOnThisThread;
+                plot.UpdatePlot(data, options);
+                Assert.Equal(30, plot.DataPoints.Count);
+                return PlotTransform.CreatedOnThisThread - before;
+            });
+
+            Assert.Equal(1, built);
+        }
+
+        [Fact]
+        public void LogLogLassoVertexOutsideThePlot_StaysWhereItWasDrawn()
+        {
+            var (drawn, redrawn) = Sta.Run(() =>
+            {
+                // One run with a single peptide puts the log axis minimum at 1 (0 in log units), so a vertex dragged
+                // left of the plot lies below 1.
+                var data = SyntheticProject.Create(20, 40, seed: 172);
+                data.PeptideCountPerFile[data.RawFileNames[0]] = 1;
+                var options = new ScatterPlotOptions { UseLogLog = true };
+                var plot = new ScatterPlotControl();
+                Layout(plot, 800, 600);
+                plot.UpdatePlot(data, options);
+
+                var centre = plot.DataPoints.OrderBy(p => p.XScreen).ElementAt(10);
+                var polygon = new List<Point>
+                {
+                    new(10, centre.YScreen - 60),                 // left of the plot rectangle, captured mouse
+                    new(centre.XScreen + 40, centre.YScreen - 60),
+                    new(centre.XScreen + 40, centre.YScreen + 60),
+                    new(10, centre.YScreen + 60),
+                };
+                plot.SelectByLasso(polygon);
+                // Any redraw puts the outline back from the stored coordinates.
+                plot.UpdatePlot(data, options);
+                return (polygon, plot.LassoOutline.ToList());
+            });
+
+            Assert.Equal(drawn.Count, redrawn.Count);
+            for (int i = 0; i < drawn.Count; i++)
+            {
+                Assert.Equal(drawn[i].X, redrawn[i].X, 1e-6);
+                Assert.Equal(drawn[i].Y, redrawn[i].Y, 1e-6);
+            }
+        }
+
+        [Fact]
+        public void AxisUnits_RoundTripEverywhere_InsideOrOutsideThePlot()
+        {
+            var t = new PlotTransform(0, 4.1, 2, 9.3, logScale: true, 80, 20, 20, 60, inset: 0, 800, 600);
+            foreach (var screen in new[] { new Point(-30, 700), new Point(10, 15), new Point(400, 300), new Point(795, 590) })
+            {
+                Point back = t.AxisToScreen(t.ScreenToAxis(screen));
+                Assert.Equal(screen.X, back.X, 1e-9);
+                Assert.Equal(screen.Y, back.Y, 1e-9);
+            }
+        }
     }
 }

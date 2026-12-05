@@ -2871,10 +2871,10 @@ namespace SCPBrowser
 
 
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-
-                // Don't show error to user - this is a background operation
+                // A background operation: no dialog, but the Explorer header says the classification failed and why.
+                PeptideTicTab.ShowClassificationFailure(ex.GetBaseException().Message);
             }
         }
 

@@ -8,8 +8,8 @@ using SCPBrowser.Tests.Infrastructure;
 namespace SCPBrowser.Tests.State;
 
 /// <summary>
-/// The real main window, shown off screen on the shared STA thread, with a project opened the way the Open command
-/// opens it. Every member that touches the window must be called on the STA thread (inside <see cref="Sta.RunAsync(Func{Task})"/>).
+/// The real main window, created hidden on the shared STA thread (it never appears on the desktop), with a project
+/// opened the way the Open command opens it. Every member that touches the window must be called on the STA thread (inside <see cref="Sta.RunAsync(Func{Task})"/>).
 /// </summary>
 internal static class ProjectWindow
 {
@@ -76,20 +76,40 @@ internal static class ProjectWindow
         owner.GetType().GetField(name, Instance)?.GetValue(owner) as T
         ?? throw new InvalidOperationException($"{owner.GetType().Name}.{name} not found.");
 
-    /// <summary>Creates the main window and shows it off screen, so that it has a layout and keyboard input routes to it.</summary>
-    public static MainWindow Show()
+    /// <summary>
+    /// Creates the main window hidden: it lays out and draws but never appears on the desktop, and from here on every
+    /// message the program raises is recorded instead of shown (<see cref="AppMessageBox.Unattended"/>).
+    /// </summary>
+    public static MainWindow Create()
     {
-        var window = new MainWindow
-        {
-            WindowStartupLocation = WindowStartupLocation.Manual,
-            Left = -12000,
-            Top = -12000,
-            ShowActivated = false,
-            ShowInTaskbar = false,
-        };
-        window.Show();
-        return window;
+        AppMessageBox.Unattended = true;
+        return MainWindow.CreateHidden();
     }
+
+    /// <summary>Runs one script action on the window, through the same code a scripted run uses, and waits until it is idle.</summary>
+    public static Task RunActionAsync(MainWindow window, ScriptAction action) => ((IScriptHost)window).RunActionAsync(action);
+
+    /// <summary>Visible top-level windows of this process (the tests must leave none).</summary>
+    public static int VisibleWindowsOfThisProcess() => VisibleWindowsOf((uint)Environment.ProcessId);
+
+    /// <summary>Visible top-level windows of the process with this id.</summary>
+    public static int VisibleWindowsOf(uint processId)
+    {
+        int count = 0;
+        EnumWindows((hwnd, _) =>
+        {
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == processId && IsWindowVisible(hwnd))
+                count++;
+            return true;
+        }, IntPtr.Zero);
+        return count;
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
 
     /// <summary>Starts opening <paramref name="projectDbPath"/> through the same method the Open Project command calls.</summary>
     public static Task OpenAsync(MainWindow window, string projectDbPath)
@@ -108,12 +128,14 @@ internal static class ProjectWindow
 
     /// <summary>
     /// Presses <paramref name="key"/> on the window as the keyboard would: the key-down event routes through the window,
-    /// where its key bindings run their command only if the command can execute.
+    /// where its key bindings run their command only if the command can execute. Works on the hidden window.
     /// </summary>
     public static void PressKey(Window window, Key key)
     {
+        // A hidden window has a handle but may not report a presentation source through the visual tree.
         PresentationSource source = PresentationSource.FromVisual(window)
-            ?? throw new InvalidOperationException("The window is not shown.");
+            ?? System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(window).Handle)
+            ?? throw new InvalidOperationException("The window has no handle.");
         var preview = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key)
         {
             RoutedEvent = Keyboard.PreviewKeyDownEvent,

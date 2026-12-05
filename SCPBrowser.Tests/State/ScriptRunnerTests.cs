@@ -47,10 +47,10 @@ public sealed class ScriptRunnerTests(ITestOutputHelper output) : IDisposable
     }
 
     /// <summary>
-    /// The program itself, started as a user or a script starts it: five actions on a copy of GroundTruth2, then the
-    /// dump and one picture per tab, and the process ends with no window left.
+    /// The program itself, started as a script starts it: five actions on a copy of GroundTruth2, then the dump and one
+    /// picture per tab, and the process ends with no window left. Its window is hidden throughout.
     /// </summary>
-    [DataFact]
+    [BenchmarkFact]   // about a minute on a loaded machine; opt-in, as every test over 10 s
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void FiveActionScriptWritesTheDumpAndSixPicturesAndLeavesNoWindow()
     {
@@ -58,6 +58,7 @@ public sealed class ScriptRunnerTests(ITestOutputHelper output) : IDisposable
         string scriptPath = Path.Combine(_folder, "five.json");
         File.WriteAllText(scriptPath, JsonSerializer.Serialize(new
         {
+            timeLimitMinutes = 4,
             actions = new object[]
             {
                 new { @do = "open", project },
@@ -70,32 +71,25 @@ public sealed class ScriptRunnerTests(ITestOutputHelper output) : IDisposable
         }));
         string dump = Path.Combine(_folder, "out", "state.json");
 
-        string exe = Path.Combine(AppContext.BaseDirectory, "SCPBrowser.exe");
-        var start = new ProcessStartInfo(exe)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
-        foreach (string arg in new[] { "--script", scriptPath, "--dump", dump })
-            start.ArgumentList.Add(arg);
-
-        using Process process = Process.Start(start)!;
-        string stdout = process.StandardOutput.ReadToEndAsync().Result;
-        if (!process.WaitForExit(TimeSpan.FromMinutes(5)))
-        {
-            process.Kill(entireProcessTree: true);
-            Assert.Fail("The scripted run did not end within 5 minutes.");
-        }
-        output.WriteLine(stdout);
+        // Hidden window, no console, messages recorded: nothing of this run reaches the desktop. Its own time limit ends
+        // it within the limit set in the script; the helper kills it, whole tree, if even that fails.
+        ChildProcess.Result result = ChildProcess.Run(Path.Combine(AppContext.BaseDirectory, "SCPBrowser.exe"),
+            ["--script", scriptPath, "--dump", dump, "--perf", Path.Combine(_folder, "perf.log")], TimeSpan.FromMinutes(5));
+        if (File.Exists(Path.Combine(_folder, "perf.log")))
+            output.WriteLine(File.ReadAllText(Path.Combine(_folder, "perf.log")));
+        output.WriteLine(result.Output);
+        output.WriteLine(result.Errors);
+        Assert.False(result.WindowSeen, "The scripted run showed a window on the desktop (it was killed at once).");
+        Assert.False(result.TimedOut, "The scripted run did not end within 5 minutes.");
 
         Assert.True(File.Exists(dump), "No dump was written.");
         using var report = JsonDocument.Parse(File.ReadAllText(dump));
         JsonElement root = report.RootElement;
-        output.WriteLine(File.ReadAllText(dump)[..Math.Min(4000, (int)new FileInfo(dump).Length)]);
+        foreach (string part in new[] { "exitCode", "error", "doing", "pictures", "pictureErrors", "messageBoxes", "windowsLeftOpen", "finished" })
+            if (root.TryGetProperty(part, out JsonElement value))
+                output.WriteLine($"{part}: {value}");
 
-        Assert.Equal(0, process.ExitCode);
+        Assert.Equal(0, result.ExitCode);
         Assert.Equal(0, root.GetProperty("exitCode").GetInt32());
         Assert.Equal(0, root.GetProperty("windowsLeftOpen").GetInt32());
         Assert.All(root.GetProperty("steps").EnumerateArray(), s => Assert.True(s.GetProperty("ok").GetBoolean(), s.ToString()));

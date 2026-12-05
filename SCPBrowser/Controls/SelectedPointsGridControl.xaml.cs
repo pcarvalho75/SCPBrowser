@@ -144,6 +144,22 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>
+        /// Ticks or unticks a run's include box as a click on it does: the row changes and RunInclusionChanged is raised.
+        /// False when the run is not in the grid (only selected points are listed).
+        /// </summary>
+        internal bool SetRunIncluded(string runName, bool included)
+        {
+            var data = _currentGridData?.FirstOrDefault(d => d.RunName == runName);
+            if (data == null)
+                return false;
+            data.IsIncluded = included;
+            SelectedPointsGrid.Items.Refresh();
+            RunInclusionChanged?.Invoke(this, new RunInclusionChangedEventArgs { RawFileId = data.RawFileId, RunName = data.RunName, IsIncluded = included });
+            UpdateClearExclusionsVisibility();
+            return true;
+        }
+
         private void ClearExclusionsButton_Click(object sender, RoutedEventArgs e)
         {
             int excludedHere = _currentGridData?.Count(d => !d.IsIncluded) ?? 0;

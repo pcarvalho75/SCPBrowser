@@ -251,7 +251,8 @@ namespace SCPBrowser.Services
             int minMarkers = await GetMinMarkersAsync();
 
             var levels = await BuildCellGeneLevelsAsync(progress);
-            var cellGenes = HighExpressionGenes(levels, await GetExprTopPctAsync() / 100.0, await GetExprGatePctAsync() / 100.0);
+            int topPercent = await GetExprTopPctAsync(), gatePercent = await GetExprGatePctAsync();
+            var cellGenes = HighExpressionGenes(levels, topPercent / 100.0, gatePercent / 100.0);
 
             progress?.Report($"Classifying {cellGenes.Count} cells...");
             var assignments = Classify(cellGenes, classes, minMarkers);
@@ -285,11 +286,12 @@ namespace SCPBrowser.Services
                 // Clear first, exactly as the profile-classifier path does. Without this, a marker run covering a
                 // different raw-file set than a previous run leaves the other method's rows behind (raw_file_id is
                 // UNIQUE, so INSERT OR REPLACE only overwrites the overlap) and the table ends up mixing methods.
-                await svc.DeleteAllCellTypeClassificationsAsync(importId.Value);
+                await svc.DeleteAllCellTypeClassificationsAsync();
                 // Tag explicitly. The parameter defaults to "Standard", which made these rows indistinguishable
                 // from CellTypePredictor output - so on the next project open the manager adopted "Standard",
                 // served the marker rows as profile-classifier results, and exported fabricated metric columns.
-                await svc.SaveCellTypeClassificationsAsync(importId.Value, predictions, MarkerScorerMethod);
+                await svc.SaveCellTypeClassificationsAsync(predictions, MarkerScorerMethod,
+                    ClassificationParameters.ForMarkerPanels(classes, minMarkers, topPercent, gatePercent));
             }
 
             progress?.Report("Done.");

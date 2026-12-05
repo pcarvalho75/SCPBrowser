@@ -1,0 +1,246 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using SCPBrowser.Services;
+using SCPBrowser.Tests.Infrastructure;
+using Xunit.Abstractions;
+
+namespace SCPBrowser.Tests.Classification;
+
+/// <summary>
+/// A stored classification is complete: every cell type the classifier scored for a run is stored with all its values
+/// (the pooled score, the profile correlation, the method's other channels, marker coverage, marker and prior
+/// adjustments) in the order the classifier listed them, and the run's row carries the call's marker coverage and
+/// adjustments, the method and the parameters of the pass.
+/// </summary>
+public class StoredResultTests(ITestOutputHelper output)
+{
+    private sealed record StoredScore(string Run, string CellType, int Rank, double Composite, double Spearman, double Specificity,
+        double PValue, double Coverage, double MarkerAdjustment, double PriorAdjustment, double SignatureRank, double Auroc, double Detection);
+
+    private sealed record StoredRow(string Run, string CellType, string Method, double Coverage, double MarkerAdjustment,
+        double PriorAdjustment, string Parameters);
+
+    private static async Task<(ProteomicsData data, string path, CellTypeClassificationManager manager)> ProjectAsync(string method)
+    {
+        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 8, genes: 200, seed: 21);
+        string path = await TestProjects.CreateWithReferenceAsync(
+            TestProjects.Reference(Enumerable.Range(0, 200).Select(TestProjects.Gene).ToList(), ["C0", "C1", "C2"]));
+        await TestProjects.AddRunsAsync(path, data.RawFileNames, method);
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+        return (data, path, manager);
+    }
+
+    private static double Real(SqliteDataReader r, int i) => r.IsDBNull(i) ? double.NaN : r.GetDouble(i);
+
+    private static async Task<List<StoredScore>> ReadScoresAsync(string path)
+    {
+        var rows = new List<StoredScore>();
+        using var connection = new SqliteConnection($"Data Source={path}");
+        await connection.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = $@"
+            SELECT rf.raw_file_name, s.cell_type, s.score_rank, s.composite_score, s.spearman_correlation, s.specificity_score,
+                   s.hypergeometric_pvalue, s.marker_coverage, s.key_marker_adjustment, s.prior_adjustment,
+                   s.signature_rank, s.auroc, s.detection_log_likelihood
+            FROM {CellTypeClassificationService.ClassScoresTable} s JOIN raw_files rf ON rf.raw_file_id = s.raw_file_id
+            ORDER BY rf.raw_file_name, s.score_rank";
+        using var r = await command.ExecuteReaderAsync();
+        while (await r.ReadAsync())
+            rows.Add(new StoredScore(r.GetString(0), r.GetString(1), r.GetInt32(2), Real(r, 3), Real(r, 4), Real(r, 5), Real(r, 6),
+                                     Real(r, 7), Real(r, 8), Real(r, 9), Real(r, 10), Real(r, 11), Real(r, 12)));
+        SqliteConnection.ClearPool(connection);
+        return rows;
+    }
+
+    private static async Task<List<StoredRow>> ReadRowsAsync(string path)
+    {
+        var rows = new List<StoredRow>();
+        using var connection = new SqliteConnection($"Data Source={path}");
+        await connection.OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+            SELECT rf.raw_file_name, c.predicted_cell_type, c.scorer_method, c.marker_coverage, c.key_marker_adjustment,
+                   c.prior_adjustment, c.parameters
+            FROM raw_file_cell_type_classifications c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id
+            ORDER BY rf.raw_file_name";
+        using var r = await command.ExecuteReaderAsync();
+        while (await r.ReadAsync())
+            rows.Add(new StoredRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5),
+                                   r.IsDBNull(6) ? null : r.GetString(6)));
+        SqliteConnection.ClearPool(connection);
+        return rows;
+    }
+
+    /// <summary>Equal to the last bit, NaN included (a value the method did not compute is stored as NULL).</summary>
+    private static void Same(double expected, double actual) =>
+        Assert.Equal(BitConverter.DoubleToInt64Bits(expected), BitConverter.DoubleToInt64Bits(actual));
+
+    [Fact]
+    public async Task EveryClassOfEveryRunIsStoredWithTheClassifiersOwnValues()
+    {
+        var (data, path, manager) = await ProjectAsync("Quantitative");
+
+        var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, forceRecompute: true);
+
+        var scores = await ReadScoresAsync(path);
+        Assert.Equal(data.RawFileNames.Count * 3, scores.Count);
+        foreach (var (run, prediction) in predictions)
+        {
+            var stored = scores.Where(s => s.Run == run).ToList();
+            Assert.Equal(prediction.Scores.Keys, stored.Select(s => s.CellType));        // the classifier's order, the call first
+            Assert.Equal(prediction.TopCellType, stored[0].CellType);
+            foreach (var s in stored)
+            {
+                var score = prediction.Scores[s.CellType];
+                Same(score.CompositeScore, s.Composite);
+                Same(score.SpearmanCorrelation, s.Spearman);
+                Assert.Equal(4, score.Channels.Length);
+                Same(score.Channels[0], s.Spearman);
+                Same(score.Channels[1], s.SignatureRank);
+                Same(score.Channels[2], s.Auroc);
+                Same(score.Channels[3], s.Detection);
+            }
+        }
+
+        var rows = await ReadRowsAsync(path);
+        Assert.Equal(data.RawFileNames.Count, rows.Count);
+        Assert.All(rows, row => Assert.Equal("Quantitative", row.Method));
+        using var parameters = JsonDocument.Parse(rows[0].Parameters);
+        Assert.Equal("Quantitative", parameters.RootElement.GetProperty("method").GetString());
+        Assert.Equal(["C0", "C1", "C2"], parameters.RootElement.GetProperty("reference_classes").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal([1.0, 1.0, 1.0, 1.0], parameters.RootElement.GetProperty("channel_weights").EnumerateArray().Select(e => e.GetDouble()));
+        Assert.All(rows, row => Assert.Equal(rows[0].Parameters, row.Parameters));
+        output.WriteLine(rows[0].Parameters);
+    }
+
+    [Fact]
+    public async Task TheStandardMethodStoresItsPerClassValuesAndNoChannels()
+    {
+        var (data, path, manager) = await ProjectAsync("Standard");
+
+        var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, forceRecompute: true);
+
+        var scores = await ReadScoresAsync(path);
+        Assert.Equal(data.RawFileNames.Count * 3, scores.Count);
+        foreach (var s in scores)
+        {
+            var score = predictions[s.Run].Scores[s.CellType];
+            Same(score.CompositeScore, s.Composite);
+            Same(score.SpearmanCorrelation, s.Spearman);
+            Same(score.SpecificityScore, s.Specificity);
+            Same(score.HypergeometricPValue, s.PValue);
+            Same(score.MarkerCoverage, s.Coverage);
+            Assert.True(double.IsNaN(s.SignatureRank) && double.IsNaN(s.Auroc) && double.IsNaN(s.Detection));
+        }
+        Assert.All(scores.Where(s => s.Rank == 0), s => Assert.Equal(predictions[s.Run].TopCellType, s.CellType));
+
+        var rows = await ReadRowsAsync(path);
+        Assert.All(rows, row => Same(predictions[row.Run].TopScore.MarkerCoverage, row.Coverage));
+        using var parameters = JsonDocument.Parse(rows[0].Parameters);
+        Assert.Equal("Standard", parameters.RootElement.GetProperty("method").GetString());
+        Assert.Equal(CellTypePredictor.TSpearman, parameters.RootElement.GetProperty("softmax_temperatures").GetProperty("spearman").GetDouble());
+    }
+
+    [Fact]
+    public async Task KeyMarkersAndPriorsAreStoredOnTheRowAndForEveryClass()
+    {
+        var (data, path, manager) = await ProjectAsync("Quantitative");
+        var markers = new Dictionary<string, HashSet<string>> { ["C1"] = [TestProjects.Gene(1), TestProjects.Gene(4), "NOTINDATA"] };
+        var priors = new Dictionary<string, double> { ["C2"] = 3.0 };
+
+        var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, keyMarkers: markers,
+                                                                     forceRecompute: true, priorWeights: priors);
+
+        // The prior term of each class: ln(weight / total / uniform), with weights 1, 1 and 3.
+        var expectedPrior = new Dictionary<string, double> { ["C0"] = Math.Log(0.2 * 3), ["C1"] = Math.Log(0.2 * 3), ["C2"] = Math.Log(0.6 * 3) };
+        var scores = await ReadScoresAsync(path);
+        Assert.Equal(data.RawFileNames.Count * 3, scores.Count);
+        foreach (var s in scores)
+        {
+            Assert.Equal(expectedPrior[s.CellType], s.PriorAdjustment, 12);
+            Same(predictions[s.Run].Scores[s.CellType].KeyMarkerAdjustment, s.MarkerAdjustment);
+            if (s.CellType != "C1") Assert.Equal(0.0, s.MarkerAdjustment);
+        }
+        Assert.Contains(scores, s => s.CellType == "C1" && s.MarkerAdjustment != 0.0);
+
+        foreach (var row in await ReadRowsAsync(path))
+        {
+            Same(predictions[row.Run].TopScore.KeyMarkerAdjustment, row.MarkerAdjustment);
+            Assert.Equal(expectedPrior[row.CellType], row.PriorAdjustment, 12);
+            using var parameters = JsonDocument.Parse(row.Parameters);
+            Assert.Equal(["GENE0001", "GENE0004", "NOTINDATA"],
+                         parameters.RootElement.GetProperty("key_markers").GetProperty("C1").EnumerateArray().Select(e => e.GetString()));
+            Assert.Equal(3.0, parameters.RootElement.GetProperty("prior_weights").GetProperty("C2").GetDouble());
+        }
+    }
+
+    [Fact]
+    public async Task ClearingTheClassificationsClearsTheirClassValues()
+    {
+        var (data, path, manager) = await ProjectAsync("Quantitative");
+        await manager.GetOrComputePredictionsAsync(data, path, importId: 1, forceRecompute: true);
+        Assert.NotEmpty(await ReadScoresAsync(path));
+
+        await new CellTypeClassificationService(path).DeleteAllCellTypeClassificationsAsync();
+
+        Assert.Empty(await ReadScoresAsync(path));
+        Assert.Empty(await ReadRowsAsync(path));
+    }
+
+    [Fact]
+    public async Task RemovingAConditionRemovesTheClassValuesOfItsRuns()
+    {
+        var (data, path, manager) = await ProjectAsync("Quantitative");
+        await manager.GetOrComputePredictionsAsync(data, path, importId: 1, forceRecompute: true);
+        using (var connection = new SqliteConnection($"Data Source={path}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE raw_files SET biological_condition = substr(raw_file_name, 1, 2)";
+            await command.ExecuteNonQueryAsync();
+            SqliteConnection.ClearPool(connection);
+        }
+
+        await new ParquetDataService(path).DeleteConditionCascadeAsync("C0");
+
+        var scores = await ReadScoresAsync(path);
+        Assert.DoesNotContain(scores, s => s.Run.StartsWith("C0", StringComparison.Ordinal));
+        Assert.Equal(16 * 3, scores.Count);
+        using (var connection = new SqliteConnection($"Data Source={path}"))
+        {
+            await connection.OpenAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT COUNT(*) FROM {CellTypeClassificationService.ClassScoresTable}";
+            Assert.Equal(16L * 3, (long)(await command.ExecuteScalarAsync())!);   // no orphan rows either
+            SqliteConnection.ClearPool(connection);
+        }
+    }
+
+    [DataFact]
+    public async Task AClassificationOfGroundTruth2StoresEveryCellTimesEveryClass()
+    {
+        // The 90 cells of the five benchmark classes, classified against a reference built from them.
+        var all = GroundTruth2.Data;
+        var cells = all.RawFileNames.Where(run => GroundTruth2.Classes.Contains(all.BiologicalConditionPerFile[run])).ToList();
+        var data = new ProteomicsData { TotalRawFiles = cells.Count };
+        data.RawFileNames.AddRange(cells);
+        foreach (string run in cells) data.BiologicalConditionPerFile[run] = all.BiologicalConditionPerFile[run];
+        foreach (var (protein, perRun) in all.ProteinQuantMatrix)
+            data.ProteinQuantMatrix[protein] = perRun.Where(kv => data.BiologicalConditionPerFile.ContainsKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+        foreach (var (protein, gene) in all.ProteinToGeneMap) data.ProteinToGeneMap[protein] = gene;
+        string path = await TestProjects.CreateWithReferenceAsync(
+            TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, data.BiologicalConditionPerFile)));
+        await TestProjects.AddRunsAsync(path, cells, "Quantitative");
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+
+        var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, forceRecompute: true);
+
+        var scores = await ReadScoresAsync(path);
+        output.WriteLine($"{predictions.Count} cells, {scores.Count} stored class rows");
+        Assert.Equal(90, predictions.Count);
+        Assert.Equal(450, scores.Count);
+        Assert.Equal(90, (await ReadRowsAsync(path)).Count);
+    }
+}

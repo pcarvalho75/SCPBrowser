@@ -17,13 +17,79 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Saves cell type classifications to the database
+        /// Per-class values of every stored call: one row per run and cell type the classifier scored, in the order it
+        /// listed them (rank 0 is the call). A value the method does not compute, or that was not a number, is NULL.
         /// </summary>
-        public async Task SaveCellTypeClassificationsAsync(int importId, Dictionary<string, CellTypePredictionResult> predictions,
-            string scorerMethod = "Standard")
+        public const string ClassScoresTable = "raw_file_cell_type_scores";
+
+        /// <summary>
+        /// Creates the per-class table and adds the columns of a complete stored call to the classifications table of a
+        /// project made before they existed. Safe to run on every save.
+        /// </summary>
+        internal static async Task EnsureStoredResultSchemaAsync(SqliteConnection connection)
+        {
+            using (var create = connection.CreateCommand())
+            {
+                create.CommandText = $@"
+                    CREATE TABLE IF NOT EXISTS {ClassScoresTable} (
+                        raw_file_id INTEGER NOT NULL,
+                        cell_type TEXT NOT NULL,
+                        score_rank INTEGER NOT NULL,
+                        composite_score REAL,
+                        spearman_correlation REAL,
+                        specificity_score REAL,
+                        hypergeometric_pvalue REAL,
+                        marker_coverage REAL,
+                        key_marker_adjustment REAL,
+                        prior_adjustment REAL,
+                        signature_rank REAL,
+                        auroc REAL,
+                        detection_log_likelihood REAL,
+                        PRIMARY KEY (raw_file_id, cell_type),
+                        FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id) ON DELETE CASCADE
+                    )";
+                await create.ExecuteNonQueryAsync();
+            }
+
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var info = connection.CreateCommand())
+            {
+                info.CommandText = "PRAGMA table_info(raw_file_cell_type_classifications)";
+                using var reader = await info.ExecuteReaderAsync();
+                while (await reader.ReadAsync()) columns.Add(reader.GetString(1));
+            }
+            foreach (var (name, type) in new[]
+            {
+                ("marker_coverage", "REAL NOT NULL DEFAULT 0.0"),
+                ("key_marker_adjustment", "REAL NOT NULL DEFAULT 0.0"),
+                ("prior_adjustment", "REAL NOT NULL DEFAULT 0.0"),
+                ("parameters", "TEXT"),
+            })
+            {
+                if (columns.Contains(name)) continue;
+                using var alter = connection.CreateCommand();
+                alter.CommandText = $"ALTER TABLE raw_file_cell_type_classifications ADD COLUMN {name} {type}";
+                await alter.ExecuteNonQueryAsync();
+            }
+        }
+
+        private static object DbValue(double value) => double.IsNaN(value) ? DBNull.Value : value;
+
+        private static double Finite(double value, double fallback) => double.IsNaN(value) ? fallback : value;
+
+        /// <summary>
+        /// Saves cell type classifications to the database: per run the call with its method, its marker coverage, its
+        /// marker and prior adjustments and the parameters of the pass, and per run and cell type every value the
+        /// classifier computed (<see cref="ClassScoresTable"/>).
+        /// </summary>
+        /// <param name="parameters">What the pass was run with (reference classes, the method's settings, key markers,
+        /// priors, exclusions), stored on every row; null when unknown.</param>
+        public async Task SaveCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
+            string scorerMethod = "Standard", string parameters = null)
         {
             await WithConnectionAsync(async connection =>
             {
+                await EnsureStoredResultSchemaAsync(connection);
                 using (var transaction = connection.BeginTransaction())
                 {
                     try
@@ -44,8 +110,28 @@ namespace SCPBrowser.Services
                         {
                             insertCmd.CommandText = @"
                                 INSERT OR REPLACE INTO raw_file_cell_type_classifications
-                                (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method, classified_at)
-                                VALUES (@rawFileId, @cellType, @compositeScore, @spearman, @specificity, @pvalue, @confidence, @scorerMethod, @timestamp)";
+                                (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method, classified_at,
+                                 marker_coverage, key_marker_adjustment, prior_adjustment, parameters)
+                                VALUES (@rawFileId, @cellType, @compositeScore, @spearman, @specificity, @pvalue, @confidence, @scorerMethod, @timestamp,
+                                 @coverage, @markerAdjustment, @priorAdjustment, @parameters)";
+
+                            using var clearScores = connection.CreateCommand();
+                            clearScores.CommandText = $"DELETE FROM {ClassScoresTable} WHERE raw_file_id = @rawFileId";
+                            var clearId = clearScores.Parameters.Add("@rawFileId", SqliteType.Integer);
+
+                            using var insertScore = connection.CreateCommand();
+                            insertScore.CommandText = $@"
+                                INSERT INTO {ClassScoresTable}
+                                (raw_file_id, cell_type, score_rank, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue,
+                                 marker_coverage, key_marker_adjustment, prior_adjustment, signature_rank, auroc, detection_log_likelihood)
+                                VALUES (@rawFileId, @cellType, @rank, @composite, @spearman, @specificity, @pvalue,
+                                 @coverage, @markerAdjustment, @priorAdjustment, @signatureRank, @auroc, @detection)";
+                            var scoreParameters = new[] { "@rawFileId", "@cellType", "@rank", "@composite", "@spearman", "@specificity", "@pvalue",
+                                                          "@coverage", "@markerAdjustment", "@priorAdjustment", "@signatureRank", "@auroc", "@detection" }
+                                .ToDictionary(n => n, n => insertScore.Parameters.Add(n, SqliteType.Real));
+                            scoreParameters["@rawFileId"].SqliteType = SqliteType.Integer;
+                            scoreParameters["@cellType"].SqliteType = SqliteType.Text;
+                            scoreParameters["@rank"].SqliteType = SqliteType.Integer;
 
                             foreach (var kvp in predictions)
                             {
@@ -79,9 +165,36 @@ namespace SCPBrowser.Services
                                 insertCmd.Parameters.AddWithValue("@confidence", double.IsNaN(prediction.Confidence) ? 0.0 : prediction.Confidence);
                                 insertCmd.Parameters.AddWithValue("@scorerMethod", scorerMethod ?? "Standard");
                                 insertCmd.Parameters.AddWithValue("@timestamp", DateTime.UtcNow.ToString("o"));
+                                insertCmd.Parameters.AddWithValue("@coverage", Finite(prediction.TopScore?.MarkerCoverage ?? 0.0, 0.0));
+                                insertCmd.Parameters.AddWithValue("@markerAdjustment", Finite(prediction.TopScore?.KeyMarkerAdjustment ?? 0.0, 0.0));
+                                insertCmd.Parameters.AddWithValue("@priorAdjustment", Finite(prediction.TopScore?.PriorAdjustment ?? 0.0, 0.0));
+                                insertCmd.Parameters.AddWithValue("@parameters", (object)parameters ?? DBNull.Value);
 
                                 await insertCmd.ExecuteNonQueryAsync();
                                 savedCount++;
+
+                                clearId.Value = rawFileId;
+                                await clearScores.ExecuteNonQueryAsync();
+                                int rank = 0;
+                                foreach (var (scoredType, score) in prediction.Scores ?? new Dictionary<string, CellTypeScore>())
+                                {
+                                    if (scoredType == null || score == null) continue;
+                                    double Channel(int i) => score.Channels != null && score.Channels.Length > i ? score.Channels[i] : double.NaN;
+                                    scoreParameters["@rawFileId"].Value = rawFileId;
+                                    scoreParameters["@cellType"].Value = scoredType;
+                                    scoreParameters["@rank"].Value = rank++;
+                                    scoreParameters["@composite"].Value = DbValue(score.CompositeScore);
+                                    scoreParameters["@spearman"].Value = DbValue(score.SpearmanCorrelation);
+                                    scoreParameters["@specificity"].Value = DbValue(score.SpecificityScore);
+                                    scoreParameters["@pvalue"].Value = DbValue(score.HypergeometricPValue);
+                                    scoreParameters["@coverage"].Value = DbValue(score.MarkerCoverage);
+                                    scoreParameters["@markerAdjustment"].Value = DbValue(score.KeyMarkerAdjustment);
+                                    scoreParameters["@priorAdjustment"].Value = DbValue(score.PriorAdjustment);
+                                    scoreParameters["@signatureRank"].Value = DbValue(Channel(1));
+                                    scoreParameters["@auroc"].Value = DbValue(Channel(2));
+                                    scoreParameters["@detection"].Value = DbValue(Channel(3));
+                                    await insertScore.ExecuteNonQueryAsync();
+                                }
                             }
                         }
 
@@ -100,7 +213,7 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Loads cell type classifications from the database
         /// </summary>
-        public async Task<Dictionary<string, CellTypePredictionResult>> LoadCellTypeClassificationsAsync(int importId)
+        public async Task<Dictionary<string, CellTypePredictionResult>> LoadCellTypeClassificationsAsync()
         {
             var rows = await QueryAsync(@"
                 SELECT rf.raw_file_name, c.predicted_cell_type,
@@ -142,12 +255,22 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Deletes all cell type classifications for a given import
+        /// Deletes every stored classification of the project, with its per-class values
         /// </summary>
-        public async Task DeleteAllCellTypeClassificationsAsync(int importId)
+        public async Task DeleteAllCellTypeClassificationsAsync()
         {
-            int deletedCount = await ExecuteNonQueryAsync("DELETE FROM raw_file_cell_type_classifications");
-
+            await WithConnectionAsync(async connection =>
+            {
+                await EnsureStoredResultSchemaAsync(connection);
+                using var transaction = connection.BeginTransaction();
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = $"DELETE FROM {ClassScoresTable}; DELETE FROM raw_file_cell_type_classifications;";
+                    await command.ExecuteNonQueryAsync();
+                }
+                transaction.Commit();
+            });
         }
 
         /// <summary>

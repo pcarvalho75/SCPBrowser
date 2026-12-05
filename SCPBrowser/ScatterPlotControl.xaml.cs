@@ -146,6 +146,7 @@ namespace SCPBrowser
 
         public event EventHandler<PlotSelectionChangedEventArgs> SelectionChanged;
         public event EventHandler<PointInteractionEventArgs> PointHovered;
+        public event EventHandler<PointInteractionEventArgs> PointClicked;
         public double? LabelPurity => _labelPurity;
         public IReadOnlyList<DataPoint> DataPoints => _dataPoints;
         public bool NeedsPcaCompute => _pcaResult == null;
@@ -2432,7 +2433,7 @@ namespace SCPBrowser
             return dataPoints;
         }
 
-        private void RedrawSelectionFromDataCoordinates()
+        private void RedrawSelectionFromDataCoordinates(bool updateSelection = true)
         {
             var stackTrace = new System.Diagnostics.StackTrace();
             var callingMethod = stackTrace.GetFrame(1)?.GetMethod()?.Name;
@@ -2450,7 +2451,8 @@ namespace SCPBrowser
                 dataPoint => _plotRenderer.DataToScreen(dataPoint.X, dataPoint.Y, canvasWidth, canvasHeight));
 
 
-            UpdateSelectionVisuals();
+            if (updateSelection)
+                UpdateSelectionVisuals();
         }
 
         private void UpdateSelectionVisuals()
@@ -2500,12 +2502,16 @@ namespace SCPBrowser
             if (!_selectionManager.IsDrawing)
                 return;
 
+            Point position = e.GetPosition(PlotCanvas);
+            var path = _selectionManager.PolygonPointsScreen;
+            bool shortClick = path.Count == 1 && (path[0] - position).Length <= 3;
             PlotCanvas.ReleaseMouseCapture();
             _selectionManager.FinishDrawing();
 
             if (_selectionManager.PolygonPointsScreen.Count < 3)
             {
-                ClearSelection();
+                if (!shortClick || !TryActivatePoint(position))
+                    ClearSelection();
                 return;
             }
 
@@ -2531,26 +2537,7 @@ namespace SCPBrowser
                 return;
             }
 
-            if (_dataPoints.Count == 0)
-                return;
-
-            DataPoint closest = null;
-            double closestDistance = double.MaxValue;
-
-            foreach (var point in _dataPoints)
-            {
-                double dx = point.XScreen - mousePos.X;
-                double dy = point.YScreen - mousePos.Y;
-                double distance = Math.Sqrt(dx * dx + dy * dy);
-
-                if (distance < closestDistance)
-                {
-                    closestDistance = distance;
-                    closest = point;
-                }
-            }
-
-            if (closestDistance <= HoverTolerance && closest != null)
+            if (FindPointAt(mousePos) is { } closest)
             {
                 ShowHoverEffectAndTooltip(closest, mousePos);
                 PointHovered?.Invoke(this, new PointInteractionEventArgs { DataPoint = closest });
@@ -2562,6 +2549,33 @@ namespace SCPBrowser
             }
         }
 
+        private bool TryActivatePoint(Point position)
+        {
+            if (FindPointAt(position) is not { } point)
+                return false;
+
+            RedrawSelectionFromDataCoordinates(updateSelection: false);
+            PointClicked?.Invoke(this, new PointInteractionEventArgs { DataPoint = point });
+            return true;
+        }
+
+        private DataPoint? FindPointAt(Point position)
+        {
+            DataPoint? closest = null;
+            double bestDistanceSquared = HoverTolerance * HoverTolerance;
+            foreach (var point in _dataPoints)
+            {
+                double dx = point.XScreen - position.X;
+                double dy = point.YScreen - position.Y;
+                double distanceSquared = dx * dx + dy * dy;
+                if (distanceSquared < bestDistanceSquared || (closest == null && distanceSquared == bestDistanceSquared))
+                {
+                    bestDistanceSquared = distanceSquared;
+                    closest = point;
+                }
+            }
+            return closest;
+        }
 
 
         private void ShowHoverEffectAndTooltip(DataPoint point, Point mousePos)

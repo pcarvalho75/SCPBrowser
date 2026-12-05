@@ -41,6 +41,7 @@ namespace SCPBrowser
         private BioTessera.GO.GoStatusService _goStatusService;
         private bool _bioTesseraNeedsUpdate = false;
         private bool _bioTesseraRefreshing;
+        private string? _bioTesseraAtlasCell;
         private ViewMode? _bioTesseraModeBeforeLasso;
         private readonly BioTesseraSettings _defaultBioTesseraSettings;
         private readonly SemaphoreSlim _bioTesseraSettingsGate = new(1, 1);
@@ -94,6 +95,7 @@ namespace SCPBrowser
             // Subscribe to PeptideTicTab events
             PeptideTicTab.CellTypePredictionsRequested += PeptideTicTab_CellTypePredictionsRequested;
             PeptideTicTab.SelectionChangedForBioTessera += PeptideTicTab_SelectionChangedForBioTessera;
+            PeptideTicTab.BioTesseraCellClicked += PeptideTicTab_BioTesseraCellClicked;
             BioTesseraTab.Viewer.CellSelected += BioTesseraViewer_CellSelected;
             BioTesseraTab.GenerationCompleted += (_, result) =>
             {
@@ -978,6 +980,7 @@ namespace SCPBrowser
         private async Task RestoreBioTesseraSettingsAsync(ProjectDatabaseService database)
         {
             _bioTesseraModeBeforeLasso = null;
+            _bioTesseraAtlasCell = null;
             await _bioTesseraSettingsGate.WaitAsync();
             try
             {
@@ -2389,11 +2392,23 @@ namespace SCPBrowser
             _bioTesseraRefreshing = true;
             try
             {
-                while (_hasOpenProject && !_projectLoadInProgress && _bioTesseraNeedsUpdate
+                while (_hasOpenProject && !_projectLoadInProgress
                        && ReferenceEquals(MainTabControl.SelectedItem, BioTesseraTabItem))
                 {
-                    _bioTesseraNeedsUpdate = false;
-                    await UpdateBioTesseraTabAsync();
+                    if (_bioTesseraNeedsUpdate)
+                    {
+                        _bioTesseraNeedsUpdate = false;
+                        await UpdateBioTesseraTabAsync();
+                    }
+                    else if (_bioTesseraAtlasCell is { } runId)
+                    {
+                        _bioTesseraAtlasCell = null;
+                        BioTesseraTab.ShowAtlasCell(runId);
+                    }
+                    else
+                    {
+                        break;
+                    }
                 }
             }
             finally
@@ -2637,6 +2652,16 @@ namespace SCPBrowser
         private async void PeptideTicTab_SelectionChangedForBioTessera(object? sender, EventArgs e)
         {
             _bioTesseraNeedsUpdate = true;
+            await RefreshBioTesseraWhenVisibleAsync();
+        }
+
+        private async void PeptideTicTab_BioTesseraCellClicked(object? sender, string runId)
+        {
+            if (!_hasOpenProject || _projectLoadInProgress || !BioTesseraTabItem.IsEnabled)
+                return;
+
+            _bioTesseraAtlasCell = runId;
+            MainTabControl.SelectedItem = BioTesseraTabItem;
             await RefreshBioTesseraWhenVisibleAsync();
         }
 

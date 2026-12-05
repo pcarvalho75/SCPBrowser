@@ -38,6 +38,7 @@ namespace SCPBrowser
 
         public event EventHandler CellTypePredictionsRequested;
         public event EventHandler SelectionChangedForBioTessera;
+        public event EventHandler<string> BioTesseraCellClicked;
         private bool _bioTesseraUsesKMeans;
         private string? _moduleName;
         public event EventHandler<RunInclusionChangedEventArgs> RunInclusionChanged;
@@ -302,6 +303,7 @@ namespace SCPBrowser
             PlotGroupBox.SizeChanged += (_, e) => PlotHeaderPanel.MaxWidth = Math.Max(120, e.NewSize.Width - 32);
 
             ScatterPlot.SelectionChanged += ScatterPlot_SelectionChanged;
+            ScatterPlot.PointClicked += ScatterPlot_PointClicked;
             SelectedPointsGridPanel.GridSelectionChanged += SelectedPointsGridPanel_GridSelectionChanged;
 
             SelectedPointsGridPanel.RunInclusionChanged += SelectedPointsGridPanel_RunInclusionChanged;
@@ -2648,6 +2650,12 @@ namespace SCPBrowser
 
         public bool HasBioTesseraLasso => ScatterPlot.HasPolygonSelection();
         public IReadOnlySet<string> BioTesseraExcludedRuns => _excludedRunNames;
+
+        private void ScatterPlot_PointClicked(object? sender, PointInteractionEventArgs e)
+        {
+            if (e.DataPoint?.RunName is { Length: > 0 } run && !_excludedRunNames.Contains(run))
+                BioTesseraCellClicked?.Invoke(this, run);
+        }
 
         private void SelectedPointsGridPanel_GridSelectionChanged(object? sender, SelectedPointData selectedData)
         {

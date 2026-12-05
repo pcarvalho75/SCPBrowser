@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -6,18 +5,17 @@ using Microsoft.Data.Sqlite;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Classification;
+using SCPBrowser.Tests.State;
 using SCPBrowser.Tests.Views;
 
 namespace SCPBrowser.Tests.Load;
 
 /// <summary>
 /// Small project files and window probes for the tests of the load and classify path. The window itself is opened with
-/// <see cref="State.ProjectWindow"/>; every member that touches it runs on the STA thread.
+/// <see cref="ProjectWindow"/>; every member that touches it runs on the STA thread.
 /// </summary>
 internal static class LoadProject
 {
-    private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-
     /// <summary>Name of the plate that holds the second half of the runs in <see cref="CreateTwoPlateProjectAsync"/>.</summary>
     public const string SecondPlate = "Second plate";
 
@@ -83,13 +81,8 @@ internal static class LoadProject
         return runs;
     }
 
-    /// <summary>A field of a window or control, by the name its XAML or its code gives it.</summary>
-    public static T Field<T>(object owner, string name) where T : class =>
-        owner.GetType().GetField(name, Instance)?.GetValue(owner) as T
-        ?? throw new InvalidOperationException($"{owner.GetType().Name}.{name} not found.");
-
     /// <summary>The window's filter service.</summary>
-    public static DataFilterService Filters(MainWindow window) => Field<DataFilterService>(window, "_dataFilterService");
+    public static DataFilterService Filters(MainWindow window) => ProjectWindow.Field<DataFilterService>(window, "_dataFilterService");
 
     /// <summary>
     /// Ticks or unticks a plate the way a click on its button does (the button's Checked or Unchecked handler raises the
@@ -98,7 +91,7 @@ internal static class LoadProject
     /// </summary>
     public static async Task SetPlateTickedAsync(MainWindow window, string plateName, bool ticked)
     {
-        var plates = Field<PlateFilterControl>(window, "PlateFilterControl");
+        var plates = ProjectWindow.Field<PlateFilterControl>(window, "PlateFilterControl");
         plates.UpdateLayout();
         ToggleButton button = Descendants<ToggleButton>(plates)
             .Single(b => b.DataContext is PlateFilterItem item && item.PlateName == plateName);
@@ -114,7 +107,7 @@ internal static class LoadProject
             throw new TimeoutException($"No filter pass ran after setting plate '{plateName}' to {ticked}.");
         // The handler raises the Explorer's refresh after the pass; give it the dispatcher, then wait for the drawing.
         await Task.Delay(100);
-        await Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
+        await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

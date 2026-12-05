@@ -733,6 +733,23 @@ namespace SCPBrowser
             ProteinHistogram.SetExcludedRuns(excludedRuns);
         }
 
+        /// <summary>The runs the contaminant-ratio cutoff leaves out, and the cutoff, for the histogram to grey and explain.</summary>
+        public void SetContaminantExclusions(IEnumerable<string> runs, double cutoff) => ProteinHistogram.SetContaminantExclusions(runs, cutoff);
+
+        /// <summary>
+        /// What the Protein Groups tab shows: its per-run bar chart (the runs, the bars greyed out, plates and plate
+        /// colours) and the cutoff boxes. Reads only.
+        /// </summary>
+        public Models.ViewState DescribeState()
+        {
+            var state = ProteinHistogram.DescribeState("Protein Groups");
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            state.Facts["proteinCutoffBox"] = ProteinCutoff.ToString(inv);
+            state.Facts["upperProteinCutoffBox"] = MaxProteinCutoff.ToString(inv);
+            state.Facts["runsCard"] = TotalRunsText.Text ?? string.Empty;
+            return state;
+        }
+
         /// <summary>
         /// Sets the plate color map for both histogram and distribution controls
         /// </summary>

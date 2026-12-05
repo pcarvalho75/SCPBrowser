@@ -144,6 +144,22 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>
+        /// Ticks or unticks a run's include box as a click on it does: the row changes and RunInclusionChanged is raised.
+        /// False when the run is not in the grid (only selected points are listed).
+        /// </summary>
+        internal bool SetRunIncluded(string runName, bool included)
+        {
+            var data = _currentGridData?.FirstOrDefault(d => d.RunName == runName);
+            if (data == null)
+                return false;
+            data.IsIncluded = included;
+            SelectedPointsGrid.Items.Refresh();
+            RunInclusionChanged?.Invoke(this, new RunInclusionChangedEventArgs { RawFileId = data.RawFileId, RunName = data.RunName, IsIncluded = included });
+            UpdateClearExclusionsVisibility();
+            return true;
+        }
+
         private void ClearExclusionsButton_Click(object sender, RoutedEventArgs e)
         {
             int excludedHere = _currentGridData?.Count(d => !d.IsIncluded) ?? 0;
@@ -194,27 +210,39 @@ namespace SCPBrowser
             if (_currentGridData == null || _currentGridData.Count == 0)
                 return;
 
+            Clipboard.SetText(BuildClipboardText(_currentGridData, _isGeneMatrix));
+        }
+
+        /// <summary>
+        /// The rows as tab-separated text with a header, as Copy puts them on the clipboard: the visible columns plus
+        /// whether each run is included, with numbers written the same way in every culture (a point for decimals, no
+        /// grouping, no percent sign), so a spreadsheet or pandas reads them as numbers wherever it runs. A gene matrix
+        /// has no peptide column.
+        /// </summary>
+        public static string BuildClipboardText(IEnumerable<SelectedPointData> rows, bool isGeneMatrix)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            static string Cell(string text) => (text ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+
+            var columns = new List<string> { "Run Name", "Included", "Condition" };
+            if (!isGeneMatrix) columns.Add("Peptides");
+            columns.AddRange(new[] { "TIC", "Proteins", "Contaminant Ratio (%)", "Cell Type", "Cluster", "Classification Score" });
+
             var sb = new StringBuilder();
-
-            // Match the visible columns: drop the redundant "Peptides" column for a gene matrix.
-            if (_isGeneMatrix)
+            sb.Append(string.Join("\t", columns)).Append("\r\n");
+            foreach (var row in rows)
             {
-                sb.AppendLine("Run Name\tCondition\tTIC\tProteins\tContaminant Ratio\tCell Type\tCluster\tClassification Score");
-                foreach (var row in _currentGridData)
-                {
-                    sb.AppendLine($"{row.RunName}\t{row.BiologicalCondition}\t{row.TicValue:E2}\t{row.ProteinCount}\t{row.ContaminantRatioPercent}\t{row.CellType}\t{row.ClusterLabel}\t{row.CompositeScore}");
-                }
+                var cells = new List<string> { Cell(row.RunName), row.IsIncluded ? "True" : "False", Cell(row.BiologicalCondition) };
+                if (!isGeneMatrix) cells.Add(row.PeptideCount.ToString(inv));
+                cells.Add(row.TicValue.ToString("E2", inv));
+                cells.Add(row.ProteinCount.ToString(inv));
+                cells.Add((row.ContaminantRatio * 100).ToString("F2", inv));
+                cells.Add(Cell(row.CellType));
+                cells.Add(Cell(row.ClusterLabel));
+                cells.Add(row.Score.HasValue ? row.Score.Value.ToString("F3", inv) : "");
+                sb.Append(string.Join("\t", cells)).Append("\r\n");
             }
-            else
-            {
-                sb.AppendLine("Run Name\tCondition\tPeptides\tTIC\tProteins\tContaminant Ratio\tCell Type\tCluster\tClassification Score");
-                foreach (var row in _currentGridData)
-                {
-                    sb.AppendLine($"{row.RunName}\t{row.BiologicalCondition}\t{row.PeptideCount}\t{row.TicValue:E2}\t{row.ProteinCount}\t{row.ContaminantRatioPercent}\t{row.CellType}\t{row.ClusterLabel}\t{row.CompositeScore}");
-                }
-            }
-
-            Clipboard.SetText(sb.ToString());
+            return sb.ToString();
         }
     }
 

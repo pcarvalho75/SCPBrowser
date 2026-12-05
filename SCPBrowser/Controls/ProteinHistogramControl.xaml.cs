@@ -26,6 +26,13 @@ namespace SCPBrowser.Controls
         private Dictionary<int, string> _cachedPlateIdToName;
         private HashSet<string> _excludedRuns = new HashSet<string>();
 
+        // Runs the contaminant-ratio cutoff takes out of the analyses, and that cutoff (1 = none).
+        private HashSet<string> _contaminantExcludedRuns = new HashSet<string>();
+        private double _contaminantCutoff = 1.0;
+
+        /// <summary>Grey of a bar the analyses leave out because of a cutoff (protein count or contaminant ratio).</summary>
+        public static readonly ScottPlot.Color CutoffExcludedGrey = ScottPlot.Color.FromHex("#9ca3af");
+
         // Events
         public event EventHandler<string> RunExcludeRequested;
         public event EventHandler<string> RunRestoreRequested;
@@ -52,11 +59,54 @@ namespace SCPBrowser.Controls
         }
 
         /// <summary>
+        /// The runs the contaminant-ratio cutoff takes out of the analyses, and the cutoff itself. Their bars are drawn
+        /// grey and their tooltips give the run's ratio against the cutoff. The set is copied: the filter refills its own.
+        /// Takes effect at the next <see cref="UpdateChart"/>.
+        /// </summary>
+        public void SetContaminantExclusions(IEnumerable<string> runs, double cutoff)
+        {
+            _contaminantExcludedRuns = runs == null ? new HashSet<string>() : new HashSet<string>(runs);
+            _contaminantCutoff = cutoff;
+        }
+
+        /// <summary>
         /// Sets the plate color map from PlateFilterControl (single source of truth)
         /// </summary>
         public void SetPlateColorMap(Dictionary<int, System.Windows.Media.Color> colorMap)
         {
             _plateColorMap = colorMap;
+        }
+
+        /// <summary>
+        /// What the per-run bar chart shows: one bar per run; grey (left out) when excluded by hand or outside the
+        /// protein-group range; each run's plate as the legend names it; the plate colours. Reads only.
+        /// </summary>
+        public Models.ViewState DescribeState(string view)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var state = new Models.ViewState { View = view, HasData = _cachedData != null };
+            state.Facts["proteinCutoff"] = _currentCutoff.ToString(inv);
+            state.Facts["upperProteinCutoff"] = _currentUpperCutoff.ToString(inv);
+            if (_cachedData == null)
+                return state;
+
+            var counts = _cachedData.ProteinCountPerFile;
+            state.RunsShown = Models.ViewState.Sorted(counts.Keys);
+            var outside = counts
+                .Where(kv => kv.Value < _currentCutoff || (_currentUpperCutoff < 99999 && kv.Value > _currentUpperCutoff))
+                .Select(kv => kv.Key);
+            state.RunSets["outsideProteinRange"] = Models.ViewState.Sorted(outside);
+            state.RunSets["excludedByHand"] = Models.ViewState.Sorted(_excludedRuns);
+            state.RunsExcluded = Models.ViewState.Sorted(outside.Concat(_excludedRuns.Where(counts.ContainsKey)));
+            state.DataVersion = Models.ViewState.Fingerprint(_cachedData);
+            state.ColourMapHash = Models.ViewState.ColourHash(_plateColorMap, _cachedPlateIdToName);
+
+            if (_cachedRawFileToPlateId != null)
+                foreach (string run in counts.Keys)
+                    if (_cachedRawFileToPlateId.TryGetValue(run, out int plateId))
+                        state.PlateOfRun[run] = _cachedPlateIdToName != null && _cachedPlateIdToName.TryGetValue(plateId, out string name)
+                            ? name : $"Plate {plateId}";
+            return state;
         }
 
         private ScottPlot.Color ToScottPlotColor(int plateId)
@@ -78,21 +128,53 @@ namespace SCPBrowser.Controls
             int barIndex = (int)Math.Round(coords.X);
             if (barIndex >= 0 && barIndex < _barLabels.Length && coords.Y >= 0)
             {
-                string status = "";
-                if (_excludedRuns.Contains(_barLabels[barIndex]))
-                    status = " [EXCLUDED]";
-                else if (_barValues[barIndex] < _currentCutoff)
-                    status = " [below min]";
-                else if (_barValues[barIndex] > _currentUpperCutoff)
-                    status = " [above max]";
-
-                _barToolTip.Content = $"{_barLabels[barIndex]}\nProteins: {_barValues[barIndex]:N0}{status}";
+                _barToolTip.Content = DescribeBar(barIndex);
                 _barToolTip.IsOpen = true;
             }
             else
             {
                 _barToolTip.IsOpen = false;
             }
+        }
+
+        /// <summary>The tooltip of a bar: the run, its protein count and, when the analyses leave it out, why.</summary>
+        public string DescribeBar(int barIndex)
+        {
+            string run = _barLabels[barIndex];
+            string status = "";
+            if (_excludedRuns.Contains(run))
+                status = " [EXCLUDED]";
+            else if (_barValues[barIndex] < _currentCutoff)
+                status = " [below min]";
+            else if (_barValues[barIndex] > _currentUpperCutoff)
+                status = " [above max]";
+
+            string text = $"{run}\nProteins: {_barValues[barIndex]:N0}{status}";
+            if (status.Length == 0 && _contaminantExcludedRuns.Contains(run))
+            {
+                double? ratio = _cachedData != null && _cachedData.TargetProteinRatioPerFile.TryGetValue(run, out double r) ? r : null;
+                var (shownRatio, shownCutoff) = DistinguishablePair(ratio ?? double.NaN, _contaminantCutoff);
+                text += ratio.HasValue
+                    ? $"\nLeft out of the analyses: contaminant ratio {shownRatio} is above the cutoff {shownCutoff}"
+                    : $"\nLeft out of the analyses by the contaminant ratio cutoff {shownCutoff}";
+            }
+            return text;
+        }
+
+        /// <summary>
+        /// The ratio and the cutoff with as few decimals as keep them apart (2 to 6), so the text never reads as a ratio
+        /// equal to or below the cutoff it exceeds.
+        /// </summary>
+        private static (string Ratio, string Cutoff) DistinguishablePair(double ratio, double cutoff)
+        {
+            var culture = System.Globalization.CultureInfo.CurrentCulture;
+            for (int decimals = 2; decimals <= 6; decimals++)
+            {
+                string format = "0." + new string('0', decimals);
+                if (double.IsNaN(ratio) || Math.Round(ratio, decimals) > Math.Round(cutoff, decimals))
+                    return (ratio.ToString(format, culture), cutoff.ToString(format, culture));
+            }
+            return (ratio.ToString("R", culture), cutoff.ToString("R", culture));
         }
 
         private void ProteinChart_MouseLeave(object sender, MouseEventArgs e)
@@ -189,12 +271,14 @@ namespace SCPBrowser.Controls
             _barValues = sortedData.Select(kvp => (double)kvp.Value).ToArray();
             _barLabels = sortedData.Select(kvp => kvp.Key).ToArray();
 
-            // Build plate ID to color index mapping
+            // The plates of the bars drawn: the data is already filtered by the plate bar, so an unticked plate has no
+            // bar and no legend entry.
             var uniquePlateIds = new HashSet<int>();
             if (rawFileToPlateId != null)
             {
-                foreach (var id in rawFileToPlateId.Values)
-                    uniquePlateIds.Add(id);
+                foreach (var run in _barLabels)
+                    if (rawFileToPlateId.TryGetValue(run, out int id))
+                        uniquePlateIds.Add(id);
             }
 
             // Draw bars
@@ -285,11 +369,16 @@ namespace SCPBrowser.Controls
                 }
                 else if (_barValues[i] < cutoff)
                 {
-                    barPlot.Bars[i].FillColor = ScottPlot.Color.FromHex("#9ca3af");
+                    barPlot.Bars[i].FillColor = CutoffExcludedGrey;
                 }
                 else if (_barValues[i] > upperCutoff)
                 {
                     barPlot.Bars[i].FillColor = ScottPlot.Color.FromHex("#f87171");
+                }
+                else if (_contaminantExcludedRuns.Contains(rawFileName))
+                {
+                    // Left out by the contaminant-ratio cutoff, as the Explorer greys it.
+                    barPlot.Bars[i].FillColor = CutoffExcludedGrey;
                 }
                 else
                 {
@@ -312,6 +401,8 @@ namespace SCPBrowser.Controls
             _cachedRawFileToPlateId = null;
             _cachedPlateIdToName = null;
             _excludedRuns = new HashSet<string>();
+            _contaminantExcludedRuns = new HashSet<string>();
+            _contaminantCutoff = 1.0;
             ClearExclusionsButton.Visibility = Visibility.Collapsed;
             ProteinChart.Plot.Clear();
             ProteinChart.Refresh();

@@ -1173,6 +1173,7 @@ namespace SCPBrowser
                         return;
                     }
 
+                    using var perf = PerfLog.Stage("umap", $"runs={_pcaResult.Scores.GetLength(0)}");
                     _umapEngineUsed = null;
                     _umapEngineWarning = null;
 
@@ -1676,6 +1677,7 @@ namespace SCPBrowser
                 _pcaProteinNames = null;
                 return;
             }
+            using var perf = PerfLog.Stage("pca", $"runs={data.RawFileNames.Count} proteins={data.ProteinQuantMatrix.Count}");
 
             try
             {
@@ -1910,6 +1912,7 @@ namespace SCPBrowser
 
             if (canvasWidth < 100 || canvasHeight < 100)
                 return;
+            using var perf = PerfLog.Stage("redraw", $"view={(options.UseUmapView ? "umap" : options.UsePcaView ? "pca" : "qc")} runs={data.PeptideCountPerFile.Count}");
 
             var rawFiles = data.PeptideCountPerFile.Keys.ToList();
 

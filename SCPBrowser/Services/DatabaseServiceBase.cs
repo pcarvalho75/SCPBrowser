@@ -20,6 +20,9 @@ namespace SCPBrowser.Services
 
         protected string ConnectionString => $"Data Source={_projectDbPath}";
 
+        /// <summary>The project database this service reads and writes.</summary>
+        public string DatabasePath => _projectDbPath;
+
         /// <summary>
         /// Executes a non-query command (INSERT, UPDATE, DELETE, CREATE TABLE, etc.)
         /// Returns the number of rows affected.

@@ -137,8 +137,8 @@ public class ReferenceScaleClassificationTests(ITestOutputHelper output)
         Assert.Equal(predictions.Keys.Order(), loaded.Keys.Order());
     }
 
-    [DataFact]
-    public async Task OnGroundTruth2EveryProfileResultCarriesThePercentileOfItsRawMargin()
+    /// <summary>The 90 cells of the five GroundTruth2 classes, as a data set of their own.</summary>
+    private static ProteomicsData GroundTruth2Cells()
     {
         var all = GroundTruth2.Data;
         var cells = all.RawFileNames.Where(run => GroundTruth2.Classes.Contains(all.BiologicalConditionPerFile[run])).ToList();
@@ -148,16 +148,115 @@ public class ReferenceScaleClassificationTests(ITestOutputHelper output)
         foreach (var (protein, perRun) in all.ProteinQuantMatrix)
             data.ProteinQuantMatrix[protein] = perRun.Where(kv => data.BiologicalConditionPerFile.ContainsKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
         foreach (var (protein, gene) in all.ProteinToGeneMap) data.ProteinToGeneMap[protein] = gene;
+        return data;
+    }
+
+    [DataFact]
+    public async Task OnGroundTruth2EveryProfileResultCarriesThePercentileOfItsRawMargin()
+    {
+        // A wiring check: the reference holds every scored cell, so it says nothing about how often known cells are
+        // flagged (see the held-out test below).
+        var data = GroundTruth2Cells();
         var referenceRuns = new Dictionary<string, string>(data.BiologicalConditionPerFile);
         string path = await ProjectAsync(data, referenceRuns);
 
         var (_, predictions) = await ClassifyAsync(data, path);
 
         Assert.Equal(90, predictions.Count);
-        var unassigned = AssertOnTheScale(data, referenceRuns, predictions);
-        // Every cell is of a class the reference holds: the share flagged stays within the binomial range of the
-        // stated rate, 1/(n + 1) = 1/19 for 18 held-out cells per class (99% upper limit 11 of 90).
-        output.WriteLine($"{unassigned.Count} of 90 known cells Unassigned; confidences {predictions.Values.Min(p => p.Confidence):F3} to {predictions.Values.Max(p => p.Confidence):F3}");
-        Assert.InRange(unassigned.Count, 0, 11);
+        AssertOnTheScale(data, referenceRuns, predictions);
+        output.WriteLine($"confidences {predictions.Values.Min(p => p.Confidence):F3} to {predictions.Values.Max(p => p.Confidence):F3}");
+    }
+
+    [DataFact]
+    public async Task OnGroundTruth2KnownCellsLeftOutOfTheReferenceAreUnassignedAtTheStatedRate()
+    {
+        // Two references, each from half the cells of every class (9 of 18); each scores the other half, which it does
+        // not hold. With 9 held-out correlations per class the stated rate is 1/(9 + 1); over the 90 held-out known
+        // cells the count stays within 3.29 binomial standard deviations of 9.
+        var data = GroundTruth2Cells();
+        int unassigned = 0, scored = 0;
+        double rate = double.NaN;
+        foreach (int half in new[] { 0, 1 })
+        {
+            var byClass = data.BiologicalConditionPerFile.GroupBy(kv => kv.Value)
+                .SelectMany(g => g.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select((kv, i) => (kv.Key, kv.Value, i)));
+            var referenceRuns = byClass.Where(c => c.i % 2 == half).ToDictionary(c => c.Key, c => c.Value);
+            string path = await ProjectAsync(data, referenceRuns);
+
+            var (_, predictions) = await ClassifyAsync(data, path);
+
+            var scale = ReferenceScale.FromRuns(data, referenceRuns, MarkerEvidenceOptions.Default);
+            rate = scale.NotInReferenceAlpha(GroundTruth2.Classes[0]);
+            AssertOnTheScale(data, referenceRuns, predictions);
+            var heldOut = predictions.Where(kv => !referenceRuns.ContainsKey(kv.Key)).ToList();
+            scored += heldOut.Count;
+            unassigned += heldOut.Count(kv => kv.Value.TopCellType == CellTypePredictionResult.Unassigned);
+        }
+
+        Assert.Equal(90, scored);
+        Assert.Equal(0.1, rate, 12);
+        double expected = scored * rate, sd = Math.Sqrt(scored * rate * (1 - rate));
+        output.WriteLine($"{unassigned} of {scored} held-out known cells Unassigned; stated rate {rate:F3}, expected {expected:F1} (sd {sd:F2})");
+        Assert.InRange(unassigned, Math.Max(0, expected - 3.29 * sd), expected + 3.29 * sd);
+    }
+
+    [Fact]
+    public async Task AnUnassignedCellIsShownWithItsPercentileAndTheTwoClassesItWasComparedWith()
+    {
+        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 8, genes: 150, seed: 61);
+        var referenceRuns = data.BiologicalConditionPerFile.Where(kv => kv.Value != "C2").ToDictionary(kv => kv.Key, kv => kv.Value);
+        string path = await ProjectAsync(data, referenceRuns);
+        var (manager, predictions) = await ClassifyAsync(data, path);
+        var (run, cell) = predictions.First(kv => kv.Value.TopCellType == CellTypePredictionResult.Unassigned);
+        var (best, bestScore) = ClassifierMethods.BestClass(cell);
+        var (second, secondScore) = ClassifierMethods.RunnerUp(cell);
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        // The hover: the percentile, said to be one, then the raw margin and the two classes compared, never the label.
+        string hover = ClassifierMethods.DescribeConfidence(cell);
+        Assert.Equal($"margin percentile {cell.MarginPercentile.ToString("F3", inv)} among the reference cells of {best}; " +
+                     $"decision margin {cell.DecisionMargin.ToString("F3", inv)} ({bestScore.SpearmanCorrelation.ToString("F3", inv)} {best} " +
+                     $"against {secondScore.SpearmanCorrelation.ToString("F3", inv)} {second})", hover);
+        Assert.Equal(cell.Confidence, cell.MarginPercentile);
+
+        // Shown as Undetermined under the threshold, it keeps both margins and the same comparison.
+        var relabelled = ConfidenceThresholdView.Relabelled(cell, ConfidenceThresholdView.Undetermined);
+        Assert.Equal(cell.DecisionMargin, relabelled.DecisionMargin);
+        Assert.Equal(cell.MarginPercentile, relabelled.MarginPercentile);
+        Assert.Equal(hover, ClassifierMethods.DescribeConfidence(relabelled));
+
+        // The diagnostics export names the outcome, the class it resembles most and the runner-up apart.
+        string file = Path.Combine(TestData.NewScratchFolder("scale-export"), "diagnostics.tsv");
+        await manager.ExportClassificationDiagnosticsAsync(file, predictions, data);
+        var lines = File.ReadAllLines(file);
+        var header = lines[0].Split('\t').ToList();
+        var row = lines.Skip(1).Select(l => l.Split('\t')).Single(r => r[0] == run);
+        Assert.Equal(CellTypePredictionResult.Unassigned, row[header.IndexOf("PredictedCellType")]);
+        Assert.Equal(best, row[header.IndexOf("BestClass")]);
+        Assert.Equal(second, row[header.IndexOf("RunnerUp")]);
+        Assert.Equal(cell.MarginPercentile.ToString("F4", inv), row[header.IndexOf("MarginPercentile")]);
+        Assert.Equal(cell.DecisionMargin.ToString("F4", inv), row[header.IndexOf("DecisionMargin")]);
+    }
+
+    [Fact]
+    public async Task WithoutTheScaleTheHoverAndTheExportSayDecisionMarginOnly()
+    {
+        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 8, genes: 150, seed: 61);
+        string path = await TestProjects.CreateWithReferenceAsync(
+            TestProjects.Reference(Enumerable.Range(0, 150).Select(TestProjects.Gene).ToList(), ["C0", "C1", "C2"]));
+        await TestProjects.AddRunsAsync(path, data.RawFileNames, ClassifierMethods.Profile);
+        var (manager, predictions) = await ClassifyAsync(data, path);
+
+        Assert.All(predictions.Values, p =>
+        {
+            Assert.True(double.IsNaN(p.MarginPercentile));
+            Assert.StartsWith("decision margin ", ClassifierMethods.DescribeConfidence(p));
+            Assert.DoesNotContain("percentile", ClassifierMethods.DescribeConfidence(p));
+        });
+        string file = Path.Combine(TestData.NewScratchFolder("scale-export"), "diagnostics.tsv");
+        await manager.ExportClassificationDiagnosticsAsync(file, predictions, data);
+        var lines = File.ReadAllLines(file);
+        int column = lines[0].Split('\t').ToList().IndexOf("MarginPercentile");
+        Assert.All(lines.Skip(1), l => Assert.Equal("", l.Split('\t')[column]));
     }
 }

@@ -151,7 +151,11 @@ namespace SCPBrowser
                     continue;
                 string call = result.TopCellType;
                 double percentile = scale.MarginPercentile(call, result.DecisionMargin);
-                if (!double.IsNaN(percentile)) result.Confidence = percentile;
+                if (!double.IsNaN(percentile))
+                {
+                    result.MarginPercentile = percentile;
+                    result.Confidence = percentile;
+                }
                 if (scale.IsNotInReference(call, result.TopScore.SpearmanCorrelation))
                     result.TopCellType = CellTypePredictionResult.Unassigned;
             }
@@ -767,6 +771,8 @@ namespace SCPBrowser
                 "Confidence",
                 "Method",
                 "DecisionMargin",
+                "MarginPercentile",
+                "BestClass",
                 "RunnerUp",
                 "RunnerUpScore",
                 "CompositeScore",
@@ -834,6 +840,10 @@ namespace SCPBrowser
                     // The Profile method's raw decision margin (blank for the others), and the class it separates the call
                     // from with that class's score, so both raw values stand beside the margin.
                     double.IsNaN(result.DecisionMargin) ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
+                    // The margin's percentile on the reference's own scale (blank without one), and the class the cell
+                    // resembles most, which an outcome label (Unassigned, Undetermined) does not name.
+                    double.IsNaN(result.MarginPercentile) ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),
+                    ClassifierMethods.BestClass(result).Class ?? "",
                     ClassifierMethods.RunnerUp(result).Class ?? "",
                     ClassifierMethods.RunnerUp(result).Score?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     result.TopScore?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",

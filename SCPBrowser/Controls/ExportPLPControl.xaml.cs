@@ -162,6 +162,35 @@ namespace SCPBrowser
         /// What the export panel holds, as last initialised (it is a snapshot, filled when opened): the runs it would
         /// export, the runs excluded by hand, the Explorer selection it was given, its data and each run's plate. Reads only.
         /// </summary>
+        /// <summary>
+        /// Forgets the open project: hides the panel and drops the snapshot it was given (data, exclusions, predictions,
+        /// plate maps, annotations, the Explorer's selection and legend sets, k-means labels, the background removal)
+        /// and the cell-type merge map, so an export after a switch can only start from the new project. The legend sets
+        /// belong to the Explorer and are let go, not cleared. Registered as the panel's reset for a project switch.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            Visibility = Visibility.Collapsed;
+            _isInitialized = false;
+            _data = null;
+            _excludedRunNames = null;
+            _cellTypePredictions = null;
+            _rawFileToPlateId = null;
+            _plateIdToName = null;
+            _fastaAnnotations = null;
+            _checkedBioConditions = null;
+            _checkedCellTypes = null;
+            _checkedPlates = null;
+            _selectedRunNames = null;
+            _kmeansLabels = null;
+            _backgroundRemoval = null;
+            _cellTypeMergeMap.Clear();
+            MergeCellTypesPanel.Children.Clear();
+            MergeCellTypesExpander.Visibility = Visibility.Collapsed;
+            if (DescriptionTextBox.Text == _autoDescription)
+                DescriptionTextBox.Text = _autoDescription = "SCPBrowser Export";
+        }
+
         public Models.ViewState DescribeState()
         {
             var inv = CultureInfo.InvariantCulture;

@@ -6,11 +6,13 @@ namespace SCPBrowser.Tests.Load;
 
 /// <summary>
 /// The colours the Explorer gives the classes of a marker classification: one distinct colour per class for up to 30
-/// classes, never yellow, and "Unassigned" in its own grey.
+/// classes, never yellow, "Unassigned" in its own grey and "Undetermined" (cells under the confidence threshold) in
+/// another.
 /// </summary>
 public sealed class MarkerClassColourTests
 {
     private static readonly Color UnassignedGrey = Color.FromRgb(0xc8, 0xc8, 0xc8);
+    private static readonly Color UndeterminedGrey = Color.FromRgb(180, 180, 180);
 
     /// <summary>The colour map the window builds after a marker classification, for these predicted class names.</summary>
     private static Dictionary<string, Color> ColourMap(IEnumerable<string> classes) => Sta.Run(() =>
@@ -48,8 +50,10 @@ public sealed class MarkerClassColourTests
         string[] classes = Classes(count);
         Dictionary<string, Color> map = ColourMap(classes);
 
-        Assert.Equal(count, map.Count);
-        Assert.Equal(count, map.Values.Distinct().Count());
+        // Every class, plus Undetermined, each in its own colour.
+        Assert.Equal(count + 1, map.Count);
+        Assert.Equal(count + 1, map.Values.Distinct().Count());
+        Assert.Equal(UndeterminedGrey, map["Undetermined"]);
         foreach (string cls in classes)
         {
             Color colour = map[cls];
@@ -68,7 +72,8 @@ public sealed class MarkerClassColourTests
         Dictionary<string, Color> map = ColourMap(Classes(count).Append("Unassigned"));
 
         Assert.Equal(UnassignedGrey, map["Unassigned"]);
-        Assert.Equal(count + 1, map.Values.Distinct().Count());
+        Assert.Equal(UndeterminedGrey, map["Undetermined"]);
+        Assert.Equal(count + 2, map.Values.Distinct().Count());
     }
 
     [Fact]

@@ -39,11 +39,14 @@ public class ReferenceBrowserTests
         list.SelectedItem = ((IEnumerable<CellTypeMetadata>)list.ItemsSource).Single(m => m.CellType == cellType);
     }
 
-    private static Window Host(OmicBrowserControl browser) => new()
+    /// <summary>A browser laid out at a fixed size on the shared STA thread; no window is ever shown.</summary>
+    private static OmicBrowserControl Browser()
     {
-        Content = browser, Width = 1000, Height = 800, ShowInTaskbar = false, ShowActivated = false,
-        WindowStartupLocation = WindowStartupLocation.Manual, Left = -3000, Top = -3000,
-    };
+        var browser = new OmicBrowserControl();
+        browser.Measure(new Size(1000, 800));
+        browser.Arrange(new Rect(0, 0, 1000, 800));
+        return browser;
+    }
 
     [Fact]
     public async Task ReopeningAfterLookingAtATypeWithoutMarkersThenClickingAGeneRaisesNoError()
@@ -53,35 +56,27 @@ public class ReferenceBrowserTests
 
         await Sta.RunAsync(async () =>
         {
-            var browser = new OmicBrowserControl();
-            var window = Host(browser);
-            window.Show();
-            try
-            {
-                // Open the browser and look at type A, which has no key markers.
-                browser.SetKeyMarkers(new Dictionary<string, HashSet<string>>());
-                await browser.LoadDataAsync(path);
-                Select(browser, "A");
-                Assert.NotEmpty(GeneRows(browser));
+            var browser = Browser();
 
-                // Close and reopen, as the Project Browser does: key markers from the project, then a reload.
-                browser.SetKeyMarkers(new Dictionary<string, HashSet<string>>());
-                await browser.LoadDataAsync(path);
+            // Open the browser and look at type A, which has no key markers.
+            browser.SetKeyMarkers(new Dictionary<string, HashSet<string>>());
+            await browser.LoadDataAsync(path);
+            Select(browser, "A");
+            Assert.NotEmpty(GeneRows(browser));
 
-                // Whatever is still on screen can be clicked without an error, and the panel no longer shows a type.
-                foreach (var row in GeneRows(browser)) Click(row);
-                Assert.Empty(GeneRows(browser));
+            // Close and reopen, as the Project Browser does: key markers from the project, then a reload.
+            browser.SetKeyMarkers(new Dictionary<string, HashSet<string>>());
+            await browser.LoadDataAsync(path);
 
-                // Choosing the type again and clicking a gene makes it a key marker.
-                Select(browser, "A");
-                var gene = GeneRows(browser).First();
-                Click(gene);
-                Assert.Contains((string)gene.Tag, browser.GetKeyMarkers()["A"]);
-            }
-            finally
-            {
-                window.Close();
-            }
+            // Whatever is still on screen can be clicked without an error, and the panel no longer shows a type.
+            foreach (var row in GeneRows(browser)) Click(row);
+            Assert.Empty(GeneRows(browser));
+
+            // Choosing the type again and clicking a gene makes it a key marker.
+            Select(browser, "A");
+            var gene = GeneRows(browser).First();
+            Click(gene);
+            Assert.Contains((string)gene.Tag, browser.GetKeyMarkers()["A"]);
         });
     }
 
@@ -93,24 +88,15 @@ public class ReferenceBrowserTests
 
         await Sta.RunAsync(async () =>
         {
-            var browser = new OmicBrowserControl();
-            var window = Host(browser);
-            window.Show();
-            try
-            {
-                await browser.LoadDataAsync(path);
-                Select(browser, "B");
-                browser.SetKeyMarkers(new Dictionary<string, HashSet<string>>());   // store replaced, panel still open
+            var browser = Browser();
+            await browser.LoadDataAsync(path);
+            Select(browser, "B");
+            browser.SetKeyMarkers(new Dictionary<string, HashSet<string>>());   // store replaced, panel still open
 
-                var gene = GeneRows(browser).First();
-                Click(gene);
+            var gene = GeneRows(browser).First();
+            Click(gene);
 
-                Assert.Contains((string)gene.Tag, browser.GetKeyMarkers()["B"]);
-            }
-            finally
-            {
-                window.Close();
-            }
+            Assert.Contains((string)gene.Tag, browser.GetKeyMarkers()["B"]);
         });
     }
 }

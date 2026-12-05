@@ -7,6 +7,7 @@ namespace SCPBrowser.Tests.Plot
     /// Each view converts between data and screen through one transform whose inverse undoes it exactly, log-log
     /// included, so a lasso outline drawn on a view is redrawn around the same cells after a resize.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class PlotTransformTests
     {
         private static readonly (double X, double Y)[] Samples =
@@ -71,11 +72,17 @@ namespace SCPBrowser.Tests.Plot
         /// </summary>
         private static List<(bool InOutline, bool Lassoed)> LassoThenResize(ScatterPlotOptions options)
         {
+            int redrawsBefore = 0;
             var plot = Sta.Run(() =>
             {
                 var p = new ScatterPlotControl();
                 Layout(p, 800, 600);
-                p.UpdatePlot(SyntheticProject.Create(20, 40, seed: 71), options);
+                return p;
+            });
+            PlotDrawing.Draw(plot, SyntheticProject.Create(20, 40, seed: 71), options);
+            Sta.Run(() =>
+            {
+                var p = plot;
 
                 // A small box around the cell nearest the middle of the screen, padded to catch its neighbours.
                 var points = p.DataPoints;
@@ -87,11 +94,10 @@ namespace SCPBrowser.Tests.Plot
                     new(centre.XScreen - r, centre.YScreen - r), new(centre.XScreen + r, centre.YScreen - r),
                     new(centre.XScreen + r, centre.YScreen + r), new(centre.XScreen - r, centre.YScreen + r),
                 });
+                redrawsBefore = p.RedrawCount;
                 Layout(p, 1100, 750);
-                return p;
             });
-            Thread.Sleep(300);
-            Sta.WaitForIdle();
+            Eventually.Until(() => plot.RedrawCount > redrawsBefore, "the redraw after the resize");
 
             return Sta.Run(() =>
             {

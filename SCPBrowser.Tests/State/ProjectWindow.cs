@@ -71,9 +71,13 @@ internal static class ProjectWindow
         return (long)command.ExecuteScalar()!;
     }
 
-    /// <summary>A field of a control, by the name its XAML gives it.</summary>
+    /// <summary>
+    /// A member of a control or window by name: a field (as its XAML names it) or a property. The window's project
+    /// members (_dataFilterService, _parquetService and the like) are properties that read the open project's session.
+    /// </summary>
     public static T Field<T>(object owner, string name) where T : class =>
-        owner.GetType().GetField(name, Instance)?.GetValue(owner) as T
+        (owner.GetType().GetField(name, Instance)?.GetValue(owner)
+         ?? owner.GetType().GetProperty(name, Instance)?.GetValue(owner)) as T
         ?? throw new InvalidOperationException($"{owner.GetType().Name}.{name} not found.");
 
     /// <summary>

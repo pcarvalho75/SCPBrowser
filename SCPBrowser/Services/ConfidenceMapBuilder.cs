@@ -44,6 +44,19 @@ namespace SCPBrowser.Services
             public List<CellRow> Rows { get; set; } = new();   // grouped by TrueLabel, then run
             public string Method { get; set; }
             public string ScorerLabel { get; set; }
+
+            /// <summary>
+            /// False for the Profile method, whose scores are Spearman correlations and whose margin is its decision
+            /// margin; true for the methods whose scores are class probabilities between 0 and 1.
+            /// </summary>
+            public bool ScoresAreProbabilities { get; set; } = true;
+            /// <summary>The scores the colour scale runs between (0 and 1 for probabilities, the lowest and highest
+            /// correlation shown for the Profile method).</summary>
+            public double ScoreLow { get; set; }
+            public double ScoreHigh { get; set; } = 1.0;
+            /// <summary>The top of the margin axis (1 for probabilities; for the Profile method, the largest margin
+            /// rounded up).</summary>
+            public double MarginHigh { get; set; } = 1.0;
         }
 
         public static Result Compute(ProteomicsData data, string method,
@@ -67,8 +80,8 @@ namespace SCPBrowser.Services
 
             var db = TranscriptomicDatabase.FromParsed(parsed);
 
-            IClassifier clf = string.Equals(method, "Quantitative", StringComparison.OrdinalIgnoreCase)
-                ? new QuantitativeClassifier(db) : new StandardClassifier(db);
+            IClassifier clf = ClassifierMethods.Create(method, db);
+            bool profile = clf.MethodName == ClassifierMethods.Profile;
 
             var classes = db.CellTypeProfiles.Keys.OrderBy(c => c, StringComparer.Ordinal).ToList();
             int idxOf(string c) => classes.IndexOf(c);
@@ -80,20 +93,25 @@ namespace SCPBrowser.Services
                 if (ab.Count == 0) continue;
 
                 var pred = clf.PredictCellType(ab, keyMarkers, excludedCellTypes, priorWeights);
-                var scores = new double[classes.Count];
+                // A class the result does not score (excluded, or too few shared genes for the Profile method) stays
+                // NaN and is drawn apart, never as a score of zero.
+                var scores = Enumerable.Repeat(double.NaN, classes.Count).ToArray();
                 foreach (var s in pred.Scores)
                 {
                     int i = idxOf(s.Key);
                     if (i >= 0) scores[i] = s.Value.CompositeScore;
                 }
-                var top2 = scores.OrderByDescending(x => x).Take(2).ToArray();
+                var top2 = scores.Where(x => !double.IsNaN(x)).OrderByDescending(x => x).Take(2).ToArray();
                 rows.Add(new CellRow
                 {
                     Run = kv.Key,
                     TrueLabel = kv.Value,
                     Predicted = pred.TopCellType,
                     Scores = scores,
-                    Margin = top2.Length >= 2 ? top2[0] - top2[1] : (top2.Length == 1 ? top2[0] : 0)
+                    // The Profile method's margin is its decision margin (the call's lead after the key markers), which
+                    // is what its call rests on; the other methods' is the gap between their two highest probabilities.
+                    Margin = profile ? pred.Confidence
+                           : top2.Length >= 2 ? top2[0] - top2[1] : (top2.Length == 1 ? top2[0] : 0)
                 });
             }
 
@@ -107,12 +125,24 @@ namespace SCPBrowser.Services
             }
             catch { /* leave HeldOutCorrect at the Mode-B value */ }
 
+            var finite = rows.SelectMany(x => x.Scores).Where(v => !double.IsNaN(v)).ToList();
+            double low = profile && finite.Count > 0 ? finite.Min() : 0.0;
+            double high = profile && finite.Count > 0 ? finite.Max() : 1.0;
+            if (!(high > low)) high = low + 1e-6;
+            double marginTop = profile ? Math.Ceiling(Math.Max(1e-6, rows.Count > 0 ? rows.Max(x => x.Margin) : 0) * 100) / 100 : 1.0;
+
             return new Result
             {
+                ScoresAreProbabilities = !profile,
+                ScoreLow = low,
+                ScoreHigh = high,
+                MarginHigh = marginTop,
                 Classes = classes,
                 Rows = rows,
                 Method = clf.MethodName,
-                ScorerLabel = clf.MethodName == "Quantitative"
+                ScorerLabel = clf.MethodName == ClassifierMethods.Profile
+                    ? "Profile correlation (Spearman against each class profile; key markers counted again for the two closest classes)"
+                    : clf.MethodName == "Quantitative"
                     ? "QScore classifier (margin specificity + rank enrichment + detection likelihood)"
                     : "Standard four-metric scorer"
             };
@@ -160,8 +190,7 @@ namespace SCPBrowser.Services
                 var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
                 if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
                 var db = TranscriptomicDatabase.FromParsed(parsed);
-                IClassifier clf = string.Equals(method, "Quantitative", StringComparison.OrdinalIgnoreCase)
-                    ? new QuantitativeClassifier(db) : new StandardClassifier(db);
+                IClassifier clf = ClassifierMethods.Create(method, db);
 
                 foreach (var run in testRuns)
                 {
@@ -214,18 +243,17 @@ namespace SCPBrowser.Services
 <h1>Classification confidence</h1>
 <p class=""sub"">{Esc(datasetName ?? "")}{(datasetName == null ? "" : " · ")}{r.Rows.Count} cells · {r.Classes.Count} classes · {Esc(r.ScorerLabel)}</p>
 
-<div class=""note""><strong>What this shows.</strong> Relative assignment scores (softmax-normalised across classes), <em>not</em>
-calibrated probabilities. Each cell is scored against per-class references built from the loaded dataset — a display of the
+<div class=""note""><strong>What this shows.</strong> {(r.ScoresAreProbabilities ? "Relative assignment scores (softmax-normalised across classes), <em>not</em> calibrated probabilities." : "The Spearman correlation of each cell with each class profile, not a probability; a class the cell could not be scored against is hatched.")} Each cell is scored against per-class references built from the loaded dataset: a display of the
 classification on its own reference, <strong>distinct from held-out accuracy</strong> (which comes from the cross-validated benchmark).
 Because each cell contributes to its own class's reference, confidence reads cleaner here than in cross-validation.</div>
 <div style=""height:14px""></div>
 
 <div class=""fig""><h2 style=""font-size:15px;margin:0 0 2px"">Per-cell confidence across candidate classes</h2>
-<p class=""cap"" style=""margin:0 0 10px"">Rows = cells grouped by assigned condition; columns = candidate classes. Colour intensity = assignment score against the full-dataset reference (Mode B display). A red tick on the right of a row flags a cell the classifier <strong>misclassifies out-of-sample</strong> (held-out cross-validation: leave-one-out for ≤150 cells, otherwise 5-fold) — the honest error signal, since Mode B scores almost every cell confidently on its own reference. {heldOutNote}</p>
+<p class=""cap"" style=""margin:0 0 10px"">Rows = cells grouped by assigned condition; columns = candidate classes. Colour intensity = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation, from the lowest to the highest shown")} against the full-dataset reference (Mode B display). A red tick on the right of a row flags a cell the classifier <strong>misclassifies out-of-sample</strong> (held-out cross-validation: leave-one-out for ≤150 cells, otherwise 5-fold): the honest error signal, since Mode B scores almost every cell confidently on its own reference. {heldOutNote}</p>
 <div class=""scroll"">{svg}</div></div>
 
 <div class=""fig""><h2 style=""font-size:15px;margin:0 0 2px"">Assignment margin by condition</h2>
-<p class=""cap"" style=""margin:0 0 10px"">Top score minus runner-up, per cell (Mode B). Large margins = confident calls. Each point is coloured by its <strong>held-out</strong> (cross-validated) outcome — blue if classified correctly out-of-sample, red if not — so a confident-looking cell that is nonetheless red is one the classifier confuses with a proteomically similar class.</p>
+<p class=""cap"" style=""margin:0 0 10px"">{(r.ScoresAreProbabilities ? "Top score minus runner-up" : "Decision margin: the call's correlation minus the runner-up's, with the key markers counted again for the two closest classes, on its own scale")}, per cell (Mode B). Large margins = confident calls. Each point is coloured by its <strong>held-out</strong> (cross-validated) outcome, blue if classified correctly out-of-sample and red if not, so a confident-looking cell that is nonetheless red is one the classifier confuses with a proteomically similar class.</p>
 <div class=""scroll"">{margin}</div></div>
 
 </div></body></html>");
@@ -242,7 +270,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
             int extraTop = 46, extraBottom = 30;
             string title =
                 $@"<text x=""14"" y=""20"" font-size=""14"" font-weight=""700"" fill=""#111111"">Classification confidence — {Esc(r.ScorerLabel)}</text>" +
-                $@"<text x=""14"" y=""37"" font-size=""11"" fill=""#444444"">Colour = assignment score on the full-dataset reference (a display, NOT held-out accuracy). Red ticks = cells misclassified out-of-sample (held-out cross-validation).</text>";
+                $@"<text x=""14"" y=""37"" font-size=""11"" fill=""#444444"">Colour = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation (hatched: not scored)")} on the full-dataset reference (a display, NOT held-out accuracy). Red ticks = cells misclassified out-of-sample (held-out cross-validation).</text>";
             string legend =
                 $@"<rect x=""14"" y=""{h + extraTop + 6}"" width=""9"" height=""9"" fill=""#d03b3b""/>" +
                 $@"<text x=""28"" y=""{h + extraTop + 14}"" font-size=""11"" fill=""#444444"">misclassified out-of-sample (held-out cross-validation)</text>";
@@ -276,6 +304,8 @@ Because each cell contributes to its own class's reference, confidence reads cle
 
             var sb = new StringBuilder();
             sb.Append($@"<svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
+            // Hatching for a class a cell was not scored against, so it never reads as a low score.
+            sb.Append(@"<defs><pattern id=""notScored"" width=""5"" height=""5"" patternUnits=""userSpaceOnUse"" patternTransform=""rotate(45)""><rect width=""5"" height=""5"" fill=""#ffffff""/><line x1=""0"" y1=""0"" x2=""0"" y2=""5"" stroke=""#9ca3af"" stroke-width=""2""/></pattern></defs>");
 
             // Column headers
             sb.Append($@"<text x=""{padL + n * colW / 2}"" y=""20"" text-anchor=""middle"" font-size=""12"" font-weight=""600"" fill=""var(--ink2)"">candidate class</text>");
@@ -304,9 +334,16 @@ Because each cell contributes to its own class's reference, confidence reads cle
                 for (int j = 0; j < n; j++)
                 {
                     double v = row.Scores[j];
-                    // Scores are class probabilities (0..1); clamp defensively so a figure can never index out of range.
-                    int ci = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, v)) * (Seq.Length - 1));
-                    string fill = Seq[Math.Max(0, Math.Min(Seq.Length - 1, ci))];
+                    // Scores run from ScoreLow to ScoreHigh (0 to 1 for probabilities); clamp defensively so a figure can
+                    // never index out of range. A class the cell was not scored against is hatched.
+                    string fill;
+                    if (double.IsNaN(v)) fill = "url(#notScored)";
+                    else
+                    {
+                        double t = (v - r.ScoreLow) / (r.ScoreHigh - r.ScoreLow);
+                        int ci = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, t)) * (Seq.Length - 1));
+                        fill = Seq[Math.Max(0, Math.Min(Seq.Length - 1, ci))];
+                    }
                     sb.Append($@"<rect x=""{padL + j * colW}"" y=""{padT + i * rowH}"" width=""{colW}"" height=""{rowH}"" fill=""{fill}""/>");
                 }
                 // Flag cells misclassified OUT-OF-SAMPLE (held-out) with a red tick — the honest error signal, since
@@ -331,9 +368,16 @@ Because each cell contributes to its own class's reference, confidence reads cle
                 sb.Append($@"<rect x=""{cbX}"" y=""{cbY + s}"" width=""{cbW}"" height=""1"" fill=""{fill}""/>");
             }
             sb.Append($@"<rect x=""{cbX}"" y=""{cbY}"" width=""{cbW}"" height=""{cbH}"" fill=""none"" stroke=""var(--rule)"" stroke-width=""1""/>");
-            sb.Append($@"<text x=""{cbX + cbW + 6}"" y=""{cbY + 9}"" font-size=""10.5"" fill=""var(--muted)"">1.0</text>");
-            sb.Append($@"<text x=""{cbX + cbW + 6}"" y=""{cbY + cbH}"" font-size=""10.5"" fill=""var(--muted)"">0.0</text>");
-            sb.Append($@"<text transform=""translate({cbX + cbW + 40},{cbY + cbH / 2}) rotate(-90)"" text-anchor=""middle"" font-size=""11"" fill=""var(--ink2)"">assignment score (relative)</text>");
+            string top = r.ScoresAreProbabilities ? "1.0" : r.ScoreHigh.ToString("F3", CultureInfo.InvariantCulture);
+            string bottom = r.ScoresAreProbabilities ? "0.0" : r.ScoreLow.ToString("F3", CultureInfo.InvariantCulture);
+            sb.Append($@"<text x=""{cbX + cbW + 6}"" y=""{cbY + 9}"" font-size=""10.5"" fill=""var(--muted)"">{top}</text>");
+            sb.Append($@"<text x=""{cbX + cbW + 6}"" y=""{cbY + cbH}"" font-size=""10.5"" fill=""var(--muted)"">{bottom}</text>");
+            sb.Append($@"<text transform=""translate({cbX + cbW + 40},{cbY + cbH / 2}) rotate(-90)"" text-anchor=""middle"" font-size=""11"" fill=""var(--ink2)"">{(r.ScoresAreProbabilities ? "assignment score (relative)" : "Spearman correlation")}</text>");
+            if (r.Rows.Any(x => x.Scores.Any(double.IsNaN)))
+            {
+                sb.Append($@"<rect x=""{cbX}"" y=""{cbY + cbH + 14}"" width=""{cbW}"" height=""{cbW}"" fill=""url(#notScored)"" stroke=""var(--rule)"" stroke-width=""1""/>");
+                sb.Append($@"<text x=""{cbX + cbW + 6}"" y=""{cbY + cbH + 25}"" font-size=""10.5"" fill=""var(--muted)"">not scored</text>");
+            }
             sb.Append($@"<text transform=""translate(18,{padT + gridH / 2}) rotate(-90)"" text-anchor=""middle"" font-size=""12"" font-weight=""600"" fill=""var(--ink2)"">cells (grouped by assigned condition)</text>");
 
             sb.Append("</svg>");
@@ -370,7 +414,8 @@ Because each cell contributes to its own class's reference, confidence reads cle
             {
                 int yy = padT + plotH - (int)(plotH * t / 4.0);
                 sb.Append($@"<line x1=""{padL}"" y1=""{yy}"" x2=""{w - 20}"" y2=""{yy}"" stroke=""var(--rule)"" stroke-width=""1""/>");
-                sb.Append($@"<text x=""{padL - 8}"" y=""{yy + 4}"" text-anchor=""end"" font-size=""10.5"" fill=""var(--muted)"">{t * 25}%</text>");
+                string tick = r.ScoresAreProbabilities ? $"{t * 25}%" : (r.MarginHigh * t / 4.0).ToString("F3", CultureInfo.InvariantCulture);
+                sb.Append($@"<text x=""{padL - 8}"" y=""{yy + 4}"" text-anchor=""end"" font-size=""10.5"" fill=""var(--muted)"">{tick}</text>");
             }
             var rng = new Random(11);
             for (int gi = 0; gi < byClass.Count; gi++)
@@ -381,7 +426,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
                 {
                     double jitter = (rng.NextDouble() - 0.5) * (colW - 24);
                     int px = (int)(cx + jitter);
-                    int py = padT + plotH - (int)(plotH * Math.Max(0, Math.Min(1, row.Margin)));
+                    int py = padT + plotH - (int)(plotH * Math.Max(0, Math.Min(1, row.Margin / r.MarginHigh)));
                     // Colour by HELD-OUT correctness (out-of-sample). Cells the held-out pass didn't evaluate are
                     // drawn neutral grey rather than implied correct.
                     string fill = !row.HeldOutEvaluated ? "#9ca3af" : (row.HeldOutCorrect ? "#2a78d6" : "#d03b3b");
@@ -389,7 +434,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
                 }
                 sb.Append($@"<text x=""{cx}"" y=""{padT + plotH + 16}"" text-anchor=""middle"" font-size=""11"" fill=""var(--ink2)"">{Esc(g.Key)}</text>");
             }
-            sb.Append($@"<text transform=""translate(16,{padT + plotH / 2}) rotate(-90)"" text-anchor=""middle"" font-size=""11"" fill=""var(--ink2)"">margin (top − runner-up)</text>");
+            sb.Append($@"<text transform=""translate(16,{padT + plotH / 2}) rotate(-90)"" text-anchor=""middle"" font-size=""11"" fill=""var(--ink2)"">{(r.ScoresAreProbabilities ? "margin (top − runner-up)" : "decision margin")}</text>");
             sb.Append("</svg>");
             return sb.ToString();
         }

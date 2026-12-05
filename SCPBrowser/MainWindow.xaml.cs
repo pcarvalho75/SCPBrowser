@@ -823,8 +823,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                _dataFilterService.ExcludeRun(rawFileName);
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ChangeExclusionsAsync((filters, database) => filters.ExcludeRunAsync(database, rawFileName));
             }
             catch (Exception ex)
             {
@@ -839,8 +838,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                _dataFilterService.RestoreRun(rawFileName);
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ChangeExclusionsAsync((filters, database) => filters.RestoreRunAsync(database, rawFileName));
             }
             catch (Exception ex)
             {
@@ -855,8 +853,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                _dataFilterService.ClearManualExclusions();
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database));
             }
             catch (Exception ex)
             {
@@ -922,7 +919,7 @@ namespace SCPBrowser
 
             // Bar chart shows plate-filtered data (all bars) with visual cutoff
             var dataForBarChart = _dataFilterService.PlateFilteredData ?? _dataFilterService.FilteredData;
-            MainControlTab.SetExcludedRuns(_dataFilterService.ManuallyExcludedRuns);
+            MainControlTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
             MainControlTab.SetContaminantExclusions(_dataFilterService.ContaminantRatioExcludedRuns, _dataFilterService.ContaminantRatioCutoff);
             MainControlTab.UpdateChart(dataForBarChart, _dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
 
@@ -937,6 +934,7 @@ namespace SCPBrowser
             // PCA/UMAP will skip excluded runs via ContaminantRatioExcludedRuns in ScatterPlotOptions.
             var dataForExplorer = _dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData;
             PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
+            PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
             PeptideTicTab.UpdateChart(dataForExplorer, clearSelections: false);
 
             _bioTesseraNeedsUpdate = true;
@@ -1933,6 +1931,14 @@ namespace SCPBrowser
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             viewer.Initialize(_currentProjectPath);
+            string viewerProject = _currentProjectPath;
+            viewer.RunsExcluded += async (s, args) =>
+            {
+                // The viewer wrote the project's excluded runs itself: read them again, so its discards count at once.
+                if (!string.Equals(viewerProject, _currentProjectPath, StringComparison.OrdinalIgnoreCase)) return;
+                try { await ChangeExclusionsAsync((filters, database) => filters.ReloadExclusionsAsync(database)); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Cell Plate Viewer exclusions] {ex}"); }
+            };
             window.Closed += (_, _) => { if (ReferenceEquals(_cellPlateViewerWindow, window)) _cellPlateViewerWindow = null; };
             _cellPlateViewerWindow = window;
             window.Show();
@@ -2699,6 +2705,8 @@ namespace SCPBrowser
                 // When MainControlTab finishes loading, populate other tabs with the same data. The pass's event has
                 // already given the Explorer this data; this call also clears a selection left from before the load.
                 LoadingOverlay.SetProgress("Building the Explorer...");
+                PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
+                PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
                 PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
 
                 // Load raw file ID mapping for exclusion tracking
@@ -2707,10 +2715,6 @@ namespace SCPBrowser
 
                 // Pass plate mapping for batch effect correction
                 PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
-
-                // Load existing exclusions from database
-                var excludedRunNames = await _parquetService.GetExcludedRunNamesAsync();
-                PeptideTicTab.SetExcludedRuns(excludedRunNames);
 
 
                 ProteinMatrixTab.UpdateMatrix(ProteinMatrixData(), _dataFilterService.HvpResults);
@@ -2822,8 +2826,8 @@ namespace SCPBrowser
             // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants
             await _dataFilterService.ApplyFiltersAsync(_parquetService);
 
-            // Refresh the Explorer chart with updated ratios
-            PeptideTicTab.UpdateChart(_dataFilterService.FilteredData);
+            // Refresh the Explorer chart with updated ratios (excluded runs stay in it, drawn grey)
+            PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
         }
 
         /// <summary>
@@ -3672,15 +3676,9 @@ namespace SCPBrowser
             try
             {
                 if (e.IsIncluded)
-                {
-                    await _parquetService.IncludeRunAsync(e.RawFileId);
-
-                }
+                    await ChangeExclusionsAsync((filters, database) => filters.RestoreRunAsync(database, e.RunName));
                 else
-                {
-                    await _parquetService.ExcludeRunAsync(e.RawFileId);
-
-                }
+                    await ChangeExclusionsAsync((filters, database) => filters.ExcludeRunAsync(database, e.RunName));
             }
             catch (Exception ex)
             {
@@ -3697,7 +3695,7 @@ namespace SCPBrowser
         {
             try
             {
-                await _parquetService.ClearAllExclusionsAsync();
+                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database));
 
                 // Only now is it true that nothing is excluded. Telling the grid here - rather than letting it
                 // assume - means a failed delete can never leave the UI showing every run as included while the

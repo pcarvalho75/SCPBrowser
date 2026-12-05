@@ -56,6 +56,12 @@ namespace SCPBrowser
         private bool _numbersValid = true;         // every number box parses; Apply waits for it
         private HashSet<string> _excludedRuns = new(StringComparer.Ordinal);   // excluded by hand in the Explorer
 
+        /// <summary>Every run the Conditions tab counts (the project's registered runs), as last loaded.</summary>
+        internal IReadOnlyList<RawFileInfo> ListedRuns => _allRawFiles;
+
+        /// <summary>The runs excluded by hand that the tab leaves out of its plots, as last loaded.</summary>
+        internal IReadOnlyCollection<string> ExcludedByHand => _excludedRuns;
+
         // The preview is rebuilt once typing in a number box pauses, not on every keystroke (about 0.1 s per rebuild at
         // 470 runs).
         private readonly DispatcherTimer _numberDebounce = new() { Interval = TimeSpan.FromMilliseconds(250) };

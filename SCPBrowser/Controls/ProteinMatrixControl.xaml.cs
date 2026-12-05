@@ -128,6 +128,26 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// What the Protein Matrix shows: one column per run, one row per protein group, header colours by condition,
+        /// the proteins marked as contaminants and the rows selected. Reads only.
+        /// </summary>
+        public Models.ViewState DescribeState()
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var state = new Models.ViewState { View = "Protein Matrix", HasData = _currentData != null };
+            state.Facts["proteinRows"] = (_fullDataTable?.Rows.Count ?? 0).ToString(inv);
+            state.Facts["contaminantsMarked"] = _contaminantIds.Count.ToString(inv);
+            state.Facts["selectedRows"] = (ProteinMatrixGrid?.SelectedItems.Count ?? 0).ToString(inv);
+            if (_currentData == null)
+                return state;
+
+            state.RunsShown = Models.ViewState.Sorted(_currentData.RawFileNames);
+            state.DataVersion = Models.ViewState.Fingerprint(_currentData);
+            state.ColourMapHash = Models.ViewState.ColourHash(_bioConditionHeaderColors);
+            return state;
+        }
+
+        /// <summary>
         /// Loads protein annotations from the database for tooltip display.
         /// </summary>
         public async Task LoadProteinAnnotationsAsync(string projectDbPath)

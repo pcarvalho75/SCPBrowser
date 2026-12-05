@@ -991,6 +991,7 @@ namespace SCPBrowser
             // The predictions and the colour maps, and what came from them: cluster labels and colours, GO terms, plate
             // names, a classification failure still noted in the header, the module overlay.
             _cellTypePredictions = null;
+            _storedPredictions = null;
             _cellTypeColorMap = null;
             _bioConditionColorMap = null;
             _plateColorMap = null;

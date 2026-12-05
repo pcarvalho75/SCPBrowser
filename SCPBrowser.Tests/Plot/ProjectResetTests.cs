@@ -120,6 +120,24 @@ namespace SCPBrowser.Tests.Plot
             // The old project's database got nothing from the slider that was waiting.
             Assert.Equal(thresholdBefore, await db.GetSettingAsync("ClassificationConfidenceThreshold"));
         }
+        [Fact]
+        public void Reset_LeavesNoStoredLabels_ThatAThresholdCouldShowAgain()
+        {
+            var data = SyntheticProject.Create(12, 5, seed: 233);
+            int shownAfter = Sta.Run(() =>
+            {
+                var control = new PeptideTicControl();
+                control.SetCellTypePredictions(Predictions(data), new Dictionary<string, Color>(TypeColours));
+                control.ResetForNewProject();
+                // Anything that derives the shown labels again from the stored ones (a threshold applied, the runs left
+                // out changing) must find none from the old project.
+                typeof(PeptideTicControl).GetMethod("ApplyConfidenceThreshold", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(control, new object[] { 0.0 });
+                return control.GetCellTypePredictions()?.Count ?? 0;
+            });
+
+            Assert.Equal(0, shownAfter);
+        }
     }
 
     /// <summary>

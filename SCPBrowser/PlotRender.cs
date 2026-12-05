@@ -67,16 +67,20 @@ namespace SCPBrowser
 
 
 
+        /// <summary>
+        /// The value an axis of the QC view shows for a raw peptide count or TIC: log10 in log-log mode, where values
+        /// below 1 sit at 1 (0 on the axis); the value itself otherwise.
+        /// </summary>
+        public static double ToAxisValue(double value, bool useLogLog) =>
+            useLogLog ? Math.Log10(Math.Max(value, 1)) : value;
+
         public Point DataToScreen(double dataX, double dataY, double canvasWidth, double canvasHeight)
         {
             double plotWidth = canvasWidth - PlotMarginLeft - PlotMarginRight;
             double plotHeight = canvasHeight - PlotMarginTop - PlotMarginBottom;
 
-            if (_useLogLog)
-            {
-                dataX = Math.Log10(Math.Max(dataX, 1));
-                dataY = Math.Log10(Math.Max(dataY, 1));
-            }
+            dataX = ToAxisValue(dataX, _useLogLog);
+            dataY = ToAxisValue(dataY, _useLogLog);
 
             double screenX = PlotMarginLeft + (dataX - _minX) / (_maxX - _minX) * plotWidth;
             double screenY = canvasHeight - PlotMarginBottom - ((dataY - _minY) / (_maxY - _minY) * plotHeight);

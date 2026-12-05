@@ -256,4 +256,43 @@ namespace SCPBrowser.Services
             return s;
         }
     }
+
+    /// <summary>
+    /// What the Explorer's k-means clusters on: the values the current view displays. In PCA and UMAP that is the
+    /// embedding; in the Peptide/TIC view it is the peptide count and the TIC as the axes show them, so log10 values
+    /// when log-log is on (the same transform the plot uses, <see cref="PlotRenderer.ToAxisValue"/>).
+    /// </summary>
+    public static class KMeansDisplayedAxes
+    {
+        /// <summary>True for the views whose points carry an embedding in XData and YData.</summary>
+        public static bool IsEmbeddingView(string viewMode) => viewMode == "PCA" || viewMode == "UMAP";
+
+        /// <summary>One two-dimensional coordinate per point, in point order.</summary>
+        public static double[][] Coordinates(IReadOnlyList<DataPoint> points, string viewMode, bool logLog)
+        {
+            if (points == null) throw new ArgumentNullException(nameof(points));
+            bool embedding = IsEmbeddingView(viewMode);
+            var coords = new double[points.Count][];
+            for (int i = 0; i < points.Count; i++)
+            {
+                var p = points[i];
+                coords[i] = embedding
+                    ? new[] { p.XData, p.YData }
+                    : new[]
+                    {
+                        PlotRenderer.ToAxisValue(p.PeptideCount, logLog),
+                        PlotRenderer.ToAxisValue(p.TicValue, logLog)
+                    };
+            }
+            return coords;
+        }
+
+        /// <summary>Short name of the axes clustered on, shown beside the k box and stored with the labels.</summary>
+        public static string Basis(string viewMode, bool logLog) => viewMode switch
+        {
+            "PCA" => "PCA axes",
+            "UMAP" => "UMAP axes",
+            _ => logLog ? "Peptide/TIC axes (log10)" : "Peptide/TIC axes"
+        };
+    }
 }

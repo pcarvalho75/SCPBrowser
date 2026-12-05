@@ -2654,6 +2654,8 @@ namespace SCPBrowser
                 // load would already have replaced GetCurrentData with its plate-filtered copy of the previous data).
                 var originalData = MainControlTab.AnalysisData ?? MainControlTab.GetCurrentData();
                 _dataFilterService.SetOriginalData(originalData);
+                _dataFilterService.InvalidatePlateMappingCache();
+                await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
                 _dataFilterService.SelectedPlateIds = PlateFilterControl.GetSelectedPlateIds();
 
                 // One filter pass per load: every setting it depends on is in place before it runs. The cutoffs are

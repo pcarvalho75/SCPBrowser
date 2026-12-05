@@ -1,0 +1,86 @@
+using SCPBrowser.Services;
+
+namespace SCPBrowser.Tests.Model;
+
+/// <summary>
+/// The Classification Confidence Map for the Profile method: scores are correlations (negative ones included), a class
+/// a cell could not be scored against is drawn apart rather than as a zero, and the margin is the method's decision
+/// margin on its own scale, never a percentage.
+/// </summary>
+public class ConfidenceMapProfileTests
+{
+    private static readonly string[] G = Enumerable.Range(1, 10).Select(i => $"G{i:00}").ToArray();
+    private static readonly string[] X = Enumerable.Range(1, 5).Select(i => $"X{i}").ToArray();
+
+    /// <summary>
+    /// Three classes of four cells: A rises along G01 to G10, B falls along them (so an A cell correlates negatively
+    /// with B), and C detects only X1 to X5, which no A or B cell detects (so no A or B cell can be scored against C).
+    /// Gene names are their own protein groups.
+    /// </summary>
+    private static ProteomicsData Data()
+    {
+        var data = new ProteomicsData();
+        void Cell(string run, string cls, IEnumerable<(string gene, double value)> values)
+        {
+            data.RawFileNames.Add(run);
+            data.BiologicalConditionPerFile[run] = cls;
+            foreach (var (gene, value) in values)
+            {
+                if (!data.ProteinQuantMatrix.TryGetValue(gene, out var perRun))
+                    data.ProteinQuantMatrix[gene] = perRun = new Dictionary<string, double>();
+                data.ProteinToGeneMap[gene] = gene;
+                perRun[run] = value;
+            }
+        }
+        for (int c = 0; c < 4; c++)
+        {
+            Cell($"A{c}", "A", G.Select((g, i) => (g, 100.0 * (i + 1) + c)));
+            Cell($"B{c}", "B", G.Select((g, i) => (g, 100.0 * (10 - i) + c)));
+            Cell($"C{c}", "C", X.Select((x, i) => (x, 100.0 * (i + 1) + c)));
+        }
+        data.TotalRawFiles = data.RawFileNames.Count;
+        return data;
+    }
+
+    [Fact]
+    public void AnUnscoredClassIsNotAZeroAndTheMarginIsTheDecisionMargin()
+    {
+        var result = ConfidenceMapBuilder.Compute(Data(), "Profile");
+
+        Assert.Equal("Profile", result.Method);
+        Assert.False(result.ScoresAreProbabilities);
+        int a = result.Classes.IndexOf("A"), b = result.Classes.IndexOf("B"), c = result.Classes.IndexOf("C");
+        foreach (var row in result.Rows.Where(r => r.TrueLabel == "A"))
+        {
+            Assert.Equal("A", row.Predicted);
+            Assert.True(row.Scores[a] > 0.9);
+            Assert.True(row.Scores[b] < -0.9);           // a negative correlation is kept as it is
+            Assert.True(double.IsNaN(row.Scores[c]));    // not scored, never 0
+            // The decision margin is the gap to the runner-up, B, not to an unscored class read as zero.
+            Assert.Equal(row.Scores[a] - row.Scores[b], row.Margin, 12);
+        }
+        Assert.True(result.ScoreLow < -0.9);
+        Assert.True(result.ScoreHigh > 0.9);
+        Assert.True(result.MarginHigh >= result.Rows.Max(r => r.Margin));
+
+        string html = ConfidenceMapBuilder.BuildHtml(result, "test");
+        Assert.Contains("url(#notScored)", html);
+        Assert.Contains("not scored", html);
+        Assert.Contains("Spearman correlation", html);
+        Assert.Contains("decision margin", html);
+        Assert.DoesNotContain("25%", html);              // the margin axis is not a percentage
+        Assert.Contains("url(#notScored)", ConfidenceMapBuilder.HeatmapStandaloneSvg(result));
+    }
+
+    [Fact]
+    public void AProbabilityMethodKeepsItsScaleAndAxis()
+    {
+        var result = ConfidenceMapBuilder.Compute(Data(), "Quantitative");
+
+        Assert.True(result.ScoresAreProbabilities);
+        Assert.Equal(0.0, result.ScoreLow);
+        Assert.Equal(1.0, result.ScoreHigh);
+        Assert.Equal(1.0, result.MarginHigh);
+        Assert.Contains("25%", ConfidenceMapBuilder.BuildHtml(result, "test"));
+    }
+}

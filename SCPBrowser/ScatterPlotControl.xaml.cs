@@ -1354,6 +1354,8 @@ namespace SCPBrowser
             // Axis labels with variance explained
             string pc1Label = $"PC1 ({StoredPca.VarianceExplained[0]:P1})";
             string pc2Label = $"PC2 ({StoredPca.VarianceExplained[1]:P1})";
+            static string ExportedPercent(string axis, double share) =>
+                axis + " (" + (share * 100).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + "%)";
 
             var xLabel = new TextBlock
             {
@@ -1362,6 +1364,7 @@ namespace SCPBrowser
                 FontWeight = FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(Colors.Black)
             };
+            ExportLabel.Set(xLabel, ExportedPercent("PC1", StoredPca.VarianceExplained[0]), ExportLabel.LeftAligned);
             Canvas.SetLeft(xLabel, MarginLeft + plotWidth / 2 - 40);
             Canvas.SetTop(xLabel, canvasHeight - 25);
             PlotCanvas.Children.Add(xLabel);
@@ -1374,6 +1377,7 @@ namespace SCPBrowser
                 Foreground = new SolidColorBrush(Colors.Black),
                 RenderTransform = new RotateTransform(-90)
             };
+            ExportLabel.Set(yLabel, ExportedPercent("PC2", StoredPca.VarianceExplained[1]), ExportLabel.LeftAligned);
             Canvas.SetLeft(yLabel, 15);
             Canvas.SetTop(yLabel, MarginTop + plotHeight / 2 + 40);
             PlotCanvas.Children.Add(yLabel);
@@ -1924,7 +1928,7 @@ namespace SCPBrowser
             if (!string.IsNullOrEmpty(point.PredictedCellType))
             {
                 string confidenceStr = point.FullPrediction != null 
-                    ? $" — {point.FullPrediction.Confidence:P1} confidence" 
+                    ? $" — {ClassifierMethods.DescribeConfidence(point.FullPrediction.ScorerMethod, point.FullPrediction.Confidence)}" 
                     : "";
                 tooltipText += $"\nCell Type: {point.PredictedCellType}{confidenceStr}";
                 
@@ -1938,8 +1942,8 @@ namespace SCPBrowser
                         string indicator = kvp.Key == point.PredictedCellType ? "★" : "○";
                         
                         // Show composite score with marker and prior adjustments
-                        string markerAdj = score.KeyMarkerAdjustment != 0 
-                            ? $" (marker: {score.KeyMarkerAdjustment:+0.0;-0.0})" 
+                        string markerAdj = score.KeyMarkerAdjustment != 0
+                            ? ClassifierMethods.DescribeMarkerAdjustment(point.FullPrediction.ScorerMethod, score.KeyMarkerAdjustment)
                             : "";
                         string priorAdj = score.PriorAdjustment != 0
                             ? $" (prior: {score.PriorAdjustment:+0.0;-0.0})"
@@ -1949,7 +1953,7 @@ namespace SCPBrowser
                         // Per-metric components are specific to the Standard 4-metric scorer. The Quantitative
                         // redesign has no specificity/hypergeometric/coverage analogue, so show only its Spearman
                         // rather than fake 0.00 / -0.0 for the others.
-                        if (point.FullPrediction.ScorerMethod == "Quantitative")
+                        if (!ClassifierMethods.HasStandardMetrics(point.FullPrediction.ScorerMethod))
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
                         else
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {-Math.Log10(Math.Max(score.HypergeometricPValue, 1e-300)):F1}, Cov: {score.MarkerCoverage:F3}";
@@ -2045,19 +2049,24 @@ namespace SCPBrowser
 
             var info = ExportInfoProvider?.Invoke() ?? new PlotExportInfo();
 
-            // The plot as drawn, at the export resolution, without a hover tooltip.
+            // The plot as drawn, at the export resolution, without a hover tooltip, its numbers written the same on
+            // every machine; the screen keeps its own number format.
             var previousVisibility = TooltipBorder.Visibility;
             TooltipBorder.Visibility = Visibility.Collapsed;
             var plotBitmap = new RenderTargetBitmap(
                 width * ExportScale, height * ExportScale, 96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
+            var exportedLabels = new List<string>();
+            var restoreLabels = ExportLabel.Apply(PlotCanvas, exportedLabels);
             try
             {
                 plotBitmap.Render(PlotCanvas);
             }
             finally
             {
+                restoreLabels();
                 TooltipBorder.Visibility = previousVisibility;
             }
+            LastExportLabels = exportedLabels;
 
             var legend = new StackPanel { Margin = new Thickness(12, 8, 12, 8), MinWidth = 120 };
             if (!string.IsNullOrWhiteSpace(info.LegendTitle))
@@ -2112,10 +2121,44 @@ namespace SCPBrowser
             return figure;
         }
 
-        private void MenuSavePlotImage_Click(object sender, RoutedEventArgs e)
+        /// <summary>The numeric labels of the plot as the last exported figure wrote them (for checking what a saved image says).</summary>
+        public IReadOnlyList<string> LastExportLabels { get; private set; } = Array.Empty<string>();
+
+        /// <summary>
+        /// The image Save Image writes and Copy Image puts on the clipboard: the export figure rendered at the export
+        /// resolution. Null when the plot has no size.
+        /// </summary>
+        public BitmapSource RenderExportImage()
         {
             var figure = BuildExportFigure();
             if (figure == null)
+                return null;
+            var image = new RenderTargetBitmap(
+                (int)Math.Ceiling(figure.ActualWidth * ExportScale), (int)Math.Ceiling(figure.ActualHeight * ExportScale),
+                96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
+            image.Render(figure);
+            image.Freeze();
+            return image;
+        }
+
+        private void MenuCopyPlotImage_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var image = RenderExportImage();
+                if (image != null)
+                    Clipboard.SetImage(image);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not copy the image:\n\n{ex.Message}", "Copy Image",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void MenuSavePlotImage_Click(object sender, RoutedEventArgs e)
+        {
+            if (PlotCanvas.ActualWidth <= 0 || PlotCanvas.ActualHeight <= 0)
                 return;
 
             var dlg = new SaveFileDialog
@@ -2130,13 +2173,12 @@ namespace SCPBrowser
 
             try
             {
-                var rtb = new RenderTargetBitmap(
-                    (int)Math.Ceiling(figure.ActualWidth * ExportScale), (int)Math.Ceiling(figure.ActualHeight * ExportScale),
-                    96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
-                rtb.Render(figure);
+                var image = RenderExportImage();
+                if (image == null)
+                    return;
 
                 var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(rtb));
+                encoder.Frames.Add(BitmapFrame.Create(image));
 
                 using (var stream = File.Create(dlg.FileName))
                 {

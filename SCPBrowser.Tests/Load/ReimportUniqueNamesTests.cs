@@ -51,6 +51,7 @@ public sealed class ReimportUniqueNamesTests
                 (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue)
             SELECT raw_file_id, 'HeLa', 1, 1, 1, 1 FROM raw_files;
             INSERT INTO excluded_runs (raw_file_id, exclusion_reason) SELECT raw_file_id, 'by hand' FROM raw_files WHERE raw_file_name = 'r2';");
+        await db.SaveKMeansAssignmentsAsync(new Dictionary<string, int> { ["r1"] = 0, ["r2"] = 1 }, 2, "PCA");
         int importId = (int)Scalar(project, "SELECT DISTINCT import_id FROM raw_files");
         return new Project(folder, project, report, importId);
     }
@@ -89,10 +90,12 @@ public sealed class ReimportUniqueNamesTests
         return (runs, Scalar(project, "SELECT COUNT(*) FROM parquet_imports"));
     }
 
-    private static (long Classifications, long Exclusions, long Quantities) DependentRows(string project) => (
+    /// <summary>The rows that hang on the runs: classifications, exclusions, protein quantities, saved k-means labels.</summary>
+    private static (long Classifications, long Exclusions, long Quantities, long Labels) DependentRows(string project) => (
         Scalar(project, "SELECT COUNT(*) FROM raw_file_cell_type_classifications"),
         Scalar(project, "SELECT COUNT(*) FROM excluded_runs"),
-        Scalar(project, "SELECT COUNT(*) FROM protein_quant_summary"));
+        Scalar(project, "SELECT COUNT(*) FROM protein_quant_summary"),
+        Scalar(project, "SELECT COUNT(*) FROM kmeans_clusters"));
 
     /// <summary>A report outside the project named as the imported one, with runs r1 and r2 and other values.</summary>
     private static async Task<string> NewerReportOfTheSameRunsAsync()
@@ -167,8 +170,9 @@ public sealed class ReimportUniqueNamesTests
         Assert.Equal(1, after.Imports);
         Assert.Equal(new[] { "r1", "r2" }, after.Runs.Select(r => r.Run));
         Assert.All(after.Runs, r => Assert.NotEqual(p.OldImportId, r.ImportId));
-        // The earlier import's classifications and exclusion went with it; the new runs carry their 3 quantities.
-        Assert.Equal((0L, 0L, 3L), DependentRows(p.Path));
+        // The earlier import's classifications, exclusion and k-means labels went with it; the new runs carry their 3
+        // quantities and no label fitted on the replaced runs.
+        Assert.Equal((0L, 0L, 3L, 0L), DependentRows(p.Path));
         Assert.Equal(picked, await File.ReadAllBytesAsync(p.Report));
         Assert.Equal(new[] { "report.parquet" }, Directory.GetFiles(Path.GetDirectoryName(p.Report)!).Select(Path.GetFileName));
     }
@@ -200,7 +204,7 @@ public sealed class ReimportUniqueNamesTests
         var after = Stored(p.Path);
         Assert.Equal(before.Runs, after.Runs);
         Assert.Equal(before.Imports, after.Imports);
-        Assert.Equal((2L, 1L, 0L), DependentRows(p.Path));
+        Assert.Equal((2L, 1L, 0L, 2L), DependentRows(p.Path));
     }
 
     [Fact]
@@ -227,6 +231,6 @@ public sealed class ReimportUniqueNamesTests
         var after = Stored(p.Path);
         Assert.Equal(before.Runs, after.Runs);
         Assert.Equal(before.Imports, after.Imports);
-        Assert.Equal((2L, 1L, 0L), DependentRows(p.Path));
+        Assert.Equal((2L, 1L, 0L, 2L), DependentRows(p.Path));
     }
 }

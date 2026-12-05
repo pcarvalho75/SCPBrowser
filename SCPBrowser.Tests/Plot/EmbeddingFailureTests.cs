@@ -12,6 +12,7 @@ namespace SCPBrowser.Tests.Plot
     /// scatter under a PCA or UMAP header), the reason reaches the header, components that did not converge are named,
     /// and a failed automatic classification is reported in the header.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class EmbeddingFailureTests
     {
         private sealed record Drawn(int Points, List<string> Texts, string PcaFailure, string UmapFailure);

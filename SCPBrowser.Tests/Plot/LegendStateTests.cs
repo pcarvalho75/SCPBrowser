@@ -12,6 +12,7 @@ namespace SCPBrowser.Tests.Plot
     /// values arrive ticked), an empty legend means nothing is ticked rather than everything, the legend is rebuilt
     /// from the sets on each refresh, and Select All resets every category.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class LegendStateTests
     {
         private sealed class Explorer
@@ -213,7 +214,7 @@ namespace SCPBrowser.Tests.Plot
             await Idle(explorer);
 
             var (cohort, visible, selected) = Sta.Run(() => (explorer.Plot.EmbeddingCohortSize,
-                explorer.Plot.DataPoints.Count(p => p.Visual?.Visibility == Visibility.Visible),
+                explorer.Plot.DataPoints.Count(p => !p.IsHidden),
                 explorer.Plot.DataPoints.Count(p => p.IsSelected)));
             Assert.Equal(30, cohort);
             Assert.Equal(30, visible);

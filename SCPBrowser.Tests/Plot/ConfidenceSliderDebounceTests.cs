@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -9,7 +10,8 @@ namespace SCPBrowser.Tests.Plot
     /// <summary>
     /// The Explorer's confidence slider applies (and saves) its threshold once per user gesture, not once per snapped
     /// tick crossed during a drag. Applies are counted through SelectionChangedForBioTessera, which every apply raises
-    /// outside k-means mode.
+    /// outside k-means mode. A commit is awaited by its result, never by a sleep that a busy machine could outlast; a
+    /// sleep only checks that nothing happens while the thumb is held.
     /// </summary>
     public class ConfidenceSliderDebounceTests
     {
@@ -20,10 +22,14 @@ namespace SCPBrowser.Tests.Plot
         {
             public PeptideTicControl Control = null!;
             public Slider Slider = null!;
+            public SliderDebouncer Debouncer = null!;
             public int Applies;
+
+            /// <summary>True once a change has been applied and nothing waits to be applied.</summary>
+            public bool Applied => Applies >= 1 && !Debouncer.IsPending;
         }
 
-        /// <summary>Builds the Explorer with two predictions, moves the slider to 0 and waits until that has settled.</summary>
+        /// <summary>Builds the Explorer with two predictions, moves the slider to 0 and waits until that has been applied.</summary>
         private static Harness CreateSettled()
         {
             var h = Sta.Run(() =>
@@ -32,9 +38,11 @@ namespace SCPBrowser.Tests.Plot
                 control.SetCellTypePredictions(TwoPredictions(), TwoColours());
                 var slider = (Slider)control.FindName("ConfidenceThresholdSlider");
                 slider.Value = 0.0;
-                return new Harness { Control = control, Slider = slider };
+                var debouncer = typeof(PeptideTicControl).GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Where(f => f.FieldType == typeof(SliderDebouncer)).Select(f => f.GetValue(control)).OfType<SliderDebouncer>().Single();
+                return new Harness { Control = control, Slider = slider, Debouncer = debouncer };
             });
-            Settle();
+            Eventually.Until(() => !h.Debouncer.IsPending, "the move to 0 to be applied");
             Sta.Run(() => h.Control.SelectionChangedForBioTessera += (_, _) => h.Applies++);
             return h;
         }
@@ -55,14 +63,13 @@ namespace SCPBrowser.Tests.Plot
             {
                 int step = i;
                 Sta.Run(() => h.Slider.Value = step * 0.05);
-                Thread.Sleep(30);
             }
-            // The user pauses on the thumb without letting go: still nothing applied.
+            // The user pauses on the thumb without letting go, longer than the quiet interval: still nothing applied.
             Settle();
             Assert.Equal(0, Sta.Run(() => h.Applies));
 
             Sta.Run(() => h.Slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false)));
-            Settle();
+            Eventually.Until(() => h.Applied, "the drag to be applied");
 
             Assert.Equal(1, Sta.Run(() => h.Applies));
             Assert.Equal(0.5, Sta.Run(() => h.Slider.Value), 6);
@@ -73,14 +80,16 @@ namespace SCPBrowser.Tests.Plot
         {
             var h = CreateSettled();
 
-            for (int i = 1; i <= 5; i++)
+            // Five arrow-key steps, each a value change within the quiet interval of the one before. They are made in
+            // one go on the UI thread, so a busy machine cannot stretch the gap between two of them past the interval.
+            Sta.Run(() =>
             {
-                int step = i;
-                Sta.Run(() => h.Slider.Value = step * 0.05);
-                Thread.Sleep(20);
-            }
-            Settle();
+                for (int i = 1; i <= 5; i++)
+                    h.Slider.Value = i * 0.05;
+            });
+            Eventually.Until(() => h.Applied, "the steps to be applied");
 
+            // Once applied nothing is pending, so no second apply can follow.
             Assert.Equal(1, Sta.Run(() => h.Applies));
         }
 

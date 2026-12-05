@@ -821,12 +821,42 @@ namespace SCPBrowser.Services
                 CREATE TABLE IF NOT EXISTS excluded_runs (
                     raw_file_id INTEGER PRIMARY KEY,
                     excluded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    exclusion_reason TEXT,
                     FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id)
                 );
             ";
                     await command.ExecuteNonQueryAsync();
                 }
             }
+        }
+
+        /// <summary>
+        /// The runs excluded in this project, by run name, each with the reason recorded for it (empty when none was).
+        /// Reads the reason column only when the table has it (it is added at open on databases made before it).
+        /// </summary>
+        public async Task<Dictionary<string, string>> LoadExcludedRunsAsync()
+        {
+            var excluded = new Dictionary<string, string>(StringComparer.Ordinal);
+            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            await connection.OpenAsync();
+
+            bool hasReason = false;
+            using (var check = connection.CreateCommand())
+            {
+                check.CommandText = "PRAGMA table_info(excluded_runs)";
+                using var columns = await check.ExecuteReaderAsync();
+                while (await columns.ReadAsync())
+                    hasReason |= columns.GetString(1).Equals("exclusion_reason", StringComparison.OrdinalIgnoreCase);
+            }
+
+            using var command = connection.CreateCommand();
+            command.CommandText = hasReason
+                ? "SELECT rf.raw_file_name, er.exclusion_reason FROM excluded_runs er JOIN raw_files rf ON rf.raw_file_id = er.raw_file_id"
+                : "SELECT rf.raw_file_name, NULL FROM excluded_runs er JOIN raw_files rf ON rf.raw_file_id = er.raw_file_id";
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                excluded[reader.GetString(0)] = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+            return excluded;
         }
 
         /// <summary>

@@ -336,7 +336,7 @@ namespace SCPBrowser
 
                 // Load and show plate filter control
                 LoadingOverlay.SetProgress("Loading plates...");
-                await PlateFilterControl.LoadPlatesAsync(projectDbPath);
+                await PlateFilterControl.LoadPlatesAsync(projectDbPath, opening: true);
                 PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
                 MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
                 await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
@@ -1319,7 +1319,7 @@ namespace SCPBrowser
                 return;
             }
 
-            var dialog = new NewPlateDialog { Owner = this };
+            var dialog = new NewPlateDialog { Owner = this, ExistingPlateNames = PlateFilterControl.PlateNames };
             if (dialog.ShowDialog() != true)
                 return;
 

@@ -40,6 +40,9 @@ namespace SCPBrowser
         private ObservableCollection<PlateFilterItem> _plateItems;
         private bool _isInitializing = false;
 
+        /// <summary>The project database whose plates are shown; a reload of the same one keeps ticks and colours.</summary>
+        private string _loadedDatabasePath;
+
         public event EventHandler<PlateSelectionChangedEventArgs> PlateSelectionChanged;
         public event EventHandler<PlateColorChangedEventArgs> PlateColorChanged;
 
@@ -58,15 +61,21 @@ namespace SCPBrowser
         };
 
         /// <summary>
-        /// Returns a color map for plates (plate name -> color) for use in scatter plots
+        /// Returns a color map for plates (plate name -> color) for use in scatter plots.
+        /// Projects made before a repeated plate name was refused can hold two plates of one name; they share one
+        /// entry, the colour of the plate with the lowest id, so the map never fails and the result does not depend
+        /// on the order the plates were read in.
         /// </summary>
         public Dictionary<string, Color> GetPlateColorMap()
         {
-            return _plateItems.ToDictionary(
-                p => p.PlateName,
-                p => ((SolidColorBrush)p.PlateColor).Color
-            );
+            var map = new Dictionary<string, Color>();
+            foreach (var item in _plateItems.OrderBy(p => p.PlateId))
+                map.TryAdd(item.PlateName, item.PlateColor.Color);
+            return map;
         }
+
+        /// <summary>The names of the plates shown, in the order of the bar.</summary>
+        public IReadOnlyList<string> PlateNames => _plateItems.Select(p => p.PlateName).ToList();
 
         /// <summary>
         /// Returns a color map keyed by plate ID for use in histogram/distribution controls
@@ -124,14 +133,27 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Loads plates from the database and initializes the control
+        /// Loads plates from the database and initializes the control.
+        /// When the plates of the project already shown are loaded again (after a plate is registered or runs are
+        /// imported), every plate that was in the bar keeps its tick and its colour, matched by plate id: plates are
+        /// listed by name, so a new plate can sort before an old one and must not shift the others. A new plate starts
+        /// ticked and takes the first palette colour no plate is using.
+        /// A first load, a load of another project, or <paramref name="opening"/> set when a project is opened, starts
+        /// from scratch: every plate ticked and coloured from the palette in name order.
         /// </summary>
-        public async Task LoadPlatesAsync(string databasePath)
+        public async Task LoadPlatesAsync(string databasePath, bool opening = false)
         {
             try
             {
                 _isInitializing = true;
 
+                bool sameProject = !opening && _loadedDatabasePath != null && SameFile(_loadedDatabasePath, databasePath);
+                var previous = new Dictionary<int, PlateFilterItem>();
+                if (sameProject)
+                {
+                    foreach (var item in _plateItems)
+                        previous.TryAdd(item.PlateId, item);
+                }
 
                 _plateService = new PlateService(databasePath);
                 _parquetService = new ParquetDataService(databasePath);
@@ -146,25 +168,37 @@ namespace SCPBrowser
                     .GroupBy(rf => rf.PlateId.Value)
                     .ToDictionary(g => g.Key, g => g.Count());
 
-                // Create plate filter items (all selected by default)
+                // Colours already taken by the plates that stay, so a new plate does not repeat one of them.
+                var coloursInUse = new HashSet<Color>(plates
+                    .Where(p => previous.ContainsKey(p.PlateId))
+                    .Select(p => previous[p.PlateId].PlateColor.Color));
+
                 _plateItems.Clear();
                 int colorIndex = 0;
                 foreach (var plate in plates)
                 {
                     int fileCount = fileCounts.ContainsKey(plate.PlateId) ? fileCounts[plate.PlateId] : 0;
+                    Color paletteColour = PlateColorPalette[colorIndex % PlateColorPalette.Length];
+
+                    bool known = previous.TryGetValue(plate.PlateId, out var before);
+                    Color colour = known ? before.PlateColor.Color
+                        : sameProject ? PlateColorPalette.FirstOrDefault(c => !coloursInUse.Contains(c), paletteColour)
+                        : paletteColour;
+                    coloursInUse.Add(colour);
 
                     _plateItems.Add(new PlateFilterItem
                     {
                         PlateId = plate.PlateId,
                         PlateName = plate.PlateName,
                         FileCount = fileCount,
-                        IsSelected = true,
+                        IsSelected = known ? before.IsSelected : true,
                         PlateInfo = plate,
-                        PlateColor = new SolidColorBrush(PlateColorPalette[colorIndex % PlateColorPalette.Length])
+                        PlateColor = new SolidColorBrush(colour)
                     });
                     colorIndex++;
                 }
 
+                _loadedDatabasePath = databasePath;
                 UpdateSummaryText();
                 _isInitializing = false;
 
@@ -177,6 +211,9 @@ namespace SCPBrowser
                 throw;
             }
         }
+
+        private static bool SameFile(string a, string b) =>
+            string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// Called when any plate button is checked or unchecked

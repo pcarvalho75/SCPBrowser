@@ -114,6 +114,131 @@ namespace SCPBrowser
             };
         }
 
+        /// <summary>
+        /// A key for the content an embedding is computed from: the data (its quantities, runs, depths and conditions,
+        /// fingerprinted once per data object), the proteins used, the settings, the batch correction and its labels,
+        /// the runs excluded by the contaminant cutoff, the protected markers, the cohort when unticked populations are
+        /// hidden, and the cell-type labels when the embedding is guided by them. Equal keys give the same embedding, so
+        /// a stored one can be reused; any difference in what the computation reads gives a different key.
+        /// </summary>
+        public static string ContentKey(ProteomicsData data, ScatterPlotOptions options, HashSet<string> hvpProteinIds,
+            bool hideUnselected)
+        {
+            var settings = options?.DimRedSettings ?? DimensionReductionSettings.CreateDefaults();
+            var text = new System.Text.StringBuilder()
+                .Append("data:").Append(DataFingerprint(data)).Append(Line)
+                .Append("proteins:").Append(JoinValues(hvpProteinIds)).Append(Line)
+                .Append("settings:").Append(System.Text.Json.JsonSerializer.Serialize(settings)).Append(Line)
+                .Append("excluded:").Append(JoinValues(options?.ContaminantRatioExcludedRuns)).Append(Line)
+                .Append("markers:").Append(JoinValues(options?.AlwaysKeepProteins)).Append(Line)
+                .Append("cohort:").Append(CohortKey(options, hideUnselected)).Append(Line);
+            if (options?.ApplyBatchCorrection == true)
+            {
+                text.Append("batch:").Append(JoinPairs(options.BatchLabelPerFile)).Append(Separator)
+                    .Append(JoinPairs(options.BioConditionPerFile)).Append(Line);
+            }
+            if (settings.UseGuidedEmbedding)
+            {
+                text.Append("guided:").Append(JoinPairs(options?.CellTypePredictions?.ToDictionary(
+                    kv => kv.Key, kv => kv.Value?.TopCellType))).Append(Line);
+            }
+
+            byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
+            return Convert.ToHexString(hash);
+        }
+
+        /// <summary>
+        /// Which cells may enter the embedding. While grey dots are shown, unticked populations are still on screen and
+        /// still define the axes, so the cohort is everything. Once they are hidden, the ticked sets and what each run
+        /// is (plate, predicted cell type) are part of the cohort's identity. Values are joined with a separator, so
+        /// {"AB","C"} and {"A","BC"} differ, and a category that is not filtered (null) differs from one with nothing
+        /// ticked (empty).
+        /// </summary>
+        public static string CohortKey(ScatterPlotOptions options, bool hideUnselected)
+        {
+            if (!hideUnselected) return "ALL";
+            static string Ticked(HashSet<string> set) => set == null ? "*" : "[" + JoinValues(set) + "]";
+            return "HIDE|" + Ticked(options?.CheckedCellTypes)
+                 + "|" + Ticked(options?.CheckedBioConditions)
+                 + "|" + Ticked(options?.CheckedPlates)
+                 + "|" + JoinPairs(options?.PlatePerFile)
+                 + "|" + JoinPairs(options?.CellTypePredictions?.ToDictionary(kv => kv.Key, kv => kv.Value?.TopCellType));
+        }
+
+        private const char Separator = (char)0x1F;
+        private const char Line = (char)0x0A;
+
+        private static string JoinValues(IEnumerable<string> values) =>
+            values == null ? "*" : string.Join(Separator, values.OrderBy(v => v, StringComparer.Ordinal));
+
+        private static string JoinPairs<T>(IDictionary<string, T> map) =>
+            map == null
+                ? "*"
+                : string.Join(Separator, map.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv =>
+                    kv.Key + "=" + Convert.ToString(kv.Value, System.Globalization.CultureInfo.InvariantCulture)));
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ProteomicsData, string> Fingerprints = new();
+
+        /// <summary>
+        /// Computes and keeps the data fingerprint of <paramref name="data"/> (a pass over every quantity, about half a
+        /// second for 3,000 runs by 5,000 proteins), so a caller can do it on a worker thread before asking for keys.
+        /// </summary>
+        public static void PrepareContentKey(ProteomicsData data) => DataFingerprint(data);
+
+        /// <summary>
+        /// A fingerprint of everything the computation reads from a data object: every quantity (an order-independent
+        /// sum of per-entry hashes, so two matrices with the same entries agree however they were built), the run list
+        /// in order, the per-run protein counts (cell depth) and the conditions. Computed once per data object.
+        /// </summary>
+        private static string DataFingerprint(ProteomicsData data)
+        {
+            if (data == null) return "none";
+            return Fingerprints.GetValue(data, d =>
+            {
+                static ulong Mix(ulong x)
+                {
+                    x ^= x >> 33;
+                    x *= 0xff51afd7ed558ccdUL;
+                    x ^= x >> 33;
+                    x *= 0xc4ceb9fe1a85ec53UL;
+                    x ^= x >> 33;
+                    return x;
+                }
+                static ulong Text(string t)
+                {
+                    ulong h = 1469598103934665603UL;
+                    foreach (char c in t ?? "")
+                    {
+                        h ^= c;
+                        h *= 1099511628211UL;
+                    }
+                    return h;
+                }
+
+                ulong entries = 0, depths = 0, conditions = 0, runs = 0;
+                long count = 0;
+                var runHashes = new Dictionary<string, ulong>(StringComparer.Ordinal);
+                foreach (var (protein, row) in d.ProteinQuantMatrix)
+                {
+                    ulong p = Text(protein);
+                    foreach (var (run, value) in row)
+                    {
+                        if (!runHashes.TryGetValue(run, out ulong r))
+                            runHashes[run] = r = Mix(Text(run));
+                        entries += Mix(p ^ r ^ Mix((ulong)BitConverter.DoubleToInt64Bits(value)));
+                        count++;
+                    }
+                }
+                foreach (var (run, n) in d.ProteinCountPerFile)
+                    depths += Mix(Text(run) ^ Mix((ulong)n));
+                foreach (var (run, condition) in d.BiologicalConditionPerFile)
+                    conditions += Mix(Text(run) ^ Mix(Text(condition)));
+                foreach (var run in d.RawFileNames)
+                    runs = Mix(runs ^ Text(run));
+                return string.Join("-", entries, count, runs, depths, conditions);
+            });
+        }
+
         public PcaResult PcaResult => _pcaResult;
         public List<string> PcaProteinNames => _pcaProteinNames;
         public float[][] UmapResult => _umapResult;

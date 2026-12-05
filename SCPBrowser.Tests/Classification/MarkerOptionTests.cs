@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Microsoft.Data.Sqlite;
 using SCPBrowser.Controls;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
@@ -109,5 +110,47 @@ public class MarkerOptionTests
             Assert.False(low4.IsChecked);
             Assert.Equal(MarkerStrength.Strong, browser.CurrentSettings().Declaration("B", "GENE0003").Strength);
         });
+    }
+    [Fact]
+    public async Task AReloadWhileTheSaveIsHeldBackKeepsTheNewWeightAndDirection()
+    {
+        // An older project: no table of marker options yet. Its other settings tables exist, so reading them writes nothing.
+        string path = await ProjectAsync();
+        await new ProjectDatabaseService(path).SaveKeyMarkersAsync("B", [TestProjects.Gene(3)]);
+        await ClassificationSettingsStore.LoadAsync(path);
+        var held = new MarkerDeclaration("GENE0003", "B", MarkerDirection.Low, MarkerStrength.Strong);
+
+        await Sta.RunAsync(async () =>
+        {
+            var browser = await OpenAsync(path, "B");
+
+            // Another connection holds the write lock: the browser's save waits for it, reads do not.
+            using var blocker = new SqliteConnection($"Data Source={path};Pooling=False");
+            await blocker.OpenAsync();
+            using (var begin = blocker.CreateCommand()) { begin.CommandText = "BEGIN IMMEDIATE"; await begin.ExecuteNonQueryAsync(); }
+
+            var (weight, _) = ControlsOf(browser, "GENE0003");
+            weight.SelectedItem = MarkerStrength.Strong;
+            var (_, low) = ControlsOf(browser, "GENE0003");
+            low.IsChecked = true;
+
+            // Reopen the Project Browser while the save is still held back, then let the save go.
+            browser.SetKeyMarkers(await new ProjectDatabaseService(path).LoadAllKeyMarkersAsync());
+            var reload = browser.LoadDataAsync(path);
+            await Task.Delay(300);
+            using (var end = blocker.CreateCommand()) { end.CommandText = "ROLLBACK"; await end.ExecuteNonQueryAsync(); }
+            await reload;
+
+            var list = (ListBox)browser.FindName("CellTypeListBox");
+            list.SelectedItem = ((IEnumerable<CellTypeMetadata>)list.ItemsSource).Single(m => m.CellType == "B");
+            var (weightAfter, lowAfter) = ControlsOf(browser, "GENE0003");
+            Assert.Equal(MarkerStrength.Strong, weightAfter.SelectedItem);
+            Assert.True(lowAfter.IsChecked);
+            // What the next classification of this project is given.
+            Assert.Equal(held, (await ClassificationSettingsStore.CurrentAsync(path, browser)).Declaration("B", "GENE0003"));
+            await browser.SettingsSaved;
+        });
+
+        Assert.Equal(held, (await ClassificationSettingsStore.LoadAsync(path)).Declaration("B", "GENE0003"));
     }
 }

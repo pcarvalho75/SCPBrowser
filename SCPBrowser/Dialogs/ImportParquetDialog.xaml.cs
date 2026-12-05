@@ -37,6 +37,23 @@ namespace SCPBrowser
         // Distinct protein groups in the previewed file, for the import record (every run of the file is imported).
         private int _previewProteinGroups;
 
+        // The earlier import of the picked file that the user chose to replace, and its runs. It is removed by Import,
+        // just before the new rows are written, never when the file is picked: closing the dialog keeps it.
+        private int? _replacedImportId;
+        private string _replacedImportName;
+        private readonly HashSet<string> _replacedRunNames = new HashSet<string>(StringComparer.Ordinal);
+
+        // What the import being written has done so far, for the rollback and the message after a failure.
+        private int? _committedImportId;
+        private bool _replacedImportRemoved;
+
+        /// <summary>
+        /// Shows a message and returns the answer. Every message of this dialog goes through it; it is a property so a
+        /// test can answer instead of a person.
+        /// </summary>
+        public Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult> ShowMessage { get; set; } =
+            (text, caption, buttons, image) => MessageBox.Show(text, caption, buttons, image);
+
         private ObservableCollection<RawFileInfo> _rawFiles;
         private ObservableCollection<RawFileInfo> _filteredRawFiles;
         private ObservableCollection<PlateInfo> _plates;
@@ -146,7 +163,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
+                ShowMessage(
                     $"Error loading data:\n\n{ex.Message}",
                     "Error",
                     MessageBoxButton.OK,
@@ -173,7 +190,7 @@ namespace SCPBrowser
             catch (Exception ex)
             {
 
-                MessageBox.Show(
+                ShowMessage(
                     $"Error loading plates:\n\n{ex.Message}",
                     "Error",
                     MessageBoxButton.OK,
@@ -181,7 +198,7 @@ namespace SCPBrowser
             }
         }
 
-        private void BrowseFile_Click(object sender, RoutedEventArgs e)
+        private async void BrowseFile_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog
             {
@@ -191,12 +208,18 @@ namespace SCPBrowser
 
             if (dialog.ShowDialog() == true)
             {
-                ValidateAndLoadParquetFile(dialog.FileName);
+                await ValidateAndLoadParquetFileAsync(dialog.FileName);
             }
         }
 
-        private async void ValidateAndLoadParquetFile(string filePath)
+        private async System.Threading.Tasks.Task ValidateAndLoadParquetFileAsync(string filePath)
         {
+            // The import this file would replace. Kept apart until the file is taken, so a pick abandoned half-way
+            // leaves the earlier file and the import it replaces as they were.
+            int? replacedImportId = null;
+            string replacedImportName = null;
+            HashSet<string> replacedRunNames = null;
+
             try
             {
                 string fileName = Path.GetFileName(filePath);
@@ -209,7 +232,7 @@ namespace SCPBrowser
                     // Check if a file with the same name already exists in imports folder
                     if (File.Exists(expectedPath))
                     {
-                        var overwriteResult = MessageBox.Show(
+                        var overwriteResult = ShowMessage(
                             $"A file with the same name already exists in the imports folder:\n\n{fileName}\n\n" +
                             $"The selected file:\n{filePath}\n\n" +
                             $"Would you like to use the existing file in the imports folder instead?",
@@ -225,7 +248,7 @@ namespace SCPBrowser
                         else if (overwriteResult == MessageBoxResult.No)
                         {
                             // Offer to replace the existing file
-                            var replaceResult = MessageBox.Show(
+                            var replaceResult = ShowMessage(
                                 $"Do you want to replace the existing file with the selected one?\n\n" +
                                 $"This will overwrite:\n{expectedPath}",
                                 "Replace Existing File",
@@ -252,7 +275,7 @@ namespace SCPBrowser
                     else
                     {
                         // File doesn't exist in imports, offer to copy
-                        var result = MessageBox.Show(
+                        var result = ShowMessage(
                             $"The selected file is not in the project's imports folder.\n\n" +
                             $"Expected location:\n{importsPath}\n\n" +
                             $"Would you like to copy the file to the imports folder?",
@@ -301,24 +324,30 @@ namespace SCPBrowser
                         ? existingImportName
                         : $"{existingImportName}  (imported under a different name; identical contents)";
 
-                    var result = MessageBox.Show(
+                    var result = ShowMessage(
                         $"This parquet file has already been imported to the database:\n\n{sameName}\n\n" +
-                        $"Do you want to delete the existing import and re-import?",
+                        "Do you want to replace the existing import with this file? The existing import is " +
+                        "deleted when you press Import; closing this window without importing keeps it.",
                         "File Already Imported",
                         MessageBoxButton.YesNo,
                         MessageBoxImage.Warning);
 
-                    if (result == MessageBoxResult.Yes)
-                    {
-                        await _parquetService.DeleteParquetImportAsync(existingImportName);
-                    }
-                    else
-                    {
+                    if (result != MessageBoxResult.Yes)
                         return;
-                    }
+
+                    // Remembered, not deleted: Import removes it just before writing the new rows.
+                    replacedImportId = await _parquetService.FindImportIdAsync(fileHash, fileName);
+                    replacedImportName = existingImportName;
+                    if (replacedImportId.HasValue)
+                        replacedRunNames = await _parquetService.GetRawFileNamesOfImportAsync(replacedImportId.Value);
                 }
 
                 _selectedParquetPath = filePath;
+                _replacedImportId = replacedImportId;
+                _replacedImportName = replacedImportName;
+                _replacedRunNames.Clear();
+                if (replacedRunNames != null)
+                    _replacedRunNames.UnionWith(replacedRunNames);
                 FilePathTextBox.Text = filePath;
                 FileValidationText.Visibility = Visibility.Collapsed;
 
@@ -329,7 +358,7 @@ namespace SCPBrowser
             }
             catch (IOException ioEx) when (ioEx.Message.Contains("already exists"))
             {
-                MessageBox.Show(
+                ShowMessage(
                     $"Error: A file with the same name already exists in the imports folder.\n\n{ioEx.Message}",
                     "File Already Exists",
                     MessageBoxButton.OK,
@@ -337,7 +366,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
+                ShowMessage(
                     $"Error validating file:\n\n{ex.Message}",
                     "Validation Error",
                     MessageBoxButton.OK,
@@ -363,7 +392,7 @@ namespace SCPBrowser
                 if (ConditionNames.Any(c => c.Equals(newConditionName, StringComparison.OrdinalIgnoreCase)))
                 {
 
-                    MessageBox.Show(
+                    ShowMessage(
                         $"A condition named '{newConditionName}' already exists.",
                         "Duplicate Condition",
                         MessageBoxButton.OK,
@@ -390,7 +419,7 @@ namespace SCPBrowser
 
 
 
-                MessageBox.Show(
+                ShowMessage(
                     $"Condition '{newConditionName}' has been added successfully.\n\n" +
                     $"You can now assign it to raw files.",
                     "Condition Added",
@@ -452,7 +481,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
+                ShowMessage(
                     $"Error loading parquet file preview:\n\n{ex.Message}",
                     "Preview Error",
                     MessageBoxButton.OK,
@@ -496,9 +525,15 @@ namespace SCPBrowser
 
             var existingNames = await _parquetService.GetAllRawFileNamesAsync();
 
+            // The runs of the import this one replaces are removed before the write, so they are no clash. A run
+            // name the earlier import shares with another import still is.
+            var otherImportsNames = _replacedImportId.HasValue
+                ? await _parquetService.GetAllRawFileNamesAsync(exceptImportId: _replacedImportId.Value)
+                : existingNames;
+
             foreach (var rawFile in RawFiles)
             {
-                if (existingNames.Contains(rawFile.RawFileName))
+                if (otherImportsNames.Contains(rawFile.RawFileName))
                     _conflictingRunNames.Add(rawFile.RawFileName);
             }
         }
@@ -625,7 +660,7 @@ namespace SCPBrowser
             if (BatchConditionComboBox.SelectedItem == null)
             {
 
-                MessageBox.Show(
+                ShowMessage(
                     "Please select a condition to assign.",
                     "No Condition Selected",
                     MessageBoxButton.OK,
@@ -642,7 +677,7 @@ namespace SCPBrowser
             if (filteredList.Count == 0)
             {
 
-                MessageBox.Show(
+                ShowMessage(
                     "No runs match the current filter.",
                     "No Runs to Assign",
                     MessageBoxButton.OK,
@@ -678,7 +713,7 @@ namespace SCPBrowser
                 // Optional: Clear filter after assignment
                 if (!string.IsNullOrEmpty(_currentFilter))
                 {
-                    var result = MessageBox.Show(
+                    var result = ShowMessage(
                         "Clear filter to see all runs?",
                         "Clear Filter",
                         MessageBoxButton.YesNo,
@@ -703,7 +738,7 @@ namespace SCPBrowser
         {
             if (BatchPlateComboBox.SelectedItem is not PlateInfo selectedPlate)
             {
-                MessageBox.Show(
+                ShowMessage(
                     "Please select a plate to assign.",
                     "No Plate Selected",
                     MessageBoxButton.OK,
@@ -715,7 +750,7 @@ namespace SCPBrowser
 
             if (filteredList.Count == 0)
             {
-                MessageBox.Show(
+                ShowMessage(
                     "No runs match the current filter.",
                     "No Runs to Assign",
                     MessageBoxButton.OK,
@@ -723,7 +758,7 @@ namespace SCPBrowser
                 return;
             }
 
-            var confirm = MessageBox.Show(
+            var confirm = ShowMessage(
                 $"Assign plate '{selectedPlate.PlateName}' to the {filteredList.Count} run(s) currently shown?",
                 "Preview Batch Assignment",
                 MessageBoxButton.YesNo,
@@ -788,7 +823,7 @@ namespace SCPBrowser
             sb.AppendLine();
             sb.AppendLine("Continue with batch assignment?");
 
-            var result = MessageBox.Show(
+            var result = ShowMessage(
                 sb.ToString(),
                 "Preview Batch Assignment",
                 MessageBoxButton.YesNo,
@@ -853,12 +888,13 @@ namespace SCPBrowser
             // Previously an early return left the window reading "Importing... Please wait" forever.
             string originalTitle = this.Title;
 
-            // What this import has already committed, so a failure part-way through can be undone
-            // (mirrors ImportGeneMatrixDialog). Without it a throw in step 3 leaves an import row and
-            // a full set of raw_files behind with an empty protein_quant_summary: the Explorer still
-            // draws, because it re-reads the parquet from disk, while marker classification silently
-            // finds no genes for those cells and reports a truncated population as if it were whole.
-            int? committedImportId = null;
+            // What this import has already committed (_committedImportId, set by WriteImportAsync), so a failure
+            // part-way through can be undone (mirrors ImportGeneMatrixDialog). Without it a throw in step 3 leaves an
+            // import row and a full set of raw_files behind with an empty protein_quant_summary: the Explorer still
+            // draws, because it re-reads the parquet from disk, while marker classification silently finds no genes
+            // for those cells and reports a truncated population as if it were whole.
+            _committedImportId = null;
+            _replacedImportRemoved = false;
             bool rolledBack = false;
 
             try
@@ -886,7 +922,7 @@ namespace SCPBrowser
                     sb.AppendLine();
                     sb.AppendLine("Please assign biological conditions to all raw files before importing.");
 
-                    MessageBox.Show(
+                    ShowMessage(
                         sb.ToString(),
                         "Missing Biological Conditions",
                         MessageBoxButton.OK,
@@ -901,7 +937,7 @@ namespace SCPBrowser
                 var unplatedFiles = RawFiles.Where(rf => !rf.PlateId.HasValue).ToList();
                 if (unplatedFiles.Count > 0)
                 {
-                    MessageBox.Show(
+                    ShowMessage(
                         $"{unplatedFiles.Count} raw file(s) have no plate assigned, starting with " +
                         $"'{unplatedFiles[0].RawFileName}'.\n\n" +
                         "Set the Plate column for every run (the Batch Plate control assigns all " +
@@ -939,109 +975,8 @@ namespace SCPBrowser
                 // Show progress in status (we don't have LoadingOverlay in dialog, so we'll update window title)
                 this.Title = "Importing... Please wait";
 
-                // The file keeps the name it was copied into imports/ under. It used to be renamed to
-                // {PlateName}.parquet, which asserted one parquet belongs to exactly one plate - untrue
-                // for a single DIA-NN report covering several plates, and it also moved the file out
-                // from under the duplicate check. The plate now lives per run, in raw_files.plate_id.
-                string fileName = Path.GetFileName(_selectedParquetPath);
-                string fileHash = await System.Threading.Tasks.Task.Run(
-                    () => _parquetService.CalculateFileHash(_selectedParquetPath));
-
-                // Re-check identity against the database immediately before writing. The checks in
-                // ValidateAndLoadParquetFile ran when the file was picked, and nothing in the schema
-                // stops a second insert of the same content or the same run names.
-                this.Title = "Importing... Checking for an existing import";
-
-                string alreadyImportedAs = await _parquetService.GetImportedFileNameByHashAsync(fileHash);
-                if (alreadyImportedAs != null)
-                {
-                    MessageBox.Show(
-                        $"This file's contents are already in the project, imported as " +
-                        $"'{alreadyImportedAs}'.\n\n" +
-                        "Delete that import first if you want to import this file again.",
-                        "File Already Imported",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-
+                if (!await WriteImportAsync())
                     return;
-                }
-
-                await RefreshRunNameConflictsAsync();
-                if (_conflictingRunNames.Count > 0)
-                {
-                    MessageBox.Show(
-                        $"{_conflictingRunNames.Count} run(s) in this file are already registered in " +
-                        $"this project, starting with '{_conflictingRunNames[0]}'.\n\n" +
-                        "Importing them again would store the same run twice, and per-run counts and " +
-                        "cell-type classifications could no longer be attributed to one cell. Delete " +
-                        "the earlier import first.",
-                        "Duplicate Run Names",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-
-                    return;
-                }
-
-                // Create column mapping JSON
-                var mapping = new ColumnMapping
-                {
-                    RawFileColumn = "Run",
-                    ProteinGroupColumn = "Protein.Group",
-                    PeptideColumn = ColumnMapping.DefaultPeptideColumn,
-                    TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
-                };
-                string mappingJson = System.Text.Json.JsonSerializer.Serialize(mapping);
-
-                // STEP 1: Insert parquet import record
-                this.Title = "Importing... Creating import record";
-
-
-                var importInfo = new ParquetImportInfo
-                {
-                    PlateId = SelectedPlate.PlateId,
-                    FileName = fileName,
-                    FileHash = fileHash,
-                    ImportTimestamp = DateTime.Now,
-                    RowCount = 0, // Will be updated after reading parquet
-                    // Distinct protein groups in the file. Summing the runs' counts counted a protein once per run
-                    // that saw it (the same overcount the plate and condition summaries had).
-                    ProteinCount = _previewProteinGroups,
-                    CellCount = RawFiles.Count,
-                    ColumnMappingJson = mappingJson
-                };
-
-                int importId = await _parquetService.InsertParquetImportAsync(importInfo);
-                committedImportId = importId; // durable from here on - must be undone if a later step fails
-
-
-                // STEP 2: Insert raw file records
-                this.Title = "Importing... Saving raw file information";
-
-                // plate_id is whatever the grid holds per run - see the Plate column. Stamping every
-                // row with the dialog's plate would collapse a multi-plate study into one batch.
-                var insertedRawFiles = await _parquetService.InsertRawFilesAsync(importId, RawFiles.ToList());
-
-
-                // STEP 3: Extract and store protein quantification data
-                this.Title = "Importing... Processing protein quantification";
-
-
-                var progress = new Progress<string>(message =>
-                {
-                    this.Dispatcher.Invoke(() =>
-                    {
-                        this.Title = $"Importing... {message}";
-
-                    });
-                });
-
-                await _parquetService.ExtractAndStoreProteinQuantAsync(
-                    _selectedParquetPath,
-                    importId,
-                    insertedRawFiles,
-                    progress);
-
-
 
                 ImportSuccessful = true;
                 _importing = false; // the write is done; closing is allowed again
@@ -1054,22 +989,24 @@ namespace SCPBrowser
                 // any quant rows with it - so a failed import leaves the project exactly as it was.
                 try
                 {
-                    if (committedImportId.HasValue)
+                    if (_committedImportId.HasValue)
                     {
-                        await _parquetService.DeleteParquetImportByIdAsync(committedImportId.Value);
+                        await _parquetService.DeleteParquetImportByIdAsync(_committedImportId.Value);
                         rolledBack = true;
                     }
                 }
                 catch { /* best-effort rollback; the original failure is reported below */ }
 
                 string outcome;
-                if (!committedImportId.HasValue)
+                if (!_committedImportId.HasValue)
                 {
-                    outcome = "Nothing was written to the project.";
+                    outcome = _replacedImportRemoved ? "No new rows were written." : "Nothing was written to the project.";
                 }
                 else if (rolledBack)
                 {
-                    outcome = "The partially written import was rolled back - the project is unchanged.";
+                    outcome = _replacedImportRemoved
+                        ? "The partially written import was rolled back."
+                        : "The partially written import was rolled back - the project is unchanged.";
                 }
                 else
                 {
@@ -1081,8 +1018,11 @@ namespace SCPBrowser
                     outcome = "The partially written import could NOT be removed automatically. Close " +
                               "this dialog and delete that import before trying again.";
                 }
+                if (_replacedImportRemoved)
+                    outcome += $" The earlier import '{_replacedImportName}' had already been removed to make room " +
+                               "for this one; import the file again to bring its runs back.";
 
-                MessageBox.Show(
+                ShowMessage(
                     $"Error during import:\n\n{ex.Message}\n\n{outcome}",
                     "Import Error",
                     MessageBoxButton.OK,
@@ -1100,6 +1040,131 @@ namespace SCPBrowser
                 RawFilesDataGrid.IsEnabled = true;
                 ValidateImportButton();
             }
+        }
+
+        /// <summary>
+        /// Checks the picked file against the project once more, removes the import it replaces (if the user chose to
+        /// replace one), and writes the import record, its runs and their protein quantities. Returns false when a
+        /// check refused the import (the user has been told why). Records in _committedImportId and
+        /// _replacedImportRemoved what it has done, for the caller's rollback.
+        /// </summary>
+        private async System.Threading.Tasks.Task<bool> WriteImportAsync()
+        {
+            // The file keeps the name it was copied into imports/ under. It used to be renamed to
+            // {PlateName}.parquet, which asserted one parquet belongs to exactly one plate - untrue
+            // for a single DIA-NN report covering several plates, and it also moved the file out
+            // from under the duplicate check. The plate now lives per run, in raw_files.plate_id.
+            string fileName = Path.GetFileName(_selectedParquetPath);
+            string fileHash = await System.Threading.Tasks.Task.Run(
+                () => _parquetService.CalculateFileHash(_selectedParquetPath));
+
+            // Re-check identity against the database immediately before writing. The checks in
+            // ValidateAndLoadParquetFileAsync ran when the file was picked, and nothing in the schema
+            // stops a second insert of the same content or the same run names.
+            this.Title = "Importing... Checking for an existing import";
+
+            string alreadyImportedAs = await _parquetService.GetImportedFileNameByHashAsync(fileHash, exceptImportId: _replacedImportId);
+            if (alreadyImportedAs != null)
+            {
+                ShowMessage(
+                    $"This file's contents are already in the project, imported as " +
+                    $"'{alreadyImportedAs}'.\n\n" +
+                    "Delete that import first if you want to import this file again.",
+                    "File Already Imported",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+
+                return false;
+            }
+
+            await RefreshRunNameConflictsAsync();
+            if (_conflictingRunNames.Count > 0)
+            {
+                ShowMessage(
+                    $"{_conflictingRunNames.Count} run(s) in this file are already registered in " +
+                    $"this project, starting with '{_conflictingRunNames[0]}'.\n\n" +
+                    "Importing them again would store the same run twice, and per-run counts and " +
+                    "cell-type classifications could no longer be attributed to one cell. Delete " +
+                    "the earlier import first.",
+                    "Duplicate Run Names",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+
+                return false;
+            }
+
+            // Create column mapping JSON
+            var mapping = new ColumnMapping
+            {
+                RawFileColumn = "Run",
+                ProteinGroupColumn = "Protein.Group",
+                PeptideColumn = ColumnMapping.DefaultPeptideColumn,
+                TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
+            };
+            string mappingJson = System.Text.Json.JsonSerializer.Serialize(mapping);
+
+            // The import this file replaces goes now, after every check has passed and just before the new
+            // rows are written, so a refused or cancelled import leaves it in place.
+            if (_replacedImportId.HasValue)
+            {
+                this.Title = "Importing... Removing the earlier import";
+                await _parquetService.DeleteParquetImportByIdAsync(_replacedImportId.Value);
+                _replacedImportRemoved = true;
+            }
+
+            // STEP 1: Insert parquet import record
+            this.Title = "Importing... Creating import record";
+
+
+            var importInfo = new ParquetImportInfo
+            {
+                PlateId = SelectedPlate.PlateId,
+                FileName = fileName,
+                FileHash = fileHash,
+                ImportTimestamp = DateTime.Now,
+                RowCount = 0, // Will be updated after reading parquet
+                // Distinct protein groups in the file. Summing the runs' counts counted a protein once per run
+                // that saw it (the same overcount the plate and condition summaries had).
+                ProteinCount = _previewProteinGroups,
+                CellCount = RawFiles.Count,
+                ColumnMappingJson = mappingJson
+            };
+
+            int importId = await _parquetService.InsertParquetImportAsync(importInfo);
+            _committedImportId = importId; // durable from here on - must be undone if a later step fails
+
+
+            // STEP 2: Insert raw file records
+            this.Title = "Importing... Saving raw file information";
+
+            // plate_id is whatever the grid holds per run - see the Plate column. Stamping every
+            // row with the dialog's plate would collapse a multi-plate study into one batch.
+            var insertedRawFiles = await _parquetService.InsertRawFilesAsync(importId, RawFiles.ToList());
+
+
+            // STEP 3: Extract and store protein quantification data
+            this.Title = "Importing... Processing protein quantification";
+
+
+            var progress = new Progress<string>(message =>
+            {
+                this.Dispatcher.Invoke(() =>
+                {
+                    this.Title = $"Importing... {message}";
+
+                });
+            });
+
+            await _parquetService.ExtractAndStoreProteinQuantAsync(
+                _selectedParquetPath,
+                importId,
+                insertedRawFiles,
+                progress);
+
+            // The replaced import is gone and this one is complete: nothing is left to replace.
+            _replacedImportId = null;
+            _replacedRunNames.Clear();
+            return true;
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e)

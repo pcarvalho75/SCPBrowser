@@ -1949,7 +1949,7 @@ namespace SCPBrowser
             if (!string.IsNullOrEmpty(point.PredictedCellType))
             {
                 string confidenceStr = point.FullPrediction != null 
-                    ? $" — {point.FullPrediction.Confidence:P1} confidence" 
+                    ? $" — {ClassifierMethods.DescribeConfidence(point.FullPrediction.ScorerMethod, point.FullPrediction.Confidence)}" 
                     : "";
                 tooltipText += $"\nCell Type: {point.PredictedCellType}{confidenceStr}";
                 

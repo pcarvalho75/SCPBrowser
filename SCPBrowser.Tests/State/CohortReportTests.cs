@@ -25,9 +25,11 @@ public sealed class CohortReportTests : IDisposable
     /// <summary>
     /// A contaminant cutoff of 5 percent, Hide Grey Dots on, the one plate ticked, one run excluded by hand and one by
     /// cellenONE QC, then the export panel: the report holds the four lines with exactly the values of the dump's Cohort
-    /// view, one line per excluded run with its reason, and no longer says the cutoff is not saved.
+    /// view, one line per excluded run with its reason, and no longer says the cutoff is not saved. GroundTruth2 in the
+    /// real window, so opt-in; the report's lines are guarded always by the synthetic test below.
     /// </summary>
-    [DataFact]
+    [BenchmarkFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
     public async Task ReportStatesTheFourCohortLinesWithTheValuesOfTheDump()
     {
         string project = ProjectWindow.CopyGroundTruth2(_folder);
@@ -76,6 +78,39 @@ public sealed class CohortReportTests : IDisposable
         Assert.Contains($"    {ByHand}: {DataFilterService.ExcludedByHandReason}", lines);
         Assert.Contains($"    {ByQc}: cellenONE QC: discarded", lines);
         Assert.Equal(cohort.Facts["exclusions"], $"{ByHand}: {DataFilterService.ExcludedByHandReason}; {ByQc}: cellenONE QC: discarded");
+        Assert.DoesNotContain("not persisted", report);
+    }
+
+    /// <summary>
+    /// The export panel alone, over six synthetic runs, given a cohort: its report holds the four cohort lines in its own
+    /// line format, one line per excluded run with its reason ("no reason recorded" when none), the sentence that only
+    /// the lasso is not saved, and not the old one about the cutoff.
+    /// </summary>
+    [Fact]
+    public async Task ReportPrintsTheCohortItWasGiven()
+    {
+        var data = SCPBrowser.Tests.Plot.SyntheticProject.Create(6, 10, seed: 5);
+        var cohort = new AnalysisCohort(0.25, 2, true, ["P1"], 2,
+            [new("run01", DataFilterService.ExcludedByHandReason), new("run03", "")]);
+        string report = null!;
+        await Sta.RunAsync(async () =>
+        {
+            var panel = new ExportPLPControl();
+            panel.Initialize(data, new HashSet<string> { "run01", "run03" }, new Dictionary<string, CellTypePredictionResult>(),
+                new Dictionary<string, int>(), new Dictionary<int, string>(), new Dictionary<string, FastaParserService.ProteinAnnotation>());
+            typeof(ExportPLPControl).GetProperty("Cohort", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(panel, cohort);
+            report = await (Task<string>)typeof(ExportPLPControl)
+                .GetMethod("BuildAnalysisReportAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(panel, null)!;
+        });
+
+        string[] lines = report.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+        Assert.Contains(Line("Contaminant ratio cutoff", "0.25 or less (2 runs above it)"), lines);
+        Assert.Contains(Line("Hide Grey Dots", "on (unticked populations left out of the embedding)"), lines);
+        Assert.Contains(Line("Plates in the plate bar", "P1 (1 of 2)"), lines);
+        Assert.Contains(Line("Excluded runs", "2"), lines);
+        Assert.Contains($"    run01: {DataFilterService.ExcludedByHandReason}", lines);
+        Assert.Contains("    run03: no reason recorded", lines);
+        Assert.Contains("lasso outline is session-only", report);
         Assert.DoesNotContain("not persisted", report);
     }
 

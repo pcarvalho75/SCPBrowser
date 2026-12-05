@@ -966,17 +966,58 @@ namespace SCPBrowser
             SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
         }
 
+        /// <summary>The project the Explorer reads and writes: the path of the database it was given; null after a reset.</summary>
+        public string? ProjectPath => _databaseService?.DatabasePath;
+
         /// <summary>
-        /// Forgets what the Explorer holds of the previous project and that would otherwise outlive the switch: the
-        /// lasso and the legend state. Called when another project opens, before any of its data arrives (a project
-        /// without data never sends any, so new data alone cannot be the signal).
+        /// Forgets everything the Explorer holds of the project that is going, so that none of it reaches the next one:
+        /// the lasso and the legend state, the predictions and every colour map with what was drawn from them, the module
+        /// overlay, the three sliders (back where a new project starts, a change still waiting to be applied dropped)
+        /// and the database handle. It is the Explorer's project reset: it runs when another project opens, before that
+        /// project's session exists (a project without data never sends any, so new data alone cannot be the signal),
+        /// and when a project is closed. It applies nothing and redraws nothing; the next project's data does.
         /// </summary>
         public void ResetForNewProject()
         {
+            // The database handle first, so that nothing below can write to the project that is going.
+            _databaseService = null;
+
             ScatterPlot.ClearLasso();
+            ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
+
+            // The predictions and the colour maps, and what came from them: cluster labels and colours, GO terms, plate
+            // names, a classification failure still noted in the header, the module overlay.
+            _cellTypePredictions = null;
+            _cellTypeColorMap = null;
+            _bioConditionColorMap = null;
+            _plateColorMap = null;
+            _goEnrichmentResults = null;
+            _goTermColorMap = null;
+            _clusterColorsById.Clear();
+            _clusterColorMap.Clear();
+            _persistedClusterLabels = null;
+            ScatterPlot.ClearClusterColors();
+            _plateIdToName.Clear();
+            _plateMappingPerFile = null;
+            _classificationFailure = null;
+            ShowBioTesseraModuleScores(null, null);
+
+            // The three sliders. The confidence threshold: no predictions are left, so moving it applies nothing; a
+            // commit still waiting is dropped. The contaminant cutoff: off, and recorded as applied, so no filter pass
+            // starts. The guided weight, with the other embedding settings: the defaults, until the next project's own
+            // settings arrive with its database.
+            _confidenceSliderDebounce?.Cancel();
+            ConfidenceThresholdSlider.Value = Settings.Default.ClassificationConfidenceThreshold;
+            ConfidenceThresholdLabel.Text = $"{ConfidenceThresholdSlider.Value:P0}";
+            _contaminantCutoffDebounce?.Stop();
+            _lastAppliedContaminantCutoff = 1.0;
+            _pendingContaminantCutoff = 1.0;
+            ContaminantCutoffSlider.Value = ContaminantCutoffSlider.Maximum;
+            _dimRedSettings = DimensionReductionSettings.CreateDefaults();
+            ApplySettingsToUI(_dimRedSettings);
         }
 
         public void UpdateChart(ProteomicsData data)
@@ -2007,29 +2048,64 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// One redraw: legend, options, embedding, plot, header. After every wait it checks whether a newer request has
-        /// arrived; if so it stops without drawing, and the next pass draws the newer state.
+        /// One redraw, in five stages: the legend, the plot options, the embedding, the plot, the header. After every wait
+        /// it checks whether a newer request has arrived; if so it stops without drawing, and the next pass draws the
+        /// newer state.
         /// </summary>
         private async Task RefreshPassAsync(int generation)
         {
             _drawFailure = null;
             try
             {
-            if (_currentData == null || _currentData.PeptideCountPerFile.Count == 0)
-            {
-                SelectedPointsGridPanel.ClearGrid();
-                ClearSelectionButton.IsEnabled = false;
+                if (_currentData == null || _currentData.PeptideCountPerFile.Count == 0)
+                {
+                    ShowNoData();
+                    return;
+                }
 
-                ScatterPlot.UpdatePlot(null, new ScatterPlotOptions());
-                return;
+                var selectedViewItem = ViewModeComboBox.SelectedItem as ComboBoxItem;
+                string viewMode = selectedViewItem?.Tag?.ToString() ?? "PeptideTic";
+
+                var selectedColorItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
+                string colorMode = selectedColorItem?.Tag?.ToString() ?? "TargetRatio";
+
+                RefreshLegend(colorMode);
+                var options = BuildPlotOptions(viewMode, colorMode);
+                options.AlwaysKeepProteins = await EmbeddingEngine.KeyMarkerGenesAsync(_databaseService);
+                if (!await PrepareEmbeddingAsync(options, generation))
+                    return;
+                RenderPlot(options);
+                RefreshHeader(options);
+
+                // K-means colours points by cluster computed on the displayed coordinates, so it must run AFTER UpdatePlot
+                // (XData/YData and the per-point selection state now exist).
+                if (colorMode == "KMeans")
+                    await ApplyKMeansAsync();
             }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[RefreshChart] {ex}");
+                // A redraw that failed leaves the previous picture under a header that no longer describes it: say so.
+                _drawFailure = ex.GetBaseException().Message;
+                RewriteHeader();
+            }
+        }
 
-            var selectedViewItem = ViewModeComboBox.SelectedItem as ComboBoxItem;
-            string viewMode = selectedViewItem?.Tag?.ToString() ?? "PeptideTic";
+        /// <summary>Nothing to plot: an empty grid and an empty plot.</summary>
+        private void ShowNoData()
+        {
+            SelectedPointsGridPanel.ClearGrid();
+            ClearSelectionButton.IsEnabled = false;
 
-            var selectedColorItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
-            string colorMode = selectedColorItem?.Tag?.ToString() ?? "TargetRatio";
+            ScatterPlot.UpdatePlot(null, new ScatterPlotOptions());
+        }
 
+        /// <summary>
+        /// The legend stage: each category's ticked set brought up to date, and the legend, pie and k selector of
+        /// <paramref name="colorMode"/> shown and rebuilt from those sets.
+        /// </summary>
+        private void RefreshLegend(string colorMode)
+        {
             // Each category's ticked set: every value it can show now less the unticked ones, so new values arrive
             // ticked. An empty set is not read as "all": it means nothing is ticked, and the plot greys accordingly.
             SyncTickedSets();
@@ -2091,36 +2167,44 @@ namespace SCPBrowser
             // A cached k-means colouring must not outlive k-means mode: UpdatePlot re-applies whatever is cached.
             if (colorMode != "KMeans")
                 ScatterPlot.ClearClusterColors();
+        }
 
-            var options = new ScatterPlotOptions
-            {
-                UseLogLog = LogLogCheckBox.IsChecked == true,
-                UsePcaView = viewMode == "PCA",
-                UseUmapView = viewMode == "UMAP",
-                ApplyBatchCorrection = BatchCorrectionCheckBox.IsChecked == true,
-                BatchLabelPerFile = _plateMappingPerFile,
-                UseCellTypeColoring = colorMode == "CellType",
-                CellTypePredictions = _cellTypePredictions,
-                CellTypeColorMap = _cellTypeColorMap,
-                GoEnrichmentResults = _goEnrichmentResults,
-                GoTermColorMap = _goTermColorMap,
-                UseBioConditionColoring = colorMode == "BioCondition",
-                BioConditionPerFile = _currentData.BiologicalConditionPerFile,
-                BioConditionColorMap = GenerateBioConditionColorMap(),
-                UsePlateColoring = colorMode == "Plate",
-                UseKMeansColoring = colorMode == "KMeans",
-                PlatePerFile = GeneratePlatePerFile(),
-                PlateColorMap = GeneratePlateColorMap(),
-                CheckedCellTypes = _checkedCellTypes,
-                CheckedBioConditions = _checkedBioConditions,
-                    CheckedPlates = _checkedPlates,
-                        HvpResults = GetFilteredHvpResults(),
-                        DimRedSettings = _dimRedSettings,
-                        ContaminantRatioExcludedRuns = _contaminantRatioExcludedRuns,
-                        ContaminantRatioCutoff = _lastAppliedContaminantCutoff,
-                        AlwaysKeepProteins = await EmbeddingEngine.KeyMarkerGenesAsync(_databaseService)
-                    };
+        /// <summary>The options stage: everything the plot draws from, read from the controls and the Explorer's state.</summary>
+        private ScatterPlotOptions BuildPlotOptions(string viewMode, string colorMode) => new ScatterPlotOptions
+        {
+            UseLogLog = LogLogCheckBox.IsChecked == true,
+            UsePcaView = viewMode == "PCA",
+            UseUmapView = viewMode == "UMAP",
+            ApplyBatchCorrection = BatchCorrectionCheckBox.IsChecked == true,
+            BatchLabelPerFile = _plateMappingPerFile,
+            UseCellTypeColoring = colorMode == "CellType",
+            CellTypePredictions = _cellTypePredictions,
+            CellTypeColorMap = _cellTypeColorMap,
+            GoEnrichmentResults = _goEnrichmentResults,
+            GoTermColorMap = _goTermColorMap,
+            UseBioConditionColoring = colorMode == "BioCondition",
+            BioConditionPerFile = _currentData.BiologicalConditionPerFile,
+            BioConditionColorMap = GenerateBioConditionColorMap(),
+            UsePlateColoring = colorMode == "Plate",
+            UseKMeansColoring = colorMode == "KMeans",
+            PlatePerFile = GeneratePlatePerFile(),
+            PlateColorMap = GeneratePlateColorMap(),
+            CheckedCellTypes = _checkedCellTypes,
+            CheckedBioConditions = _checkedBioConditions,
+            CheckedPlates = _checkedPlates,
+            HvpResults = GetFilteredHvpResults(),
+            DimRedSettings = _dimRedSettings,
+            ContaminantRatioExcludedRuns = _contaminantRatioExcludedRuns,
+            ContaminantRatioCutoff = _lastAppliedContaminantCutoff
+        };
 
+        /// <summary>
+        /// The embedding stage: the PCA or UMAP these options call for made ready off the UI thread, behind the wait
+        /// screen when it must be computed, and the label purity of the labels on screen. False when a newer request
+        /// arrived meanwhile (the pass then stops without drawing).
+        /// </summary>
+        private async Task<bool> PrepareEmbeddingAsync(ScatterPlotOptions options, int generation)
+        {
             // Run heavy PCA/UMAP on a background thread behind the wait screen, unless the embedding these inputs call for
             // is stored or cached already (the plot keys embeddings by their content). Anything that changes what the
             // embedding is built from (data, proteins, settings, batch correction, the cohort with grey dots hidden, the
@@ -2131,7 +2215,7 @@ namespace SCPBrowser
                 var data = _currentData;
                 await Task.Run(() => EmbeddingEngine.PrepareContentKey(data));
                 if (IsStaleRefresh(generation))
-                    return;
+                    return false;
             }
             bool needsHeavyCompute = (options.UsePcaView || options.UseUmapView)
                                   && !ScatterPlot.HasEmbeddingFor(_currentData, options);
@@ -2176,7 +2260,7 @@ namespace SCPBrowser
                         mainWindow?.LoadingOverlay.Hide();
                 }
                 if (IsStaleRefresh(generation))
-                    return;
+                    return false;
             }
 
             // The UMAP header shows the label purity for the labels on screen; a layout reused under new labels has it
@@ -2185,11 +2269,15 @@ namespace SCPBrowser
             {
                 await ScatterPlot.PrepareLabelPurityAsync(_currentData, options);
                 if (IsStaleRefresh(generation))
-                    return;
+                    return false;
             }
+            return true;
+        }
 
+        /// <summary>The render stage: the plot drawn from the options, and what is read from the drawn points.</summary>
+        private void RenderPlot(ScatterPlotOptions options)
+        {
             ScatterPlot.UpdatePlot(_currentData, options);
-            UpdatePlotHeader(_currentData.PeptideCountPerFile.Count, options);
 
             // All dots start as selected, so enable the clear button
             ClearSelectionButton.IsEnabled = true;
@@ -2202,22 +2290,15 @@ namespace SCPBrowser
             // ExclusionReasons are already set by the synchronous UpdateSelectionWithFilters
             // call inside UpdatePlot, so we can safely read them here.
             UpdateExcludedRunsGrid();
+        }
+
+        /// <summary>The header stage: the plot header and the batch-correction warning, read from what was drawn.</summary>
+        private void RefreshHeader(ScatterPlotOptions options)
+        {
+            UpdatePlotHeader(_currentData.PeptideCountPerFile.Count, options);
 
             // Surface any batch-correction warning (skipped / fell back to plate-only / failed) in the plot header.
             UpdateBatchCorrectionWarning();
-
-            // K-means colours points by cluster computed on the displayed coordinates, so it must run AFTER UpdatePlot
-            // (XData/YData and the per-point selection state now exist).
-            if (colorMode == "KMeans")
-                await ApplyKMeansAsync();
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[RefreshChart] {ex}");
-                // A redraw that failed leaves the previous picture under a header that no longer describes it: say so.
-                _drawFailure = ex.GetBaseException().Message;
-                RewriteHeader();
-            }
         }
 
         /// <summary>The legend is rebuilt from the sets on every pass, so its boxes always show what the plot applies.</summary>

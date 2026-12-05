@@ -112,6 +112,13 @@ scorer: {Esc(r.ScorerName)}</p>";
             if (r.LoocvAccuracy.HasValue)
                 sb.Append(Tile("Leave-one-out", Pct(r.LoocvAccuracy.Value, 2),
                     $"{r.LoocvCorrect}/{r.LoocvTotal} · 95% CI {Pct(r.LoocvCiLow, 1)}–{Pct(r.LoocvCiHigh, 1)}"));
+            // Beside the results whose reference holds cells of the scored cell's plate: the reference from the other plates only.
+            if (r.LeaveOnePlateOutAccuracy.HasValue)
+                sb.Append(Tile("Leave one plate out", Pct(r.LeaveOnePlateOutAccuracy.Value, 2),
+                    $"{r.LeaveOnePlateOutCorrect}/{r.LeaveOnePlateOutTotal} · reference from the other {r.PlateCount - 1} of {r.PlateCount} plates · " +
+                    $"95% CI {Pct(r.LeaveOnePlateOutCiLow, 1)} to {Pct(r.LeaveOnePlateOutCiHigh, 1)}"));
+            else if (r.LeaveOnePlateOutNote != null)
+                sb.Append(Tile("Leave one plate out", "not run", r.LeaveOnePlateOutNote));
             sb.Append("</div>");
             return sb.ToString();
         }

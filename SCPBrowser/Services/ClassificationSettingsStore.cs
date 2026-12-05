@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
 using SCPBrowser.Controls;
 
 namespace SCPBrowser.Services
@@ -22,6 +23,23 @@ namespace SCPBrowser.Services
 
         /// <summary>The key markers a classification passes to the classifier: none when they are not applied.</summary>
         public Dictionary<string, HashSet<string>> MarkersToApply => ApplyKeyMarkers ? KeyMarkers : null;
+
+        /// <summary>
+        /// The strength and direction the user set for key markers, by cell type and gene. A key marker not listed is
+        /// Normal and expected high.
+        /// </summary>
+        public Dictionary<string, Dictionary<string, MarkerDeclaration>> MarkerOptions { get; init; } = new();
+
+        /// <summary>The strength and direction of one key marker: what the user set, or Normal and expected high.</summary>
+        public MarkerDeclaration Declaration(string cellType, string gene) =>
+            MarkerOptions.TryGetValue(cellType, out var genes) && genes.TryGetValue(gene, out var set)
+                ? set : new MarkerDeclaration(gene, cellType);
+
+        /// <summary>Every key marker with its strength and direction, by cell type and gene name.</summary>
+        public IReadOnlyList<MarkerDeclaration> Declarations() =>
+            KeyMarkers.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                      .SelectMany(kv => kv.Value.OrderBy(g => g, StringComparer.Ordinal).Select(g => Declaration(kv.Key, g)))
+                      .ToList();
     }
 
     /// <summary>
@@ -37,6 +55,9 @@ namespace SCPBrowser.Services
         /// <summary>Project setting holding "true" or "false": whether the key markers are applied.</summary>
         public const string ApplyKeyMarkersSetting = "classification_apply_key_markers";
 
+        /// <summary>Table of the strength ("Off", "Normal", "Strong") and direction ("High", "Low") set for key markers.</summary>
+        public const string MarkerOptionsTable = "cell_type_key_marker_options";
+
         /// <summary>Reads the settings stored in the project. A project that never stored one gets its default.</summary>
         public static async Task<ClassificationSettings> LoadAsync(string projectDbPath)
         {
@@ -51,7 +72,63 @@ namespace SCPBrowser.Services
                 PriorWeights = priors ?? new Dictionary<string, double>(),
                 ExcludedCellTypes = ReadNames(excluded),
                 ApplyKeyMarkers = !string.Equals(apply, "false", StringComparison.OrdinalIgnoreCase),
+                MarkerOptions = await LoadMarkerOptionsAsync(projectDbPath),
             };
+        }
+
+        /// <summary>Stores the strength and direction of one key marker.</summary>
+        public static async Task SaveMarkerOptionAsync(string projectDbPath, MarkerDeclaration marker)
+        {
+            using var connection = new SqliteConnection($"Data Source={projectDbPath}");
+            await connection.OpenAsync();
+            await EnsureMarkerOptionsTableAsync(connection);
+            using var command = connection.CreateCommand();
+            command.CommandText = $@"INSERT OR REPLACE INTO {MarkerOptionsTable} (cell_type, gene_name, strength, direction)
+                                     VALUES (@cellType, @gene, @strength, @direction)";
+            command.Parameters.AddWithValue("@cellType", marker.Class);
+            command.Parameters.AddWithValue("@gene", marker.Gene);
+            command.Parameters.AddWithValue("@strength", marker.Strength.ToString());
+            command.Parameters.AddWithValue("@direction", marker.Direction.ToString());
+            await command.ExecuteNonQueryAsync();
+        }
+
+        private static async Task EnsureMarkerOptionsTableAsync(SqliteConnection connection)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = $@"CREATE TABLE IF NOT EXISTS {MarkerOptionsTable} (
+                                         cell_type TEXT NOT NULL,
+                                         gene_name TEXT NOT NULL COLLATE NOCASE,
+                                         strength TEXT NOT NULL,
+                                         direction TEXT NOT NULL,
+                                         PRIMARY KEY (cell_type, gene_name))";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>The stored options; a project without the table, or a value that cannot be read, gives Normal and High.</summary>
+        private static async Task<Dictionary<string, Dictionary<string, MarkerDeclaration>>> LoadMarkerOptionsAsync(string projectDbPath)
+        {
+            var options = new Dictionary<string, Dictionary<string, MarkerDeclaration>>();
+            using var connection = new SqliteConnection($"Data Source={projectDbPath}");
+            await connection.OpenAsync();
+            using (var exists = connection.CreateCommand())
+            {
+                exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";
+                exists.Parameters.AddWithValue("@name", MarkerOptionsTable);
+                if (Convert.ToInt64(await exists.ExecuteScalarAsync()) == 0) return options;
+            }
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT cell_type, gene_name, strength, direction FROM {MarkerOptionsTable}";
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                string cellType = reader.GetString(0), gene = reader.GetString(1);
+                var strength = Enum.TryParse(reader.GetString(2), out MarkerStrength s) ? s : MarkerStrength.Normal;
+                var direction = Enum.TryParse(reader.GetString(3), out MarkerDirection d) ? d : MarkerDirection.High;
+                if (!options.TryGetValue(cellType, out var genes))
+                    options[cellType] = genes = new Dictionary<string, MarkerDeclaration>(GeneNameUtility.Comparer);
+                genes[gene] = new MarkerDeclaration(gene, cellType, direction, strength);
+            }
+            return options;
         }
 
         /// <summary>

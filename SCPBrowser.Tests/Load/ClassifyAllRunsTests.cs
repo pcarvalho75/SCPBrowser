@@ -42,7 +42,7 @@ public sealed class ClassifyAllRunsTests : IDisposable
             MainWindow window = ProjectWindow.Create();
             try
             {
-                await ProjectWindow.OpenAsync(window, project);
+                await LoadProject.OpenAsync(window, project);
                 var main = ProjectWindow.Field<MainControl>(window, "MainControlTab");
                 var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
                 loadedRuns = main.LoadedData!.RawFileNames.ToArray();
@@ -111,7 +111,7 @@ public sealed class ClassifyAllRunsTests : IDisposable
             MainWindow window = ProjectWindow.Create();
             try
             {
-                await ProjectWindow.OpenAsync(window, project);
+                await LoadProject.OpenAsync(window, project);
                 var main = ProjectWindow.Field<MainControl>(window, "MainControlTab");
                 ProteomicsData loaded = main.AnalysisData!;
                 loadedRunCount = loaded.RawFileNames.Count;

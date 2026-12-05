@@ -7,7 +7,9 @@ namespace SCPBrowser.Tests.Classification;
 /// <summary>
 /// Classification runs on a background task, in parallel over runs: the UI thread stays free (the wait screen keeps
 /// moving), progress messages still arrive on the UI thread, and the results equal those of one run at a time.
+/// These tests run alone: another test busy on the shared STA thread would hold up the check of whether it is free.
 /// </summary>
+[Collection(RunsAloneCollection.Name)]
 public class BackgroundClassificationTests
 {
     [DataFact]
@@ -83,7 +85,7 @@ public class BackgroundClassificationTests
             if (progress.StartsWith("Classifying run 240 of 240", StringComparison.Ordinal)) _lastSeen = true;
             if (_posted) return;
             _posted = true;
-            ui.BeginInvoke(() => { ProbeRan = true; ProbeSawTheLastRun = _lastSeen; }, DispatcherPriority.Background);
+            ui.BeginInvoke(() => { ProbeRan = true; ProbeSawTheLastRun = _lastSeen; }, DispatcherPriority.Normal);
         }
     }
 }

@@ -43,7 +43,11 @@ namespace SCPBrowser.Services
             /// <summary>No candidate: Standard or QScore, as <see cref="Options.UseQuantitativeScorer"/> says.</summary>
             None,
             /// <summary><see cref="ProfileScores.PerProteinLog"/>: Pearson on log2, the across-class mean removed per protein.</summary>
-            PerProteinLog
+            PerProteinLog,
+            /// <summary><see cref="ClassifierEvaluationService.ProfileCorrelation"/> alone: QScore's first channel, without the scorer around it.</summary>
+            ProfileCorrelation,
+            /// <summary><see cref="ClassifierEvaluationService.ProfileCorrelationAndPerProteinLog"/>: the mean of the profile correlation and PerProteinLog.</summary>
+            ProfileCorrelationAndPerProteinLog
         }
 
         public sealed class Options
@@ -319,6 +323,10 @@ namespace SCPBrowser.Services
                 IsQuantitativeScorer = options.UseQuantitativeScorer && options.Candidate == CandidateScorer.None,
                 ScorerName = options.Candidate == CandidateScorer.PerProteinLog
                     ? "Per-protein log score (Pearson on log2, across-class mean removed per protein; candidate)"
+                    : options.Candidate == CandidateScorer.ProfileCorrelationAndPerProteinLog
+                    ? "Mean of the profile correlation and the per-protein log score (candidate)"
+                    : options.Candidate == CandidateScorer.ProfileCorrelation
+                    ? "Profile correlation (Spearman of the cell against each class profile)"
                     : options.UseQuantitativeScorer
                     ? "QScore classifier (margin specificity + AUROC + detection likelihood, product-of-experts fusion)"
                     : "Standard 4-metric (Spearman + specificity + enrichment + coverage, arithmetic mean)",
@@ -585,6 +593,27 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// The profile correlation (<see cref="QuantitativeCellTypeScorer.Spearman"/>, QScore's first channel) of a cell
+        /// against every class of the reference.
+        /// </summary>
+        public static Dictionary<string, double> ProfileCorrelation(TranscriptomicDatabase reference, Dictionary<string, double> abundances)
+        {
+            var classes = reference.CellTypeProfiles.Keys.OrderBy(c => c, StringComparer.Ordinal).ToList();
+            if (abundances == null || abundances.Count == 0) return classes.ToDictionary(c => c, _ => 0.0);
+            abundances = GeneNameUtility.ToCellAbundances(abundances);
+            return classes.ToDictionary(c => c, c => QuantitativeCellTypeScorer.Spearman(abundances,
+                GeneNameUtility.ToReferenceColumn(reference.CellTypeProfiles[c].MedianExpression)));
+        }
+
+        /// <summary>A candidate score: the mean of <see cref="ProfileCorrelation"/> and <see cref="ProfileScores.PerProteinLog"/>.</summary>
+        public static Dictionary<string, double> ProfileCorrelationAndPerProteinLog(TranscriptomicDatabase reference, Dictionary<string, double> abundances)
+        {
+            var spearman = ProfileCorrelation(reference, abundances);
+            var perProtein = ProfileScores.PerProteinLog(reference, abundances);
+            return spearman.ToDictionary(kv => kv.Key, kv => (kv.Value + perProtein[kv.Key]) / 2.0);
+        }
+
+        /// <summary>
         /// Builds the reference from <paramref name="trainMap"/> and scores <paramref name="testRuns"/> against it. Touches
         /// nothing shared, so folds can run in parallel; the caller merges the results in order.
         /// </summary>
@@ -643,10 +672,15 @@ namespace SCPBrowser.Services
 
                 CellPrediction cp;
 
-                if (candidate == CandidateScorer.PerProteinLog)
+                if (candidate != CandidateScorer.None)
                 {
                     // Highest score wins; equal scores go to the first class name.
-                    var scores = ProfileScores.PerProteinLog(db, abundances);
+                    var scores = candidate switch
+                    {
+                        CandidateScorer.PerProteinLog => ProfileScores.PerProteinLog(db, abundances),
+                        CandidateScorer.ProfileCorrelation => ProfileCorrelation(db, abundances),
+                        _ => ProfileCorrelationAndPerProteinLog(db, abundances)
+                    };
                     var top = scores.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).First();
                     cp = new CellPrediction
                     {

@@ -336,6 +336,13 @@ namespace SCPBrowser
             ExportButton.IsEnabled = true;
         }
 
+        /// <summary>
+        /// The binding path that reads the table column <paramref name="columnName"/> of a row whatever its characters:
+        /// the row's indexer, with the characters the path syntax reserves inside an indexer escaped.
+        /// </summary>
+        internal static string RowIndexerPath(string columnName) =>
+            "[" + columnName.Replace("^", "^^").Replace(",", "^,").Replace("[", "^[").Replace("]", "^]") + "]";
+
         private void ProteinMatrixGrid_AutoGeneratingColumn(object sender, DataGridAutoGeneratingColumnEventArgs e)
         {
             if (e.PropertyName == "Contaminant")
@@ -439,10 +446,9 @@ namespace SCPBrowser
                 var textColumn = e.Column as DataGridTextColumn;
                 if (textColumn != null)
                 {
-                    if (textColumn.Binding is System.Windows.Data.Binding binding)
-                    {
-                        binding.StringFormat = "N2";
-                    }
+                    // Bound through the row's indexer: the generated path reads a dot in a run name as a step into a
+                    // property and brackets as an indexer, so a run such as "HeLa_0.25ng_01" showed an empty column.
+                    textColumn.Binding = new System.Windows.Data.Binding(RowIndexerPath(e.PropertyName)) { StringFormat = "N2" };
 
                     // Apply biological condition color to header if available
                     if (_currentData?.BiologicalConditionPerFile != null &&

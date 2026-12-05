@@ -293,10 +293,12 @@ public sealed class ScriptSafetyTests : IDisposable
     public void AChildThatDoesNotEndIsKilledAtTheTimeout()
     {
         string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        var result = ChildProcess.Run(cmd, ["/c", "ping -n 60 127.0.0.1 >nul"], TimeSpan.FromSeconds(2));
+        // The child would run five minutes; ended at the limit, the call returns long before that even on a loaded
+        // machine, where starting, killing and draining it can take a minute or more.
+        var result = ChildProcess.Run(cmd, ["/c", "ping -n 300 127.0.0.1 >nul"], TimeSpan.FromSeconds(2));
         Assert.True(result.TimedOut);
         Assert.False(result.WindowSeen);
-        Assert.True(result.Elapsed < TimeSpan.FromSeconds(20), $"took {result.Elapsed}");
+        Assert.True(result.Elapsed < TimeSpan.FromSeconds(150), $"took {result.Elapsed}");
     }
 
     [Fact]

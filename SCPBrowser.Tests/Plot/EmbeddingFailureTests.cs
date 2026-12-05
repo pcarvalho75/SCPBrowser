@@ -117,7 +117,7 @@ namespace SCPBrowser.Tests.Plot
             Assert.DoesNotContain("classification failed", after);
         }
 
-        // The message the gene-overlap guard stops a classification with: paragraphs naming both sides.
+        // A message in the form the gene-overlap guard stops a classification with: paragraphs naming both sides.
         private const string OverlapStop =
             "Classification stopped: the reference shares too few genes with the data, so no cell was labelled.\r\n\r\n" +
             "In the median cell, 3 of 2000 detected genes (0%) are in the reference. At least 50 genes and 30% of a cell's genes are needed.\r\n" +
@@ -135,7 +135,7 @@ namespace SCPBrowser.Tests.Plot
             {
                 await Task.Run(() =>
                 {
-                    var stop = new InvalidOperationException(OverlapStop);
+                    var stop = new GeneOverlapException(OverlapStop);
                     throw wrapped ? new InvalidOperationException("Classification failed.", stop) : stop;
                 });
             }

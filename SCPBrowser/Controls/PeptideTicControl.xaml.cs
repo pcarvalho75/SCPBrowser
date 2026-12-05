@@ -2528,8 +2528,18 @@ namespace SCPBrowser
                 // otherwise stay greyed after Select All.
                 TickAll();
                 SyncTickedSets();
-                ScatterPlot.SelectAll();
                 RebuildLegend(RefreshCheckboxUI);
+                if (LegendChecksDefineEmbeddingCohort())
+                {
+                    // With grey dots hidden in PCA or UMAP the populations unticked before are missing from the
+                    // embedding itself: the refresh path recomputes it with every cell, as a legend tick does.
+                    ScatterPlot.ClearLasso();
+                    RefreshChart();
+                }
+                else
+                {
+                    ScatterPlot.SelectAll();
+                }
 
                 _isLassoActive = false;
                 SetCellTypeCheckboxesEnabled(true);
@@ -2791,13 +2801,12 @@ namespace SCPBrowser
             }
             else
             {
-                // Selection is empty - clear ALL filter sets if any were checked.
-                // All three sets must be cleared together for consistency.
-                // The Clear button handler (ClearSelectionButton_Click) already clears
-                // all three; this keeps the SelectionChanged path in sync.
+                // Selection is empty. Only a clear the user asked for (a click on blank plot area) erases the legend
+                // choices, as the Clear button does; an empty intersection of the legend's own choices is a cohort
+                // like any other, and erasing it would lose choices that re-ticking one box should bring back.
                 bool hadCheckedItems = _checkedCellTypes.Count > 0 || _checkedBioConditions.Count > 0 || _checkedPlates.Count > 0;
 
-                if (hadCheckedItems)
+                if (hadCheckedItems && e.ClearedByUser)
                 {
 
                     _suppressCheckboxEvents = true;

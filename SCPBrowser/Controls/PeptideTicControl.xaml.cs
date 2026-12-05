@@ -691,7 +691,7 @@ namespace SCPBrowser
                 if (db != null)
                 {
                     var confStr = await db.GetSettingAsync("ClassificationConfidenceThreshold");
-                    if (confStr != null && double.TryParse(confStr, out var conf))
+                    if (confStr != null && PersistedNumber.TryRead(confStr, out double conf))
                     {
                         _suppressSettingsSave = true;
                         try { ConfidenceThresholdSlider.Value = conf; }
@@ -1136,7 +1136,7 @@ namespace SCPBrowser
             Settings.Default.ClassificationConfidenceThreshold = threshold;
             Settings.Default.Save();
             if (_databaseService != null)
-                _ = _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", threshold.ToString());
+                _ = _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(threshold));
 
             ApplyConfidenceThreshold(threshold);
         }
@@ -2507,7 +2507,7 @@ namespace SCPBrowser
                 {
                     bool filtered = options.DimRedSettings?.UseHvpFilter == true && !_hvpUnscored;
                     baseHeader += filtered
-                        ? $"  |  {used:N0} proteins in embedding (top HVPs)"
+                        ? (ScatterPlot.HvpRankedOnCells > 0 ? $"  |  {used:N0} proteins in embedding (top HVPs of {ScatterPlot.HvpRankedOnCells:N0} cells)" : $"  |  {used:N0} proteins in embedding (top HVPs)")
                         : $"  |  {used:N0} proteins in embedding";
                 }
 

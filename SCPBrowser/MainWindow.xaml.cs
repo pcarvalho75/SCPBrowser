@@ -3005,22 +3005,11 @@ namespace SCPBrowser
 
         /// <summary>
         /// The data every cell-type classification runs on: all runs of the last load, after negative-control
-        /// background removal, without the excluded runs. Never the copy a filter pass leaves in the Explorer or the bar
-        /// chart, which holds only the runs of the ticked plates: the filters decide which classified runs are drawn, not
-        /// which runs are classified, so a run of an unticked plate keeps its stored class and has it again when the plate
-        /// is ticked. An excluded run is left out of the analyses, so it is not classified.
+        /// background removal. Never the copy a filter pass leaves in the Explorer or the bar chart, which holds only
+        /// the runs of the ticked plates: the filters decide which classified runs are drawn, not which runs are
+        /// classified, so a run of an unticked plate keeps its stored class and has it again when the plate is ticked.
         /// </summary>
-        private ProteomicsData? ClassificationData
-        {
-            get
-            {
-                var data = MainControlTab.AnalysisData;
-                var excluded = _dataFilterService?.StoredExclusions;
-                if (data == null || excluded == null || excluded.Count == 0 || !data.RawFileNames.Any(excluded.ContainsKey))
-                    return data;
-                return _dataFilterService.SubsetRuns(data, data.RawFileNames.Where(run => !excluded.ContainsKey(run)));
-            }
-        }
+        private ProteomicsData? ClassificationData => MainControlTab.AnalysisData;
 
         /// <summary>
         /// Automatically runs cell type classification when project loads. With <paramref name="selectCellTypeMode"/>
@@ -3245,7 +3234,7 @@ namespace SCPBrowser
             if (!importId.HasValue) return false;
 
             var predictions = await new CellTypeClassificationService(_projectReferenceDatabasePath)
-                .LoadCellTypeClassificationsAsync(importId.Value);
+                .LoadCellTypeClassificationsAsync();
             if (predictions == null || predictions.Count == 0) return false;
 
             PeptideTicTab.EnableCellTypeClassification(true);

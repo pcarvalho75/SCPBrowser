@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.Windows.Media;
-using Xunit;
+using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Plot
 {
@@ -13,7 +13,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void Plate8AndPlate10_EachRunKeepsItsOwnPlate()
         {
-            PlotSta.Run(() =>
+            Sta.Run(() =>
             {
                 var control = new PeptideTicControl();
 
@@ -39,7 +39,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void PlateWithoutAName_FallsBackToItsId_AsTheHistogramDoes()
         {
-            PlotSta.Run(() =>
+            Sta.Run(() =>
             {
                 var control = new PeptideTicControl();
                 control.SetPlateColorMap(new Dictionary<string, Color> { ["Alpha"] = Colors.SteelBlue });
@@ -56,7 +56,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void NamesAreCopied_SoClearingTheSourceLeavesTheExplorerIntact()
         {
-            PlotSta.Run(() =>
+            Sta.Run(() =>
             {
                 var control = new PeptideTicControl();
                 var plateIdToName = new Dictionary<int, string> { [8] = "Plate 8" };

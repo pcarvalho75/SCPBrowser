@@ -1,113 +1,130 @@
-using System;
-using System.Collections.Generic;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using SCPBrowser.Controls;
-using Xunit;
+using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Plot
 {
     /// <summary>
-    /// The Explorer's confidence slider applies (and saves) its threshold once per user gesture, not once
-    /// per snapped tick crossed during a drag.
+    /// The Explorer's confidence slider applies (and saves) its threshold once per user gesture, not once per snapped
+    /// tick crossed during a drag. Applies are counted through SelectionChangedForBioTessera, which every apply raises
+    /// outside k-means mode.
     /// </summary>
     public class ConfidenceSliderDebounceTests
     {
-        [Fact]
-        public void DragAcrossTenTicks_AppliesTheThresholdOnce()
+        // Longer than the slider's quiet interval (250 ms), so a pending commit has fired when the wait ends.
+        private static readonly TimeSpan PastQuietInterval = TimeSpan.FromMilliseconds(450);
+
+        private sealed class Harness
         {
-            PlotSta.Run(() =>
+            public PeptideTicControl Control = null!;
+            public Slider Slider = null!;
+            public int Applies;
+        }
+
+        /// <summary>Builds the Explorer with two predictions, moves the slider to 0 and waits until that has settled.</summary>
+        private static Harness CreateSettled()
+        {
+            var h = Sta.Run(() =>
             {
                 var control = new PeptideTicControl();
                 control.SetCellTypePredictions(TwoPredictions(), TwoColours());
                 var slider = (Slider)control.FindName("ConfidenceThresholdSlider");
                 slider.Value = 0.0;
-                PlotSta.Drain(TimeSpan.FromMilliseconds(400));
-
-                int applies = 0;
-                control.SelectionChangedForBioTessera += (_, _) => applies++;
-
-                slider.RaiseEvent(new DragStartedEventArgs(0, 0));
-                for (int i = 1; i <= 10; i++)
-                {
-                    slider.Value = i * 0.05;
-                    PlotSta.Drain(TimeSpan.FromMilliseconds(30));
-                }
-                // The user pauses on the thumb without letting go: still nothing applied.
-                PlotSta.Drain(TimeSpan.FromMilliseconds(400));
-                Assert.Equal(0, applies);
-
-                slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
-                PlotSta.Drain(TimeSpan.FromMilliseconds(400));
-
-                Assert.Equal(1, applies);
-                Assert.Equal(0.5, slider.Value, 6);
+                return new Harness { Control = control, Slider = slider };
             });
+            Settle();
+            Sta.Run(() => h.Control.SelectionChangedForBioTessera += (_, _) => h.Applies++);
+            return h;
+        }
+
+        private static void Settle()
+        {
+            Thread.Sleep(PastQuietInterval);
+            Sta.WaitForIdle();
+        }
+
+        [Fact]
+        public void DragAcrossTenTicks_AppliesTheThresholdOnce()
+        {
+            var h = CreateSettled();
+
+            Sta.Run(() => h.Slider.RaiseEvent(new DragStartedEventArgs(0, 0)));
+            for (int i = 1; i <= 10; i++)
+            {
+                int step = i;
+                Sta.Run(() => h.Slider.Value = step * 0.05);
+                Thread.Sleep(30);
+            }
+            // The user pauses on the thumb without letting go: still nothing applied.
+            Settle();
+            Assert.Equal(0, Sta.Run(() => h.Applies));
+
+            Sta.Run(() => h.Slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false)));
+            Settle();
+
+            Assert.Equal(1, Sta.Run(() => h.Applies));
+            Assert.Equal(0.5, Sta.Run(() => h.Slider.Value), 6);
         }
 
         [Fact]
         public void KeyboardSteps_AreCoalescedIntoOneApply()
         {
-            PlotSta.Run(() =>
+            var h = CreateSettled();
+
+            for (int i = 1; i <= 5; i++)
             {
-                var control = new PeptideTicControl();
-                control.SetCellTypePredictions(TwoPredictions(), TwoColours());
-                var slider = (Slider)control.FindName("ConfidenceThresholdSlider");
-                slider.Value = 0.0;
-                PlotSta.Drain(TimeSpan.FromMilliseconds(400));
+                int step = i;
+                Sta.Run(() => h.Slider.Value = step * 0.05);
+                Thread.Sleep(20);
+            }
+            Settle();
 
-                int applies = 0;
-                control.SelectionChangedForBioTessera += (_, _) => applies++;
-
-                for (int i = 1; i <= 5; i++)
-                {
-                    slider.Value = i * 0.05;
-                    PlotSta.Drain(TimeSpan.FromMilliseconds(20));
-                }
-                PlotSta.Drain(TimeSpan.FromMilliseconds(600));
-
-                Assert.Equal(1, applies);
-            });
+            Assert.Equal(1, Sta.Run(() => h.Applies));
         }
 
         [Fact]
         public void ValueSetFromCode_IsAppliedAtOnce()
         {
-            PlotSta.Run(() =>
+            int applies = Sta.Run(() =>
             {
                 var control = new PeptideTicControl();
                 control.SetCellTypePredictions(TwoPredictions(), TwoColours());
-
-                int applies = 0;
-                control.SelectionChangedForBioTessera += (_, _) => applies++;
+                int count = 0;
+                control.SelectionChangedForBioTessera += (_, _) => count++;
 
                 // The settings restore path sets the slider from code and applies the threshold itself; no debounce.
                 control.ApplyConfidenceThresholdFromSettings();
-                Assert.True(applies >= 1);
+                return count;
             });
+            Assert.True(applies >= 1);
         }
 
         [Fact]
         public void Debouncer_DragWithoutAChange_CommitsNothing()
         {
-            PlotSta.Run(() =>
+            var (slider, debouncer, commits) = Sta.Run(() =>
             {
-                var slider = new Slider { Minimum = 0, Maximum = 1 };
-                int commits = 0;
-                var debouncer = new SliderDebouncer(slider, TimeSpan.FromMilliseconds(50), () => commits++);
+                var s = new Slider { Minimum = 0, Maximum = 1 };
+                var counter = new int[1];
+                var d = new SliderDebouncer(s, TimeSpan.FromMilliseconds(50), () => counter[0]++);
+                s.RaiseEvent(new DragStartedEventArgs(0, 0));
+                s.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
+                return (s, d, counter);
+            });
+            Settle();
+            Assert.Equal(0, Sta.Run(() => commits[0]));
 
-                slider.RaiseEvent(new DragStartedEventArgs(0, 0));
-                slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
-                PlotSta.Drain(TimeSpan.FromMilliseconds(150));
-                Assert.Equal(0, commits);
-
+            Sta.Run(() =>
+            {
                 debouncer.Schedule();
                 debouncer.Cancel();
-                PlotSta.Drain(TimeSpan.FromMilliseconds(150));
-                Assert.Equal(0, commits);
-                Assert.False(debouncer.IsPending);
             });
+            Settle();
+            Assert.Equal(0, Sta.Run(() => commits[0]));
+            Assert.False(Sta.Run(() => debouncer.IsPending));
+            GC.KeepAlive(slider);
         }
 
         private static Dictionary<string, CellTypePredictionResult> TwoPredictions()

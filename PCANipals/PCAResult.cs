@@ -68,12 +68,12 @@ namespace PCANipals
         /// Minimum support threshold used during computation.
         /// </summary>
         public int MinimumSupport { get; set; }
-        public int[,] SupportPerScore { get; internal set; } = null!;
-        public bool WasCentered { get; internal set; }
-        public bool WasScaled { get; internal set; }
-        public int ExtractedComponents { get; internal set; }
-        public double InitialSse { get; internal set; }
-        public double ResidualSse { get; internal set; }
+        public int[,] SupportPerScore { get; set; } = null!;
+        public bool WasCentered { get; set; }
+        public bool WasScaled { get; set; }
+        public int ExtractedComponents { get; set; }
+        public double InitialSse { get; set; }
+        public double ResidualSse { get; set; }
 
         /// <summary>
         /// Projects new data using the learned loadings.

@@ -23,7 +23,7 @@ public class PlateBarTests
         var plates = new PlateService(path);
         foreach (string name in plateNames)
             await plates.CreatePlateAsync(new PlateInfo { PlateName = name });
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         return path;
     }
 

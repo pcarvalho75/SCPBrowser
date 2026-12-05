@@ -54,7 +54,7 @@ public class ReferenceScaleTests
             command.CommandText = "DROP TABLE IF EXISTS reference_info";
             await command.ExecuteNonQueryAsync();
         }
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
     }
 
     [Theory]
@@ -117,7 +117,7 @@ public class ReferenceScaleTests
         string path = await TestProjects.CreateWithReferenceAsync(written);
 
         await new ReferenceDataService().ClearTranscriptomicDataAsync(path);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
 
         using var connection = new SqliteConnection($"Data Source={path}");
         await connection.OpenAsync();

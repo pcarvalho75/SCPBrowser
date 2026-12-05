@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
 using SCPBrowser.Services;
@@ -41,6 +42,7 @@ namespace SCPBrowser
         private readonly string _datasetName;
         private readonly ObservableCollection<ConditionItem> _conditions = new();
         private ClassifierEvaluationService.Report _report;
+        private Dictionary<string, string> _runPlates;
 
         public ClassifierEvaluationDialog(ProteomicsData data, string datasetName = null)
         {
@@ -81,8 +83,28 @@ namespace SCPBrowser
         /// </summary>
         public void PreselectScorer(string classificationMethod)
         {
-            QuantScorerCheck.IsChecked =
-                !string.Equals(classificationMethod, "Standard", StringComparison.OrdinalIgnoreCase);
+            // Profile and Standard by name; any other method (QScore, or one this dialog cannot benchmark) as QScore.
+            string method = string.Equals(classificationMethod, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(classificationMethod, ClassifierMethods.Standard, StringComparison.OrdinalIgnoreCase)
+                ? classificationMethod : ClassifierMethods.QScore;
+            ScorerBox.SelectedItem = ScorerBox.Items.OfType<ComboBoxItem>()
+                .First(i => string.Equals((string)i.Tag, method, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>The classifier chosen: "Profile", "Quantitative" (QScore) or "Standard".</summary>
+        public string SelectedScorer => (ScorerBox.SelectedItem as ComboBoxItem)?.Tag as string ?? ClassifierMethods.QScore;
+
+        /// <summary>
+        /// The plate of each run, so the benchmark can also leave each plate out of the reference in turn. A plate without
+        /// a name is called "Plate" and its number. Null or empty maps leave the benchmark as it was.
+        /// </summary>
+        public void SetRunPlates(IReadOnlyDictionary<string, int> runToPlateId, IReadOnlyDictionary<int, string> plateNames)
+        {
+            _runPlates = runToPlateId == null || runToPlateId.Count == 0
+                ? null
+                : runToPlateId.ToDictionary(kv => kv.Key,
+                    kv => plateNames != null && plateNames.TryGetValue(kv.Value, out var name) && !string.IsNullOrWhiteSpace(name)
+                        ? name : $"Plate {kv.Value}");
         }
 
         private async void Run_Click(object sender, RoutedEventArgs e)
@@ -115,7 +137,9 @@ namespace SCPBrowser
                 Repeats = repeats,
                 RunLoocv = LoocvCheck.IsChecked == true,
                 RunSubsetStability = StabilityCheck.IsChecked == true,
-                UseQuantitativeScorer = QuantScorerCheck.IsChecked == true,
+                UseQuantitativeScorer = SelectedScorer == ClassifierMethods.QScore,
+                UseProfileMethod = SelectedScorer == ClassifierMethods.Profile,
+                RunPlates = _runPlates,
                 // Learning-curve sizes must stay below the smallest class or it has no test cells left.
                 LearningCurveSizes = new List<int> { 2, 3, 5, 10 }.Where(k => k < smallest).ToList()
             };
@@ -134,7 +158,8 @@ namespace SCPBrowser
             var progress = new Progress<string>(msg => { StatusText.Text = msg; Overlay.SetProgress(msg); });
             try
             {
-                bool wantChannels = ChannelCheck.IsChecked == true;
+                // The Profile method has one channel: there is no contribution to compare.
+                bool wantChannels = ChannelCheck.IsChecked == true && SelectedScorer != ClassifierMethods.Profile;
                 var (report, text) = await System.Threading.Tasks.Task.Run(() =>
                 {
                     var rep = ClassifierEvaluationService.Run(_data, options, progress);

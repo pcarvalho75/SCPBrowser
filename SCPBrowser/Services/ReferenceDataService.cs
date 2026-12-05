@@ -356,14 +356,8 @@ namespace SCPBrowser.Services
                     await transaction.CommitAsync();
                 }
 
-                // VACUUM rewrites the whole file and cannot run inside a transaction, so it only happens once
-                // the new reference is committed and durable.
-                progress?.ReportMessage("Finalizing database...");
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = "VACUUM;";
-                    await command.ExecuteNonQueryAsync();
-                }
+                // No VACUUM: it would rewrite the whole project file (cell images included, often hundreds of
+                // megabytes) to reclaim the pages of the previous reference, which SQLite reuses anyway.
                 progress?.ReportProgress("Database write complete");
             }
         }

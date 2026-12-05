@@ -56,6 +56,13 @@ namespace SCPBrowser.Services
         public IReadOnlyList<string> Classes => _classes;
 
         /// <summary>
+        /// One class profile as the classifier uses it: gene to median, only genes with a median above zero, gene names
+        /// matched without regard to case. Null for a class the reference does not hold.
+        /// </summary>
+        public IReadOnlyDictionary<string, double> ProfileOf(string cls) =>
+            cls != null && _profiles.TryGetValue(cls, out var profile) ? profile : null;
+
+        /// <summary>
         /// Scores one cell (gene to abundance, as the shared extraction gives it) against every class that is not
         /// excluded. Excluded class names match without regard to case.
         /// </summary>

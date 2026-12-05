@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using MathNet.Numerics.Distributions;
 
 namespace SCPBrowser.Services
 {
@@ -37,10 +36,6 @@ namespace SCPBrowser.Services
     {
         private readonly Dictionary<string, double[]> _margins = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, double[]> _correlations = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, (double mean, double sd)> _fisher = new(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>The share of a class's own cells a "not in reference" cut is set to leave below it.</summary>
-        public const double NotInReferenceShare = 0.01;
 
         private ReferenceScale(IReadOnlyList<HeldOutCell> cells)
         {
@@ -49,39 +44,38 @@ namespace SCPBrowser.Services
             {
                 _margins[group.Key] = group.Select(c => c.Margin).Where(v => !double.IsNaN(v)).OrderBy(v => v).ToArray();
                 _correlations[group.Key] = group.Select(c => c.OwnCorrelation).Where(v => !double.IsNaN(v)).OrderBy(v => v).ToArray();
-
-                var z = _correlations[group.Key].Select(Fisher).ToArray();
-                if (z.Length >= 3)
-                {
-                    double mean = z.Average();
-                    double sd = Math.Sqrt(z.Sum(v => (v - mean) * (v - mean)) / (z.Length - 1));
-                    if (sd > 0) _fisher[group.Key] = (mean, sd);
-                }
             }
         }
 
-        /// <summary>The Fisher transform of a correlation, kept finite at plus or minus 1.</summary>
-        private static double Fisher(double r) => Math.Atanh(Math.Clamp(r, -1 + 1e-12, 1 - 1e-12));
+        /// <summary>The number n of held-out correlations a class has for the "not in reference" rank (0 when none).</summary>
+        public int HeldOutCorrelations(string cls) =>
+            cls != null && _correlations.TryGetValue(cls, out var values) ? values.Length : 0;
 
         /// <summary>
-        /// How a cell's correlation with a class stands against the class's own held-out cells: the number of standard
-        /// deviations from their mean after the Fisher transform (negative when lower). NaN when the class has fewer
-        /// than three held-out cells or no spread.
+        /// The rank of a cell's correlation with a class among that class's n held-out correlations, as a p-value:
+        /// (1 + the number of held-out correlations at or below it) / (n + 1), from 1/(n+1) for a cell below every
+        /// reference cell of the class to 1. A new cell of the class, exchangeable with its reference cells, has
+        /// p at or below k/(n+1) with probability k/(n+1); no distribution is assumed. NaN when the class has no
+        /// held-out correlation or the correlation is NaN.
         /// </summary>
-        public double NotInReferenceScore(string cls, double correlation) =>
-            cls != null && !double.IsNaN(correlation) && _fisher.TryGetValue(cls, out var f)
-                ? (Fisher(correlation) - f.mean) / f.sd
-                : double.NaN;
+        public double NotInReferenceP(string cls, double correlation)
+        {
+            if (cls == null || double.IsNaN(correlation) || !_correlations.TryGetValue(cls, out var values) || values.Length == 0)
+                return double.NaN;
+            return (1.0 + UpperBound(values, correlation)) / (values.Length + 1);
+        }
 
         /// <summary>
-        /// The correlation below which a cell called as <paramref name="cls"/> is taken as not of any class the reference
-        /// holds ("Unassigned"): the point below which a normal fitted to the Fisher-transformed held-out correlations of
-        /// the class leaves <see cref="NotInReferenceShare"/> of them. NaN when the class has no such fit.
+        /// The level at which a cell is taken as not of any class the reference holds: 0.01 when the class has at least
+        /// 99 held-out correlations, otherwise 1/(n+1), which flags only a cell below every reference cell of the class.
+        /// That is also the rate at which cells of the class itself are flagged, and it is shown with n wherever the
+        /// outcome is shown. NaN when the class has no held-out correlation.
         /// </summary>
-        public double NotInReferenceCut(string cls) =>
-            cls != null && _fisher.TryGetValue(cls, out var f)
-                ? Math.Tanh(f.mean + Normal.InvCDF(0, 1, NotInReferenceShare) * f.sd)
-                : double.NaN;
+        public double NotInReferenceAlpha(string cls)
+        {
+            int n = HeldOutCorrelations(cls);
+            return n == 0 ? double.NaN : n >= 99 ? 0.01 : 1.0 / (n + 1);
+        }
 
         /// <summary>
         /// How many units of log-odds one unit of margin is worth between two classes, from their held-out margins. Each
@@ -114,11 +108,14 @@ namespace SCPBrowser.Services
             return double.IsNaN(perMargin) ? double.NaN : Math.Log(weightA / weightB) / perMargin;
         }
 
-        /// <summary>True when the cell's correlation with the class it is called as is below that class's cut.</summary>
+        /// <summary>
+        /// True ("Unassigned") when the cell's correlation with the class it is called as ranks at or below
+        /// <see cref="NotInReferenceAlpha"/> among that class's held-out correlations.
+        /// </summary>
         public bool IsNotInReference(string cls, double correlation)
         {
-            double cut = NotInReferenceCut(cls);
-            return !double.IsNaN(cut) && correlation < cut;
+            double p = NotInReferenceP(cls, correlation), alpha = NotInReferenceAlpha(cls);
+            return !double.IsNaN(p) && p <= alpha;
         }
 
         /// <summary>

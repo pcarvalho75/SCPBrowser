@@ -79,7 +79,8 @@ namespace SCPBrowser
 
         /// <summary>
         /// What each view shows now, always in this order: Explorer, Protein Groups, Protein Matrix, Project Browser,
-        /// export panel. The last two are snapshots filled when they are opened. Reads only.
+        /// export panel, then the cohort the filters make (see <see cref="DescribeAnalysisCohort"/>). The Project Browser
+        /// and the export panel are snapshots filled when they are opened. Reads only.
         /// </summary>
         public IReadOnlyList<ViewState> DescribeViews() => new[]
         {
@@ -88,6 +89,7 @@ namespace SCPBrowser
             ProteinMatrixTab.DescribeState(),
             ProjectBrowserDialog.DescribeState(),
             ExportPLPControl.DescribeState(),
+            DescribeAnalysisCohort().ToViewState(_dataFilterService?.FilteredData),
         };
 
         private void BeginBusy()
@@ -2160,6 +2162,7 @@ namespace SCPBrowser
                 rawFileToPlateId, plateIdToName, fastaAnnotations,
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
                 MainControlTab.BackgroundRemoval);
+            ExportPLPControl.Cohort = DescribeAnalysisCohort();   // what the panel's report states about its runs
             return true;
         }
 

@@ -44,40 +44,46 @@ namespace SCPBrowser
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            var (script, dump) = Services.ScriptRunner.RequestedPaths(e.Args);
+
+            // A scripted run shows nothing on the desktop: messages are recorded in its dump instead (see AppMessageBox).
+            if (script != null)
+                Services.AppMessageBox.Unattended = true;
+
             // --perf [path]: one timing line per stage of the work (see PerfLog). A log that cannot be opened is
             // reported and the app runs without it.
             if (!Services.PerfLog.ConfigureFromArgs(e.Args, out string? perfError))
                 MessageBox.Show(perfError, "SCP Browser - Timing Log", MessageBoxButton.OK, MessageBoxImage.Warning);
 
-            var (script, dump) = Services.ScriptRunner.RequestedPaths(e.Args);
+            base.OnStartup(e);
+
+            // The main window opens only when SCPBrowser.exe itself is the program. A host that creates this App for
+            // its resources alone (a test run) gets no window.
+            if (System.Reflection.Assembly.GetEntryAssembly() != typeof(App).Assembly)
+                return;
+
             if (script != null)
                 StartScript(script, dump!);
-
-            base.OnStartup(e);
+            else
+                new MainWindow().Show();
         }
 
         /// <summary>
-        /// --script actions.json [--dump state.json]: the main window opens off screen, the script runs once it is up,
-        /// and the application exits with the runner's code when the window has closed (see ScriptRunner).
+        /// --script actions.json [--dump state.json]: the main window is created hidden (it never appears on the desktop,
+        /// see MainWindow.CreateHidden), the script runs once the dispatcher is idle, and the application exits with the
+        /// runner's code. The runner's own time limit ends the process if the script hangs (see ScriptRunner).
         /// </summary>
         private void StartScript(string script, string dump)
         {
-            var offScreen = new Style(typeof(MainWindow));
-            offScreen.Setters.Add(new Setter(Window.LeftProperty, -20000.0));
-            offScreen.Setters.Add(new Setter(Window.TopProperty, -20000.0));
-            offScreen.Setters.Add(new Setter(Window.ShowActivatedProperty, false));
-            offScreen.Setters.Add(new Setter(Window.ShowInTaskbarProperty, false));
-            Resources[typeof(MainWindow)] = offScreen;
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            MainWindow window = SCPBrowser.MainWindow.CreateHidden();
 
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(async () =>
             {
                 int code;
                 try
                 {
-                    code = MainWindow is MainWindow window
-                        ? await Services.ScriptRunner.RunAsync(window, script, dump)
-                        : 2;
+                    code = await Services.ScriptRunner.RunAsync(window, script, dump);
                 }
                 catch (Exception ex)
                 {

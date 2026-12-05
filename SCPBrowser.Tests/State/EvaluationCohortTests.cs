@@ -34,7 +34,7 @@ public sealed class EvaluationCohortTests : IDisposable
 
         await Sta.RunAsync(async () =>
         {
-            MainWindow window = ProjectWindow.Show();
+            MainWindow window = ProjectWindow.Create();
             try
             {
                 await ProjectWindow.OpenAsync(window, project);

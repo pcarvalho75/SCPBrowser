@@ -16,10 +16,53 @@ namespace SCPBrowser
     /// goes through the code that the menu item, button, spinner or slider it stands for runs, and then the run waits until
     /// the window is idle again. <see cref="ScriptRunner"/> reads the script, writes the dump and the pictures.
     /// </summary>
-    public partial class MainWindow
+    public partial class MainWindow : IScriptHost
     {
         /// <summary>True while a script drives the window: opened projects are then left out of the recent-projects list.</summary>
         internal bool IsScripted { get; set; }
+
+        /// <summary>
+        /// A main window that never appears on the desktop, for unattended runs: it gets a window handle and lays itself
+        /// out at the given size, so its views draw and can be saved as pictures, but it is never shown or activated and
+        /// has no taskbar entry.
+        /// </summary>
+        public static MainWindow CreateHidden(double width = 1400, double height = 900)
+        {
+            var window = new MainWindow
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000,
+                Top = -20000,
+                Width = width,
+                Height = height,
+                ShowActivated = false,
+                ShowInTaskbar = false,
+            };
+            new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            window.Visibility = Visibility.Hidden;   // laid out, never drawn on the desktop
+            if (window.Content is FrameworkElement root)
+            {
+                root.Measure(new Size(width, height));
+                root.Arrange(new Rect(0, 0, width, height));
+                root.UpdateLayout();
+            }
+            return window;
+        }
+
+        Task IScriptHost.RunActionAsync(ScriptAction action) => RunScriptActionAsync(action);
+        IReadOnlyList<Models.ViewState> IScriptHost.DescribeViews() => DescribeViews();
+        IEnumerable<(string Name, Func<Task<FrameworkElement?>> Show)> IScriptHost.Pictures() => ScriptPictures();
+        void IScriptHost.Close() => Close();
+        void IScriptHost.BeginScript() => IsScripted = true;
+
+        string IScriptHost.DescribeWork()
+        {
+            var work = WorkingOn();
+            if (!PeptideTicTab.WhenChartIdleAsync().IsCompleted)
+                work.Add("Explorer drawing");
+            string tab = (MainTabControl.SelectedItem as TabItem)?.Header?.ToString() ?? "none";
+            return (work.Count == 0 ? "nothing the window tracks" : string.Join(", ", work)) + $" (tab: {tab})";
+        }
 
         /// <summary>Runs one action and waits until the window is idle. Throws <see cref="ScriptException"/> for a bad action.</summary>
         internal async Task RunScriptActionAsync(ScriptAction action)
@@ -129,7 +172,7 @@ namespace SCPBrowser
         /// Excludes or restores a run as the histogram's right-click does ("histogram", the default) or as unticking it in
         /// the Explorer's Selected Points grid does ("explorer"). The two keep separate sets today.
         /// </summary>
-        private async Task SetRunExcludedAsync(string run, bool exclude, string? from)
+        private Task SetRunExcludedAsync(string run, bool exclude, string? from)
         {
             switch ((from ?? "histogram").Trim().ToLowerInvariant())
             {
@@ -141,52 +184,64 @@ namespace SCPBrowser
                     break;
 
                 case "explorer":
-                    var ids = await _parquetService.GetRawFileNameToIdMappingAsync();
-                    if (!ids.TryGetValue(run, out int id))
-                        throw new ScriptException($"No run is named '{run}' in the project.");
-                    PeptideTicTab_RunInclusionChanged(PeptideTicTab,
-                        new RunInclusionChangedEventArgs { RawFileId = id, RunName = run, IsIncluded = !exclude });
+                    // The include box of the run's row in the Explorer's Selected Points grid, which lists the selected
+                    // points only; its event goes through the Explorer as a click does.
+                    if (!PeptideTicTab.SelectedPointsGridPanel.SetRunIncluded(run, !exclude))
+                        throw new ScriptException($"'{run}' is not listed in the Explorer's Selected Points grid.");
                     break;
 
                 default:
                     throw new ScriptException($"Unknown exclusion source '{from}' (histogram or explorer).");
             }
+            return Task.CompletedTask;
         }
 
         /// <summary>
         /// Waits until nothing the window started is running: no load, filter pass or reclassification under the wait
-        /// screen, no debounced spinner pending, no BioTessera refresh, and the Explorer has drawn, for half a second
-        /// in a row. Debounced controls fire within 400 ms, so the wait starts after 700 ms.
+        /// screen, no debounced spinner pending, no BioTessera refresh, and the Explorer has drawn, for half a second in a
+        /// row. Debounced controls fire within 400 ms, so the wait starts after 700 ms. A PCA of thousands of cells can
+        /// take many minutes, hence the hour; past it the exception names what was still running.
         /// </summary>
         internal async Task WaitUntilIdleAsync(TimeSpan? limit = null)
         {
-            var max = limit ?? TimeSpan.FromMinutes(10);
+            var max = limit ?? TimeSpan.FromMinutes(60);
             var total = Stopwatch.StartNew();
             await Task.Delay(700);
             var quiet = Stopwatch.StartNew();
             while (total.Elapsed < max)
             {
                 await Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.ApplicationIdle);
-                if (IsWorking())
+                if (WorkingOn().Count > 0)
                 {
                     quiet.Restart();
                 }
                 else if (quiet.ElapsedMilliseconds >= 500)
                 {
-                    await PeptideTicTab.WhenChartIdleAsync();
-                    if (!IsWorking())
+                    Task chart = PeptideTicTab.WhenChartIdleAsync();
+                    TimeSpan left = max - total.Elapsed;
+                    if (left > TimeSpan.Zero && await Task.WhenAny(chart, Task.Delay(left)) == chart && WorkingOn().Count == 0)
                         return;
                     quiet.Restart();
                 }
                 await Task.Delay(50);
             }
-            throw new TimeoutException($"The window was still working after {max.TotalMinutes:0} minutes.");
+            var still = WorkingOn();
+            if (!PeptideTicTab.WhenChartIdleAsync().IsCompleted)
+                still.Add("Explorer drawing");
+            throw new TimeoutException(
+                $"The window was still working after {max.TotalMinutes:0} minutes: {string.Join(", ", still)}.");
         }
 
-        private bool IsWorking() =>
-            IsBusy || IsLoadingProjectData || _bioTesseraRefreshing
-            || _proteinCutoffDebounceTimer.IsEnabled || _maxProteinCutoffDebounceTimer.IsEnabled
-            || LoadingOverlay.Visibility == Visibility.Visible;
+        private List<string> WorkingOn()
+        {
+            var busy = new List<string>();
+            if (IsBusy) busy.Add("project load");
+            if (IsLoadingProjectData) busy.Add("data load");
+            if (_bioTesseraRefreshing) busy.Add("BioTessera refresh");
+            if (_proteinCutoffDebounceTimer.IsEnabled || _maxProteinCutoffDebounceTimer.IsEnabled) busy.Add("protein cutoff");
+            if (LoadingOverlay.Visibility == Visibility.Visible) busy.Add("wait screen");
+            return busy;
+        }
 
         /// <summary>
         /// The pictures a script run saves, in order: each tab of the main window, then the Project Browser and the export
@@ -202,6 +257,7 @@ namespace SCPBrowser
                     ProjectBrowserDialog.Visibility = Visibility.Collapsed;
                     ExportPLPControl.Visibility = Visibility.Collapsed;
                     tab.IsSelected = true;
+                    PerfLog.Write("script tab selected", 0, tab.Header?.ToString());
                     await WaitUntilIdleAsync();
                     return Content as FrameworkElement;
                 });

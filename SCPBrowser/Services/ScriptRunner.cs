@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -42,9 +41,13 @@ namespace SCPBrowser.Services
         public double? Value { get; set; }
     }
 
-    /// <summary>A script file: <c>{ "actions": [ { "do": "open", "project": "..." }, ... ] }</c>.</summary>
+    /// <summary>
+    /// A script file: <c>{ "timeLimitMinutes": 60, "actions": [ { "do": "open", "project": "..." }, ... ] }</c>. The time
+    /// limit covers the whole run; past it the process records the fact in the dump and ends.
+    /// </summary>
     public sealed class ScriptFile
     {
+        public double? TimeLimitMinutes { get; set; }
         public List<ScriptAction> Actions { get; set; } = new();
     }
 
@@ -56,6 +59,10 @@ namespace SCPBrowser.Services
         public string Finished { get; set; } = string.Empty;
         public int ExitCode { get; set; }
         public string? Error { get; set; }
+
+        /// <summary>What the run was doing when it ended (the step or the picture).</summary>
+        public string? Doing { get; set; }
+
         public List<ScriptStep> Steps { get; set; } = new();
         public List<ScriptDump> Dumps { get; set; } = new();
         public List<ViewState> Final { get; set; } = new();
@@ -81,28 +88,54 @@ namespace SCPBrowser.Services
         public List<ViewState> Views { get; set; } = new();
     }
 
-    /// <summary>A message box that appeared during the run, its text and the button that answered it.</summary>
+    /// <summary>A message the program raised during the run (no box was shown), and the button that answered it.</summary>
     public sealed class ScriptMessageBox
     {
-        /// <summary>The step running when it appeared; -1 after the last step (pictures, closing).</summary>
+        /// <summary>The step running when it was raised; -1 after the last step (pictures, closing).</summary>
         public int Step { get; set; }
         public string Title { get; set; } = string.Empty;
         public string Text { get; set; } = string.Empty;
+        public string Icon { get; set; } = string.Empty;
         public string Answer { get; set; } = string.Empty;
     }
 
+    /// <summary>What a script drives: the main window, or a stand-in in tests.</summary>
+    public interface IScriptHost
+    {
+        /// <summary>Called once before the first action.</summary>
+        void BeginScript();
+
+        /// <summary>Runs one action through the code its control runs and returns when the host is idle again.</summary>
+        Task RunActionAsync(ScriptAction action);
+
+        IReadOnlyList<ViewState> DescribeViews();
+
+        /// <summary>The pictures to save at the end, each with how to bring it on screen.</summary>
+        IEnumerable<(string Name, Func<Task<FrameworkElement?>> Show)> Pictures();
+
+        void Close();
+
+        /// <summary>What the host is still busy with, for the dump of a run its time limit ended; called on the host's thread.</summary>
+        string DescribeWork();
+    }
+
     /// <summary>
-    /// Runs a script file against the main window, unattended: <c>SCPBrowser.exe --script actions.json --dump state.json</c>.
-    /// The window is placed off screen. Every action runs and is waited for in turn; a message box that appears is
-    /// answered with its default button (what Enter does) and recorded. After the last action every view is described
-    /// once more, one PNG is saved per tab (beside the dump, named after it), the window is closed and the dump is
-    /// written. Exit code: 0 when every action ran, 1 when one failed (the rest are skipped) or a picture could not be
-    /// saved, 2 when the script could not be read.
+    /// Runs a script file, unattended: <c>SCPBrowser.exe --script actions.json --dump state.json</c>. Nothing appears on the
+    /// desktop: the window is created hidden and every message the program raises is recorded instead of shown (see
+    /// <see cref="AppMessageBox"/>), answered with the default button. Every action runs and is waited for in turn; an
+    /// action fails when it throws or when the program reports an error or a warning while it runs, and the rest are then
+    /// skipped. After the last action every view is described once more, one PNG is saved per tab (beside the dump, named
+    /// after it), the window is closed and the dump is written. The whole run has a time limit (60 minutes unless the
+    /// script sets one); past it the dump is written as it stands and the process ends. Exit code: 0 when every action
+    /// ran, 1 when one failed or a picture could not be saved, 2 when the script could not be read, 4 when the time limit
+    /// ended the run.
     /// </summary>
     public static class ScriptRunner
     {
         public const string ScriptOption = "--script";
         public const string DumpOption = "--dump";
+        public const int ExitTimeLimit = 4;
+        public static readonly TimeSpan DefaultTimeLimit = TimeSpan.FromMinutes(60);
 
         private static readonly JsonSerializerOptions ReadOptions = new()
         {
@@ -150,11 +183,17 @@ namespace SCPBrowser.Services
             return script;
         }
 
-        /// <summary>Runs the script against <paramref name="window"/> (on its thread), then closes it. Returns the exit code.</summary>
-        public static async Task<int> RunAsync(MainWindow window, string scriptPath, string dumpPath)
+        /// <summary>
+        /// Runs the script against <paramref name="host"/> (on its thread), then closes it, and returns the exit code. When
+        /// the time limit passes first, the dump is written as it stands and <paramref name="endProcess"/> is called with
+        /// <see cref="ExitTimeLimit"/> (by default the process ends there).
+        /// </summary>
+        public static async Task<int> RunAsync(IScriptHost host, string scriptPath, string dumpPath,
+            Action<int>? endProcess = null, TimeSpan? timeLimit = null)
         {
             string fullDump = Path.GetFullPath(dumpPath);
             var report = new ScriptReport { Script = Path.GetFullPath(scriptPath), Started = Now() };
+            endProcess ??= EndThisProcess;
 
             ScriptFile script;
             try
@@ -165,70 +204,199 @@ namespace SCPBrowser.Services
             {
                 report.Error = $"The script could not be read: {ex.Message}";
                 report.ExitCode = 2;
-                window.Close();
-                report.WindowsLeftOpen = Application.Current?.Windows.Count ?? 0;
+                host.Close();
+                report.WindowsLeftOpen = OpenWindowCount();
                 report.Finished = Now();
                 WriteReport(report, fullDump);
                 return report.ExitCode;
             }
 
-            window.IsScripted = true;
-            using var answerer = new MessageBoxAnswerer(report.MessageBoxes);
-            for (int i = 0; i < script.Actions.Count; i++)
+            TimeSpan limit = timeLimit ?? (script.TimeLimitMinutes is double minutes && minutes > 0
+                ? TimeSpan.FromMinutes(minutes) : DefaultTimeLimit);
+            int finished = 0;
+            var done = new ManualResetEventSlim(false);   // not disposed: the watchdog may still be waiting on it
+            // A thread, not a timer: a timer that only a stalled await refers to can be collected and never fire.
+            var watchdog = new Thread(() =>
             {
-                ScriptAction action = script.Actions[i];
-                answerer.Step = i;
-                var step = new ScriptStep { Index = i, Action = action };
-                var watch = Stopwatch.StartNew();
+                if (done.Wait(limit) || Interlocked.Exchange(ref finished, 1) == 1)
+                    return;
+                string work;
                 try
                 {
-                    if (string.Equals(action.Do?.Trim(), "dump", StringComparison.OrdinalIgnoreCase))
-                        report.Dumps.Add(new ScriptDump { Label = action.Label ?? $"after step {i - 1}", AfterStep = i - 1, Views = window.DescribeViews().ToList() });
-                    else
-                        await window.RunScriptActionAsync(action);
-                    step.Ok = true;
+                    var dispatcher = Application.Current?.Dispatcher;
+                    var ask = dispatcher != null ? dispatcher.InvokeAsync(host.DescribeWork).Task : Task.FromResult(host.DescribeWork());
+                    work = ask.Wait(TimeSpan.FromSeconds(5)) ? ask.Result : "the window did not answer within 5 seconds";
                 }
                 catch (Exception ex)
                 {
-                    step.Error = ex is ScriptException ? ex.Message : ex.ToString();
-                    report.ExitCode = 1;
+                    work = "the window could not be asked: " + ex.Message;
                 }
-                step.Milliseconds = watch.ElapsedMilliseconds;
-                report.Steps.Add(step);
-                if (!step.Ok)
-                    break;
-            }
+                lock (report)
+                {
+                    report.Error = $"The script did not finish within {limit.TotalMinutes:0.##} minutes; the run was ended there. Still working on: {work}.";
+                    report.ExitCode = ExitTimeLimit;
+                    report.Finished = Now();
+                    TryWriteReport(report, fullDump);
+                }
+                endProcess(ExitTimeLimit);
+            })
+            { IsBackground = true, Name = "Script time limit" };
+            watchdog.Start();
 
-            answerer.Step = -1;
-            report.Final = window.DescribeViews().ToList();
-
-            string folder = Path.GetDirectoryName(fullDump) ?? ".";
-            Directory.CreateDirectory(folder);
-            string stem = Path.GetFileNameWithoutExtension(fullDump);
-            foreach (var (name, show) in window.ScriptPictures())
+            bool wasUnattended = AppMessageBox.Unattended;
+            AppMessageBox.Unattended = true;
+            int step = -1;
+            var problems = new List<AppMessage>();
+            void OnMessage(AppMessage message)
             {
-                try
+                lock (report)
                 {
-                    FrameworkElement? element = await show();
-                    if (element == null)
-                        continue;
-                    string png = Path.Combine(folder, $"{stem}-{FileSafe(name)}.png");
-                    SavePng(element, png);
-                    report.Pictures.Add(png);
-                }
-                catch (Exception ex)
-                {
-                    report.PictureErrors.Add($"{name}: {ex.Message}");
-                    report.ExitCode = Math.Max(report.ExitCode, 1);
+                    report.MessageBoxes.Add(new ScriptMessageBox
+                    {
+                        Step = step,
+                        Title = message.Caption,
+                        Text = message.Text,
+                        Icon = IconName(message.Icon),
+                        Answer = message.Answer.ToString(),
+                    });
+                    if (message.IsProblem)
+                        problems.Add(message);
                 }
             }
+            AppMessageBox.Recorded += OnMessage;
 
-            window.Close();
-            await window.Dispatcher.InvokeAsync(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            report.WindowsLeftOpen = Application.Current?.Windows.Count ?? 0;
-            report.Finished = Now();
-            WriteReport(report, fullDump);
-            return report.ExitCode;
+            try
+            {
+                host.BeginScript();
+                for (int i = 0; i < script.Actions.Count; i++)
+                {
+                    ScriptAction action = script.Actions[i];
+                    step = i;
+                    lock (report) report.Doing = $"step {i}: {action.Do}";
+                    var record = new ScriptStep { Index = i, Action = action };
+                    int problemsBefore;
+                    lock (report) problemsBefore = problems.Count;
+                    var watch = Stopwatch.StartNew();
+                    try
+                    {
+                        if (string.Equals(action.Do?.Trim(), "dump", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var views = host.DescribeViews().ToList();
+                            lock (report)
+                                report.Dumps.Add(new ScriptDump { Label = action.Label ?? $"after step {i - 1}", AfterStep = i - 1, Views = views });
+                        }
+                        else
+                        {
+                            using (PerfLog.Stage("script action", action.Do))
+                                await host.RunActionAsync(action);
+                        }
+
+                        // The program's handlers report their own failures with a message; such an action did not work.
+                        AppMessage? problem;
+                        lock (report) problem = problems.Skip(problemsBefore).FirstOrDefault();
+                        if (problem != null)
+                            record.Error = $"The program reported: {problem.Caption}: {problem.Text}";
+                        else
+                            record.Ok = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        record.Error = ex is ScriptException ? ex.Message : ex.ToString();
+                    }
+                    record.Milliseconds = watch.ElapsedMilliseconds;
+                    lock (report)
+                    {
+                        report.Steps.Add(record);
+                        if (!record.Ok)
+                            report.ExitCode = 1;
+                    }
+                    if (!record.Ok)
+                        break;
+                }
+
+                step = -1;
+                var final = host.DescribeViews().ToList();
+                lock (report) report.Final = final;
+
+                string folder = Path.GetDirectoryName(fullDump) ?? ".";
+                Directory.CreateDirectory(folder);
+                string stem = Path.GetFileNameWithoutExtension(fullDump);
+                foreach (var (name, show) in host.Pictures())
+                {
+                    lock (report) report.Doing = $"picture {name}";
+                    try
+                    {
+                        FrameworkElement? element;
+                        using (PerfLog.Stage("script view", name))
+                            element = await show();
+                        if (element == null)
+                            continue;
+                        string png = Path.Combine(folder, $"{stem}-{FileSafe(name)}.png");
+                        using (PerfLog.Stage("script picture", name))
+                            SavePng(element, png);
+                        lock (report) report.Pictures.Add(png);
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (report)
+                        {
+                            report.PictureErrors.Add($"{name}: {ex.Message}");
+                            report.ExitCode = Math.Max(report.ExitCode, 1);
+                        }
+                    }
+                }
+
+                lock (report) report.Doing = "closing";
+                host.Close();
+                if (Application.Current != null)
+                    await Application.Current.Dispatcher.InvokeAsync(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+            finally
+            {
+                AppMessageBox.Recorded -= OnMessage;
+                AppMessageBox.Unattended = wasUnattended;
+            }
+
+            done.Set();
+            if (Interlocked.Exchange(ref finished, 1) == 1)
+                return ExitTimeLimit;   // the watchdog has already written the dump
+            lock (report)
+            {
+                report.Doing = null;
+                report.WindowsLeftOpen = OpenWindowCount();
+                report.Finished = Now();
+                WriteReport(report, fullDump);
+                return report.ExitCode;
+            }
+        }
+
+        // Environment.Exit can wait on a stuck UI thread while the process shuts down; if it has not ended the process
+        // within five seconds, the process is killed.
+        private static void EndThisProcess(int code)
+        {
+            var exit = new Thread(() => Environment.Exit(code)) { IsBackground = true };
+            exit.Start();
+            if (!exit.Join(TimeSpan.FromSeconds(5)))
+                Process.GetCurrentProcess().Kill();
+        }
+
+        // The enum has two names for each icon (Warning and Exclamation, for one); the dump uses the plain one.
+        private static string IconName(MessageBoxImage icon) => icon switch
+        {
+            MessageBoxImage.Error => "Error",
+            MessageBoxImage.Warning => "Warning",
+            MessageBoxImage.Information => "Information",
+            MessageBoxImage.Question => "Question",
+            _ => string.Empty,
+        };
+
+        // Application.Windows belongs to the UI thread.
+        private static int OpenWindowCount()
+        {
+            Application? app = Application.Current;
+            if (app == null)
+                return 0;
+            return app.Dispatcher.CheckAccess() ? app.Windows.Count : app.Dispatcher.Invoke(() => app.Windows.Count);
         }
 
         private static string Now() => DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
@@ -244,7 +412,26 @@ namespace SCPBrowser.Services
             File.WriteAllText(path, JsonSerializer.Serialize(report, WriteOptions), new UTF8Encoding(false));
         }
 
-        /// <summary>Draws <paramref name="element"/> as it is laid out, on white, at 96 dpi.</summary>
+        // From the watchdog's thread, while the UI thread may be stuck: whatever can be written is better than nothing.
+        private static void TryWriteReport(ScriptReport report, string path)
+        {
+            try
+            {
+                WriteReport(report, path);
+            }
+            catch (Exception ex)
+            {
+                try { File.WriteAllText(path, JsonSerializer.Serialize(new { exitCode = report.ExitCode, error = report.Error, writeError = ex.Message }, WriteOptions)); }
+                catch { /* nothing left to try */ }
+            }
+        }
+
+        /// <summary>
+        /// Draws <paramref name="element"/> as it is laid out, on white, at 96 dpi. The element is drawn directly, not
+        /// through a VisualBrush: a brush stays attached to the element and redraws it at every later layout pass, which
+        /// with a large grid on screen made each pass take many seconds. The element must sit at the origin of its parent
+        /// (a window's content does).
+        /// </summary>
         public static void SavePng(FrameworkElement element, string path)
         {
             element.UpdateLayout();
@@ -252,130 +439,16 @@ namespace SCPBrowser.Services
             if (width <= 0 || height <= 0)
                 throw new ScriptException("the view has no size on screen");
 
-            var visual = new DrawingVisual();
-            using (DrawingContext dc = visual.RenderOpen())
-            {
-                var area = new Rect(0, 0, width, height);
-                dc.DrawRectangle(Brushes.White, null, area);
-                dc.DrawRectangle(new VisualBrush(element)
-                {
-                    Stretch = Stretch.None,
-                    AlignmentX = AlignmentX.Left,
-                    AlignmentY = AlignmentY.Top,
-                    ViewboxUnits = BrushMappingMode.Absolute,
-                    Viewbox = area,
-                }, null, area);
-            }
             var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(visual);
+            var background = new DrawingVisual();
+            using (DrawingContext dc = background.RenderOpen())
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
+            bitmap.Render(background);
+            bitmap.Render(element);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var stream = File.Create(path);
             encoder.Save(stream);
-        }
-
-        /// <summary>
-        /// Watches the UI thread for dialog windows while a script runs. A message box is recorded and answered with its
-        /// default button, as pressing Enter would; any other dialog (a file picker, say) is recorded and cancelled.
-        /// </summary>
-        private sealed class MessageBoxAnswerer : IDisposable
-        {
-            private const uint WmCommand = 0x0111, WmClose = 0x0010, DmGetDefId = 0x0400;
-            private const int DcHasDefId = 0x534B, IdOk = 1, MessageTextId = 0xFFFF;
-
-            private readonly uint _uiThread = GetCurrentThreadId();
-            private readonly List<ScriptMessageBox> _log;
-            private readonly HashSet<IntPtr> _answered = new();
-            private readonly Timer _timer;
-            private int _scanning;
-
-            public volatile int Step;
-
-            public MessageBoxAnswerer(List<ScriptMessageBox> log)
-            {
-                _log = log;
-                _timer = new Timer(_ => Scan(), null, 200, 200);
-            }
-
-            public void Dispose() => _timer.Dispose();
-
-            private void Scan()
-            {
-                if (Interlocked.Exchange(ref _scanning, 1) == 1)
-                    return;
-                try
-                {
-                    var present = new HashSet<IntPtr>();
-                    EnumThreadWindows(_uiThread, (hwnd, _) =>
-                    {
-                        if (IsWindowVisible(hwnd) && ClassName(hwnd) == "#32770")
-                        {
-                            present.Add(hwnd);
-                            if (_answered.Add(hwnd))
-                                Answer(hwnd);
-                        }
-                        return true;
-                    }, IntPtr.Zero);
-                    _answered.IntersectWith(present);
-                }
-                finally
-                {
-                    Volatile.Write(ref _scanning, 0);
-                }
-            }
-
-            private void Answer(IntPtr hwnd)
-            {
-                var entry = new ScriptMessageBox { Step = Step, Title = WindowText(hwnd) };
-                IntPtr textControl = GetDlgItem(hwnd, MessageTextId);
-                if (textControl == IntPtr.Zero)
-                {
-                    entry.Text = "(a dialog that is not a message box)";
-                    entry.Answer = "closed";
-                    lock (_log) _log.Add(entry);
-                    PostMessage(hwnd, WmClose, IntPtr.Zero, IntPtr.Zero);
-                    return;
-                }
-
-                entry.Text = WindowText(textControl);
-                int id = IdOk;
-                if (SendMessageTimeout(hwnd, DmGetDefId, IntPtr.Zero, IntPtr.Zero, 0x0002, 1000, out IntPtr result) != IntPtr.Zero)
-                {
-                    long value = result.ToInt64();
-                    if (((value >> 16) & 0xFFFF) == DcHasDefId)
-                        id = (int)(value & 0xFFFF);
-                }
-                entry.Answer = id switch { 1 => "OK", 2 => "Cancel", 3 => "Abort", 4 => "Retry", 5 => "Ignore", 6 => "Yes", 7 => "No", _ => id.ToString() };
-                lock (_log) _log.Add(entry);
-                PostMessage(hwnd, WmCommand, (IntPtr)id, IntPtr.Zero);
-            }
-
-            private static string ClassName(IntPtr hwnd)
-            {
-                var sb = new StringBuilder(64);
-                return GetClassName(hwnd, sb, sb.Capacity) > 0 ? sb.ToString() : string.Empty;
-            }
-
-            private static string WindowText(IntPtr hwnd)
-            {
-                int length = GetWindowTextLength(hwnd);
-                var sb = new StringBuilder(Math.Max(length + 1, 1));
-                GetWindowText(hwnd, sb, sb.Capacity);
-                return sb.ToString();
-            }
-
-            private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
-
-            [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-            [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint threadId, EnumWindowsProc callback, IntPtr lParam);
-            [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int max);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
-            [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr hwnd);
-            [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr dialog, int id);
-            [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
-            [DllImport("user32.dll")]
-            private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out IntPtr result);
         }
     }
 }

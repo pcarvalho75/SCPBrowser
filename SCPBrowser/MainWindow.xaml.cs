@@ -2118,7 +2118,7 @@ namespace SCPBrowser
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-            var cellTypePredictions = _session?.Predictions;
+            var cellTypePredictions = ShownPredictions;
             var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
             var plateIdToName = _dataFilterService?.PlateIdToName;
 
@@ -3263,6 +3263,13 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The project's labels as the Explorer shows them: the session's stored labels under the Explorer's confidence
+        /// threshold (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
+        /// </summary>
+        private Dictionary<string, CellTypePredictionResult>? ShownPredictions =>
+            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
+
+        /// <summary>
         /// The one place the project's cell-type labels change: the session holds them for every view that shows or
         /// exports them, and the Explorer draws the same object. Null clears them.
         /// </summary>
@@ -3276,7 +3283,7 @@ namespace SCPBrowser
 
         /// <summary>
         /// Assigns each marker class name its colour from the palette the profile classes use, in name order: distinct
-        /// for up to 30 classes and never yellow. "Unassigned" is grey.
+        /// for up to 30 classes and never yellow. "Unassigned" is light grey and "Undetermined" a darker grey.
         /// </summary>
         private static Dictionary<string, System.Windows.Media.Color> BuildMarkerCellTypeColorMap(
             Dictionary<string, CellTypePredictionResult> predictions)
@@ -3294,6 +3301,9 @@ namespace SCPBrowser
                 map[classes[i]] = palette[i];
             foreach (var t in names.Except(classes, StringComparer.OrdinalIgnoreCase))
                 map[t] = System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8);
+            // Cells under the confidence threshold are shown as Undetermined, so the legend and the points need its
+            // colour too: the grey the profile classes use for it, apart from Unassigned's lighter grey.
+            map[ConfidenceThresholdView.Undetermined] = System.Windows.Media.Color.FromRgb(180, 180, 180);
             return map;
         }
 
@@ -3301,7 +3311,7 @@ namespace SCPBrowser
         {
             try
             {
-                var predictions = _session?.Predictions;
+                var predictions = ShownPredictions;
 
                 if (predictions == null || predictions.Count == 0)
                 {
@@ -3357,7 +3367,7 @@ namespace SCPBrowser
         /// </summary>
         private async Task<string> ExportDiagnosticsFilesAsync(string path, IProgressReporter progress)
         {
-            var predictions = _session?.Predictions;
+            var predictions = ShownPredictions;
             var proteomicsData = ClassificationData
                 ?? throw new InvalidOperationException("No proteomics data loaded.");
 

@@ -17,7 +17,12 @@ namespace SCPBrowser
             string metadataPath,
             IProgressReporter progress = null)
         {
-            var result = new ParsedTranscriptomicData();
+            // A count table: linear values, and each gene's detection share is computed below as a 0 to 1 fraction.
+            var result = new ParsedTranscriptomicData
+            {
+                ExpressionScale = SCPBrowser.ExpressionScale.Linear,
+                DetectionScale = SCPBrowser.DetectionScale.Fraction
+            };
 
             progress?.ReportMessage("Parsing gene expression matrix...");
             await ParseGeneExpressionMatrixAsync(expressionMatrixPath, result, progress);

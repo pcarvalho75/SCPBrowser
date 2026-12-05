@@ -19,6 +19,8 @@ public static class TestProjects
         {
             CellTypeProfiles = reference.CellTypeProfiles.Values.ToList(),
             CellTypeMetadata = reference.CellTypeMetadata.Values.ToList(),
+            ExpressionScale = reference.ExpressionScale,
+            DetectionScale = reference.DetectionScale,
         };
         await new ReferenceDataService().WriteTranscriptomicDataAsync(path, parsed);
         SqliteConnection.ClearAllPools();

@@ -16,6 +16,54 @@ namespace SCPBrowser
         public double? MappingRate { get; set; }
     }
 
+    /// <summary>How a reference stores expression: log2(value + 1), or linear values (counts, TPM, intensities).</summary>
+    public enum ExpressionScale { Log2, Linear }
+
+    /// <summary>How a reference stores the share of a class's cells that detect a gene: 0 to 1, or 0 to 100.</summary>
+    public enum DetectionScale { Fraction, Percent }
+
+    /// <summary>
+    /// The scales of a reference's numbers. A producer that knows them records them and they are stored with the
+    /// reference; the guess below is used only for a reference whose producer could not know (a .pref file's
+    /// expression) and for references stored before scales were recorded, so they keep the scale they were always
+    /// read with.
+    /// </summary>
+    public static class ReferenceScales
+    {
+        /// <summary>Log2 when no median exceeds 40 (log2 abundances essentially never do), else linear.</summary>
+        public static ExpressionScale GuessExpression(IEnumerable<CellTypeProfile> profiles)
+        {
+            var medians = (profiles ?? Enumerable.Empty<CellTypeProfile>())
+                .SelectMany(p => (p.MedianExpression ?? new Dictionary<string, double>()).Values).ToList();
+            return medians.Count == 0 || medians.Max() <= 40.0 ? ExpressionScale.Log2 : ExpressionScale.Linear;
+        }
+
+        /// <summary>Percent when any detection share exceeds 1.5 (a fraction cannot exceed 1), else fraction.</summary>
+        public static DetectionScale GuessDetection(IEnumerable<CellTypeProfile> profiles)
+        {
+            var shares = (profiles ?? Enumerable.Empty<CellTypeProfile>())
+                .SelectMany(p => (p.PercentExpressing ?? new Dictionary<string, double>()).Values).ToList();
+            return shares.Count > 0 && shares.Max() > 1.5 ? DetectionScale.Percent : DetectionScale.Fraction;
+        }
+
+        public static string ToText(ExpressionScale scale) => scale == ExpressionScale.Log2 ? "log2" : "linear";
+        public static string ToText(DetectionScale scale) => scale == DetectionScale.Percent ? "percent" : "fraction";
+
+        public static ExpressionScale? ParseExpression(string text) => text switch
+        {
+            "log2" => ExpressionScale.Log2,
+            "linear" => ExpressionScale.Linear,
+            _ => null
+        };
+
+        public static DetectionScale? ParseDetection(string text) => text switch
+        {
+            "percent" => DetectionScale.Percent,
+            "fraction" => DetectionScale.Fraction,
+            _ => null
+        };
+    }
+
     public class GeneExpressionRecord
     {
         public int GeneId { get; set; }
@@ -112,6 +160,12 @@ namespace SCPBrowser
         /// <summary>The first few skipped values with their row, gene and cell, for the message shown to the user.</summary>
         public List<string> SkippedValueExamples { get; set; } = new List<string>();
 
+        /// <summary>Scale of the expression values, when the producer knows it; null means "guess when stored".</summary>
+        public ExpressionScale? ExpressionScale { get; set; }
+
+        /// <summary>Scale of the detection shares, when the producer knows it; null means "guess when stored".</summary>
+        public DetectionScale? DetectionScale { get; set; }
+
         // Keep these for backwards compatibility during transition
         public List<GeneExpressionRecord> ExpressionRecords { get; set; }
         public List<CellMetadata> Metadata { get; set; }
@@ -147,11 +201,41 @@ namespace SCPBrowser
         /// </summary>
         public Dictionary<string, CellTypeMetadata> CellTypeMetadata { get; set; }
 
+        /// <summary>Scale of the expression values (stored with the reference); null when unknown.</summary>
+        public ExpressionScale? ExpressionScale { get; set; }
+
+        /// <summary>Scale of the detection shares (stored with the reference); null when unknown.</summary>
+        public DetectionScale? DetectionScale { get; set; }
+
+        /// <summary>The expression scale: the stored one, or the guess for a reference that carries none.</summary>
+        public ExpressionScale ResolvedExpressionScale =>
+            ExpressionScale ?? ReferenceScales.GuessExpression(CellTypeProfiles?.Values);
+
+        /// <summary>The detection scale: the stored one, or the guess for a reference that carries none.</summary>
+        public DetectionScale ResolvedDetectionScale =>
+            DetectionScale ?? ReferenceScales.GuessDetection(CellTypeProfiles?.Values);
+
         public TranscriptomicDatabase()
         {
             CellTypeProfiles = new Dictionary<string, CellTypeProfile>();
             CellTypeMetadata = new Dictionary<string, CellTypeMetadata>();
         }
+
+        /// <summary>
+        /// A reference held in memory, built from parsed profiles with the producer's scales. Class names are compared
+        /// without regard to case and the first profile (and metadata) of a name is kept.
+        /// </summary>
+        public static TranscriptomicDatabase FromParsed(ParsedTranscriptomicData parsed) => new TranscriptomicDatabase
+        {
+            CellTypeProfiles = (parsed?.CellTypeProfiles ?? new List<CellTypeProfile>())
+                .GroupBy(p => p.CellType, System.StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), System.StringComparer.OrdinalIgnoreCase),
+            CellTypeMetadata = (parsed?.CellTypeMetadata ?? new List<CellTypeMetadata>())
+                .GroupBy(m => m.CellType, System.StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), System.StringComparer.OrdinalIgnoreCase),
+            ExpressionScale = parsed?.ExpressionScale,
+            DetectionScale = parsed?.DetectionScale
+        };
 
         /// <summary>
         /// Total number of unique genes across all cell type profiles

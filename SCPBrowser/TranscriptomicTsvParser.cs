@@ -61,7 +61,7 @@ namespace SCPBrowser
 
                 // Build gene expression dictionary for this cell type
                 // gene name -> list of expression values from all cells of this type
-                var geneExpressionData = new Dictionary<string, List<int>>();
+                var geneExpressionData = new Dictionary<string, List<double>>();
 
                 // Collect all expression values for genes in these cells
                 foreach (var record in parsedData.ExpressionRecords)
@@ -74,7 +74,7 @@ namespace SCPBrowser
                         {
                             if (!geneExpressionData.ContainsKey(geneName))
                             {
-                                geneExpressionData[geneName] = new List<int>();
+                                geneExpressionData[geneName] = new List<double>();
                             }
                             geneExpressionData[geneName].Add(record.Count);
                         }
@@ -216,10 +216,12 @@ namespace SCPBrowser
             }
 
             var cellIds = new int[headerParts.Length - headerOffset];
+            var cellNames = new string[headerParts.Length - headerOffset];
 
             for (int i = headerOffset; i < headerParts.Length; i++)
             {
                 var cellName = headerParts[i].Trim('"');
+                cellNames[i - headerOffset] = cellName;
                 cellIds[i - headerOffset] = result.CellLookup.GetOrAddCellId(cellName);
             }
 
@@ -239,15 +241,32 @@ namespace SCPBrowser
 
                 for (int colIndex = 1; colIndex < parts.Length && colIndex - 1 < cellIds.Length; colIndex++)
                 {
-                    if (int.TryParse(parts[colIndex], out int count) && count > 0)
+                    // Read with the invariant culture whatever the user's settings: a decimal point, an optional
+                    // exponent, no thousands separator. An empty field means "not measured"; zero means "not
+                    // detected"; anything else that is not a number of zero or more is counted and reported.
+                    var field = parts[colIndex].Trim().Trim('"');
+                    if (field.Length == 0)
+                        continue;
+
+                    if (double.TryParse(field, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                        && double.IsFinite(value) && value >= 0)
                     {
-                        result.ExpressionRecords.Add(new GeneExpressionRecord
+                        if (value > 0)
                         {
-                            GeneId = geneId,
-                            CellId = cellIds[colIndex - 1],
-                            Count = count
-                        });
-                        totalNonZeroValues++;
+                            result.ExpressionRecords.Add(new GeneExpressionRecord
+                            {
+                                GeneId = geneId,
+                                CellId = cellIds[colIndex - 1],
+                                Count = value
+                            });
+                            totalNonZeroValues++;
+                        }
+                    }
+                    else
+                    {
+                        result.SkippedValues++;
+                        if (result.SkippedValueExamples.Count < MaxSkippedValueExamples)
+                            result.SkippedValueExamples.Add($"row {rowIndex + 1} ({geneName}), cell {cellNames[colIndex - 1]}: '{field}'");
                     }
                 }
 
@@ -260,6 +279,31 @@ namespace SCPBrowser
             }
 
             progress?.ReportProgress($"Matrix parsing complete: {totalNonZeroValues:N0} non-zero values from {result.GeneLookup.Count:N0} genes");
+
+            string skipped = DescribeSkippedValues(result.SkippedValues, result.SkippedValueExamples);
+            if (skipped != null)
+                progress?.ReportProgress(skipped);
+        }
+
+        /// <summary>How many skipped values to quote in the message; the count covers all of them.</summary>
+        private const int MaxSkippedValueExamples = 3;
+
+        /// <summary>
+        /// A plain sentence about the values of a count table that were not imported, or null when there were none.
+        /// </summary>
+        public static string DescribeSkippedValues(int skipped, IReadOnlyList<string> examples)
+        {
+            if (skipped <= 0)
+                return null;
+
+            string count = skipped.ToString(CultureInfo.InvariantCulture);
+            string head = skipped == 1
+                ? "1 value of the count table was skipped because it is not a number of zero or more"
+                : $"{count} values of the count table were skipped because they are not numbers of zero or more";
+            string tail = examples != null && examples.Count > 0
+                ? $" (for example {string.Join("; ", examples)})"
+                : "";
+            return $"{head}{tail}. Numbers are read with a decimal point and no thousands separator.";
         }
 
         private async Task<List<CellMetadata>> ParseCellMetadataAsync(

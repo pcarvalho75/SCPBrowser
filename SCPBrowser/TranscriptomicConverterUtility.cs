@@ -1,20 +1,29 @@
 ﻿using SCPBrowser.Services;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace SCPBrowser
 {
+    /// <summary>What a count-table import could not read, for the message shown when it finishes.</summary>
+    public sealed record CountTableImportSummary(int SkippedValues, IReadOnlyList<string> SkippedValueExamples)
+    {
+        /// <summary>A plain sentence about the skipped values, or null when every value was read.</summary>
+        public string Describe() => TranscriptomicTsvParser.DescribeSkippedValues(SkippedValues, SkippedValueExamples);
+    }
+
     public class TranscriptomicConverterUtility
     {
-        public static async Task ConvertTsvToSqliteAsync(
+        public static async Task<CountTableImportSummary> ConvertTsvToSqliteAsync(
             string expressionTsvPath,
             string metadataTsvPath,
             string outputDatabasePath,
             IProgressReporter progress = null)
         {
             // Run the heavy work on a background thread to keep UI responsive
-            await Task.Run(async () =>
+            return await Task.Run(async () =>
             {
                 var parser = new TranscriptomicTsvParser();
                 var referenceService = new ReferenceDataService();
@@ -52,6 +61,8 @@ namespace SCPBrowser
                 var compressionRatio = estimatedOldSize / fileInfo.Length;
 
                 progress?.ReportProgress($"Compression ratio: ~{compressionRatio:F1}x smaller than text-based storage");
+
+                return new CountTableImportSummary(parsedData.SkippedValues, parsedData.SkippedValueExamples.ToList());
             });
         }
     }

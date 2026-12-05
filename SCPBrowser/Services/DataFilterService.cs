@@ -416,8 +416,9 @@ namespace SCPBrowser.Services
                 : string.Format(inv, "protein groups {0} or more and {1} or fewer", _proteinCutoff, _upperProteinCutoff);
             string contaminants = _contaminantRatioCutoff >= 1.0
                 ? "contaminant ratio not filtered"
-                : string.Format(inv, "contaminant ratio {0:0.00} or less ({1} runs above it)",
-                    _contaminantRatioCutoff, ContaminantRatioExcludedRuns.Count);
+                // In full (round-trip): the slider gives a continuous cutoff and the filter compares it unrounded.
+                : string.Format(inv, "contaminant ratio {0} or less ({1} runs above it)",
+                    _contaminantRatioCutoff.ToString("R", inv), ContaminantRatioExcludedRuns.Count);
             var loaded = new HashSet<string>(_originalData.RawFileNames, StringComparer.Ordinal);
             int byHand = _manuallyExcludedRuns.Count(loaded.Contains);
 

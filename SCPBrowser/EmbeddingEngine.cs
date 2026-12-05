@@ -194,9 +194,14 @@ namespace SCPBrowser
 
         /// <summary>
         /// Forgets every data fingerprint read so far, so the next key of a data object reads its values again: the way
-        /// to say that data objects were changed in place (ScatterPlotControl.InvalidateCaches calls it).
+        /// to say that data objects were changed in place (ScatterPlotControl.InvalidateCaches calls it). The dense views
+        /// the PCA input is read from are forgotten with them.
         /// </summary>
-        public static void ForgetContentKeys() => Fingerprints.Clear();
+        public static void ForgetContentKeys()
+        {
+            Fingerprints.Clear();
+            DenseQuantMatrix.ForgetAll();
+        }
 
         /// <summary>
         /// A fingerprint of everything the computation reads from a data object: every quantity (a sum of per-entry
@@ -562,7 +567,6 @@ namespace SCPBrowser
                 _coverageFloorWarning = null;
                 if (settings != null && settings.MinDetectionRate > 0 && rawFiles.Count > 0)
                 {
-                    var fileSet = new HashSet<string>(rawFiles);
                     int need = (int)Math.Ceiling(settings.MinDetectionRate * rawFiles.Count);
                     // Key markers pass the floor: a protein is kept when its id or one of its genes is declared.
                     var keepAlways = _currentOptions?.AlwaysKeepProteins is { Count: > 0 } declared
@@ -573,12 +577,15 @@ namespace SCPBrowser
                         || (data.ProteinToGeneMap.TryGetValue(protein, out var genes) && !string.IsNullOrEmpty(genes)
                             && genes.Split(';').Any(g => keepAlways.Contains(g.Trim())));
                     _markersRescued = 0;
+                    var dense = DenseQuantMatrix.Of(data);
+                    var cohort = rawFiles.Select(r => dense.RunIndex.TryGetValue(r, out int column) ? column : -1)
+                        .Where(column => column >= 0).Distinct().ToArray();
                     var surviving = proteins.Where(pr =>
                     {
-                        if (!data.ProteinQuantMatrix.TryGetValue(pr, out var perFile)) return false;
+                        if (!dense.ProteinIndex.TryGetValue(pr, out int row)) return false;
                         int seen = 0;
-                        foreach (var kv in perFile)
-                            if (kv.Value > 0 && fileSet.Contains(kv.Key)) seen++;
+                        foreach (int run in cohort)
+                            if (dense[row, run] > 0) seen++;
                         if (seen >= need) return true;
                         // Below the floor, but a declared marker: keep it and count its protein group, so the header can say so.
                         if (seen > 0 && keepAlways != null && IsKeyMarker(pr)) { _markersRescued++; return true; }
@@ -612,6 +619,18 @@ namespace SCPBrowser
                 double[,] matrix = new double[nSamples, nProteins];
                 bool[,] observed = new bool[nSamples, nProteins];
 
+                // The quantities are read from the dense view of the data (built once per data object) by row and column
+                // index: the same doubles the dictionaries hold, without two dictionary lookups per value. A run the data
+                // does not hold reads as absent, as a failed lookup did.
+                var quant = DenseQuantMatrix.Of(data);
+                var runColumn = rawFiles.Select(r => quant.RunIndex.TryGetValue(r, out int column) ? column : -1).ToArray();
+                var proteinRow = proteins.Select(pr => quant.ProteinIndex[pr]).ToArray();
+                bool Quantity(int i, int j, out double value)
+                {
+                    value = 0;
+                    return runColumn[i] >= 0 && quant.TryGet(proteinRow[j], runColumn[i], out value);
+                }
+
                 // Optional per-cell scaling BEFORE the log: equalises how much material each cell contributed, so
                 // that input amount / cell size / depth does not masquerade as biology in the embedding.
                 var cellScale = new double[nSamples];
@@ -621,7 +640,7 @@ namespace SCPBrowser
                     var totals = new double[nSamples];
                     for (int i = 0; i < nSamples; i++)
                         for (int j = 0; j < nProteins; j++)
-                            if (data.ProteinQuantMatrix[proteins[j]].TryGetValue(rawFiles[i], out double v) && v > 0)
+                            if (Quantity(i, j, out double v) && v > 0)
                                 totals[i] += v;
                     var positive = totals.Where(t => t > 0).ToList();
                     double reference = positive.Count > 0 ? positive.Average() : 0;
@@ -631,11 +650,9 @@ namespace SCPBrowser
 
                 for (int i = 0; i < nSamples; i++)
                 {
-                    string rawFile = rawFiles[i];
                     for (int j = 0; j < nProteins; j++)
                     {
-                        string protein = proteins[j];
-                        if (data.ProteinQuantMatrix[protein].TryGetValue(rawFile, out double value) && value > 0)
+                        if (Quantity(i, j, out double value) && value > 0)
                         {
                             matrix[i, j] = Math.Log2(value * cellScale[i] + 1);
                             observed[i, j] = true;

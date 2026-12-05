@@ -73,6 +73,19 @@ namespace SCPBrowser
         /// <summary>True while a project open, a data load or a reload is running.</summary>
         public bool IsBusy => _busyDepth > 0;
 
+        /// <summary>
+        /// What each view shows now, always in this order: Explorer, Protein Groups, Protein Matrix, Project Browser,
+        /// export panel. The last two are snapshots filled when they are opened. Reads only.
+        /// </summary>
+        public IReadOnlyList<ViewState> DescribeViews() => new[]
+        {
+            PeptideTicTab.DescribeState(),
+            MainControlTab.DescribeState(),
+            ProteinMatrixTab.DescribeState(),
+            ProjectBrowserDialog.DescribeState(),
+            ExportPLPControl.DescribeState(),
+        };
+
         private void BeginBusy()
         {
             if (_busyDepth++ == 0)

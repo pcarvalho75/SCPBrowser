@@ -22,6 +22,12 @@ namespace SCPBrowser
         private System.Collections.Generic.List<PlateInfo> _plates;
         private List<RawFileInfo> _allRawFiles = new();
 
+        /// <summary>Every run the Plate Data tab lists (the project's registered runs), as last loaded.</summary>
+        internal IReadOnlyList<RawFileInfo> ListedRuns => _allRawFiles;
+
+        /// <summary>The plates the tab lists, as last loaded (empty before the first load).</summary>
+        internal IReadOnlyList<PlateInfo> ListedPlates => (IReadOnlyList<PlateInfo>?)_plates ?? Array.Empty<PlateInfo>();
+
         // A dot clicked on the plot names a run; it is selected in the grid once its plate's runs are bound.
         private string? _pendingRunSelection;
 

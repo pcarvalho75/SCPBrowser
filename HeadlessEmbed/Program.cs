@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.IO;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 using SCPBrowser;
 using SCPBrowser.Models;
@@ -12,11 +11,9 @@ namespace HeadlessEmbed;
 /// <summary>
 /// Generates the Explorer's PCA/UMAP embedding through SCPBrowser's own code, without the GUI.
 ///
-/// The pipeline (BuildPreprocessedMatrix, ComputePca, ComputeUmap) lives as private methods on ScatterPlotControl,
-/// a WPF UserControl. Copying that maths here would let the harness and the application drift apart - the exact
-/// failure this tool exists to rule out - so the control is allocated without running its constructor and the real
-/// methods are invoked by reflection. They operate on the data handed to them and never touch the visual tree.
-/// Nothing here reads or writes classifications.
+/// The pipeline (preprocessing, PCA, UMAP) is SCPBrowser's EmbeddingEngine, the same object the Explorer computes
+/// with. Copying that maths here would let the harness and the application drift apart - the exact failure this tool
+/// exists to rule out - so the engine is called directly. Nothing here reads or writes classifications.
 ///
 /// Usage:
 ///   HeadlessEmbed &lt;projectDir&gt; &lt;out.csv&gt; [options]
@@ -147,35 +144,34 @@ internal static class Program
             };
 
             // ---- the application's real pipeline -----------------------------------------------------------------
-            var control = (ScatterPlotControl)RuntimeHelpers.GetUninitializedObject(typeof(ScatterPlotControl));
-            SetField(control, "_currentOptions", options);
-            SetField(control, "_hideUnselected", hideGrey);
-            Invoke(control, "ComputePca", staged);
+            var control = new EmbeddingEngine(options, hvpProteinIds: null, hideUnselected: hideGrey);
+            control.ComputePca(staged);
 
             if (args.Contains("--sweep"))
-                return Sweep(control, settings, staged, meta, Path.GetDirectoryName(Path.GetFullPath(outCsv)));
+                return Sweep(control, options, settings, staged, meta, Path.GetDirectoryName(Path.GetFullPath(outCsv)));
 
-            Invoke(control, "ComputeUmap", staged);
-            var umap = (float[][])GetField(control, "_umapResult")
-                       ?? throw new InvalidOperationException("UMAP returned null: cohort too small or PCA failed.");
-            var used = (List<string>)GetField(control, "_dimRedRawFiles");
+            control.ComputeUmap(staged);
+            var umap = control.UmapResult
+                       ?? throw new InvalidOperationException("UMAP returned null: " + (control.EmbeddingFailure(true) ?? "cohort too small or PCA failed") + ".");
+            var used = control.DimRedRawFiles;
 
             Console.WriteLine();
             Console.WriteLine("--- diagnostics reported by the application itself ---");
-            Console.WriteLine($"cells in embedding    : {Get<int>(control, "EmbeddingCohortSize")}");
-            Console.WriteLine($"proteins in embedding : {Get<int>(control, "EmbeddingProteinCount")}");
-            Console.WriteLine($"dropped below floor   : {Get<int>(control, "CoverageFloorDropped")}");
-            Console.WriteLine($"markers rescued       : {Get<int>(control, "MarkersRescued")}");
-            Console.WriteLine($"missing rate          : {Get<double>(control, "LastMissingRate"):P1}");
-            Console.WriteLine($"depth regressed       : {Get<bool>(control, "DepthRegressed")}");
-            Console.WriteLine($"kNN smoothing k       : {Get<int>(control, "SmoothingApplied")}");
-            Console.WriteLine($"PC vs depth |rho|     : {Get<double>(control, "DepthPcCorrelation"):F3}");
-            Console.WriteLine($"UMAP engine used      : {Get<string>(control, "UmapEngineUsed")}");
+            Console.WriteLine($"cells in embedding    : {control.EmbeddingCohortSize}");
+            Console.WriteLine($"proteins in embedding : {control.EmbeddingProteinCount}");
+            Console.WriteLine($"dropped below floor   : {control.CoverageFloorDropped}");
+            Console.WriteLine($"markers rescued       : {control.MarkersRescued}");
+            Console.WriteLine($"missing rate          : {control.LastMissingRate:P1}");
+            Console.WriteLine($"depth regressed       : {control.DepthRegressed}");
+            Console.WriteLine($"kNN smoothing k       : {control.SmoothingApplied}");
+            Console.WriteLine($"PC vs depth |rho|     : {control.DepthPcCorrelation:F3}");
+            Console.WriteLine($"UMAP engine used      : {control.UmapEngineUsed}");
             Console.WriteLine($"guided embedding      : {settings.UseGuidedEmbedding} (weight {settings.GuidedWeight.ToString(Inv)})");
-            Console.WriteLine($"label purity (PCA)    : {Get<double?>(control, "LabelPurity")?.ToString("F3", Inv) ?? "n/a"}");
-            foreach (var w in new[] { "CoverageFloorWarning", "BatchCorrectionWarning", "UmapEngineWarning" })
+            Console.WriteLine($"label purity (PCA)    : {control.LabelPurity?.ToString("F3", Inv) ?? "n/a"}");
+            foreach (var (w, msg) in new[] { ("CoverageFloorWarning", control.CoverageFloorWarning),
+                                             ("BatchCorrectionWarning", control.BatchCorrectionWarning),
+                                             ("UmapEngineWarning", control.UmapEngineWarning) })
             {
-                var msg = Get<string>(control, w);
                 if (!string.IsNullOrEmpty(msg)) Console.WriteLine($"{w,-22}: {msg}");
             }
 
@@ -194,18 +190,20 @@ internal static class Program
     /// Fits a grid of UMAP settings from ONE preprocessing + PCA, each through the application's ComputeUmap, so
     /// the only thing that varies between output files is the UMAP layout itself.
     /// </summary>
-    private static int Sweep(ScatterPlotControl control, DimensionReductionSettings s, ProteomicsData staged,
-                             Dictionary<string, RunMeta> meta, string dir)
+    private static int Sweep(EmbeddingEngine pca, ScatterPlotOptions options, DimensionReductionSettings s,
+                             ProteomicsData staged, Dictionary<string, RunMeta> meta, string dir)
     {
         Directory.CreateDirectory(dir);
-        var used = (List<string>)GetField(control, "_dimRedRawFiles");
+        var used = pca.DimRedRawFiles;
         int n = 0;
         void Fit(UmapEngineKind engine, double md, double sp, int nn, string name)
         {
+            // The engine copies its settings when it is made, so each fit gets its own engine over the shared PCA.
             s.UmapEngine = engine; s.UmapMinDist = md; s.UmapSpread = sp; s.UmapNeighbors = nn;
-            SetField(control, "_umapResult", null);
-            Invoke(control, "ComputeUmap", staged);
-            var e = (float[][])GetField(control, "_umapResult");
+            options.DimRedSettings = s;
+            var fit = EmbeddingEngine.ContinueFrom(pca, options);
+            fit.ComputeUmap(staged);
+            var e = fit.UmapResult;
             if (e == null) return;
             WriteCsv(Path.Combine(dir, name), used, e, staged, meta);
             n++;
@@ -447,12 +445,6 @@ internal static class Program
 
     private static void Invoke(object o, string name, params object[] a) =>
         (o.GetType().GetMethod(name, Any) ?? throw new MissingMethodException(name)).Invoke(o, a);
-
-    private static T Get<T>(object o, string prop)
-    {
-        var p = o.GetType().GetProperty(prop, Any);
-        return p == null ? default : (T)p.GetValue(o);
-    }
 
     private static string OptStr(string[] args, string flag, string fallback)
     {

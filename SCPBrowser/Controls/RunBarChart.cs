@@ -87,6 +87,26 @@ namespace SCPBrowser
         {
             ClipToBounds = true;
             Cursor = Cursors.Arrow;
+            AddVisualChild(_hoverLayer);
+        }
+
+        // The hover outline and label are drawn in this child visual over the chart, so moving the mouse redraws only
+        // them; the bars are drawn again only when their data, style or size change.
+        private readonly DrawingVisual _hoverLayer = new();
+        private Size _screenSize;
+        private double _screenPpd = 1.0;
+
+        protected override int VisualChildrenCount => 1;
+
+        protected override Visual GetVisualChild(int index) =>
+            index == 0 ? _hoverLayer : throw new ArgumentOutOfRangeException(nameof(index));
+
+        /// <summary>Draws the hover layer for the bar under the mouse (nothing when there is none).</summary>
+        private void RedrawHover()
+        {
+            using var dc = _hoverLayer.RenderOpen();
+            if (_hoverRun != null && _screenSize.Width > 0)
+                DrawHover(dc, _screenSize, _screenPpd);
         }
 
         public IReadOnlyList<RunBarGroup> Groups
@@ -120,6 +140,7 @@ namespace SCPBrowser
         {
             var dpi = VisualTreeHelper.GetDpi(this);
             Draw(dc, new Size(ActualWidth, ActualHeight), dpi.PixelsPerDip, forExport: false);
+            RedrawHover();
         }
 
         public BitmapSource RenderToBitmap(double dpi)
@@ -265,8 +286,8 @@ namespace SCPBrowser
                 dc.DrawText(removedLegend, new Point(lx + 14, 16 - removedLegend.Height / 2));
             }
 
-            if (!forExport && _hoverRun != null)
-                DrawHover(dc, size, ppd);
+            if (!forExport)
+                (_screenSize, _screenPpd) = (size, ppd);
         }
 
         private void DrawHover(DrawingContext dc, Size size, double ppd)
@@ -309,14 +330,20 @@ namespace SCPBrowser
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            _hoverPoint = e.GetPosition(this);
+            HoverAt(e.GetPosition(this));
+        }
+
+        /// <summary>Takes the bar under <paramref name="p"/> as hovered and redraws the hover layer.</summary>
+        private void HoverAt(Point p)
+        {
+            _hoverPoint = p;
             var hit = _barHits.FirstOrDefault(h => h.Bar.Contains(_hoverPoint));
             var run = hit.Run;
             Cursor = run != null ? Cursors.Hand : Cursors.Arrow;
             if (!ReferenceEquals(run, _hoverRun) || run != null)
             {
                 _hoverRun = run;
-                InvalidateVisual();
+                RedrawHover();
             }
         }
 
@@ -326,7 +353,7 @@ namespace SCPBrowser
             if (_hoverRun != null)
             {
                 _hoverRun = null;
-                InvalidateVisual();
+                RedrawHover();
             }
         }
 

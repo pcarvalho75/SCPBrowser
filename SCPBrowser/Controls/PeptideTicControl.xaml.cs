@@ -519,6 +519,7 @@ namespace SCPBrowser
             ScatterPlot.SelectionChanged += ScatterPlot_SelectionChanged;
             ScatterPlot.PointClicked += ScatterPlot_PointClicked;
             ScatterPlot.RedrawRequested += (_, _) => RefreshChart();
+            ScatterPlot.ExportInfoProvider = BuildExportInfo;
             SelectedPointsGridPanel.GridSelectionChanged += SelectedPointsGridPanel_GridSelectionChanged;
 
             SelectedPointsGridPanel.RunInclusionChanged += SelectedPointsGridPanel_RunInclusionChanged;
@@ -758,6 +759,8 @@ namespace SCPBrowser
         {
             if (s == null) return;
             ZScaleCheckBox.IsChecked = s.ZScoreScale;
+            ObservedScalingCheckBox.IsChecked = s.ScaleOnObservedValues;
+            ObservedCombatCheckBox.IsChecked = s.CombatOnObservedValues;
             ClipMaxTextBox.Text = s.ClipMaxValue.ToString("G", CultureInfo.InvariantCulture);
             PcaComponentsTextBox.Text = s.NumPcaComponents.ToString();
             PcsForUmapTextBox.Text = s.NumPcsForUmap.ToString();
@@ -824,6 +827,8 @@ namespace SCPBrowser
             // symptom was a plot that no longer matched the saved analysis.
             var s = _dimRedSettings?.Clone() ?? DimensionReductionSettings.CreateDefaults();
             s.ZScoreScale = ZScaleCheckBox.IsChecked == true;
+            s.ScaleOnObservedValues = ObservedScalingCheckBox.IsChecked == true;
+            s.CombatOnObservedValues = ObservedCombatCheckBox.IsChecked == true;
             s.Normalization = (Models.CellNormalization)ReadComboTag(NormalizationComboBox, (int)s.Normalization);
             s.MissingValues = (Models.MissingValueMode)ReadComboTag(MissingValuesComboBox, (int)s.MissingValues);
             if (double.TryParse(ClipMaxTextBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double clip))
@@ -1544,6 +1549,8 @@ namespace SCPBrowser
                     TicValue = p.TicValue,
                     ProteinCount = p.ProteinCount,
                     ContaminantRatioPercent = $"{p.ContaminantRatio * 100:F2}%",
+                    ContaminantRatio = p.ContaminantRatio,
+                    Score = p.PredictionScore?.CompositeScore,
                     CellType = p.PredictedCellType ?? "",
                     CellTypeBrush = GetCellTypeBrush(p.PredictedCellType),
                     BiologicalCondition = p.BiologicalCondition ?? "",
@@ -2117,23 +2124,21 @@ namespace SCPBrowser
                         ContaminantRatioCutoff = _lastAppliedContaminantCutoff
                     };
 
-            // Run heavy PCA/UMAP on background thread with loading overlay
-            bool willInvalidate = false;
+            // Run heavy PCA/UMAP on a background thread behind the wait screen, unless the embedding these inputs call for
+            // is stored or cached already (the plot keys embeddings by their content). Anything that changes what the
+            // embedding is built from (data, proteins, settings, batch correction, the cohort with grey dots hidden, the
+            // labels of a guided embedding) gives a new key and so a compute here, never a freeze in UpdatePlot.
             if (options.UsePcaView || options.UseUmapView)
             {
-                // Check if caches will be invalidated by changed settings
-                bool batchChanged = (options.ApplyBatchCorrection) != ScatterPlot.PreviousApplyBatchCorrection;
-                bool dimRedChanged = options.DimRedSettings != null && options.DimRedSettings.DiffersFrom(ScatterPlot.PreviousDimRedSettings);
-                bool dataChanged = _currentData != ScatterPlot.CurrentData;
-                // Hiding or revealing grey dots changes WHICH cells the embedding is built from, which is just as
-                // much a recompute as changing a setting. Without this the work fell through to UpdatePlot and ran
-                // synchronously on the UI thread, freezing the window with no wait screen.
-                bool cohortChanged = ScatterPlot.WillCohortChange(options);
-                willInvalidate = batchChanged || dimRedChanged || dataChanged || cohortChanged;
+                // The content key reads every quantity once per data object: do that off the UI thread.
+                var data = _currentData;
+                await Task.Run(() => EmbeddingEngine.PrepareContentKey(data));
+                if (IsStaleRefresh(generation))
+                    return;
             }
-
-            bool needsHeavyCompute = (options.UsePcaView && (ScatterPlot.NeedsPcaCompute || willInvalidate))
-                                  || (options.UseUmapView && (ScatterPlot.NeedsUmapCompute || willInvalidate));
+            bool needsHeavyCompute = (options.UsePcaView || options.UseUmapView)
+                                  && !ScatterPlot.HasEmbeddingFor(_currentData, options);
+            bool willInvalidate = needsHeavyCompute && !ScatterPlot.NeedsPcaCompute;
 
             MainWindow? mainWindow = null;
             if (needsHeavyCompute)
@@ -2173,6 +2178,15 @@ namespace SCPBrowser
                     if (!loadOwnsOverlay)
                         mainWindow?.LoadingOverlay.Hide();
                 }
+                if (IsStaleRefresh(generation))
+                    return;
+            }
+
+            // The UMAP header shows the label purity for the labels on screen; a layout reused under new labels has it
+            // computed here, off the UI thread.
+            if (options.UseUmapView)
+            {
+                await ScatterPlot.PrepareLabelPurityAsync(_currentData, options);
                 if (IsStaleRefresh(generation))
                     return;
             }
@@ -2222,6 +2236,40 @@ namespace SCPBrowser
             {
                 _suppressCheckboxEvents = suppressed;
             }
+        }
+
+        /// <summary>
+        /// What an exported image of the plot carries besides the plot: the header as shown above it (view, counts,
+        /// cells in the embedding, warnings) and the legend of the colour mode on screen, with unticked values marked.
+        /// </summary>
+        private PlotExportInfo BuildExportInfo()
+        {
+            var header = new List<string> { PlotGroupBoxHeader.Text };
+            if (BatchCorrectionWarningText.Visibility == Visibility.Visible)
+                header.Add(BatchCorrectionWarningText.Text);
+
+            string mode = CurrentColoringMode();
+            var legend = new List<PlotLegendEntry>();
+            string title = LegendPanelTitle.Text;
+            if (mode == "KMeans")
+            {
+                foreach (var kv in _clusterColorMap.OrderBy(kv => ParseClusterId(kv.Key)))
+                    legend.Add(new PlotLegendEntry(kv.Key, kv.Value, true));
+            }
+            else if (mode == "TargetRatio")
+            {
+                title = "Colour: contaminant ratio (Viridis scale, low to high)";
+            }
+            else
+            {
+                foreach (var box in BioConditionCheckboxes.Children.OfType<CheckBox>())
+                {
+                    var swatch = (box.Content as Panel)?.Children.OfType<Rectangle>().FirstOrDefault();
+                    var colour = (swatch?.Fill as SolidColorBrush)?.Color ?? Colors.Gray;
+                    legend.Add(new PlotLegendEntry(box.Tag as string ?? "", colour, box.IsChecked == true));
+                }
+            }
+            return new PlotExportInfo { HeaderLines = header, LegendTitle = title, Legend = legend };
         }
 
         /// <summary>
@@ -2483,6 +2531,10 @@ namespace SCPBrowser
                 int smoothK = ScatterPlot.SmoothingApplied;
                 if (smoothK > 0)
                     baseHeader += $"  |  kNN-smoothed (k={smoothK})";
+                if (options.DimRedSettings?.ZScoreScale == true)
+                    baseHeader += options.DimRedSettings.ScaleOnObservedValues ? "  |  z-scored on measured values" : "  |  z-scored with missing values filled";
+                if (options.ApplyBatchCorrection && options.DimRedSettings != null)
+                    baseHeader += options.DimRedSettings.CombatOnObservedValues ? "  |  batch correction on measured values" : "  |  batch correction after filling";
 
                 // The depth diagnostic. Above roughly 0.5 the leading components are tracking how deeply each
                 // cell was measured, and the populations on screen may be depth strata rather than biology.
@@ -2796,6 +2848,8 @@ namespace SCPBrowser
                     TicValue = p.TicValue,
                     ProteinCount = p.ProteinCount,
                     ContaminantRatioPercent = $"{p.ContaminantRatio * 100:F2}%",
+                    ContaminantRatio = p.ContaminantRatio,
+                    Score = p.PredictionScore?.CompositeScore,
                     ExclusionReason = p.ExclusionDetail ?? ""
                 }).ToList();
 

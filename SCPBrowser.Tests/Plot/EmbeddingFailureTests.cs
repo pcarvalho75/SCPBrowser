@@ -14,32 +14,6 @@ namespace SCPBrowser.Tests.Plot
     /// </summary>
     public class EmbeddingFailureTests
     {
-        /// <summary>A synthetic project: <paramref name="cells"/> runs by <paramref name="proteins"/> proteins, fully observed.</summary>
-        private static ProteomicsData Data(int cells, int proteins)
-        {
-            var rng = new Random(7);
-            var data = new ProteomicsData();
-            for (int c = 0; c < cells; c++)
-            {
-                string run = $"run{c:D2}";
-                data.RawFileNames.Add(run);
-                data.PeptideCountPerFile[run] = 1000 + 37 * c;
-                data.ProteinCountPerFile[run] = proteins;
-                data.TotalIonCurrentPerFile[run] = 1e8 * (1 + c);
-                data.TargetProteinRatioPerFile[run] = 0.01;
-            }
-            for (int p = 0; p < proteins; p++)
-            {
-                var row = new Dictionary<string, double>();
-                foreach (var run in data.RawFileNames)
-                    row[run] = Math.Exp(10 + rng.NextDouble() * 4);
-                data.ProteinQuantMatrix[$"P{p:D3}"] = row;
-            }
-            data.TotalRawFiles = cells;
-            data.TotalProteinGroups = proteins;
-            return data;
-        }
-
         private sealed record Drawn(int Points, List<string> Texts, string PcaFailure, string UmapFailure);
 
         private static Drawn Draw(ProteomicsData data, ScatterPlotOptions options)
@@ -60,7 +34,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void UmapWithTenCells_DrawsAFrameThatSaysItNeeds15Cells()
         {
-            var drawn = Draw(Data(10, 40), new ScatterPlotOptions { UseUmapView = true });
+            var drawn = Draw(SyntheticProject.Create(10, 40), new ScatterPlotOptions { UseUmapView = true });
 
             // No point of the Peptide/TIC scatter under the UMAP header, and the reason in the frame.
             Assert.Equal(0, drawn.Points);
@@ -72,7 +46,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void PcaWithTwoCells_DrawsAFrameThatSaysItNeeds3Cells()
         {
-            var drawn = Draw(Data(2, 40), new ScatterPlotOptions { UsePcaView = true });
+            var drawn = Draw(SyntheticProject.Create(2, 40), new ScatterPlotOptions { UsePcaView = true });
 
             Assert.Equal(0, drawn.Points);
             Assert.Contains("PCA needs at least 3 cells (2 in the embedding)", drawn.Texts);
@@ -84,7 +58,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void UmapWithTwentyCells_IsDrawnWithoutAFailure()
         {
-            var drawn = Draw(Data(20, 40), new ScatterPlotOptions { UseUmapView = true });
+            var drawn = Draw(SyntheticProject.Create(20, 40), new ScatterPlotOptions { UseUmapView = true });
 
             Assert.Equal(20, drawn.Points);
             Assert.Null(drawn.UmapFailure);

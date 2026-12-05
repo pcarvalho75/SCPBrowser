@@ -151,6 +151,19 @@ namespace SCPBrowser
         public IReadOnlyList<DataPoint> DataPoints => _dataPoints;
         public bool NeedsPcaCompute => _pcaResult == null;
         public bool NeedsUmapCompute => _umapResult == null;
+
+        /// <summary>
+        /// Raised when the plot needs a full redraw that it must not do itself: a resize found the embedding of the
+        /// current view missing, which only the host's refresh path may compute.
+        /// </summary>
+        public event EventHandler RedrawRequested;
+
+        private int _pcaComputeCount;
+        private int _umapComputeCount;
+        /// <summary>How many times this control has started a PCA (a diagnostic for redundant work).</summary>
+        public int PcaComputeCount => Volatile.Read(ref _pcaComputeCount);
+        /// <summary>How many times this control has started a UMAP layout (a diagnostic for redundant work).</summary>
+        public int UmapComputeCount => Volatile.Read(ref _umapComputeCount);
         public bool PreviousApplyBatchCorrection => _previousApplyBatchCorrection;
         public DimensionReductionSettings? PreviousDimRedSettings => _previousDimRedSettings;
         public ProteomicsData CurrentData => _currentData;
@@ -1185,6 +1198,7 @@ namespace SCPBrowser
 
             private void ComputeUmap(ProteomicsData data)
             {
+                Interlocked.Increment(ref _umapComputeCount);
                 _umapFailure = null;
                 if (data == null || data.ProteinQuantMatrix.Count == 0)
                 {
@@ -1708,6 +1722,7 @@ namespace SCPBrowser
 
         private void ComputePca(ProteomicsData data)
         {
+            Interlocked.Increment(ref _pcaComputeCount);
             _pcaFailure = null;
             _pcaConvergenceWarning = null;
             if (data == null || data.ProteinQuantMatrix.Count == 0)
@@ -2852,12 +2867,17 @@ namespace SCPBrowser
 
             if (shouldRefresh)
             {
-
+                // A resize redraws from the stored embedding. When the embedding of the current view is missing (a
+                // compute is still running, or the last one was invalidated) computing it is the host's refresh path's
+                // job, which runs one compute at a time; computing here would race it on the UI thread.
+                bool embeddingMissing = _currentOptions != null &&
+                    ((_currentOptions.UsePcaView && _pcaResult == null) || (_currentOptions.UseUmapView && _umapResult == null));
+                if (embeddingMissing && RedrawRequested != null)
+                {
+                    RedrawRequested(this, EventArgs.Empty);
+                    return;
+                }
                 UpdatePlot(_currentData, _currentOptions);
-            }
-            else
-            {
-
             }
         }
     }

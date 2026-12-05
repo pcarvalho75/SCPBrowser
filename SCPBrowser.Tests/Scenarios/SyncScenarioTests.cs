@@ -7,8 +7,9 @@ namespace SCPBrowser.Tests.Scenarios;
 /// <summary>
 /// The sync scenarios: user switches on GroundTruth2 through the application's windowless script runner, each followed
 /// by a dump of every view, with the equalities between the views checked on each dump. Today's failures are the red
-/// list in the scenario file; the end-to-end run must fail exactly those, so a fix shows as a line to remove and a new
-/// desync as a line that appears.
+/// list in the scenario file, kept as a ratchet: a failure outside the list fails the run as new, and an entry that
+/// passes fails it as fixed until its line is removed, in the commit of the fix. The list only shrinks; it is empty when
+/// every view agrees.
 /// </summary>
 public class SyncScenarioTests(ITestOutputHelper output)
 {
@@ -30,6 +31,39 @@ public class SyncScenarioTests(ITestOutputHelper output)
         Assert.All(file.Scenarios.SelectMany(s => s.Actions), a => Assert.Contains(a.Do, Verbs));
         Assert.All(file.Scenarios.SelectMany(s => s.Checks), c => Assert.True(SyncChecks.IsKnown(c), c));
         Assert.All(file.RedList, line => Assert.Contains(file.Scenarios, s => line.StartsWith(s.Name + " | ", StringComparison.Ordinal)));
+        Assert.Equal(file.RedList.Count, file.RedList.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public void TheRedListIsARatchet()
+    {
+        string[] red = ["s | included | Protein Groups vs Explorer", "s | plates | Explorer vs Project Browser"];
+        var same = SyncRedList.Compare(red, red.Reverse());
+        Assert.True(same.Holds);
+        Assert.Equal("", same.Message);
+
+        // A failure outside the list is new.
+        var worse = SyncRedList.Compare(red, [.. red, "s | selection | Explorer"]);
+        Assert.False(worse.Holds);
+        Assert.Equal(["s | selection | Explorer"], worse.NewFailures);
+        Assert.Empty(worse.Fixed);
+        Assert.Equal("new failing equality: s | selection | Explorer", worse.Message);
+
+        // An entry of the list that passes fails too, until its line is removed.
+        var better = SyncRedList.Compare(red, [red[0]]);
+        Assert.False(better.Holds);
+        Assert.Empty(better.NewFailures);
+        Assert.Equal([red[1]], better.Fixed);
+        Assert.Equal("fixed: remove it from the list: s | plates | Explorer vs Project Browser", better.Message);
+
+        // Both at once are both named.
+        var both = SyncRedList.Compare(red, [red[0], "s | selection | Explorer"]);
+        Assert.Equal(["new failing equality: s | selection | Explorer", "fixed: remove it from the list: " + red[1]],
+            both.Message.Split(Environment.NewLine));
+
+        // When every view agrees, the list is empty and holds.
+        Assert.True(SyncRedList.Compare([], []).Holds);
+        Assert.Equal(["s | selection | Explorer"], SyncRedList.Compare([], ["s | selection | Explorer"]).NewFailures);
     }
 
     private static ViewState View(string name, IEnumerable<string> shown, IEnumerable<string>? greyed = null,
@@ -154,7 +188,8 @@ public class SyncScenarioTests(ITestOutputHelper output)
 
     /// <summary>
     /// The whole scenario file, end to end, through SCPBrowser.exe with its window hidden: about two minutes, so opt-in.
-    /// Writes the report beside the dump and fails unless the failing equalities are exactly the red list.
+    /// Writes the report beside the dump. Fails on an equality that fails outside the red list, and on a red-list entry
+    /// that passes ("fixed: remove it from the list").
     /// </summary>
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
@@ -176,6 +211,7 @@ public class SyncScenarioTests(ITestOutputHelper output)
 
         var failing = outcome.Failures.Select(f => f.Id).OrderBy(id => id, StringComparer.Ordinal).ToList();
         foreach (var id in failing) output.WriteLine("failing: " + id);
-        Assert.Equal(file.RedList.OrderBy(id => id, StringComparer.Ordinal), failing);
+        var ratchet = SyncRedList.Compare(file.RedList, failing);
+        Assert.True(ratchet.Holds, ratchet.Message);
     }
 }

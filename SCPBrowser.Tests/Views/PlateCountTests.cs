@@ -28,7 +28,7 @@ public class PlateCountTests
         {
             ["r1"] = plate1, ["r2"] = plate1, ["r3"] = plate1, ["r4"] = plate2, ["r5"] = plate2,
         });
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         return (project, plate1, plate2);
     }
 

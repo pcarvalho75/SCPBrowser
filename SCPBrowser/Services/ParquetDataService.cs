@@ -232,11 +232,14 @@ namespace SCPBrowser.Services
         // poor. 1% FDR is the field convention and the level published single-cell proteomics numbers are quoted
         // at; set a threshold to 0 to disable that filter and reproduce the unfiltered behaviour.
 
+        /// <summary>The q-value cutoff the reader applies to Q.Value and PG.Q.Value unless told otherwise: 1% FDR.</summary>
+        public const double DefaultQValueThreshold = 0.01;
+
         /// <summary>Precursor-level q-value cutoff (Q.Value). 0 disables. Default 0.01 = 1% FDR.</summary>
-        public double QValueThreshold { get; set; } = 0.01;
+        public double QValueThreshold { get; set; } = DefaultQValueThreshold;
 
         /// <summary>Protein-group q-value cutoff (PG.Q.Value). 0 disables. Default 0.01 = 1% FDR.</summary>
-        public double ProteinQValueThreshold { get; set; } = 0.01;
+        public double ProteinQValueThreshold { get; set; } = DefaultQValueThreshold;
 
         /// <summary>Rows rejected by the q-value filters during the last parse, for honest reporting.</summary>
         public long RowsFilteredByQValue { get; private set; }
@@ -313,8 +316,11 @@ namespace SCPBrowser.Services
             }
         }
 
-        /// <summary>PassesThreshold for a whole column; floats are widened exactly as Convert.ToDouble does.</summary>
-        private static bool[] PassFlags(Array column, double threshold)
+        /// <summary>
+        /// PassesThreshold for a whole column; floats are widened exactly as Convert.ToDouble does. A null or NaN value
+        /// fails. The protein coverage applies the same test to the same columns, so both keep the same rows.
+        /// </summary>
+        internal static bool[] PassFlags(Array column, double threshold)
         {
             var pass = new bool[column.Length];
             if (column is float[] f)
@@ -701,23 +707,21 @@ namespace SCPBrowser.Services
 
                             for (int row = 0; row < rawFileData.Length; row++)
                             {
-                                // Drop identifications above the FDR thresholds before anything counts them. A null
-                                // q-value is treated as failing: an identification with no confidence attached
+                                // Identifications above the FDR thresholds are dropped before anything counts them. A
+                                // null q-value is treated as failing: an identification with no confidence attached
                                 // should not silently enter the analysis as though it had passed.
-                                if (qPass != null && !qPass[row])
-                                { RowsFilteredByQValue++; continue; }
-                                if (pgQPass != null && !pgQPass[row])
-                                { RowsFilteredByQValue++; continue; }
+                                bool passes = (qPass == null || qPass[row]) && (pgQPass == null || pgQPass[row]);
+                                if (!passes)
+                                    RowsFilteredByQValue++;
 
                                 var rawFile = rawFileData[row];
                                 if (string.IsNullOrEmpty(rawFile))
                                     continue;
 
-                                var protein = proteinData[row];
-                                var peptide = peptideData[row];
-                                var proteinIds = proteinIdsStrings?[row];
-                                var genes = genesStrings?[row];
-
+                                // The run is registered from any of its rows, passing or not: a run with no passing
+                                // identification (an empty well, a failed injection) is still a run of the report, with
+                                // no protein, no peptide and no signal, and it must stay visible in QC and count among
+                                // the blanks when its condition is a negative control.
                                 rawFiles.Add(rawFile);
 
                                 // Reports are written run by run, so the per-run containers are looked up only when
@@ -732,6 +736,14 @@ namespace SCPBrowser.Services
                                     targetProteinTicByFile.TryAdd(rawFile, 0);
                                     lastRawFile = rawFile;
                                 }
+
+                                if (!passes)
+                                    continue;
+
+                                var protein = proteinData[row];
+                                var peptide = peptideData[row];
+                                var proteinIds = proteinIdsStrings?[row];
+                                var genes = genesStrings?[row];
 
                                 if (!string.IsNullOrEmpty(protein))
                                 {

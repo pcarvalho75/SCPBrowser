@@ -38,7 +38,7 @@ public class PlateFilterMapTests
         int plate2 = await plates.CreatePlateAsync(new PlateInfo { PlateName = "Plate 2" });
         await SyntheticReport.StoreImportAsync(project, "first.parquet", plate1,
             new Dictionary<string, int> { ["r1"] = plate1, ["r2"] = plate1, ["r3"] = plate2 });
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         return (project, plate1, plate2);
     }
 
@@ -77,7 +77,7 @@ public class PlateFilterMapTests
         // A second report is imported onto plate 2, and the host's load completion runs: the new data, then the map
         // read again (the two calls MainWindow makes after SetOriginalData).
         await SyntheticReport.StoreImportAsync(project, "second.parquet", plate2, new Dictionary<string, int> { ["r4"] = plate2 });
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         filter.SetOriginalData(Data("r1", "r2", "r3", "r4"));
         filter.InvalidatePlateMappingCache();
         await filter.LoadPlateMappingAsync(parquet, plates);

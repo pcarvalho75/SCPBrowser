@@ -20,7 +20,8 @@ namespace SCPBrowser
     {
         public int GeneId { get; set; }
         public int CellId { get; set; }
-        public int Count { get; set; }
+        /// <summary>The value in the count table: a count, or any other non-negative number (decimals included).</summary>
+        public double Count { get; set; }
     }
 
     /// <summary>
@@ -101,6 +102,15 @@ namespace SCPBrowser
 
         // NEW: Metadata about each cell type
         public List<CellTypeMetadata> CellTypeMetadata { get; set; }
+
+        /// <summary>
+        /// Values of the count table that could not be imported: not a number in the invariant culture (decimal point,
+        /// no thousands separator), not finite, or negative. Empty fields are not counted (they mean "not measured").
+        /// </summary>
+        public int SkippedValues { get; set; }
+
+        /// <summary>The first few skipped values with their row, gene and cell, for the message shown to the user.</summary>
+        public List<string> SkippedValueExamples { get; set; } = new List<string>();
 
         // Keep these for backwards compatibility during transition
         public List<GeneExpressionRecord> ExpressionRecords { get; set; }

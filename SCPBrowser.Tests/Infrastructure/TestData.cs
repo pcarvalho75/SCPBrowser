@@ -1,0 +1,85 @@
+namespace SCPBrowser.Tests.Infrastructure;
+
+/// <summary>
+/// Locates the read-only data folder named by the environment variable <c>SCPBROWSER_DATA</c>. The data never lives
+/// in this repository. Tests that need it use <see cref="DataFactAttribute"/> or <see cref="DataTheoryAttribute"/>,
+/// which skip with a message when the variable is unset or names a folder that does not exist.
+/// Files in the data folder are frozen copies: copy a file into <see cref="NewScratchFolder"/> before anything that
+/// could write to it (an SQLite project, for example), and never write into the data folder itself.
+/// </summary>
+public static class TestData
+{
+    public const string VariableName = "SCPBROWSER_DATA";
+
+    /// <summary>The data folder, or null when the variable is unset or the folder does not exist.</summary>
+    public static string? Root
+    {
+        get
+        {
+            string? value = Environment.GetEnvironmentVariable(VariableName);
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            return Directory.Exists(value) ? value : null;
+        }
+    }
+
+    /// <summary>Why data tests are skipped, or null when the data folder is available.</summary>
+    public static string? SkipReason
+    {
+        get
+        {
+            string? value = Environment.GetEnvironmentVariable(VariableName);
+            if (string.IsNullOrWhiteSpace(value))
+                return $"Skipped: the environment variable {VariableName} is not set, so the test data folder cannot be found.";
+            if (!Directory.Exists(value))
+                return $"Skipped: {VariableName} names the folder '{value}', which does not exist.";
+            return null;
+        }
+    }
+
+    /// <summary>Full path of a file or folder inside the data folder. Throws when the data folder is unavailable.</summary>
+    public static string PathOf(params string[] parts)
+    {
+        string root = Root ?? throw new InvalidOperationException(SkipReason);
+        return Path.Combine([root, .. parts]);
+    }
+
+    /// <summary>
+    /// Full path of a file inside the data folder that must exist. A missing file fails the test with its path, so a
+    /// renamed or deleted data file is never mistaken for a pass.
+    /// </summary>
+    public static string RequireFile(params string[] parts)
+    {
+        string path = PathOf(parts);
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"Test data file not found: {path}", path);
+        return path;
+    }
+
+    /// <summary>A new empty folder under the system temp folder, for copies and outputs of one test.</summary>
+    public static string NewScratchFolder(string label)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "SCPBrowser.Tests", $"{label}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(path);
+        return path;
+    }
+}
+
+/// <summary>A fact that needs the data folder; it is skipped with a message when <c>SCPBROWSER_DATA</c> is unset.</summary>
+public sealed class DataFactAttribute : FactAttribute
+{
+    public DataFactAttribute()
+    {
+        string? reason = TestData.SkipReason;
+        if (reason != null) Skip = reason;
+    }
+}
+
+/// <summary>A theory that needs the data folder; it is skipped with a message when <c>SCPBROWSER_DATA</c> is unset.</summary>
+public sealed class DataTheoryAttribute : TheoryAttribute
+{
+    public DataTheoryAttribute()
+    {
+        string? reason = TestData.SkipReason;
+        if (reason != null) Skip = reason;
+    }
+}

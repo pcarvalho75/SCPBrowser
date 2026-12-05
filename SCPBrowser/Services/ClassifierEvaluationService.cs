@@ -333,15 +333,7 @@ namespace SCPBrowser.Services
             if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count == 0)
                 return null;
 
-            var db = new TranscriptomicDatabase
-            {
-                CellTypeProfiles = parsed.CellTypeProfiles
-                    .GroupBy(p => p.CellType, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
-                CellTypeMetadata = (parsed.CellTypeMetadata ?? new List<CellTypeMetadata>())
-                    .GroupBy(m => m.CellType, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
-            };
+            var db = TranscriptomicDatabase.FromParsed(parsed);
             return new CellTypePredictor(db, -1, minPercentExpressing);
         }
 
@@ -382,15 +374,7 @@ namespace SCPBrowser.Services
                 return results;
             }
 
-            var db = new TranscriptomicDatabase
-            {
-                CellTypeProfiles = parsed.CellTypeProfiles
-                    .GroupBy(p => p.CellType, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
-                CellTypeMetadata = (parsed.CellTypeMetadata ?? new List<CellTypeMetadata>())
-                    .GroupBy(m => m.CellType, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
-            };
+            var db = TranscriptomicDatabase.FromParsed(parsed);
 
             int universeSize = UniverseFromDb(db).Count;
             var predictor = new CellTypePredictor(db, -1, minPercentExpressing);
@@ -585,14 +569,7 @@ namespace SCPBrowser.Services
                 bool useQuant = options.UseQuantitativeScorer;
                 var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
                 if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                var db = new TranscriptomicDatabase
-                {
-                    CellTypeProfiles = parsed.CellTypeProfiles.GroupBy(p => p.CellType, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
-                    CellTypeMetadata = (parsed.CellTypeMetadata ?? new List<CellTypeMetadata>())
-                        .GroupBy(m => m.CellType, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
-                };
+                var db = TranscriptomicDatabase.FromParsed(parsed);
                 int universe = UniverseFromDb(db).Count;
 
                 var stdPredictor = useQuant ? null : new CellTypePredictor(db, -1, options.MinPercentExpressing);
@@ -1070,11 +1047,7 @@ namespace SCPBrowser.Services
             var trainMap = labelMap.Where(kv => !folds[0].Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
             var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
-            var db = new TranscriptomicDatabase
-            {
-                CellTypeProfiles = parsed.CellTypeProfiles.ToDictionary(p => p.CellType, p => p, StringComparer.OrdinalIgnoreCase),
-                CellTypeMetadata = parsed.CellTypeMetadata.ToDictionary(m => m.CellType, m => m, StringComparer.OrdinalIgnoreCase)
-            };
+            var db = TranscriptomicDatabase.FromParsed(parsed);
             var predictor = new CellTypePredictor(db, -1, options.MinPercentExpressing);
             var classes = db.CellTypeProfiles.Keys.OrderBy(c => c).ToList();
 
@@ -1202,15 +1175,7 @@ namespace SCPBrowser.Services
 
                     var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
                     if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                    var db = new TranscriptomicDatabase
-                    {
-                        CellTypeProfiles = parsed.CellTypeProfiles
-                            .GroupBy(p => p.CellType, StringComparer.OrdinalIgnoreCase)
-                            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
-                        CellTypeMetadata = (parsed.CellTypeMetadata ?? new List<CellTypeMetadata>())
-                            .GroupBy(m => m.CellType, StringComparer.OrdinalIgnoreCase)
-                            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
-                    };
+                    var db = TranscriptomicDatabase.FromParsed(parsed);
 
                     var shippedPredictor = new CellTypePredictor(db, -1, options.MinPercentExpressing);
                     var quantScorer = new QuantitativeCellTypeScorer(db);
@@ -1384,14 +1349,7 @@ namespace SCPBrowser.Services
 
                 var parsed = new ReferenceDataService().BuildProteomicReference(data, innerTrain);
                 if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                var db = new TranscriptomicDatabase
-                {
-                    CellTypeProfiles = parsed.CellTypeProfiles.GroupBy(p => p.CellType, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
-                    CellTypeMetadata = (parsed.CellTypeMetadata ?? new List<CellTypeMetadata>())
-                        .GroupBy(m => m.CellType, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
-                };
+                var db = TranscriptomicDatabase.FromParsed(parsed);
                 var scorer = new QuantitativeCellTypeScorer(db);   // equal voice while measuring
 
                 foreach (var run in innerTest)

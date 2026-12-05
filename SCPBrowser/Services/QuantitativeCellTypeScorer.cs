@@ -116,13 +116,10 @@ namespace SCPBrowser.Services
             //                        Applying 2^m to linear data overflows to infinity.
             //   percent_expressing — proteomic builders store 0..100; the TSV parser stores a 0..1 fraction.
             // So detect both scales and convert into canonical internal spaces (log2 + linear + probability).
-            var rawMedians = _classes.SelectMany(c => (db.CellTypeProfiles[c].MedianExpression ?? new Dictionary<string, double>()).Values).ToList();
-            var rawPcts = _classes.SelectMany(c => (db.CellTypeProfiles[c].PercentExpressing ?? new Dictionary<string, double>()).Values).ToList();
-
-            // log2 abundances essentially never exceed ~40; anything larger must be a linear scale.
-            SourceIsLog2 = rawMedians.Count == 0 || rawMedians.Max() <= 40.0;
-            // A 0..1 fraction cannot exceed 1; anything above must be a 0..100 percentage.
-            PercentIsHundredScale = rawPcts.Count > 0 && rawPcts.Max() > 1.5;
+            // The scales are stored with the reference by whoever produced it; a reference that carries none (stored
+            // before scales were recorded, or built in memory) gets the scale the old largest-value rule gives.
+            SourceIsLog2 = db.ResolvedExpressionScale == ExpressionScale.Log2;
+            PercentIsHundredScale = db.ResolvedDetectionScale == DetectionScale.Percent;
 
             var lin = new Dictionary<string, Dictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
             foreach (var c in _classes)

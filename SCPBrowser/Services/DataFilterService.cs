@@ -68,6 +68,26 @@ namespace SCPBrowser.Services
         /// </summary>
         public HashSet<string> ContaminantRatioExcludedRuns { get; private set; } = new HashSet<string>();
 
+        // The project's stored exclusions (table excluded_runs): run name and the reason recorded for it.
+        private Dictionary<string, string> _storedExclusions = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The runs the project's database excludes, each with its reason (empty when none was recorded), as loaded at
+        /// open by <see cref="LoadStoredExclusionsAsync"/>. Every filter pass leaves them out of the filtered data as its
+        /// last stage; the earlier stages keep them, so a view built from those can still show them grey.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> StoredExclusions => _storedExclusions;
+
+        /// <summary>Runs of the last filter pass that its stored-exclusion stage left out.</summary>
+        public HashSet<string> StoredExclusionExcludedRuns { get; private set; } = new HashSet<string>();
+
+        /// <summary>Reads the project's stored exclusions; the next filter pass applies them.</summary>
+        public async Task LoadStoredExclusionsAsync(ProjectDatabaseService database)
+        {
+            var loaded = database == null ? new Dictionary<string, string>(StringComparer.Ordinal) : await database.LoadExcludedRunsAsync();
+            _storedExclusions = loaded;   // swapped whole, never edited in place: a pass may be reading the old one
+        }
+
         // Filter settings properties
         public int ProteinCutoff
         {
@@ -226,6 +246,9 @@ namespace SCPBrowser.Services
                     // Step 3: Filter by contaminant ratio cutoff
                     _filteredData = FilterByContaminantRatio(_proteinCutoffFilteredData);
 
+                    // Step 3b: Leave out the runs the project's database excludes
+                    _filteredData = FilterByStoredExclusions(_filteredData);
+
                     // Step 4: Remove contaminant proteins from both datasets
                     ExcludeContaminants(_proteinCutoffFilteredData);
                     ExcludeContaminants(_filteredData);
@@ -308,6 +331,12 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Filters proteomics data to only include raw files from selected plates
         /// </summary>
+        /// <summary>
+        /// The runs of the selected plates, looked up in the run-to-plate map loaded with the data (the host reloads it
+        /// after every load, so runs imported after the project was opened are in it). A pass makes no database query;
+        /// only a pass that finds no map loaded reads it once. A run the map does not know is left out, as a run absent
+        /// from the database was before. Writes a "plates" line to the timing log with the queries it made.
+        /// </summary>
         private async Task<ProteomicsData> FilterByPlatesAsync(ParquetDataService parquetService, List<int> selectedPlateIds)
         {
             if (_originalData == null)
@@ -320,19 +349,28 @@ namespace SCPBrowser.Services
                 return CreateEmptyProteomicsData();
             }
 
-            // Get raw files for selected plates from database
-            var allRawFilesInPlates = new HashSet<string>();
-            foreach (var plateId in selectedPlateIds)
+            using var perf = PerfLog.Stage("plates");
+            int queries = 0;
+            if (!_plateMappingLoaded || _rawFileToPlateId == null)
             {
-                var rawFiles = await parquetService.GetRawFilesAsync(plateId: plateId);
-                foreach (var rf in rawFiles)
+                await LoadPlateMappingAsync(parquetService);
+                queries = parquetService == null ? 0 : 1;
+            }
+
+            var selected = new HashSet<int>(selectedPlateIds);
+            var allRawFilesInPlates = new HashSet<string>();
+            int mapped = 0;
+            foreach (var run in _originalData.RawFileNames)
+            {
+                if (_rawFileToPlateId.TryGetValue(run, out int plateId))
                 {
-                    allRawFilesInPlates.Add(rf.RawFileName);
+                    mapped++;
+                    if (selected.Contains(plateId))
+                        allRawFilesInPlates.Add(run);
                 }
             }
 
-
-
+            perf.Detail = $"db-queries={queries} runs mapped={mapped} of {_originalData.RawFileNames.Count}";
             return FilterDataByRawFiles(_originalData, allRawFilesInPlates);
         }
 
@@ -420,10 +458,27 @@ namespace SCPBrowser.Services
                 : string.Format(inv, "contaminant ratio {0} or less ({1} runs above it)",
                     _contaminantRatioCutoff.ToString("R", inv), ContaminantRatioExcludedRuns.Count);
             var loaded = new HashSet<string>(_originalData.RawFileNames, StringComparer.Ordinal);
-            int byHand = _manuallyExcludedRuns.Count(loaded.Contains);
+            int byHand = _manuallyExcludedRuns.Union(_storedExclusions.Keys).Count(loaded.Contains);
 
             return string.Format(inv, "filtered cohort: {0} of {1} runs ({2}; {3}; {4}; {5} runs excluded by hand)",
                 _filteredData.RawFileNames.Count, _originalData.RawFileNames.Count, plates, proteins, contaminants, byHand);
+        }
+
+        /// <summary>
+        /// Leaves out the runs the project's database excludes, and records which runs of this pass that were.
+        /// </summary>
+        private ProteomicsData FilterByStoredExclusions(ProteomicsData data)
+        {
+            var stored = _storedExclusions;
+            var removed = new HashSet<string>(StringComparer.Ordinal);
+            if (data != null && stored.Count > 0)
+                foreach (string run in data.RawFileNames)
+                    if (stored.ContainsKey(run))
+                        removed.Add(run);
+            StoredExclusionExcludedRuns = removed;
+            if (data == null || removed.Count == 0)
+                return data;
+            return FilterDataByRawFiles(data, new HashSet<string>(data.RawFileNames.Where(r => !removed.Contains(r)), StringComparer.Ordinal));
         }
 
         /// <summary>
@@ -527,6 +582,8 @@ namespace SCPBrowser.Services
             _contaminantRatioCutoff = 1.0;
             _manuallyExcludedRuns.Clear();
             ContaminantRatioExcludedRuns.Clear();
+            _storedExclusions = new Dictionary<string, string>(StringComparer.Ordinal);
+            StoredExclusionExcludedRuns = new HashSet<string>();
         }
     }
 }

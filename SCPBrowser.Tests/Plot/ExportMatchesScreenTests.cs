@@ -14,6 +14,7 @@ namespace SCPBrowser.Tests.Plot
     /// the legend, and the copied rows of the Selected Points grid read as numbers in any culture, with the include
     /// column.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class ExportMatchesScreenTests
     {
         private static List<string> TextsIn(DependencyObject root)
@@ -72,6 +73,84 @@ namespace SCPBrowser.Tests.Plot
             Assert.True(figureSize.Width > canvasSize.Width);
             Assert.True(figureSize.Height > canvasSize.Height);
             Assert.True(pixels > 0);
+        }
+
+        private sealed record ExportCheck(List<string> ScreenBefore, List<string> Exported, List<string> ScreenAfter,
+            bool SamePixels, bool HasImage);
+
+        /// <summary>
+        /// Draws the linear Peptide/TIC view under <paramref name="culture"/>, with peptide counts from 0 to 50,000 so
+        /// that a tick falls on ten thousand, then exports it as Save Image and Copy Image do.
+        /// </summary>
+        private static ExportCheck ExportUnder(string culture)
+        {
+            var data = SyntheticProject.Create(11, 10, seed: 191);
+            for (int i = 0; i < data.RawFileNames.Count; i++)
+                data.PeptideCountPerFile[data.RawFileNames[i]] = i * 5000;
+            return Sta.Run(() =>
+            {
+                var saved = CultureInfo.CurrentCulture;
+                try
+                {
+                    CultureInfo.CurrentCulture = new CultureInfo(culture);
+                    var plot = new ScatterPlotControl();
+                    plot.Measure(new Size(800, 600));
+                    plot.Arrange(new Rect(0, 0, 800, 600));
+                    plot.UpdateLayout();
+                    plot.UpdatePlot(data, new ScatterPlotOptions { UseLogLog = false });
+                    plot.UpdateLayout();
+                    var canvas = (Canvas)plot.FindName("PlotCanvas");
+                    List<string> Screen() => canvas.Children.OfType<TextBlock>().Select(t => t.Text).ToList();
+                    var screenBefore = Screen();
+
+                    // The canvas as on screen, at the export resolution, against the plot inside the export figure.
+                    var screen = new RenderTargetBitmap((int)canvas.ActualWidth * 3, (int)canvas.ActualHeight * 3, 288, 288, PixelFormats.Pbgra32);
+                    screen.Render(canvas);
+                    var figure = (Grid)plot.BuildExportFigure()!;
+                    var exported = (BitmapSource)figure.Children.OfType<Image>().Single().Source;
+                    static byte[] Pixels(BitmapSource b)
+                    {
+                        var pixels = new byte[b.PixelWidth * b.PixelHeight * 4];
+                        b.CopyPixels(pixels, b.PixelWidth * 4, 0);
+                        return pixels;
+                    }
+                    bool same = Pixels(screen).SequenceEqual(Pixels(exported));
+                    bool hasImage = plot.RenderExportImage() != null;
+                    return new ExportCheck(screenBefore, plot.LastExportLabels.ToList(), Screen(), same, hasImage);
+                }
+                finally
+                {
+                    CultureInfo.CurrentCulture = saved;
+                }
+            });
+        }
+
+        [Fact]
+        public void ExportedImage_WritesTickNumbersTheSameEverywhere_AndTheScreenKeepsItsOwn()
+        {
+            var check = ExportUnder("pt-BR");
+
+            // On screen, Portuguese numbers.
+            Assert.Contains("10.000", check.ScreenBefore);
+            // In the saved or copied image, ten thousand reads 10,000, and no tick is written the Portuguese way.
+            Assert.Contains("10,000", check.Exported);
+            Assert.DoesNotContain(check.Exported, t => t.Contains("10.000"));
+            Assert.DoesNotContain(check.Exported, t => System.Text.RegularExpressions.Regex.IsMatch(t, @"\d,\dE"));
+            // The pixels of the image carry those labels, and the screen keeps its own.
+            Assert.False(check.SamePixels);
+            Assert.Equal(check.ScreenBefore, check.ScreenAfter);
+            Assert.True(check.HasImage);
+        }
+
+        [Fact]
+        public void ExportedImage_EqualsTheScreen_WhenTheCultureWritesNumbersTheSameWay()
+        {
+            var check = ExportUnder("en-US");
+
+            Assert.Contains("10,000", check.ScreenBefore);
+            Assert.Equal(check.ScreenBefore.Where(t => check.Exported.Contains(t)).Count(), check.Exported.Count);
+            // Nothing is moved or rewritten: the plot in the image is the screen, pixel for pixel.
+            Assert.True(check.SamePixels);
         }
 
         [Fact]

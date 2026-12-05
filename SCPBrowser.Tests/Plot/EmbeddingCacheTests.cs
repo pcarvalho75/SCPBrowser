@@ -148,7 +148,7 @@ namespace SCPBrowser.Tests.Plot
                 plot.UpdatePlot(data, Ticked("A", "BC"));
                 // Joined without a separator both read "ABC"; the cells are different ones.
                 plot.UpdatePlot(data, Ticked("AB", "C"));
-                return (plot.PcaComputeCount, plot.DataPoints.Where(p => p.Visual?.Visibility == Visibility.Visible)
+                return (plot.PcaComputeCount, plot.DataPoints.Where(p => !p.IsHidden)
                     .Select(p => p.BiologicalCondition).Distinct().OrderBy(c => c).ToList());
             });
 
@@ -181,7 +181,7 @@ namespace SCPBrowser.Tests.Plot
                 plot.SetHideUnselected(true);
                 plot.UpdatePlot(data, Ticked("A", "B"));                       // layout 1 (30 cells)
                 plot.UpdatePlot(data, Ticked("A"));                            // layout 2 (15 cells)
-                plot.SelectByLasso(BoxAround(plot.DataPoints.First(p => p.Visual?.Visibility == Visibility.Visible)));
+                plot.SelectByLasso(BoxAround(plot.DataPoints.First(p => !p.IsHidden)));
                 bool drawn = plot.IsLassoOutlineShown;
                 plot.UpdatePlot(data, Ticked("A", "B"));                       // layout 1 again, from the cache
                 bool other = plot.IsLassoOutlineShown;

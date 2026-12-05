@@ -762,8 +762,30 @@ namespace SCPBrowser
         /// <summary>Writes the figure as SVG (the menu's handler, without the file dialog).</summary>
         internal void SaveSvg(string path) => File.WriteAllText(path, ShowingBars ? Bars.RenderToSvg() : Plot.RenderToSvg(), new UTF8Encoding(false));
 
-        /// <summary>Puts the figure on the clipboard as a 300 DPI bitmap.</summary>
-        internal void CopyImage() => Clipboard.SetImage(ShowingBars ? Bars.RenderToBitmap(300) : Plot.RenderToBitmap(300));
+        /// <summary>Puts the figure on the clipboard as a 300 DPI bitmap (see <see cref="ClipboardImage"/>).</summary>
+        internal void CopyImage() => Clipboard.SetImage(ClipboardImage());
+
+        /// <summary>
+        /// The figure as Copy image puts it on the clipboard: 300 DPI, composited onto white. The clipboard's bitmap
+        /// formats drop transparency, so a figure in the Transparent style would paste onto black in Paint or Office.
+        /// Saved PNG and SVG files keep the transparent background.
+        /// </summary>
+        public BitmapSource ClipboardImage() => OntoWhite(ShowingBars ? Bars.RenderToBitmap(300) : Plot.RenderToBitmap(300));
+
+        private static BitmapSource OntoWhite(BitmapSource image)
+        {
+            var visual = new DrawingVisual();
+            var area = new Rect(0, 0, image.Width, image.Height);
+            using (var dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, area);
+                dc.DrawImage(image, area);
+            }
+            var composite = new RenderTargetBitmap(image.PixelWidth, image.PixelHeight, image.DpiX, image.DpiY, PixelFormats.Pbgra32);
+            composite.Render(visual);
+            composite.Freeze();
+            return composite;
+        }
 
         private void SavePng_Click(object sender, RoutedEventArgs e)
         {

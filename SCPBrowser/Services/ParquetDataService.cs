@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -137,6 +138,22 @@ namespace SCPBrowser.Services
         /// PeptideCount is substituted with the detected-gene count). Drives honest axis labels in the Explorer.
         /// </summary>
         public bool IsGeneMatrix { get; set; }
+
+        /// <summary>
+        /// The confidence filter the report reader applied to identifications, in words, for texts that state which
+        /// identifications a count includes (for example "1% FDR: precursor and protein-group q-values at or below
+        /// 0.01"). Empty when no reader recorded one, which is always the case for a gene matrix.
+        /// </summary>
+        public string IdentificationFilter { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Which identifications the counts of this data include, for captions and tooltips: the reader's filter, or
+        /// for a gene matrix the values as DIA-NN exported them.
+        /// </summary>
+        public string DescribeIdentifications() =>
+            IsGeneMatrix ? "values as exported in the gene matrix"
+            : string.IsNullOrEmpty(IdentificationFilter) ? "no confidence filter recorded"
+            : IdentificationFilter;
     }
 
 
@@ -223,6 +240,26 @@ namespace SCPBrowser.Services
 
         /// <summary>Rows rejected by the q-value filters during the last parse, for honest reporting.</summary>
         public long RowsFilteredByQValue { get; private set; }
+
+        /// <summary>
+        /// The q-value filter applied to a report, in words: the precursor cutoff when the report has a Q.Value column
+        /// and the protein-group cutoff when it has a PG.Q.Value column (null for a filter not applied).
+        /// </summary>
+        public static string DescribeQValueFilter(double? precursorCutoff, double? proteinGroupCutoff)
+        {
+            static string Number(double v) => v.ToString("0.####", CultureInfo.InvariantCulture);
+            static string Percent(double v) => (v * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%";
+
+            if (precursorCutoff is double both && proteinGroupCutoff is double pg && both == pg)
+                return $"{Percent(both)} FDR: precursor and protein-group q-values at or below {Number(both)}";
+            if (precursorCutoff is double q && proteinGroupCutoff is double g)
+                return $"precursor q-value at or below {Number(q)} and protein-group q-value at or below {Number(g)}";
+            if (precursorCutoff is double onlyQ)
+                return $"{Percent(onlyQ)} FDR: precursor q-value at or below {Number(onlyQ)} (no protein-group q-value in the report)";
+            if (proteinGroupCutoff is double onlyG)
+                return $"{Percent(onlyG)} FDR: protein-group q-value at or below {Number(onlyG)} (no precursor q-value in the report)";
+            return "no q-value filter (the report has no q-value column)";
+        }
 
         /// <summary>
         /// True when the value is present, numeric and at or below the threshold. A missing or unparsable q-value
@@ -432,6 +469,11 @@ namespace SCPBrowser.Services
                 foreach (var rawFile in additionalData.RawFileNames)
                     runSourceFile[rawFile] = distinctPaths[i];
 
+                // Reports read with different filters: the description names each, so no count claims one filter.
+                if (!string.Equals(mergedData.IdentificationFilter, additionalData.IdentificationFilter, StringComparison.Ordinal)
+                    && !mergedData.IdentificationFilter.Split("; ").Contains(additionalData.IdentificationFilter))
+                    mergedData.IdentificationFilter = $"{mergedData.IdentificationFilter}; {additionalData.IdentificationFilter}";
+
                 // Merge RawFileNames
                 foreach (var rawFile in additionalData.RawFileNames)
                 {
@@ -595,6 +637,10 @@ namespace SCPBrowser.Services
                         throw new InvalidOperationException($"Column '{mapping.PeptideColumn}' not found");
                     if (ticField == null)
                         throw new InvalidOperationException($"Column '{mapping.TotalIonCurrentColumn}' not found");
+
+                    data.IdentificationFilter = DescribeQValueFilter(
+                        qValueField != null && QValueThreshold > 0 ? QValueThreshold : null,
+                        pgQValueField != null && ProteinQValueThreshold > 0 ? ProteinQValueThreshold : null);
 
                     var stringPool = new StringPool();   // one string per distinct text value in this file
                     for (int i = 0; i < parquetReader.RowGroupCount; i++)

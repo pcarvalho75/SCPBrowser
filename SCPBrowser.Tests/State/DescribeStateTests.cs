@@ -1,5 +1,6 @@
 using System.Reflection;
 using SCPBrowser.Models;
+using SCPBrowser.Services;
 using SCPBrowser.Tests.Classification;
 using SCPBrowser.Tests.Infrastructure;
 using Xunit.Abstractions;
@@ -92,19 +93,86 @@ public sealed class DescribeStateTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(firstJson, secondJson);
     }
 
-    [Fact]
-    public void FingerprintNamesContentAndColourHashIgnoresOrder()
+    /// <summary>
+    /// The Explorer reports what is on screen: grey points (outside the ticked conditions) as left out, only the visible
+    /// points as shown when Hide Grey Dots is on, and no point when the embedding cannot be computed.
+    /// </summary>
+    [DataFact]
+    public async Task ExplorerReportsTheDrawnPointsNotTheDataItHolds()
     {
-        var a = new SCPBrowser.Services.ProteomicsData { RawFileNames = ["r2", "r1"] };
-        a.ProteinQuantMatrix["P1"] = new() { ["r1"] = 1 };
-        var b = new SCPBrowser.Services.ProteomicsData { RawFileNames = ["r1", "r2"] };
-        b.ProteinQuantMatrix["P1"] = new() { ["r2"] = 5 };
-        var c = new SCPBrowser.Services.ProteomicsData { RawFileNames = ["r1", "r3"] };
-        c.ProteinQuantMatrix["P1"] = new();
+        string project = ProjectWindow.CopyGroundTruth2(_folder);
+        var data = GroundTruth2.Data;
+        var ticked = new HashSet<string>(GroundTruth2.Classes, StringComparer.OrdinalIgnoreCase);
+        var grey = data.RawFileNames.Where(r => !ticked.Contains(data.BiologicalConditionPerFile.GetValueOrDefault(r) ?? "")).ToHashSet();
+        // A cutoff that leaves ten runs: UMAP needs 15 cells, so it draws no point.
+        int cutoff = data.ProteinCountPerFile.Values.OrderByDescending(v => v).ElementAt(9);
 
-        Assert.Equal(ViewState.Fingerprint(a), ViewState.Fingerprint(b));
-        Assert.NotEqual(ViewState.Fingerprint(a), ViewState.Fingerprint(c));
-        Assert.StartsWith("runs=2 proteins=1 #", ViewState.Fingerprint(a));
+        ViewState plain = null!, hidingGrey = null!, failedUmap = null!;
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "open", Project = project });
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Explorer" });
+                var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
+                plain = explorer.DescribeState();
+
+                var hideGrey = ProjectWindow.Field<System.Windows.Controls.CheckBox>(explorer, "HideGreyDotsCheckBox");
+                hideGrey.IsChecked = true;
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "wait", Value = 0 });
+                hidingGrey = explorer.DescribeState();
+                hideGrey.IsChecked = false;
+
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "setProteinCutoff", Value = cutoff });
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "setView", Mode = "UMAP" });
+                failedUmap = explorer.DescribeState();
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Assert.Equal(data.RawFileNames.Count, plain.RunCount);
+        Assert.Equal(grey.OrderBy(r => r, StringComparer.Ordinal), plain.RunsExcluded);
+        Assert.Equal(data.RawFileNames.Count - grey.Count, plain.SelectionSize);
+
+        Assert.Equal(data.RawFileNames.Count - grey.Count, hidingGrey.RunCount);
+        Assert.Empty(hidingGrey.RunsExcluded);
+        Assert.Equal(data.RawFileNames.Count, hidingGrey.RunSets["held"].Count);
+
+        Assert.Equal("UMAP", failedUmap.Facts["viewMode"]);
+        Assert.Equal(10, failedUmap.RunSets["held"].Count);
+        Assert.Empty(failedUmap.RunsShown);
+    }
+
+    [Fact]
+    public void FingerprintChangesWithAnyValueAndColourHashIgnoresOrder()
+    {
+        static SCPBrowser.Services.ProteomicsData Data(string[] runs, params (string Protein, string Run, double Value)[] values)
+        {
+            var data = new SCPBrowser.Services.ProteomicsData { RawFileNames = runs.ToList() };
+            foreach (var (protein, run, value) in values)
+            {
+                if (!data.ProteinQuantMatrix.TryGetValue(protein, out var row))
+                    data.ProteinQuantMatrix[protein] = row = new();
+                row[run] = value;
+            }
+            return data;
+        }
+
+        var a = Data(["r2", "r1"], ("P1", "r1", 1), ("P2", "r2", 3));
+        var sameInOtherOrder = Data(["r1", "r2"], ("P2", "r2", 3), ("P1", "r1", 1));
+        var measuredInOtherRun = Data(["r1", "r2"], ("P1", "r2", 1), ("P2", "r2", 3));
+        var otherValue = Data(["r1", "r2"], ("P1", "r1", 1.0000001), ("P2", "r2", 3));
+        var otherRuns = Data(["r1", "r3"], ("P1", "r1", 1), ("P2", "r3", 3));
+
+        Assert.Equal(ViewState.Fingerprint(a), ViewState.Fingerprint(sameInOtherOrder));
+        Assert.NotEqual(ViewState.Fingerprint(a), ViewState.Fingerprint(measuredInOtherRun));
+        Assert.NotEqual(ViewState.Fingerprint(a), ViewState.Fingerprint(otherValue));
+        Assert.NotEqual(ViewState.Fingerprint(a), ViewState.Fingerprint(otherRuns));
+        Assert.StartsWith("runs=2 proteins=2 values=2 #", ViewState.Fingerprint(a));
         Assert.Equal("", ViewState.Fingerprint(null));
 
         var red = System.Windows.Media.Color.FromRgb(255, 0, 0);

@@ -173,7 +173,7 @@ public class ObservedScalingTests
     {
         string path = Path.Combine(TestData.NewScratchFolder("scaling-new"), "project.db");
         await new ProjectDatabaseService(path).CreateProjectAsync("scaling", "");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         return path;
     }
 
@@ -181,7 +181,7 @@ public class ObservedScalingTests
     {
         string path = Path.Combine(TestData.NewScratchFolder("scaling-old"), "project.db");
         await new ProjectDatabaseService(path).CreateSchemaOnlyAsync();
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         return path;
     }
 
@@ -190,7 +190,7 @@ public class ObservedScalingTests
     {
         string path = await NewProjectAsync();
         var settings = await DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(path));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
 
         Assert.True(settings.ScaleOnObservedValues);
         Assert.Equal(0.2, settings.MinDetectionRate);
@@ -207,7 +207,7 @@ public class ObservedScalingTests
     {
         string path = await OldProjectAsync();
         var settings = await DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(path));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
 
         Assert.False(settings.ScaleOnObservedValues);
         Assert.Equal(0.0, settings.MinDetectionRate);
@@ -220,7 +220,7 @@ public class ObservedScalingTests
         string copy = Path.Combine(TestData.NewScratchFolder("scaling-gt2"), "project.db");
         File.Copy(TestData.RequireFile("groundtruth2", "project.db"), copy);
         var settings = await DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(copy));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(copy);
 
         Assert.False(settings.ScaleOnObservedValues);
         Assert.Equal(0.0, settings.MinDetectionRate);
@@ -241,7 +241,7 @@ public class ObservedScalingTests
 
         await switched.SaveAsync(db);
         var reloaded = await DimensionReductionSettings.LoadAsync(db);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         Assert.True(reloaded.ScaleOnObservedValues);
         Assert.False(reloaded.DiffersFrom(switched));
     }
@@ -274,7 +274,7 @@ public class ObservedScalingTests
             ((CheckBox)control.FindName("ObservedScalingCheckBox")).IsChecked,
             ((TextBox)control.FindName("MinDetectionTextBox")).Text,
             ((TextBlock)control.FindName("PlotGroupBoxHeader")).Text));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(projectPath);
         return shown;
     }
 

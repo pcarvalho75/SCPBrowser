@@ -32,7 +32,7 @@ public sealed class LoadTimingTests : IDisposable
         await db.SetSettingAsync("ContaminantRatioCutoff", "0.5");
         await db.SetSettingAsync("ViewMode", "UMAP");
         await db.SetSettingAsync("ColorMode", "Plate");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
 
         string log = Path.Combine(_folder, "perf.log");
         int proteinCutoff = 0, upperCutoff = 0;
@@ -123,7 +123,7 @@ public sealed class LoadTimingTests : IDisposable
         await db.SetSettingAsync("ColorMode", "Plate");
         await db.SetSettingAsync(PeptideTicControl.UntickedPlatesKey, Uri.EscapeDataString(LoadProject.SecondPlate));
         await db.SetSettingAsync("HideGreyDots", "True");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
 
         string log = Path.Combine(_folder, "perf.log");
         string view = "";

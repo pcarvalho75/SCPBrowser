@@ -55,7 +55,7 @@ public class MethodSelectorTests
         Assert.Equal(changed, reopened[run]);
         foreach (var (name, label) in classified.Where(kv => kv.Key != run))
             Assert.Equal(label, reopened[name]);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         Assert.Equal(method, await new CellTypeClassificationService(path).GetStoredScorerMethodAsync());
     }
 
@@ -128,6 +128,6 @@ public class MethodSelectorTests
             command.CommandText = sql;
             await command.ExecuteNonQueryAsync();
         }
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
     }
 }

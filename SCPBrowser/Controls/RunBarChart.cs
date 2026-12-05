@@ -135,13 +135,15 @@ namespace SCPBrowser
             return bitmap;
         }
 
-        public string RenderToSvg()
+        public string RenderToSvg() => DrawingSvgWriter.Write(RenderToDrawing(), ExportSize);
+
+        /// <summary>The figure as saved, at ExportSize, as a drawing (1 unit = 1/96 inch).</summary>
+        public DrawingGroup RenderToDrawing()
         {
-            var size = ExportSize;
             var drawing = new DrawingGroup();
             using (var dc = drawing.Open())
-                Draw(dc, size, 1.0, forExport: true);
-            return DrawingSvgWriter.Write(drawing, size);
+                Draw(dc, ExportSize, 1.0, forExport: true);
+            return drawing;
         }
 
         private void Draw(DrawingContext dc, Size size, double ppd, bool forExport)
@@ -175,7 +177,7 @@ namespace SCPBrowser
                 double y = Math.Round(Y(v)) + 0.5;
                 if (_style.ShowGridlines && v > 0)
                     dc.DrawLine(gridPen, new Point(plot.Left, y), new Point(plot.Right, y));
-                var label = Text(v.ToString("N0", CultureInfo.CurrentCulture), 10.5, TickTextColor, ppd);
+                var label = Text(v.ToString("N0", IdentificationBoxPlot.NumberCulture(forExport)), 10.5, TickTextColor, ppd);
                 dc.DrawText(label, new Point(plot.Left - 6 - label.Width, y - label.Height / 2));
             }
             dc.DrawLine(axisPen, new Point(plot.Left + 0.5, plot.Top), new Point(plot.Left + 0.5, plot.Bottom));
@@ -237,7 +239,7 @@ namespace SCPBrowser
                     semiBold: _highlightedKey == group.Key && !forExport);
                 label.TextAlignment = TextAlignment.Center;
                 dc.DrawText(label, new Point((groupStart + groupEnd) / 2 - label.MaxTextWidth / 2, plot.Bottom + 10));
-                var n = Text($"n={group.StatisticsCount}", 9.5, TickTextColor, ppd);
+                var n = Text("n=" + group.StatisticsCount.ToString(IdentificationBoxPlot.NumberCulture(forExport)), 9.5, TickTextColor, ppd);
                 dc.DrawText(n, new Point((groupStart + groupEnd) / 2 - n.Width / 2, plot.Bottom + 10 + label.Height));
                 if (muted) dc.Pop();
                 x += slot * gapSlots;

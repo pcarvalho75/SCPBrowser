@@ -364,8 +364,15 @@ namespace SCPBrowser.Services
                 foreach (var (id, scores) in classScores)
                 {
                     var result = predictions[runOfId[id]];
-                    // Only a complete set replaces the call alone: it must hold the stored call.
-                    if (!scores.TryGetValue(result.TopCellType, out var top)) continue;
+                    // Only a complete set replaces the call alone: it must hold the stored call, or for an Unassigned cell
+                    // the class it resembles most (listed first).
+                    if (!scores.TryGetValue(result.TopCellType, out var top))
+                    {
+                        if (!string.Equals(result.TopCellType, CellTypePredictionResult.Unassigned, StringComparison.OrdinalIgnoreCase)
+                            || scores.Count == 0)
+                            continue;
+                        top = scores.Values.First();
+                    }
                     result.Scores = scores;
                     result.TopScore = top;
                 }

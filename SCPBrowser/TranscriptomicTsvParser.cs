@@ -49,37 +49,47 @@ namespace SCPBrowser
 
             progress?.ReportProgress($"Found {cellsByType.Count} unique cell types");
 
-            foreach (var cellTypeGroup in cellsByType)
+            // One pass over the records for all cell types. A cell's records go to every type that lists it (a cell
+            // may be listed under two types), each type keeps its genes in the order the records first meet them, and
+            // each gene's values stay in record order - exactly what a separate pass per type would collect.
+            var typesOfCell = new Dictionary<int, List<int>>();
+            for (int t = 0; t < cellsByType.Count; t++)
             {
-                var cellType = cellTypeGroup.Key;
-                var cellsInType = cellTypeGroup.ToList();
+                foreach (var cellName in cellsByType[t].Select(c => c.CellID).Distinct())
+                {
+                    int cellId = parsedData.CellLookup.GetCellId(cellName);
+                    if (cellId == 0) continue;
+                    if (!typesOfCell.TryGetValue(cellId, out var types))
+                        typesOfCell[cellId] = types = new List<int>();
+                    types.Add(t);
+                }
+            }
+
+            // gene name -> list of expression values from all cells of the type, one dictionary per type
+            var valuesByType = cellsByType.Select(_ => new Dictionary<string, List<double>>()).ToList();
+            foreach (var record in parsedData.ExpressionRecords)
+            {
+                if (!typesOfCell.TryGetValue(record.CellId, out var types))
+                    continue;
+                var geneName = parsedData.GeneLookup.GetGeneName(record.GeneId);
+                if (geneName == null)
+                    continue;
+                foreach (int t in types)
+                {
+                    var geneValues = valuesByType[t];
+                    if (!geneValues.TryGetValue(geneName, out var values))
+                        geneValues[geneName] = values = new List<double>();
+                    values.Add(record.Count);
+                }
+            }
+
+            for (int typeIndex = 0; typeIndex < cellsByType.Count; typeIndex++)
+            {
+                var cellType = cellsByType[typeIndex].Key;
+                var cellsInType = cellsByType[typeIndex].ToList();
+                var geneExpressionData = valuesByType[typeIndex];
 
                 progress?.ReportProgress($"Aggregating {cellType}: {cellsInType.Count} cells...");
-
-                // Create cell ID set for fast lookup
-                var cellIdSet = new HashSet<string>(cellsInType.Select(c => c.CellID));
-
-                // Build gene expression dictionary for this cell type
-                // gene name -> list of expression values from all cells of this type
-                var geneExpressionData = new Dictionary<string, List<double>>();
-
-                // Collect all expression values for genes in these cells
-                foreach (var record in parsedData.ExpressionRecords)
-                {
-                    var cellName = parsedData.CellLookup.GetCellName(record.CellId);
-                    if (cellName != null && cellIdSet.Contains(cellName))
-                    {
-                        var geneName = parsedData.GeneLookup.GetGeneName(record.GeneId);
-                        if (geneName != null)
-                        {
-                            if (!geneExpressionData.ContainsKey(geneName))
-                            {
-                                geneExpressionData[geneName] = new List<double>();
-                            }
-                            geneExpressionData[geneName].Add(record.Count);
-                        }
-                    }
-                }
 
                 // Calculate aggregated statistics for each gene
                 var profile = new CellTypeProfile

@@ -112,18 +112,29 @@
 
                 <!-- Plate Name (Required) -->
                 <Grid Grid.Row="1" Margin="0,0,0,15">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="140"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock Grid.Column="0" 
-                               Text="Plate Name:*" 
+                    <TextBlock Grid.Column="0"
+                               Text="Plate Name:*"
                                Style="{StaticResource LabelText}"/>
-                    <TextBox Grid.Column="1" 
+                    <TextBox Grid.Column="1"
                              x:Name="PlateNameTextBox"
                              Padding="8"
                              TextChanged="Input_Changed"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1"
+                               x:Name="PlateNameMessage"
+                               Visibility="Collapsed"
+                               Foreground="#b91c1c"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,0"/>
                 </Grid>
 
                 <!-- Run Date -->

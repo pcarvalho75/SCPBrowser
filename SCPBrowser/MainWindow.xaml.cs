@@ -73,6 +73,19 @@ namespace SCPBrowser
         /// <summary>True while a project open, a data load or a reload is running.</summary>
         public bool IsBusy => _busyDepth > 0;
 
+        /// <summary>
+        /// What each view shows now, always in this order: Explorer, Protein Groups, Protein Matrix, Project Browser,
+        /// export panel. The last two are snapshots filled when they are opened. Reads only.
+        /// </summary>
+        public IReadOnlyList<ViewState> DescribeViews() => new[]
+        {
+            PeptideTicTab.DescribeState(),
+            MainControlTab.DescribeState(),
+            ProteinMatrixTab.DescribeState(),
+            ProjectBrowserDialog.DescribeState(),
+            ExportPLPControl.DescribeState(),
+        };
+
         private void BeginBusy()
         {
             if (_busyDepth++ == 0)
@@ -419,7 +432,9 @@ namespace SCPBrowser
                 await UpdatePipelineStatusAsync();
 
 
-                AddToRecentProjects(projectDbPath);
+                // A scripted run opens copies made for the run; they do not belong in the user's recent projects.
+                if (!IsScripted)
+                    AddToRecentProjects(projectDbPath);
 
                 // Seed per-project settings from global defaults if not yet present
                 await SeedProjectSettingsAsync(_projectDatabaseService);
@@ -1140,7 +1155,8 @@ namespace SCPBrowser
         {
             var result = MessageBox.Show(
                 "This will delete all saved cell type classifications.\n\n" +
-                "Classifications will be recomputed next time you use the 'Color by Cell Type' feature.\n\n" +
+                "They are not computed again until you ask: choose Cell Type in the Explorer's Color by list " +
+                "(with a reference profile loaded), or run the marker classification again.\n\n" +
                 "Continue?",
                 "Clear Classifications",
                 MessageBoxButton.YesNo,
@@ -1151,28 +1167,14 @@ namespace SCPBrowser
 
             try
             {
-                int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!importId.HasValue)
+                string? message = await ClearCellTypeClassificationsAsync();
+                if (message == null)
                 {
                     MessageBox.Show("No data imported.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
-                await _cellTypeService.DeleteAllCellTypeClassificationsAsync(importId.Value);
-
-                // Deleting the rows is only half of it: the classification manager caches predictions in memory for
-                // the session and the plot control holds its own copy, so without this the app carries on
-                // displaying - and exporting - the classifications it just told the user it had cleared.
-                MainControlTab.ClearCellTypePredictions();
-                PeptideTicTab.SetCellTypePredictions(null, null);
-                await UpdatePipelineStatusAsync();
-
-                MessageBox.Show(
-                    "Cell type classifications cleared successfully.\n\n" +
-                    "Click 'Color by Cell Type' to recompute.",
-                    "Success",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                MessageBox.Show(message, "Clear Classifications", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
@@ -1180,6 +1182,51 @@ namespace SCPBrowser
                 MessageBox.Show($"Error clearing classifications:\n\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+
+        /// <summary>
+        /// Deletes the stored cell-type labels and every in-memory copy of them. Returns the text the user is shown
+        /// afterwards, or null when the project has no import.
+        /// </summary>
+        private async Task<string?> ClearCellTypeClassificationsAsync()
+        {
+            int? importId = await _parquetService.GetMostRecentImportIdAsync();
+            if (!importId.HasValue)
+                return null;
+
+            await _cellTypeService.DeleteAllCellTypeClassificationsAsync(importId.Value);
+
+            // Deleting the rows is only half of it: the classification manager caches predictions in memory for
+            // the session and the plot control holds its own copy, so without this the app carries on
+            // displaying - and exporting - the classifications it just told the user it had cleared.
+            MainControlTab.ClearCellTypePredictions();
+            PeptideTicTab.SetCellTypePredictions(null, null);
+
+            // Without labels the Explorer greys out Cell Type as if no reference existed. With a reference loaded it
+            // stays choosable, because choosing it is how the cells are classified again.
+            bool referenceLoaded = MainControlTab.IsTranscriptomicDatabaseLoaded();
+            PeptideTicTab.EnableCellTypeClassification(referenceLoaded);
+
+            // Colouring by cell type has nothing left to show, and choosing the item that is already selected starts
+            // nothing, so the Explorer moves to biological condition, or to plate when the runs carry no condition.
+            if (ExplorerColourMode() == "CellType")
+            {
+                PeptideTicTab.RestoreViewState(null, "BioCondition");
+                if (ExplorerColourMode() == "CellType")
+                    PeptideTicTab.RestoreViewState(null, "Plate");
+            }
+            await UpdatePipelineStatusAsync();
+
+            return referenceLoaded
+                ? "Cell type classifications cleared.\n\n" +
+                  "To classify the cells again, choose Cell Type in the Explorer's Color by list."
+                : "Cell type classifications cleared.\n\n" +
+                  "No reference profile is loaded. To classify the cells again, import one (Import > Omic Profile...) " +
+                  "or run the marker classification again in the Project Browser.";
+        }
+
+        /// <summary>The Explorer's Color by mode, by its tag ("CellType", "BioCondition", "Plate", ...).</summary>
+        private string ExplorerColourMode() =>
+            (PeptideTicTab.ColorModeComboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? string.Empty;
 
         /// <summary>
         /// After a reference import replaced the profiles, the previous cell-type labels were discarded (they were
@@ -1625,7 +1672,7 @@ namespace SCPBrowser
         /// </summary>
         private async void EvaluateClassifier_Click(object sender, RoutedEventArgs e)
         {
-            var data = MainControlTab?.GetCurrentData();
+            var (data, datasetName) = EvaluationInput();
             if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
             {
                 MessageBox.Show(
@@ -1634,10 +1681,25 @@ namespace SCPBrowser
                 return;
             }
 
-            // Preselect the classifier THIS PROJECT actually uses, resolved exactly as the manager and the
-            // confidence map do (explicit setting → stored method → Quantitative). Without this the dialog opened
-            // on whatever the checkbox happened to default to, so a project set to Standard was benchmarked as
-            // QScore (or vice versa) and the report was branded with the method that was never used to classify it.
+            // Preselect the classifier THIS PROJECT actually uses. Without this the dialog opened on whatever the
+            // checkbox happened to default to, so a project set to Standard was benchmarked as QScore (or vice versa)
+            // and the report was branded with the method that was never used to classify it.
+            string method = await ProjectClassificationMethodAsync();
+
+            var dialog = new ClassifierEvaluationDialog(data, datasetName) { Owner = this };
+            dialog.PreselectScorer(method);
+            var removal = MainControlTab.BackgroundRemoval;
+            if (removal != null)
+                dialog.UntickConditions(removal.Plan.Settings.Conditions);
+            dialog.ShowDialog();
+        }
+
+        /// <summary>
+        /// The classifier this project uses, resolved exactly as the manager and the confidence map do: the explicit
+        /// setting, else the method stored with the classifications, else Quantitative.
+        /// </summary>
+        private async Task<string> ProjectClassificationMethodAsync()
+        {
             string method = "Quantitative";
             try
             {
@@ -1651,15 +1713,30 @@ namespace SCPBrowser
                 }
             }
             catch { method = "Quantitative"; }
+            return method;
+        }
 
-            // The report names the data it was run on, including the negative controls that cleaned it.
-            string note = MainControlTab.BackgroundRemoval?.ShortNote() ?? string.Empty;
-            var dialog = new ClassifierEvaluationDialog(data, note.Length > 0 ? $"{Path.GetFileNameWithoutExtension(_currentProjectPath)} ({note})" : null) { Owner = this };
-            dialog.PreselectScorer(method);
-            var removal = MainControlTab.BackgroundRemoval;
-            if (removal != null)
-                dialog.UntickConditions(removal.Plan.Settings.Conditions);
-            dialog.ShowDialog();
+        /// <summary>
+        /// The data the classifier benchmark runs on, and the name its report carries. The cells are those the filters
+        /// keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the Explorer's embedding;
+        /// the proteins are all those the classifier sees, so the analysis data is cut to those runs. The main tab's
+        /// own copy ignored every filter but the plates, so moving a cutoff did not change the benchmark.
+        /// </summary>
+        private (ProteomicsData? Data, string? DatasetName) EvaluationInput()
+        {
+            var filtered = _dataFilterService?.FilteredData;
+            var analysis = MainControlTab?.AnalysisData ?? MainControlTab?.GetCurrentData();
+            if (filtered == null || analysis == null)
+                return (null, null);
+
+            var data = _dataFilterService!.SubsetRuns(analysis, filtered.RawFileNames);
+
+            // The report names the cells it was run on, and the negative controls that cleaned them.
+            string name = $"{_currentProjectName}, {_dataFilterService.DescribeCohort()}";
+            string note = MainControlTab?.BackgroundRemoval?.ShortNote() ?? string.Empty;
+            if (note.Length > 0)
+                name += $", {note}";
+            return (data, name);
         }
 
         /// <summary>

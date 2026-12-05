@@ -242,7 +242,7 @@ public class ObservedCombatTests(ITestOutputHelper output)
 
     private sealed record ExplorerShows(bool? Switch, string Header);
 
-    // The Explorer of a project with batch correction ticked, in UMAP view over 30 cells on two plates.
+    // The Explorer of a project with Batch Correction ticked, in PCA view over 12 cells and 20 proteins.
     private static async Task<ExplorerShows> ExplorerWithBatchCorrectionAsync(string projectPath)
     {
         var control = Sta.Run(() =>
@@ -257,10 +257,11 @@ public class ObservedCombatTests(ITestOutputHelper output)
         Sta.WaitForIdle();
         Sta.Run(() =>
         {
-            control.UpdateChart(Plot.SyntheticProject.Create(30, 40, seed: 62));
+            // Ticked before there is data, so the box only records the setting and the chart is drawn once.
             ((CheckBox)control.FindName("BatchCorrectionCheckBox")).IsChecked = true;
+            control.UpdateChart(Plot.SyntheticProject.Create(12, 20, seed: 62));
             var view = (ComboBox)control.FindName("ViewModeComboBox");
-            view.SelectedItem = view.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "UMAP");
+            view.SelectedItem = view.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "PCA");
         });
         Sta.WaitForIdle();
         await Sta.RunAsync(() => control.WhenChartIdleAsync());

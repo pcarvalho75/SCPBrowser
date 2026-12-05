@@ -1,0 +1,60 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using SCPBrowser.Models;
+
+namespace SCPBrowser
+{
+    public partial class PeptideTicControl
+    {
+        /// <summary>
+        /// What the Explorer shows now: the runs whose points are drawn and visible, those drawn grey (outside the legend
+        /// or lasso selection, excluded by hand or by the contaminant ratio), the runs selected, the runs of the data it
+        /// holds (set "held"), the colours of the current Color by mode and each run's plate. Reads only; changes nothing.
+        /// </summary>
+        public ViewState DescribeState()
+        {
+            var state = new ViewState { View = "Explorer", HasData = _currentData != null };
+            string colourMode = CurrentColoringMode();
+            state.Facts["colourMode"] = colourMode;
+            state.Facts["viewMode"] = (ViewModeComboBox?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? string.Empty;
+            state.Facts["predictions"] = (_cellTypePredictions?.Count ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            state.RunSets["checkedConditions"] = ViewState.Sorted(_checkedBioConditions);
+            state.RunSets["checkedCellTypes"] = ViewState.Sorted(_checkedCellTypes);
+            state.RunSets["checkedPlates"] = ViewState.Sorted(_checkedPlates);
+            if (_currentData == null)
+                return state;
+
+            // What is on screen: the points the plot drew and left visible (Hide Grey Dots collapses the grey ones; an
+            // embedding that could not be computed draws none). Grey points are those outside the legend or lasso
+            // selection, and those excluded by hand or by the contaminant ratio.
+            var drawn = ScatterPlot.DataPoints.Where(p => p?.Visual != null && p.Visual.Visibility == Visibility.Visible).ToList();
+            var shown = new HashSet<string>(drawn.Select(p => p.RunName), System.StringComparer.Ordinal);
+            state.RunsShown = ViewState.Sorted(shown);
+            state.RunsExcluded = ViewState.Sorted(drawn
+                .Where(p => !p.IsSelected || _excludedRunNames.Contains(p.RunName) || _contaminantRatioExcludedRuns.Contains(p.RunName))
+                .Select(p => p.RunName));
+            state.RunsSelected = ViewState.Sorted(_currentSelectedPoints?.Select(p => p.RunName));
+            state.RunSets["held"] = ViewState.Sorted(_currentData.RawFileNames);
+            state.RunSets["excludedByHand"] = ViewState.Sorted(_excludedRunNames);
+            state.RunSets["contaminantRatio"] = ViewState.Sorted(_contaminantRatioExcludedRuns);
+            state.DataVersion = ViewState.Fingerprint(_currentData);
+
+            IEnumerable<KeyValuePair<string, Color>>? colours = colourMode switch
+            {
+                "CellType" => _cellTypeColorMap,
+                "BioCondition" => _bioConditionColorMap, // the generator would create and keep one; reading must not
+                "Plate" => GeneratePlateColorMap(),
+                _ => null,
+            };
+            state.ColourMapHash = ViewState.ColourHash(colours);
+
+            foreach (var (run, plate) in GeneratePlatePerFile())
+                if (shown.Contains(run))
+                    state.PlateOfRun[run] = plate;
+            return state;
+        }
+    }
+}

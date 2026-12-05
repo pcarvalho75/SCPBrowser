@@ -1699,6 +1699,7 @@ namespace SCPBrowser
 
             var dialog = new ClassifierEvaluationDialog(data, datasetName) { Owner = this };
             dialog.PreselectScorer(method);
+            dialog.SetRunPlates(_dataFilterService?.RawFileToPlateId, _dataFilterService?.PlateIdToName);
             var removal = MainControlTab.BackgroundRemoval;
             if (removal != null)
                 dialog.UntickConditions(removal.Plan.Settings.Conditions);

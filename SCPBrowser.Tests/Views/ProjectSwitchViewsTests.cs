@@ -24,7 +24,7 @@ public class ProjectSwitchViewsTests
 
     private static string Hash(string path)
     {
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(path);
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         return Convert.ToHexString(SHA256.HashData(stream));
     }
@@ -35,7 +35,7 @@ public class ProjectSwitchViewsTests
         string projectA = await LoadProject.CreateTwoPlateProjectAsync(TestData.NewScratchFolder("switchA"));
         string projectB = Path.Combine(TestData.NewScratchFolder("switchB"), "project.db");
         await new ProjectDatabaseService(projectB).CreateProjectAsync("empty project", "");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(projectA, projectB);
 
         var result = await Sta.RunAsync(async () =>
         {
@@ -89,7 +89,7 @@ public class ProjectSwitchViewsTests
         string projectA = await LoadProject.CreateTwoPlateProjectAsync(TestData.NewScratchFolder("switchA"));
         string projectB = Path.Combine(TestData.NewScratchFolder("switchB"), "project.db");
         await new ProjectDatabaseService(projectB).CreateProjectAsync("empty project", "");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(projectA, projectB);
 
         var result = await Sta.RunAsync(async () =>
         {
@@ -128,7 +128,7 @@ public class ProjectSwitchViewsTests
 
         var markersA = await new ProjectDatabaseService(projectA).LoadAllKeyMarkersAsync();
         var markersB = await new ProjectDatabaseService(projectB).LoadAllKeyMarkersAsync();
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(projectA, projectB);
 
         Assert.Empty(result.Errors);
         Assert.False(result.BrowserOpenAfterSwitch);

@@ -51,6 +51,42 @@ public class GeneOverlapGuardTests(ITestOutputHelper output)
         Assert.All(predictions.Values, p => Assert.False(string.IsNullOrEmpty(p.TopCellType)));
     }
 
+    [Fact]
+    public async Task TheMessageQuotesOneRealCellWhoseNumbersAgree()
+    {
+        // Three cells with (genes, genes in the reference) = (100, 0), (200, 100), (300, 50). Two of them have too
+        // few, so classification stops. The cell with the median share (50 of 300, 17%) is the one quoted: its counts
+        // and its percentage describe the same cell.
+        static string Gene(string set, int i) => $"{set}{i:D3}";
+        var inReference = Enumerable.Range(0, 50).Select(i => Gene("R", i)).Concat(Enumerable.Range(0, 50).Select(i => Gene("S", i))).ToList();
+        var cells = new Dictionary<string, List<string>>
+        {
+            ["run0"] = Enumerable.Range(0, 100).Select(i => Gene("N", i)).ToList(),
+            ["run1"] = inReference.Concat(Enumerable.Range(0, 100).Select(i => Gene("N", i))).ToList(),
+            ["run2"] = Enumerable.Range(0, 50).Select(i => Gene("R", i)).Concat(Enumerable.Range(0, 250).Select(i => Gene("N", i))).ToList(),
+        };
+        var data = new ProteomicsData();
+        foreach (var (run, genes) in cells)
+        {
+            data.RawFileNames.Add(run);
+            for (int i = 0; i < genes.Count; i++)
+            {
+                if (!data.ProteinQuantMatrix.TryGetValue(genes[i], out var perRun))
+                    data.ProteinQuantMatrix[genes[i]] = perRun = new Dictionary<string, double>();
+                perRun[run] = 1000.0 + i;
+                data.ProteinToGeneMap[genes[i]] = genes[i];
+            }
+        }
+        data.TotalRawFiles = cells.Count;
+        var (manager, path) = await ManagerWithReferenceAsync(inReference);
+
+        var ex = await Assert.ThrowsAsync<GeneOverlapException>(() =>
+            manager.GetOrComputePredictionsAsync(data, path, importId: 1, forceRecompute: true));
+
+        output.WriteLine(ex.Message);
+        Assert.Contains("50 of 300 detected genes (17%)", ex.Message);
+    }
+
     [Theory]
     [InlineData(100, 50, true)]    // 50 genes and 50%: enough
     [InlineData(100, 49, false)]   // 49 genes: too few, although 49%

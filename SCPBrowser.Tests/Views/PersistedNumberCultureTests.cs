@@ -12,7 +12,10 @@ namespace SCPBrowser.Tests.Views;
 /// Settings panel) are written and read the same way on every computer: a project written under en-US and opened under
 /// pt-BR or de-DE, or written by an older version under pt-BR and opened under en-US, keeps its values ("0.05" never
 /// reads back as 5). A prior weight the user types is read by the typed-number rule, never silently reinterpreted.
+/// Several of these tests read or write the application's user settings, one object for the whole test process, so the
+/// class runs alone.
 /// </summary>
+[Collection(RunsAloneCollection.Name)]
 public class PersistedNumberCultureTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -54,22 +57,26 @@ public class PersistedNumberCultureTests
     {
         string project = await NewProjectAsync();
 
-        await Sta.RunAsync(async () =>
+        // The settings the seed writes, read in the same dispatcher call that seeds, right before it.
+        var seeded = await Sta.RunAsync(async () =>
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            var expected = (P: AppSettings.Get<double>("GOPValueCutoff"), C: AppSettings.Get<double>("ClassificationConfidenceThreshold"),
+                            O: AppSettings.Get<int>("GOMinimumOverlap"));
             var window = new MainWindow();
             var seed = typeof(MainWindow).GetMethod("SeedProjectSettingsAsync", Private)
                 ?? throw new InvalidOperationException("MainWindow.SeedProjectSettingsAsync not found.");
             await (Task)seed.Invoke(window, [new ProjectDatabaseService(project)])!;
             window.Close();
+            return expected;
         });
 
         // Read as a computer in any other culture reads them: invariant.
-        Assert.Equal(AppSettings.Get<double>("GOPValueCutoff"),
+        Assert.Equal(seeded.P,
             double.Parse((await StoredTextAsync(project, "GOPValueCutoff"))!, NumberStyles.Float, CultureInfo.InvariantCulture));
-        Assert.Equal(AppSettings.Get<double>("ClassificationConfidenceThreshold"),
+        Assert.Equal(seeded.C,
             double.Parse((await StoredTextAsync(project, "ClassificationConfidenceThreshold"))!, NumberStyles.Float, CultureInfo.InvariantCulture));
-        Assert.Equal(AppSettings.Get<int>("GOMinimumOverlap"),
+        Assert.Equal(seeded.O,
             int.Parse((await StoredTextAsync(project, "GOMinimumOverlap"))!, NumberStyles.Integer, CultureInfo.InvariantCulture));
     }
 

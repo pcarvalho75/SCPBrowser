@@ -10,8 +10,10 @@ namespace SCPBrowser.Tests.Views;
 /// <summary>
 /// Re-importing a report that is already in the project: the earlier import is removed only when the new one is
 /// written, so choosing to replace it and then closing the dialog keeps it. The dialog is never shown; its messages
-/// are answered through <see cref="ImportParquetDialog.ShowMessage"/>.
+/// are answered through <see cref="ImportParquetDialog.ShowMessage"/>. The class runs alone: one test injects a failure
+/// into a database write and checks the exact message, which nothing running beside it may disturb.
 /// </summary>
+[Collection(RunsAloneCollection.Name)]
 public class ReimportTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;

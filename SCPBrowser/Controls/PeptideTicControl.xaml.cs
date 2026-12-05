@@ -458,12 +458,15 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Restores the contaminant-ratio cutoff saved with the project by moving the slider, so it is applied by the
-        /// same debounced filter pass a user drag triggers. 1.0 (100%) means no cutoff.
+        /// Shows the contaminant-ratio cutoff saved with the project on the slider as the cutoff already in force: the load
+        /// sets it on the filter service before its one filter pass, so moving the slider here starts no pass of its own.
+        /// 1.0 (100%) means no cutoff.
         /// </summary>
         public void RestoreContaminantCutoff(double cutoff)
         {
             double percent = Math.Clamp(cutoff, 0.0, 1.0) * 100.0;
+            // Recorded as applied first, so the slider's change handler finds nothing to apply and starts no debounced pass.
+            _lastAppliedContaminantCutoff = percent / 100.0;
             if (Math.Abs(ContaminantCutoffSlider.Value - percent) > 0.01)
                 ContaminantCutoffSlider.Value = percent;
         }
@@ -1174,7 +1177,7 @@ namespace SCPBrowser
                     if (originalTop != "Undetermined")
                         prediction.TopCellType = originalTop;
                 }
-                if (prediction.Confidence < threshold)
+                if (ClassifierMethods.ConfidenceThresholdApplies(prediction.ScorerMethod) && prediction.Confidence < threshold)
                 {
                     prediction.TopCellType = "Undetermined";
                 }

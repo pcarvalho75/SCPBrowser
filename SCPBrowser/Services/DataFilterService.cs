@@ -360,6 +360,12 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Filters proteomics data to only include raw files from selected plates
         /// </summary>
+        /// <summary>
+        /// The runs of the selected plates, looked up in the run-to-plate map loaded with the data (the host reloads it
+        /// after every load, so runs imported after the project was opened are in it). A pass makes no database query;
+        /// only a pass that finds no map loaded reads it once. A run the map does not know is left out, as a run absent
+        /// from the database was before. Writes a "plates" line to the timing log with the queries it made.
+        /// </summary>
         private async Task<ProteomicsData> FilterByPlatesAsync(ParquetDataService parquetService, List<int> selectedPlateIds)
         {
             if (_originalData == null)
@@ -372,19 +378,28 @@ namespace SCPBrowser.Services
                 return CreateEmptyProteomicsData();
             }
 
-            // Get raw files for selected plates from database
-            var allRawFilesInPlates = new HashSet<string>();
-            foreach (var plateId in selectedPlateIds)
+            using var perf = PerfLog.Stage("plates");
+            int queries = 0;
+            if (!_plateMappingLoaded || _rawFileToPlateId == null)
             {
-                var rawFiles = await parquetService.GetRawFilesAsync(plateId: plateId);
-                foreach (var rf in rawFiles)
+                await LoadPlateMappingAsync(parquetService);
+                queries = parquetService == null ? 0 : 1;
+            }
+
+            var selected = new HashSet<int>(selectedPlateIds);
+            var allRawFilesInPlates = new HashSet<string>();
+            int mapped = 0;
+            foreach (var run in _originalData.RawFileNames)
+            {
+                if (_rawFileToPlateId.TryGetValue(run, out int plateId))
                 {
-                    allRawFilesInPlates.Add(rf.RawFileName);
+                    mapped++;
+                    if (selected.Contains(plateId))
+                        allRawFilesInPlates.Add(run);
                 }
             }
 
-
-
+            perf.Detail = $"db-queries={queries} runs mapped={mapped} of {_originalData.RawFileNames.Count}";
             return FilterDataByRawFiles(_originalData, allRawFilesInPlates);
         }
 

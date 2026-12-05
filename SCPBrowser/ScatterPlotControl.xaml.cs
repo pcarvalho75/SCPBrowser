@@ -152,6 +152,53 @@ namespace SCPBrowser
         public bool NeedsPcaCompute => _pcaResult == null;
         public bool NeedsUmapCompute => _umapResult == null;
 
+        /// <summary>The cells of the current lasso, by run name; null when there is no lasso.</summary>
+        private HashSet<string> _lassoRunNames;
+        /// <summary>The axes the lasso outline was drawn on (see <see cref="CurrentAxesKey"/>); shown only on them.</summary>
+        private string _lassoAxesKey;
+
+        /// <summary>The run names the current lasso selected, or null when there is no lasso.</summary>
+        public IReadOnlyCollection<string> LassoRunNames => _lassoRunNames;
+
+        /// <summary>True when the outline of the current lasso is on screen (it is only on the axes it was drawn on).</summary>
+        public bool IsLassoOutlineShown => _selectionManager.GetSelectionPolygon().Visibility == Visibility.Visible;
+
+        /// <summary>
+        /// Names the axes currently drawn: the Peptide/TIC view with its scale, or the one computed PCA or UMAP layout
+        /// on screen (a recomputed layout is new axes). A lasso outline is valid only on the axes it was drawn on.
+        /// </summary>
+        private string CurrentAxesKey()
+        {
+            var o = _currentOptions;
+            if (o == null) return "";
+            if (o.UsePcaView) return "pca#" + PcaComputeCount;
+            if (o.UseUmapView) return "umap#" + UmapComputeCount;
+            return o.UseLogLog ? "qc-log" : "qc-linear";
+        }
+
+        /// <summary>
+        /// Selects the cells inside a polygon given in screen coordinates of the current view, as drawing a lasso does.
+        /// Fewer than three points clear the selection.
+        /// </summary>
+        public void SelectByLasso(IReadOnlyList<Point> screenPolygon)
+        {
+            _selectionManager.SetScreenPolygon(screenPolygon);
+            if (_selectionManager.PolygonPointsScreen.Count < 3)
+            {
+                ClearSelection();
+                return;
+            }
+            CompleteLasso();
+        }
+
+        /// <summary>Forgets the lasso (its cells and outline) without restyling the points: new data or a new project.</summary>
+        public void ClearLasso()
+        {
+            _lassoRunNames = null;
+            _lassoAxesKey = null;
+            _selectionManager.ClearSelection();
+        }
+
         /// <summary>
         /// Raised when the plot needs a full redraw that it must not do itself: a resize found the embedding of the
         /// current view missing, which only the host's refresh path may compute.
@@ -651,7 +698,16 @@ namespace SCPBrowser
                 if (hadSelection && savedDataCoordinates.Count > 0)
                 {
                     _selectionManager.SetPolygonPointsData(savedDataCoordinates);
-                    RedrawSelectionFromDataCoordinates();
+                    if (string.Equals(_lassoAxesKey, CurrentAxesKey(), StringComparison.Ordinal))
+                    {
+                        RedrawSelectionFromDataCoordinates();
+                    }
+                    else
+                    {
+                        // Other axes: the outline means nothing here, the cells it selected stay selected.
+                        _selectionManager.HideOutline();
+                        UpdateSelectionVisuals();
+                    }
                 }
 
                 // Apply checkbox filter styling synchronously (no flicker).
@@ -1836,7 +1892,7 @@ namespace SCPBrowser
             bool hasNoFilters = (checkedCellTypes == null || checkedCellTypes.Count == 0) &&
                                (checkedBioConditions == null || checkedBioConditions.Count == 0) &&
                                (checkedPlates == null || checkedPlates.Count == 0) &&
-                               _selectionManager.PolygonPointsScreen.Count < 3 &&
+                               _lassoRunNames == null &&
                                !hasContaminantExclusions;
 
 
@@ -1848,7 +1904,8 @@ namespace SCPBrowser
             }
 
             var selectedPoints = new List<DataPoint>();
-            bool hasPolygonSelection = _selectionManager.PolygonPointsScreen.Count >= 3;
+            // The lasso is kept as the run names it selected, so it means the same cells in every view.
+            bool hasPolygonSelection = _lassoRunNames != null;
             double cutoffPercent = (_currentOptions?.ContaminantRatioCutoff ?? 1.0) * 100;
 
             foreach (var point in _dataPoints)
@@ -1870,8 +1927,7 @@ namespace SCPBrowser
                 bool isInPolygon = false;
                 if (hasPolygonSelection)
                 {
-                    Point testPoint = new Point(point.XScreen, point.YScreen);
-                    isInPolygon = _selectionManager.IsPointInSelection(testPoint);
+                    isInPolygon = _lassoRunNames.Contains(point.RunName);
                     if (!isInPolygon)
                     {
                         point.ExclusionReasons |= ExclusionReason.LassoExcluded;
@@ -1936,6 +1992,8 @@ namespace SCPBrowser
 
         public void ClearSelection()
         {
+            _lassoRunNames = null;
+            _lassoAxesKey = null;
             _selectionManager.ClearSelection();
 
             foreach (var point in _dataPoints)
@@ -1949,6 +2007,8 @@ namespace SCPBrowser
 
         public void SelectAll()
         {
+            _lassoRunNames = null;
+            _lassoAxesKey = null;
             _selectionManager.ClearSelection();
 
             foreach (var point in _dataPoints)
@@ -2055,7 +2115,8 @@ namespace SCPBrowser
                     proteinCounts, contaminantRatios, canvasWidth, canvasHeight);
             }
 
-            if (_selectionManager.PolygonPointsData.Count > 0)
+            if (_selectionManager.PolygonPointsData.Count > 0 &&
+                string.Equals(_lassoAxesKey, CurrentAxesKey(), StringComparison.Ordinal))
             {
                 RedrawSelectionFromDataCoordinates();
             }
@@ -2548,8 +2609,9 @@ namespace SCPBrowser
 
             foreach (var point in _dataPoints)
             {
-                Point testPoint = new Point(point.XScreen, point.YScreen);
-                bool isSelected = _selectionManager.IsPointInSelection(testPoint);
+                bool isSelected = _lassoRunNames != null
+                    ? _lassoRunNames.Contains(point.RunName)
+                    : _selectionManager.IsPointInSelection(new Point(point.XScreen, point.YScreen));
 
                 point.IsSelected = isSelected;
                 if (isSelected)
@@ -2599,6 +2661,15 @@ namespace SCPBrowser
                 return;
             }
 
+            CompleteLasso();
+        }
+
+        /// <summary>
+        /// A finished outline on screen becomes the lasso: its data coordinates (to redraw it on these axes), the run
+        /// names inside it (what it selects in every view), and the axes it was drawn on.
+        /// </summary>
+        private void CompleteLasso()
+        {
             double canvasWidth = PlotCanvas.ActualWidth;
             double canvasHeight = PlotCanvas.ActualHeight;
 
@@ -2607,6 +2678,11 @@ namespace SCPBrowser
                 .ToList();
 
             _selectionManager.StoreDataCoordinates(dataCoordinates);
+            _lassoRunNames = new HashSet<string>(
+                _dataPoints.Where(p => _selectionManager.IsPointInSelection(new Point(p.XScreen, p.YScreen)))
+                           .Select(p => p.RunName),
+                StringComparer.Ordinal);
+            _lassoAxesKey = CurrentAxesKey();
 
             UpdateSelectionVisuals();
         }
@@ -2857,7 +2933,7 @@ namespace SCPBrowser
         /// </summary>
         public bool HasPolygonSelection()
         {
-            return _selectionManager.PolygonPointsScreen.Count >= 3;
+            return _lassoRunNames != null;
         }
 
         private System.Windows.Threading.DispatcherTimer _resizeDebounce;

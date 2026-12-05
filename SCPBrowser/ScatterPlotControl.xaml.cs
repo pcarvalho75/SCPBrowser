@@ -153,6 +153,22 @@ namespace SCPBrowser
         private PointGrid _pointGrid;
 
         /// <summary>
+        /// The runs ringed by <see cref="HighlightPoints"/>, and the ring of each drawn point of theirs on the overlay,
+        /// shown exactly while its point is (see <see cref="SyncHighlightRing"/>).
+        /// </summary>
+        private readonly List<string> _highlightedRuns = new();
+        private readonly Dictionary<DataPoint, Ellipse> _highlightRingOf = new();
+        private const double HighlightRingDiameter = 18;
+        private static readonly SolidColorBrush HighlightBrush = FrozenBrush(Color.FromRgb(232, 89, 12));
+
+        private static SolidColorBrush FrozenBrush(Color colour)
+        {
+            var brush = new SolidColorBrush(colour);
+            brush.Freeze();
+            return brush;
+        }
+
+        /// <summary>
         /// The points on screen now: those the point layer draws, while it is on the canvas. Hidden points (grey dots
         /// with Hide Grey Dots on) are not among them, and a view drawn as a message frame (an embedding that could not
         /// be computed) has none. Reads only.
@@ -332,6 +348,8 @@ namespace SCPBrowser
         private void SelectEmbeddingFor(ProteomicsData data, ScatterPlotOptions options)
         {
             _hvpProteinIds = HvpIdsOf(options);
+            if (!ReferenceEquals(data, _currentData))
+                _highlightedRuns.Clear();
             _currentData = data;
             _currentOptions = options;
             if (data == null || options == null || !(options.UsePcaView || options.UseUmapView))
@@ -484,6 +502,7 @@ namespace SCPBrowser
                 point.IsHidden = _hideUnselected;
             }
             _pointLayer.InvalidateVisual();
+            SyncHighlightRing(point);
         }
 
         public void ApplyModuleScores(IReadOnlyList<ModuleScore>? scores)
@@ -603,6 +622,8 @@ namespace SCPBrowser
                     point.IsHidden = hide;
             }
             _pointLayer.InvalidateVisual();
+            foreach (var point in _highlightRingOf.Keys)
+                SyncHighlightRing(point);
         }
 
         /// <summary>
@@ -720,6 +741,7 @@ namespace SCPBrowser
                     Panel.SetZIndex(_overlay, 1);
                 }
                 _hoverRing.Visibility = Visibility.Collapsed;
+                PlaceHighlightRings();
                 PlotCanvas.Children.Add(_overlay);
 
                 if (data == null || options == null || data.PeptideCountPerFile.Count == 0)
@@ -1198,19 +1220,54 @@ namespace SCPBrowser
             RaiseSelectionChanged(_dataPoints.ToList());
         }
 
+        /// <summary>
+        /// Rings the points of <paramref name="runNames"/> on the overlay (a row clicked in the Selected Points grid);
+        /// null or empty takes the rings away. No point changes colour, size or selection. The rings follow their runs
+        /// through a redraw, show only while their point is shown (a point hidden in place, by Hide Grey Dots or a legend
+        /// untick, loses its ring until it is shown again), and go when other data is drawn.
+        /// </summary>
         public void HighlightPoints(List<string> runNames)
         {
-            if (runNames == null || runNames.Count == 0)
-            {
-                ClearHoverEffect();
-                return;
-            }
+            _highlightedRuns.Clear();
+            if (runNames != null)
+                _highlightedRuns.AddRange(runNames.Where(run => !string.IsNullOrEmpty(run)));
+            PlaceHighlightRings();
+        }
 
-            foreach (var point in _dataPoints)
+        /// <summary>The runs ringed now.</summary>
+        public IReadOnlyList<string> HighlightedRuns => _highlightedRuns;
+
+        private void PlaceHighlightRings()
+        {
+            foreach (var ring in _highlightRingOf.Values)
+                _overlay.Children.Remove(ring);
+            _highlightRingOf.Clear();
+            if (_highlightedRuns.Count == 0)
+                return;
+
+            var wanted = new HashSet<string>(_highlightedRuns, StringComparer.Ordinal);
+            foreach (var point in _dataPoints.Where(p => p.RunName != null && wanted.Contains(p.RunName)))
             {
-                bool isHighlighted = runNames.Contains(point.RunName);
-                ApplySelectionStyling(point, isHighlighted);
+                var ring = new Ellipse
+                {
+                    Width = HighlightRingDiameter,
+                    Height = HighlightRingDiameter,
+                    Stroke = HighlightBrush,
+                    StrokeThickness = 2,
+                };
+                Canvas.SetLeft(ring, point.XScreen - HighlightRingDiameter / 2);
+                Canvas.SetTop(ring, point.YScreen - HighlightRingDiameter / 2);
+                _overlay.Children.Add(ring);
+                _highlightRingOf[point] = ring;
+                SyncHighlightRing(point);
             }
+        }
+
+        /// <summary>Shows the ring of <paramref name="point"/>, if it has one, exactly while the point itself is shown.</summary>
+        private void SyncHighlightRing(DataPoint point)
+        {
+            if (_highlightRingOf.TryGetValue(point, out var ring))
+                ring.Visibility = point.IsHidden ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void DrawChart(ProteomicsData data, ScatterPlotOptions options)
@@ -1315,6 +1372,7 @@ namespace SCPBrowser
             PlotCanvas.Children.Add(_pointLayer);
             _pointLayer.Show(_dataPoints);
             _pointGrid = new PointGrid(_dataPoints, HoverTolerance);
+            PlaceHighlightRings();
         }
 
         private void DrawPcaChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
@@ -2153,6 +2211,58 @@ namespace SCPBrowser
             image.Render(figure);
             image.Freeze();
             return image;
+        }
+
+        /// <summary>
+        /// The export figure as SVG: the same header, plot and legend Save Image writes, with the plot drawn as vectors
+        /// from the canvas's own elements (numbers in their exported form, without the hover ring). Null when the plot
+        /// has no size.
+        /// </summary>
+        public string BuildExportSvg()
+        {
+            var figure = BuildExportFigure();
+            if (figure == null)
+                return null;
+            var plotImage = ((Panel)figure).Children.OfType<Image>().Single();
+            var previousRing = _hoverRing.Visibility;
+            _hoverRing.Visibility = Visibility.Collapsed;
+            var restoreLabels = ExportLabel.Apply(PlotCanvas, new List<string>());
+            try
+            {
+                return PlotSvg.Write(figure, plotImage, PlotCanvas);
+            }
+            finally
+            {
+                restoreLabels();
+                _hoverRing.Visibility = previousRing;
+            }
+        }
+
+        private void MenuSavePlotSvg_Click(object sender, RoutedEventArgs e)
+        {
+            if (PlotCanvas.ActualWidth <= 0 || PlotCanvas.ActualHeight <= 0)
+                return;
+
+            var dlg = new SaveFileDialog
+            {
+                Filter = "SVG Image|*.svg",
+                DefaultExt = ".svg",
+                FileName = "plot"
+            };
+            if (dlg.ShowDialog() != true)
+                return;
+
+            try
+            {
+                var svg = BuildExportSvg();
+                if (svg != null)
+                    File.WriteAllText(dlg.FileName, svg, new System.Text.UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to save the SVG: {ex.Message}", "Save Error",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         private void MenuCopyPlotImage_Click(object sender, RoutedEventArgs e)

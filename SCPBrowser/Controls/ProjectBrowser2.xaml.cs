@@ -167,6 +167,22 @@ namespace SCPBrowser
             _omicChanged = true;
         }
 
+        /// <summary>
+        /// Forgets the open project: the browser is collapsed and let go of its database, so nothing edited in it after a
+        /// switch (a key marker, a prior weight, a negative control) can reach the project that went. Opening it again
+        /// binds it to the new project. Negative-control edits not applied are discarded with the project. Registered as
+        /// the browser's reset for a project switch.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            Visibility = Visibility.Collapsed;
+            if (ConditionsBrowser.HasPendingNegativeControlChanges)
+                ConditionsBrowser.DiscardNegativeControlChanges();
+            _databasePath = null;
+            _projectDbService = null;
+            _omicChanged = false;
+        }
+
         public async Task ShowWithDatabaseAsync(string databasePath)
         {
 

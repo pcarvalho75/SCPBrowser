@@ -47,20 +47,35 @@ public class SyncScenarioTests(ITestOutputHelper output)
         return v;
     }
 
-    [Fact]
-    public void ChecksPassOnViewsThatAgree()
+    private static ViewState Closed(string name) => new() { View = name, Facts = { ["open"] = "False" } };
+
+    // Five views that agree: r3 excluded by hand and greyed, r4 outside the protein range in Protein Groups only.
+    private static List<ViewState> Agreeing()
     {
-        var plates = new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1", ["r3"] = "P2" };
-        var views = new List<ViewState>
-        {
+        var plates = new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1", ["r3"] = "P2", ["r4"] = "P2" };
+        return
+        [
             View("Explorer", ["r1", "r2", "r3"], greyed: ["r3"], byHand: ["r3"], plates: plates, selected: ["r1", "r3"],
                 facts: new Dictionary<string, string> { ["viewMode"] = "UMAP", ["colourMode"] = "Plate" }),
             View("Protein Groups", ["r1", "r2", "r3", "r4"], greyed: ["r3", "r4"], byHand: ["r3"], plates: plates,
                 facts: new Dictionary<string, string> { ["proteinCutoff"] = "800", ["proteinCutoffBox"] = "800", ["upperProteinCutoff"] = "99999", ["upperProteinCutoffBox"] = "99999" }),
             View("Protein Matrix", ["r1", "r2"]),
-            View("Export", ["r9"], facts: new Dictionary<string, string> { ["open"] = "False" }),
-        };
-        foreach (var check in new[] { "included", "excludedByHand", "plates", "cutoffs", "selection", "greyed:r3", "cutoffValue:800", "view:UMAP", "colour:Plate" })
+            Closed("Project Browser"),
+            Closed("Export"),
+        ];
+    }
+
+    [Fact]
+    public void ChecksPassOnViewsThatAgree()
+    {
+        var views = Agreeing();
+        foreach (var check in new[] { "included", "excludedByHand", "plates", "cutoffs", "selection", "greyed:r3", "kept:r1", "notShown:r9",
+                                      "inSet:Explorer:excludedByHand:r3", "cutoffValue:800", "upperCutoffValue:99999", "view:UMAP", "colour:Plate" })
+            Assert.Empty(SyncChecks.Evaluate("s", check, views));
+
+        views[4] = View("Export", ["r1", "r2"], byHand: ["r3"], plates: new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1" },
+            facts: new Dictionary<string, string> { ["open"] = "True" });
+        foreach (var check in new[] { "included", "excludedByHand", "plates", "selection", "open:Export" })
             Assert.Empty(SyncChecks.Evaluate("s", check, views));
     }
 
@@ -69,22 +84,72 @@ public class SyncScenarioTests(ITestOutputHelper output)
     {
         var views = new List<ViewState>
         {
-            View("Explorer", ["r1", "r2"], byHand: ["r2"], greyed: ["r2"], plates: new Dictionary<string, string> { ["r1"] = "P1" }, selected: ["r1", "r7"],
-                facts: new Dictionary<string, string> { ["viewMode"] = "PeptideTic" }),
-            View("Protein Groups", ["r1", "r2"], byHand: [], plates: new Dictionary<string, string> { ["r1"] = "P2" },
-                facts: new Dictionary<string, string> { ["proteinCutoff"] = "1500", ["proteinCutoffBox"] = "800" }),
+            View("Explorer", ["r1", "r2"], byHand: ["r2"], greyed: ["r2"], plates: new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1" },
+                selected: ["r1", "r7"], facts: new Dictionary<string, string> { ["viewMode"] = "PeptideTic", ["colourMode"] = "Plate" }),
+            View("Protein Groups", ["r1", "r2"], byHand: [], plates: new Dictionary<string, string> { ["r1"] = "P2", ["r2"] = "P1" },
+                facts: new Dictionary<string, string> { ["proteinCutoff"] = "1500", ["proteinCutoffBox"] = "800", ["upperProteinCutoff"] = "99999", ["upperProteinCutoffBox"] = "99999" }),
             View("Protein Matrix", ["r1", "r2", "r3"]),
+            Closed("Project Browser"),
+            Closed("Export"),
         };
 
-        Assert.Equal(["s | included | Protein Groups vs Explorer", "s | included | Protein Matrix vs Explorer"],
-            SyncChecks.Evaluate("s", "included", views).Select(f => f.Id));
-        Assert.Equal(["s | excludedByHand | Protein Groups vs Explorer"], SyncChecks.Evaluate("s", "excludedByHand", views).Select(f => f.Id));
-        Assert.Equal(["s | plates | Explorer vs Protein Groups"], SyncChecks.Evaluate("s", "plates", views).Select(f => f.Id));
-        Assert.Equal(["s | cutoffs | Protein Groups proteinCutoff vs proteinCutoffBox"], SyncChecks.Evaluate("s", "cutoffs", views).Select(f => f.Id));
-        Assert.Single(SyncChecks.Evaluate("s", "view:UMAP", views));
-        Assert.Single(SyncChecks.Evaluate("s", "plateNamed:P1", views));
-        Assert.Equal(["s | selection | Explorer"], SyncChecks.Evaluate("s", "selection", views).Select(f => f.Id));
-        Assert.Equal(["s | greyed:r1 | Explorer", "s | greyed:r1 | Protein Groups"], SyncChecks.Evaluate("s", "greyed:r1", views).Select(f => f.Id));
+        string[] Ids(string check) => SyncChecks.Evaluate("s", check, views).Select(f => f.Id).ToArray();
+        Assert.Equal(["s | included | Protein Groups vs Explorer", "s | included | Protein Matrix vs Explorer"], Ids("included"));
+        Assert.Equal(["s | excludedByHand | Protein Groups vs Explorer"], Ids("excludedByHand"));
+        Assert.Equal(["s | plates | Explorer vs Protein Groups"], Ids("plates"));
+        Assert.Equal(["s | cutoffs | Protein Groups proteinCutoff vs proteinCutoffBox"], Ids("cutoffs"));
+        Assert.Equal(["s | cutoffValue:1500 | Protein Groups proteinCutoffBox"], Ids("cutoffValue:1500"));
+        Assert.Equal(["s | view:UMAP | Explorer viewMode"], Ids("view:UMAP"));
+        Assert.Equal(["s | plateNamed:P1 | Protein Groups"], Ids("plateNamed:P1"));
+        Assert.Equal(["s | selection | Explorer"], Ids("selection"));
+        Assert.Equal(["s | greyed:r1 | Explorer", "s | greyed:r1 | Protein Groups"], Ids("greyed:r1"));
+        Assert.Equal(["s | kept:r2 | Explorer"], Ids("kept:r2"));
+        Assert.Equal(["s | notShown:r1 | Explorer", "s | notShown:r1 | Protein Groups"], Ids("notShown:r1"));
+        Assert.Equal(["s | inSet:Explorer:excludedByHand:r1 | Explorer excludedByHand"], Ids("inSet:Explorer:excludedByHand:r1"));
+        Assert.Equal(["s | open:Export | Export"], Ids("open:Export"));
+    }
+
+    [Fact]
+    public void AMissingViewOrFieldIsAFailureNotASkip()
+    {
+        // No Explorer at all.
+        var noExplorer = Agreeing().Where(v => v.View != "Explorer").ToList();
+        Assert.Contains("s | included | Explorer missing", SyncChecks.Evaluate("s", "included", noExplorer).Select(f => f.Id));
+        Assert.Contains("s | greyed:r3 | Explorer missing", SyncChecks.Evaluate("s", "greyed:r3", noExplorer).Select(f => f.Id));
+        Assert.Contains("s | view:UMAP | Explorer missing", SyncChecks.Evaluate("s", "view:UMAP", noExplorer).Select(f => f.Id));
+
+        // The Protein Matrix holds no data.
+        var emptyMatrix = Agreeing();
+        emptyMatrix[2] = new ViewState { View = "Protein Matrix", HasData = false };
+        Assert.Contains("s | included | Protein Matrix missing", SyncChecks.Evaluate("s", "included", emptyMatrix).Select(f => f.Id));
+
+        // Protein Groups without its hand-excluded list, and without its cutoff facts.
+        var bare = Agreeing();
+        bare[1].RunSets.Remove("excludedByHand");
+        bare[1].Facts.Clear();
+        Assert.Contains("s | excludedByHand | Protein Groups excludedByHand missing", SyncChecks.Evaluate("s", "excludedByHand", bare).Select(f => f.Id));
+        Assert.Equal(["s | cutoffs | Protein Groups proteinCutoff missing", "s | cutoffs | Protein Groups proteinCutoffBox missing",
+                      "s | cutoffs | Protein Groups upperProteinCutoff missing", "s | cutoffs | Protein Groups upperProteinCutoffBox missing"],
+            SyncChecks.Evaluate("s", "cutoffs", bare).Select(f => f.Id));
+        Assert.NotEmpty(SyncChecks.Evaluate("s", "cutoffValue:800", bare));
+
+        // An open Project Browser that lost every plate name: both plate checks fail on it, none passes by skipping it.
+        var noPlates = Agreeing();
+        noPlates[3] = View("Project Browser", ["r1", "r2"], byHand: ["r3"], facts: new Dictionary<string, string> { ["open"] = "True" });
+        Assert.Contains("s | plates | Project Browser plates missing", SyncChecks.Evaluate("s", "plates", noPlates).Select(f => f.Id));
+        Assert.Contains("s | plateNamed:P1 | Project Browser plates missing", SyncChecks.Evaluate("s", "plateNamed:P1", noPlates).Select(f => f.Id));
+
+        // An open export panel with no data, and a view missing from the dump.
+        var openEmpty = Agreeing();
+        openEmpty[4] = new ViewState { View = "Export", HasData = false, Facts = { ["open"] = "True" } };
+        Assert.Contains("s | included | Export missing", SyncChecks.Evaluate("s", "included", openEmpty).Select(f => f.Id));
+        Assert.Contains("s | open:Export | Export", SyncChecks.Evaluate("s", "open:Export", openEmpty).Select(f => f.Id));
+        var noBrowser = Agreeing().Where(v => v.View != "Project Browser").ToList();
+        Assert.Contains("s | excludedByHand | Project Browser missing", SyncChecks.Evaluate("s", "excludedByHand", noBrowser).Select(f => f.Id));
+
+        // A run set that is not in the dump.
+        Assert.Equal(["s | inSet:Explorer:contaminantRatio:r1 | Explorer contaminantRatio missing"],
+            SyncChecks.Evaluate("s", "inSet:Explorer:contaminantRatio:r1", Agreeing()).Select(f => f.Id));
     }
 
     /// <summary>

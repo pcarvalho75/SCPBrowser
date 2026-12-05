@@ -13,7 +13,7 @@ namespace SCPBrowser.Tests.Scenarios;
 public sealed class SyncScenarioFile
 {
     public double TimeLimitMinutes { get; set; } = 10;
-    public SecondProject SecondProject { get; set; } = new();
+    public ScenarioProjects Projects { get; set; } = new();
     public List<SyncScenario> Scenarios { get; set; } = new();
     /// <summary>The equalities that fail today, as <see cref="SyncChecks.Failure.Id"/> gives them.</summary>
     public List<string> RedList { get; set; } = new();
@@ -34,11 +34,13 @@ public sealed class SyncScenarioFile
         ?? throw new InvalidOperationException($"{path} is empty.");
 }
 
-/// <summary>How project B differs from project A, a second copy of GroundTruth2.</summary>
-public sealed class SecondProject
+/// <summary>The two copies of GroundTruth2: the contaminants flagged in A, and how B differs from A.</summary>
+public sealed class ScenarioProjects
 {
     public string PlateName { get; set; } = "Second plate";
     public int ProteinCutoff { get; set; } = 2000;
+    /// <summary>Protein groups flagged as contaminants in project A before it is opened (gene names in GroundTruth2).</summary>
+    public List<string> ContaminantsOfA { get; set; } = new();
 }
 
 public sealed class SyncScenario
@@ -52,7 +54,8 @@ public sealed class SyncScenario
 /// <summary>
 /// The equalities a dump of every view must satisfy after a user switch. Each failing equality is named by scenario,
 /// check and the two views (or the view and the value) that disagree, so a report and a red list can be compared
-/// line by line.
+/// line by line. A check never passes by skipping: a view it needs that is missing from the dump, has no data, or lacks
+/// the field the check reads is a failure of its own ("... | missing").
 /// </summary>
 public static class SyncChecks
 {
@@ -61,12 +64,22 @@ public static class SyncChecks
         public string Id => $"{Scenario} | {Check} | {Where}";
     }
 
-    public static readonly string[] Known = ["included", "excludedByHand", "plates", "cutoffs", "selection", "view:", "colour:", "plateNamed:", "cutoffValue:", "greyed:"];
+    /// <summary>
+    /// Check names; the ones ending in ':' take a value. included, excludedByHand, plates, cutoffs and selection compare
+    /// views; cutoffValue, upperCutoffValue, view, colour, plateNamed, open, greyed, kept, notShown and inSet
+    /// (view:set:run) check that a switch reached the views it should.
+    /// </summary>
+    public static readonly string[] Known =
+    [
+        "included", "excludedByHand", "plates", "cutoffs", "selection", "view:", "colour:", "plateNamed:", "cutoffValue:",
+        "upperCutoffValue:", "greyed:", "kept:", "notShown:", "inSet:", "open:",
+    ];
+
+    // Views that always hold the project's data once it is open; the other two hold it once opened.
+    private static readonly string[] Always = ["Explorer", "Protein Groups", "Protein Matrix"];
 
     public static bool IsKnown(string check) =>
         Known.Any(k => k.EndsWith(':') ? check.StartsWith(k, StringComparison.Ordinal) && check.Length > k.Length : check == k);
-
-    private static ViewState? Find(IReadOnlyList<ViewState> views, string name) => views.FirstOrDefault(v => v.View == name);
 
     private static bool Open(ViewState v) => !v.Facts.TryGetValue("open", out var open) || open == "True";
 
@@ -88,98 +101,193 @@ public static class SyncChecks
         var failures = new List<Failure>();
         void Fail(string where, string detail) => failures.Add(new Failure(scenario, check, where, detail));
 
-        var explorer = Find(views, "Explorer");
-        var groups = Find(views, "Protein Groups");
+        // The view, with data; a failure "<view> missing" when the dump lacks it or it holds no data.
+        ViewState? Need(string name)
+        {
+            var v = views.FirstOrDefault(x => x.View == name);
+            if (v == null) { Fail($"{name} missing", "the view is not in the dump"); return null; }
+            if (!v.HasData) { Fail($"{name} missing", "the view holds no data"); return null; }
+            return v;
+        }
 
-        if (check == "included")
+        // The views a comparison reads: the three that always hold data, and the Project Browser and the export panel
+        // when they are open (open with no data is a failure). The Project Browser takes part only where asked.
+        List<ViewState> Compared(bool withProjectBrowser)
         {
-            if (explorer == null || !explorer.HasData) { Fail("Explorer", "the Explorer has no data"); return failures; }
-            var reference = Included(explorer);
-            foreach (var v in views.Where(v => v.View is "Protein Groups" or "Protein Matrix" or "Export" && v.HasData && Open(v)))
+            var list = new List<ViewState>();
+            foreach (string name in Always)
+                if (Need(name) is { } v) list.Add(v);
+            foreach (string name in withProjectBrowser ? new[] { "Project Browser", "Export" } : new[] { "Export" })
             {
-                var other = Included(v);
-                if (!other.SetEquals(reference))
-                    Fail($"{v.View} vs Explorer", $"{other.Count} runs against {reference.Count}: {Differ(other, reference)}");
-            }
-        }
-        else if (check == "excludedByHand")
-        {
-            var lists = views.Where(v => v.HasData && Open(v) && v.RunSets.ContainsKey("excludedByHand")).ToList();
-            var first = lists.FirstOrDefault();
-            foreach (var v in lists.Skip(1))
-                if (!v.RunSets["excludedByHand"].SequenceEqual(first!.RunSets["excludedByHand"]))
-                    Fail($"{v.View} vs {first.View}",
-                        $"{v.RunSets["excludedByHand"].Count} against {first.RunSets["excludedByHand"].Count}: {Differ(v.RunSets["excludedByHand"], first.RunSets["excludedByHand"])}");
-        }
-        else if (check == "plates")
-        {
-            var withPlates = views.Where(v => v.HasData && Open(v) && v.PlateOfRun.Count > 0).ToList();
-            for (int i = 0; i < withPlates.Count; i++)
-                for (int j = i + 1; j < withPlates.Count; j++)
+                var v = views.FirstOrDefault(x => x.View == name);
+                if (v == null) { Fail($"{name} missing", "the view is not in the dump"); continue; }
+                if (v.Facts.TryGetValue("open", out var open) && open == "True")
                 {
-                    var a = withPlates[i];
-                    var b = withPlates[j];
-                    var wrong = a.PlateOfRun.Where(kv => b.PlateOfRun.TryGetValue(kv.Key, out var name) && name != kv.Value)
-                        .Select(kv => $"{kv.Key}: {kv.Value} / {b.PlateOfRun[kv.Key]}").ToList();
-                    if (wrong.Count > 0)
-                        Fail($"{a.View} vs {b.View}", $"{wrong.Count} runs named differently, e.g. {string.Join("; ", wrong.Take(2))}");
+                    if (!v.HasData) Fail($"{name} missing", "open, but it holds no data");
+                    else list.Add(v);
                 }
-        }
-        else if (check == "cutoffs")
-        {
-            if (groups == null) { Fail("Protein Groups", "no Protein Groups view"); return failures; }
-            foreach (var (histogram, box) in new[] { ("proteinCutoff", "proteinCutoffBox"), ("upperProteinCutoff", "upperProteinCutoffBox") })
-            {
-                groups.Facts.TryGetValue(histogram, out var h);
-                groups.Facts.TryGetValue(box, out var s);
-                if (h != s)
-                    Fail($"Protein Groups {histogram} vs {box}", $"{h} against {s}");
             }
+            return list;
         }
-        else if (check.StartsWith("cutoffValue:", StringComparison.Ordinal))
+
+        string? Fact(ViewState v, string key)
         {
-            string want = check["cutoffValue:".Length..];
-            if (groups == null || !groups.Facts.TryGetValue("proteinCutoffBox", out var box) || box != want)
-                Fail("Protein Groups proteinCutoffBox", $"{(groups != null && groups.Facts.TryGetValue("proteinCutoffBox", out var b) ? b : "none")} against {want}");
+            if (v.Facts.TryGetValue(key, out var value)) return value;
+            Fail($"{v.View} {key} missing", "the dump has no such fact");
+            return null;
         }
-        else if (check.StartsWith("view:", StringComparison.Ordinal) || check.StartsWith("colour:", StringComparison.Ordinal))
+
+        string[] Args(int n)
         {
-            bool view = check.StartsWith("view:", StringComparison.Ordinal);
-            string want = check[(check.IndexOf(':') + 1)..];
-            string fact = view ? "viewMode" : "colourMode";
-            string? got = explorer != null && explorer.Facts.TryGetValue(fact, out var g) ? g : null;
-            if (got != want)
-                Fail($"Explorer {fact}", $"{got ?? "none"} against {want}");
+            var parts = check[(check.IndexOf(':') + 1)..].Split(':', n);
+            return parts.Length == n ? parts : [];
         }
-        else if (check == "selection")
+
+        string name = check.Contains(':') ? check[..(check.IndexOf(':') + 1)] : check;
+        switch (name)
         {
-            foreach (var v in views.Where(v => v.HasData && Open(v)))
+            case "included":
             {
-                var hidden = v.RunsSelected.Except(v.RunsShown, StringComparer.Ordinal).ToList();
-                if (hidden.Count > 0)
-                    Fail(v.View, $"{hidden.Count} selected runs it does not show, e.g. {string.Join(", ", hidden.Take(2))}");
+                var compared = Compared(withProjectBrowser: false);
+                var explorer = compared.FirstOrDefault(v => v.View == "Explorer");
+                if (explorer == null) break;
+                var reference = Included(explorer);
+                foreach (var v in compared.Where(v => v != explorer))
+                {
+                    var other = Included(v);
+                    if (!other.SetEquals(reference))
+                        Fail($"{v.View} vs Explorer", $"{other.Count} runs against {reference.Count}: {Differ(other, reference)}");
+                }
+                break;
             }
-        }
-        else if (check.StartsWith("greyed:", StringComparison.Ordinal))
-        {
-            string run = check["greyed:".Length..];
-            foreach (var v in views.Where(v => v.View is "Explorer" or "Protein Groups" && v.HasData))
-                if (Included(v).Contains(run))
-                    Fail(v.View, $"{run} is shown and not greyed out");
-        }
-        else if (check.StartsWith("plateNamed:", StringComparison.Ordinal))
-        {
-            string want = check["plateNamed:".Length..];
-            foreach (var v in views.Where(v => v.HasData && Open(v) && v.PlateOfRun.Count > 0))
+            case "excludedByHand":
             {
-                var other = v.PlateOfRun.Values.Where(n => n != want).Distinct().ToList();
-                if (other.Count > 0)
-                    Fail(v.View, $"names {string.Join(", ", other.Take(3))} instead of {want}");
+                var lists = new List<ViewState>();
+                foreach (var v in Compared(withProjectBrowser: true).Where(v => v.View != "Protein Matrix"))
+                {
+                    if (v.RunSets.ContainsKey("excludedByHand")) lists.Add(v);
+                    else Fail($"{v.View} excludedByHand missing", "the view lists no hand exclusions");
+                }
+                foreach (var v in lists.Skip(1))
+                    if (!v.RunSets["excludedByHand"].SequenceEqual(lists[0].RunSets["excludedByHand"]))
+                        Fail($"{v.View} vs {lists[0].View}",
+                            $"{v.RunSets["excludedByHand"].Count} against {lists[0].RunSets["excludedByHand"].Count}: {Differ(v.RunSets["excludedByHand"], lists[0].RunSets["excludedByHand"])}");
+                break;
             }
-        }
-        else
-        {
-            Fail("scenario file", "unknown check");
+            case "plates":
+            case "plateNamed:":
+            {
+                // Every view that names plates must name the plate of each run it shows.
+                var withPlates = new List<ViewState>();
+                foreach (var v in Compared(withProjectBrowser: true).Where(v => v.View != "Protein Matrix"))
+                {
+                    var unnamed = v.RunsShown.Where(r => !v.PlateOfRun.ContainsKey(r)).ToList();
+                    if (unnamed.Count > 0)
+                        Fail($"{v.View} plates missing", $"{unnamed.Count} shown runs have no plate name, e.g. {string.Join(", ", unnamed.Take(2))}");
+                    withPlates.Add(v);
+                }
+                if (name == "plateNamed:")
+                {
+                    string want = check["plateNamed:".Length..];
+                    foreach (var v in withPlates)
+                    {
+                        var other = v.PlateOfRun.Values.Where(n => n != want).Distinct().ToList();
+                        if (other.Count > 0)
+                            Fail(v.View, $"names {string.Join(", ", other.Take(3))} instead of {want}");
+                    }
+                    break;
+                }
+                for (int i = 0; i < withPlates.Count; i++)
+                    for (int j = i + 1; j < withPlates.Count; j++)
+                    {
+                        var a = withPlates[i];
+                        var b = withPlates[j];
+                        var wrong = a.PlateOfRun.Where(kv => b.PlateOfRun.TryGetValue(kv.Key, out var n) && n != kv.Value)
+                            .Select(kv => $"{kv.Key}: {kv.Value} / {b.PlateOfRun[kv.Key]}").ToList();
+                        if (wrong.Count > 0)
+                            Fail($"{a.View} vs {b.View}", $"{wrong.Count} runs named differently, e.g. {string.Join("; ", wrong.Take(2))}");
+                    }
+                break;
+            }
+            case "cutoffs":
+            {
+                if (Need("Protein Groups") is not { } groups) break;
+                foreach (var (histogram, box) in new[] { ("proteinCutoff", "proteinCutoffBox"), ("upperProteinCutoff", "upperProteinCutoffBox") })
+                {
+                    string? h = Fact(groups, histogram);
+                    string? s = Fact(groups, box);
+                    if (h != null && s != null && h != s)
+                        Fail($"Protein Groups {histogram} vs {box}", $"{h} against {s}");
+                }
+                break;
+            }
+            case "cutoffValue:":
+            case "upperCutoffValue:":
+            {
+                if (Need("Protein Groups") is not { } groups) break;
+                string want = check[name.Length..];
+                foreach (string key in name == "cutoffValue:" ? new[] { "proteinCutoff", "proteinCutoffBox" } : new[] { "upperProteinCutoff", "upperProteinCutoffBox" })
+                    if (Fact(groups, key) is string got && got != want)
+                        Fail($"Protein Groups {key}", $"{got} against {want}");
+                break;
+            }
+            case "selection":
+            {
+                foreach (var v in Compared(withProjectBrowser: true))
+                {
+                    var hidden = v.RunsSelected.Except(v.RunsShown, StringComparer.Ordinal).ToList();
+                    if (hidden.Count > 0)
+                        Fail(v.View, $"{hidden.Count} selected runs it does not show, e.g. {string.Join(", ", hidden.Take(2))}");
+                }
+                break;
+            }
+            case "greyed:":
+            case "kept:":
+            case "notShown:":
+            {
+                string run = check[name.Length..];
+                foreach (string view in new[] { "Explorer", "Protein Groups" })
+                {
+                    if (Need(view) is not { } v) continue;
+                    bool shown = v.RunsShown.Contains(run);
+                    bool kept = Included(v).Contains(run);
+                    if (name == "greyed:" && kept) Fail(view, $"{run} is shown and not greyed out");
+                    if (name == "kept:" && !kept) Fail(view, $"{run} is {(shown ? "greyed out" : "not shown")}");
+                    if (name == "notShown:" && shown) Fail(view, $"{run} is shown");
+                }
+                break;
+            }
+            case "inSet:":
+            {
+                var a = Args(3);
+                if (a.Length == 0) { Fail("scenario file", "inSet needs view:set:run"); break; }
+                if (Need(a[0]) is not { } v) break;
+                if (!v.RunSets.TryGetValue(a[1], out var set)) Fail($"{a[0]} {a[1]} missing", "the view has no such run set");
+                else if (!set.Contains(a[2])) Fail($"{a[0]} {a[1]}", $"{a[2]} is not in it ({set.Count} runs are)");
+                break;
+            }
+            case "open:":
+            {
+                string view = check[name.Length..];
+                var v = views.FirstOrDefault(x => x.View == view);
+                if (v == null) { Fail($"{view} missing", "the view is not in the dump"); break; }
+                if (Fact(v, "open") is string open && open != "True") Fail(view, "not open");
+                else if (!v.HasData) Fail(view, "open, but it holds no data");
+                break;
+            }
+            case "view:":
+            case "colour:":
+            {
+                if (Need("Explorer") is not { } explorer) break;
+                string want = check[name.Length..];
+                string fact = name == "view:" ? "viewMode" : "colourMode";
+                if (Fact(explorer, fact) is string got && got != want)
+                    Fail($"Explorer {fact}", $"{got} against {want}");
+                break;
+            }
+            default:
+                Fail("scenario file", "unknown check");
+                break;
         }
         return failures;
     }
@@ -196,11 +304,20 @@ internal static class SyncScenarioRunner
 
     private static readonly JsonSerializerOptions ReadReport = new() { PropertyNameCaseInsensitive = true };
 
-    /// <summary>Copies GroundTruth2 twice into <paramref name="folder"/>; the second copy gets its own plate name and cutoff.</summary>
-    public static (string A, string B) PrepareProjects(string folder, SecondProject second)
+    /// <summary>
+    /// Copies GroundTruth2 twice into <paramref name="folder"/>: A with the contaminants flagged, B with its own plate name
+    /// and saved protein cutoff.
+    /// </summary>
+    public static (string A, string B) PrepareProjects(string folder, ScenarioProjects second)
     {
         string a = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "A"));
         string b = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "B"));
+        if (second.ContaminantsOfA.Count > 0)
+        {
+            var db = new ProjectDatabaseService(a);
+            db.EnsureProteinContaminantsTableExistsAsync().GetAwaiter().GetResult();
+            db.SaveContaminantsAsync(new HashSet<string>(second.ContaminantsOfA, StringComparer.OrdinalIgnoreCase)).GetAwaiter().GetResult();
+        }
         using (var connection = new SqliteConnection($"Data Source={b}"))
         {
             connection.Open();
@@ -218,7 +335,7 @@ internal static class SyncScenarioRunner
 
     public static Outcome Run(SyncScenarioFile file, string folder)
     {
-        var (a, b) = PrepareProjects(folder, file.SecondProject);
+        var (a, b) = PrepareProjects(folder, file.Projects);
         var actions = new List<object>();
         foreach (var scenario in file.Scenarios)
         {

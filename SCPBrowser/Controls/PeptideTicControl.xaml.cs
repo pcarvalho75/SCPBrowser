@@ -2552,6 +2552,39 @@ namespace SCPBrowser
         /// </summary>
         public string NegativeControlTag { get; set; } = string.Empty;
 
+        /// <summary>
+        /// The counts the Explorer states, every one taken inside the data it shows: its files; those selected (the
+        /// selection less the runs excluded by hand, the cells the pie, the Selected Points tab and the analyses count);
+        /// those with a cell-type prediction (a prediction for a run the filters left out, or one without a type, does
+        /// not count, so this never exceeds the files); and the plates those files come from. The header and the state
+        /// dump read them here.
+        /// </summary>
+        public (int Files, int Selected, int WithPredictions, int Plates) ExplorerCounts()
+        {
+            if (_currentData == null)
+                return (0, 0, 0, 0);
+            var runs = _currentData.PeptideCountPerFile.Keys;
+            int withPredictions = _cellTypePredictions == null
+                ? 0
+                : runs.Count(run => _cellTypePredictions.TryGetValue(run, out var prediction) && prediction?.TopCellType != null);
+            var platePerFile = GeneratePlatePerFile();
+            int plates = runs.Select(run => platePerFile.TryGetValue(run, out var plate) ? plate : null)
+                .Where(plate => !string.IsNullOrEmpty(plate)).Distinct(StringComparer.Ordinal).Count();
+            int selected = ScatterPlot.DataPoints.Count(p => p.IsSelected && !_excludedRunNames.Contains(p.RunName));
+            return (runs.Count, selected, withPredictions, plates);
+        }
+
+        /// <summary>
+        /// Writes the Peptide/TIC header again after the selection changed in place (a lasso, a legend tick, a clear), so
+        /// its selected count stays the pie's. The embedding views state no such count.
+        /// </summary>
+        private void RefreshHeaderCounts()
+        {
+            if (_currentData == null || _lastHeaderOptions == null || _lastHeaderOptions.UsePcaView || _lastHeaderOptions.UseUmapView)
+                return;
+            UpdatePlotHeader(_currentData.PeptideCountPerFile.Count, _lastHeaderOptions);
+        }
+
         private void UpdatePlotHeader(int fileCount, ScatterPlotOptions options)
         {
             _lastHeaderOptions = options;
@@ -2573,22 +2606,22 @@ namespace SCPBrowser
             }
             else if (options.UseCellTypeColoring && _cellTypePredictions != null)
             {
-                int predictedCount = _cellTypePredictions.Count(p => p.Value.TopCellType != null);
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files, {predictedCount} with cell type predictions)";
+                var counts = ExplorerCounts();
+                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({counts.Selected} selected), {counts.WithPredictions} with cell type predictions)";
             }
             else if (options.UseBioConditionColoring && _currentData.BiologicalConditionPerFile.Count > 0)
             {
                 int conditionCount = _currentData.BiologicalConditionPerFile.Values.Where(c => !string.IsNullOrEmpty(c)).Distinct().Count();
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files, {conditionCount} biological conditions)";
+                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({ExplorerCounts().Selected} selected), {conditionCount} biological conditions)";
             }
             else if (options.UsePlateColoring && options.PlateColorMap != null && options.PlateColorMap.Count > 0)
             {
-                int plateCount = options.PlateColorMap.Count;
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files, {plateCount} plates)";
+                var counts = ExplorerCounts();
+                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({counts.Selected} selected), {counts.Plates} plates)";
             }
             else
             {
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files)";
+                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({ExplorerCounts().Selected} selected))";
             }
 
             // State how many proteins the embedding actually used. Which proteins enter PCA/UMAP is a methods-level
@@ -2978,6 +3011,7 @@ namespace SCPBrowser
             // exclusions). Fires on every selection change — unchecking a condition, lassoing, clearing — so the pie
             // always matches the Selected Points tab and the PLP export.
             UpdatePieChart(CurrentColoringMode());
+            RefreshHeaderCounts();
 
             // Detect if this is a lasso selection (polygon-based) or checkbox selection
             bool wasLassoActive = _isLassoActive;

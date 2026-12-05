@@ -2199,6 +2199,58 @@ namespace SCPBrowser
             return image;
         }
 
+        /// <summary>
+        /// The export figure as SVG: the same header, plot and legend Save Image writes, with the plot drawn as vectors
+        /// from the canvas's own elements (numbers in their exported form, without the hover ring). Null when the plot
+        /// has no size.
+        /// </summary>
+        public string BuildExportSvg()
+        {
+            var figure = BuildExportFigure();
+            if (figure == null)
+                return null;
+            var plotImage = ((Panel)figure).Children.OfType<Image>().Single();
+            var previousRing = _hoverRing.Visibility;
+            _hoverRing.Visibility = Visibility.Collapsed;
+            var restoreLabels = ExportLabel.Apply(PlotCanvas, new List<string>());
+            try
+            {
+                return PlotSvg.Write(figure, plotImage, PlotCanvas);
+            }
+            finally
+            {
+                restoreLabels();
+                _hoverRing.Visibility = previousRing;
+            }
+        }
+
+        private void MenuSavePlotSvg_Click(object sender, RoutedEventArgs e)
+        {
+            if (PlotCanvas.ActualWidth <= 0 || PlotCanvas.ActualHeight <= 0)
+                return;
+
+            var dlg = new SaveFileDialog
+            {
+                Filter = "SVG Image|*.svg",
+                DefaultExt = ".svg",
+                FileName = "plot"
+            };
+            if (dlg.ShowDialog() != true)
+                return;
+
+            try
+            {
+                var svg = BuildExportSvg();
+                if (svg != null)
+                    File.WriteAllText(dlg.FileName, svg, new System.Text.UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to save the SVG: {ex.Message}", "Save Error",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void MenuCopyPlotImage_Click(object sender, RoutedEventArgs e)
         {
             try

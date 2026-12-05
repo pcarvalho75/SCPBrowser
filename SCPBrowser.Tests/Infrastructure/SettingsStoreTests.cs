@@ -1,6 +1,7 @@
 using System.Configuration;
 using System.Reflection;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using SCPBrowser.Controls;
 
@@ -10,8 +11,10 @@ namespace SCPBrowser.Tests.Infrastructure;
 /// A test process keeps the application's user settings to itself. The default store is one user.config file whose
 /// path depends only on the test host executable, so every test process on the machine would read and write the same
 /// file: a run holding it made another run's first settings read throw, and a value saved by one run was read by the
-/// next.
+/// next. The settings are one object per process, so these tests run alone: another test changing a setting while
+/// one of these reads it back would make the read meaningless.
 /// </summary>
+[Collection(RunsAloneCollection.Name)]
 public class SettingsStoreTests
 {
     private const string Threshold = "ClassificationConfidenceThreshold";
@@ -51,18 +54,20 @@ public class SettingsStoreTests
         double mine = 0.05 * (1 + Environment.ProcessId % 19);
         if (Math.Abs((double)settings[Threshold] - mine) < 1e-9) mine = mine >= 0.5 ? mine - 0.05 : mine + 0.05;
 
-        Sta.Run(() =>
+        // A drag of the Explorer's confidence slider: the control saves the threshold when the drag ends.
+        var (setting, stored) = Sta.Run(() =>
         {
             var control = new PeptideTicControl();
             control.SetCellTypePredictions(TwoPredictions(), new Dictionary<string, Color> { ["TypeA"] = Colors.SteelBlue, ["TypeB"] = Colors.IndianRed });
-            ((Slider)control.FindName("ConfidenceThresholdSlider")).Value = mine;
+            var slider = (Slider)control.FindName("ConfidenceThresholdSlider");
+            slider.RaiseEvent(new DragStartedEventArgs(0, 0));
+            slider.Value = mine;
+            slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
+            return ((double)settings[Threshold], (double)StoredValue(settings, Threshold));
         });
-        // The slider saves once it has been quiet for 250 ms.
-        Thread.Sleep(450);
-        Sta.WaitForIdle();
 
-        Assert.Equal(mine, (double)settings[Threshold], 9);
-        Assert.Equal(mine, (double)StoredValue(settings, Threshold), 9);
+        Assert.Equal(mine, setting, 9);
+        Assert.Equal(mine, stored, 9);
     }
 
     private static Dictionary<string, CellTypePredictionResult> TwoPredictions()

@@ -83,10 +83,18 @@ namespace SCPBrowser.Tests.Plot
 
         private static async Task SettleAsync(PeptideTicControl control)
         {
-            await Task.Delay(400); // the saves are fire and forget
             Sta.WaitForIdle();
             await Sta.RunAsync(() => control.WhenChartIdleAsync());
         }
+
+        /// <summary>
+        /// Waits until <paramref name="key"/> holds exactly <paramref name="unticked"/>: the legend saves are not
+        /// awaited by the control, so a test waits for what they write.
+        /// </summary>
+        private static Task SavedAsync(ProjectDatabaseService db, string key, params string[] unticked) =>
+            Eventually.UntilAsync(async () =>
+                PeptideTicControl.ParseLegendValues(await db.GetSettingAsync(key)).ToHashSet().SetEquals(unticked),
+                $"{key} to hold {string.Join(" + ", unticked)}");
 
         [Fact]
         public async Task CommaInACellType_StaysTickedAfterReopen_AndALaterConditionOpensTicked()
@@ -95,8 +103,10 @@ namespace SCPBrowser.Tests.Plot
             var first = await OpenAsync(db, Data(("A", 10), ("B", 10)));
             Sta.Run(() => Untick(first, "CellType", "B cell"));
             await SettleAsync(first);
+            await SavedAsync(db, PeptideTicControl.UntickedCellTypesKey, "B cell");
             Sta.Run(() => Untick(first, "BioCondition", "B"));
             await SettleAsync(first);
+            await SavedAsync(db, PeptideTicControl.UntickedBioConditionsKey, "B");
 
             // Reopen after a third condition was imported.
             var reopened = await OpenAsync(db, Data(("A", 10), ("B", 10), ("C", 6)));
@@ -121,6 +131,7 @@ namespace SCPBrowser.Tests.Plot
             var control = await OpenAsync(db, Data(("A", 10), ("B", 10)));
             await Sta.RunAsync(() => control.RestoreLegendStateAsync(db));
             await SettleAsync(control);
+            await SavedAsync(db, PeptideTicControl.UntickedBioConditionsKey, "B");
 
             var (types, conditions) = Sta.Run(() => (control.CheckedCellTypes.OrderBy(x => x).ToList(), control.CheckedBioConditions.ToList()));
             Assert.Equal(new[] { "B cell", CommaType }.OrderBy(x => x), types);
@@ -141,6 +152,7 @@ namespace SCPBrowser.Tests.Plot
             var control = await OpenAsync(db, Data(("A", 10), ("B", 10)));
             await Sta.RunAsync(() => control.RestoreLegendStateAsync(db));
             await SettleAsync(control);
+            await SavedAsync(db, PeptideTicControl.UntickedBioConditionsKey, "B");
 
             Assert.Equal("B", await db.GetSettingAsync(PeptideTicControl.UntickedBioConditionsKey));
             Assert.Equal("True", await db.GetSettingAsync("HideGreyDots"));
@@ -168,9 +180,11 @@ namespace SCPBrowser.Tests.Plot
             await Sta.RunAsync(() => first.WhenChartIdleAsync());
             await Sta.RunAsync(() => first.RestoreLegendStateAsync(db));
             await SettleAsync(first);
+            await SavedAsync(db, PeptideTicControl.UntickedBioConditionsKey, "B");
             // A later save, from any legend action, must not write over the waiting list either.
             Sta.Run(() => Untick(first, "BioCondition", "A"));
             await SettleAsync(first);
+            await SavedAsync(db, PeptideTicControl.UntickedBioConditionsKey, "A", "B");
 
             Assert.Null(await db.GetSettingAsync(PeptideTicControl.UntickedCellTypesKey));
             Assert.Equal("B cell", await db.GetSettingAsync("CheckedCellTypes"));

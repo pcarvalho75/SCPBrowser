@@ -336,7 +336,9 @@ namespace SCPBrowser
         /// </summary>
         public static Dictionary<string, double> ExtractProteinAbundances(ProteomicsData proteomicsData, string runName)
         {
-            var abundances = new Dictionary<string, double>();
+            // Keyed with the shared gene-name comparer: names that differ only in case are one gene, and the larger
+            // abundance is kept, as for two protein groups of the same gene.
+            var abundances = new Dictionary<string, double>(GeneNameUtility.Comparer);
 
             foreach (var proteinGroup in proteomicsData.ProteinQuantMatrix.Keys)
             {
@@ -616,7 +618,7 @@ namespace SCPBrowser
             progress?.ReportMessage("Preparing classification diagnostics export...");
 
             // Collect all unique markers/signatures across all cell types (empty if the method exposes none).
-            var allMarkers = new HashSet<string>();
+            var allMarkers = new HashSet<string>(GeneNameUtility.Comparer);
             foreach (var markers in (_classifier.MarkerSets?.Values ?? Enumerable.Empty<HashSet<string>>()))
             {
                 foreach (var marker in markers)
@@ -736,7 +738,7 @@ namespace SCPBrowser
         {
             if (!IsLoaded) return 0;
 
-            var allDbGenes = new HashSet<string>();
+            var allDbGenes = new HashSet<string>(GeneNameUtility.Comparer);
             foreach (var profile in _database.CellTypeProfiles.Values)
             {
                 foreach (var gene in profile.MedianExpression.Keys)
@@ -782,9 +784,9 @@ namespace SCPBrowser
             var cellTypes = runsByCellType.Keys.OrderBy(ct => ct).ToList();
 
             // Collect all genes detected across all runs
-            var allGenes = new HashSet<string>();
+            var allGenes = new HashSet<string>(GeneNameUtility.Comparer);
             // gene -> cellType -> count of runs detecting it
-            var geneDetectionCounts = new Dictionary<string, Dictionary<string, int>>();
+            var geneDetectionCounts = new Dictionary<string, Dictionary<string, int>>(GeneNameUtility.Comparer);
 
             int processed = 0;
             int total = predictions.Count;
@@ -821,6 +823,12 @@ namespace SCPBrowser
 
             var lines = new List<string> { string.Join("\t", headerParts) };
 
+            // Each class's reference medians keyed with the shared gene-name comparer, built once.
+            var referenceMedians = new Dictionary<string, Dictionary<string, double>>();
+            foreach (var ct in cellTypes)
+                if (_database.CellTypeProfiles.TryGetValue(ct, out var profile))
+                    referenceMedians[ct] = GeneNameUtility.ToReferenceColumn(profile.MedianExpression);
+
             var sortedGenes = allGenes.OrderBy(g => g).ToList();
             foreach (var gene in sortedGenes)
             {
@@ -841,8 +849,7 @@ namespace SCPBrowser
                 foreach (var ct in cellTypes)
                 {
                     double expr = 0;
-                    if (_database.CellTypeProfiles.TryGetValue(ct, out var profile) &&
-                        profile.MedianExpression.TryGetValue(gene, out double val))
+                    if (referenceMedians.TryGetValue(ct, out var median) && median.TryGetValue(gene, out double val))
                         expr = val;
                     parts.Add(expr.ToString("F4", CultureInfo.InvariantCulture));
                 }

@@ -39,7 +39,8 @@ namespace SCPBrowser.Services
     public sealed class QuantitativeCellTypeScorer
     {
         private readonly List<string> _classes;
-        private readonly Dictionary<string, double> _tau = new(StringComparer.OrdinalIgnoreCase);
+        // Gene-keyed collections use GeneNameUtility.Comparer; class-keyed ones compare class names without case.
+        private readonly Dictionary<string, double> _tau = new(GeneNameUtility.Comparer);
         private readonly Dictionary<string, Dictionary<string, double>> _weight = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, HashSet<string>> _signature = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Dictionary<string, double>> _detect = new(StringComparer.OrdinalIgnoreCase);
@@ -130,19 +131,16 @@ namespace SCPBrowser.Services
                 var pct = db.CellTypeProfiles[c].PercentExpressing ?? new Dictionary<string, double>();
 
                 // canonical log2 space (used for the margin) and linear space (used for tau, a ratio statistic)
-                _median[c] = med.ToDictionary(kv => kv.Key,
-                    kv => SourceIsLog2 ? kv.Value : Math.Log(Math.Max(0, kv.Value) + 1, 2),
-                    StringComparer.OrdinalIgnoreCase);
-                lin[c] = med.ToDictionary(kv => kv.Key,
-                    kv => SourceIsLog2 ? Math.Max(0, Math.Pow(2, kv.Value) - 1) : Math.Max(0, kv.Value),
-                    StringComparer.OrdinalIgnoreCase);
+                _median[c] = GeneNameUtility.ToReferenceColumn(med,
+                    v => SourceIsLog2 ? v : Math.Log(Math.Max(0, v) + 1, 2));
+                lin[c] = GeneNameUtility.ToReferenceColumn(med,
+                    v => SourceIsLog2 ? Math.Max(0, Math.Pow(2, v) - 1) : Math.Max(0, v));
 
                 double denom = PercentIsHundredScale ? 100.0 : 1.0;
-                _detect[c] = pct.ToDictionary(kv => kv.Key, kv => Math.Min(1.0, Math.Max(0.0, kv.Value / denom)),
-                                              StringComparer.OrdinalIgnoreCase);
+                _detect[c] = GeneNameUtility.ToReferenceColumn(pct, v => Math.Min(1.0, Math.Max(0.0, v / denom)));
             }
 
-            var allGenes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var allGenes = new HashSet<string>(GeneNameUtility.Comparer);
             foreach (var c in _classes) foreach (var g in _median[c].Keys) allGenes.Add(g);
 
             // ---- 1. Continuous specificity (tau) on LINEAR abundance --------------------------------------------
@@ -166,7 +164,7 @@ namespace SCPBrowser.Services
             //                                                          so they can no longer masquerade as markers)
             foreach (var c in _classes)
             {
-                var w = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                var w = new Dictionary<string, double>(GeneNameUtility.Comparer);
                 foreach (var g in allGenes)
                 {
                     double mine = _median[c].TryGetValue(g, out var mm) ? mm : 0.0;
@@ -188,7 +186,7 @@ namespace SCPBrowser.Services
                 }
                 _weight[c] = w;
                 _signature[c] = w.OrderByDescending(kv => kv.Value).Take(signatureSize)
-                                 .Select(kv => kv.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                                 .Select(kv => kv.Key).ToHashSet(GeneNameUtility.Comparer);
             }
 
             // ---- 5. Genes whose DETECTABILITY differs by class --------------------------------------------------
@@ -226,6 +224,7 @@ namespace SCPBrowser.Services
         {
             var result = new Result();
             if (abundances == null || abundances.Count == 0) return result;
+            abundances = GeneNameUtility.ToCellAbundances(abundances);
 
             // Candidate classes = all reference classes minus the user's exclusions. Signatures/specificity stay
             // defined over ALL classes (the biology doesn't change) — only the candidate set is restricted.
@@ -237,7 +236,7 @@ namespace SCPBrowser.Services
             // Percentile rank of each detected gene within this cell (1 = most abundant). Rank-based => immune to
             // per-cell depth/intensity scaling, which the shipped specificity score is not.
             var ordered = abundances.OrderBy(kv => kv.Value).Select(kv => kv.Key).ToList();
-            var rank = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            var rank = new Dictionary<string, double>(GeneNameUtility.Comparer);
             for (int i = 0; i < ordered.Count; i++) rank[ordered[i]] = (i + 1.0) / ordered.Count;
 
             foreach (var c in classes)

@@ -694,9 +694,14 @@ namespace SCPBrowser
             _runNameToRawFileId = mapping ?? new Dictionary<string, int>();
         }
 
+        /// <summary>How a project's embedding settings are read; a test replaces it on its own control to hold a read back.</summary>
+        private Func<ProjectDatabaseService, Task<DimensionReductionSettings>> _loadEmbeddingSettings = DimensionReductionSettings.LoadAsync;
+
         /// <summary>
-        /// Sets the database service for loading/saving dim reduction settings.
-        /// Call this after project open, before UpdateChart.
+        /// Sets the database service for loading/saving dim reduction settings, and applies the settings, confidence
+        /// threshold and cluster labels it holds. Call this after project open, before UpdateChart. Every write after a
+        /// wait first checks that <paramref name="db"/> is still the Explorer's database: when another project came in,
+        /// or this one was reset, while a read ran, what was read belongs to the project that went and is dropped.
         /// </summary>
         public async void SetDatabaseService(ProjectDatabaseService db)
         {
@@ -705,12 +710,17 @@ namespace SCPBrowser
                 if (!ReferenceEquals(_databaseService, db))
                     _persistedClusterLabels = null;
                 _databaseService = db;
-                _dimRedSettings = await DimensionReductionSettings.LoadAsync(db);
+                var settings = await _loadEmbeddingSettings(db);
+                if (!ReferenceEquals(_databaseService, db))
+                    return;
+                _dimRedSettings = settings;
                 ApplySettingsToUI(_dimRedSettings);
 
                 if (db != null)
                 {
                     var confStr = await db.GetSettingAsync("ClassificationConfidenceThreshold");
+                    if (!ReferenceEquals(_databaseService, db))
+                        return;
                     if (confStr != null && PersistedNumber.TryRead(confStr, out double conf))
                     {
                         _suppressSettingsSave = true;

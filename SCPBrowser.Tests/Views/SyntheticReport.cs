@@ -73,17 +73,19 @@ internal static class SyntheticReport
     /// <summary>
     /// Records one import of <paramref name="reportFileName"/> under the plate <paramref name="importPlateId"/> and its
     /// runs, each under the plate <paramref name="plateOfRun"/> gives it (the import dialog lets each run be re-pointed
-    /// to another plate). Returns the stored runs.
+    /// to another plate). <paramref name="fileHash"/> is the content hash recorded for the import (a random one when
+    /// null). Returns the stored runs.
     /// </summary>
     public static async Task<List<RawFileInfo>> StoreImportAsync(
-        string projectPath, string reportFileName, int importPlateId, IReadOnlyDictionary<string, int> plateOfRun)
+        string projectPath, string reportFileName, int importPlateId, IReadOnlyDictionary<string, int> plateOfRun,
+        string? fileHash = null)
     {
         var service = new ParquetDataService(projectPath);
         int importId = await service.InsertParquetImportAsync(new ParquetImportInfo
         {
             PlateId = importPlateId,
             FileName = reportFileName,
-            FileHash = Guid.NewGuid().ToString("N"),
+            FileHash = fileHash ?? Guid.NewGuid().ToString("N"),
             ImportTimestamp = DateTime.Now,
         });
         var runs = plateOfRun.Select(kv => new RawFileInfo

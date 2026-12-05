@@ -67,10 +67,14 @@ namespace SCPBrowser
         public double TicValue { get; set; }
         public int ProteinCount { get; set; }
         public string ContaminantRatioPercent { get; set; }
+        /// <summary>The contaminant ratio as a number (0 to 1), for exports that must not depend on the culture.</summary>
+        public double ContaminantRatio { get; set; }
         public string CellType { get; set; }
         public Brush CellTypeBrush { get; set; } = Brushes.Black;
         public string BiologicalCondition { get; set; }
         public string CompositeScore { get; set; }
+        /// <summary>The classification score as a number, or null when the run has none.</summary>
+        public double? Score { get; set; }
         public bool IsIncluded { get; set; } = true;
         public string ExclusionReason { get; set; }
 

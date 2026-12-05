@@ -21,6 +21,7 @@ namespace SCPBrowser
             state.Facts["colourMode"] = colourMode;
             state.Facts["viewMode"] = (ViewModeComboBox?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? string.Empty;
             state.Facts["predictions"] = (_cellTypePredictions?.Count ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            state.Facts["project"] = ProjectPath ?? string.Empty;
             state.RunSets["checkedConditions"] = ViewState.Sorted(_checkedBioConditions);
             state.RunSets["checkedCellTypes"] = ViewState.Sorted(_checkedCellTypes);
             state.RunSets["checkedPlates"] = ViewState.Sorted(_checkedPlates);

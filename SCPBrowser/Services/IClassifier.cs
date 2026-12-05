@@ -64,6 +64,7 @@ namespace SCPBrowser.Services
             HashSet<string> excludedCellTypes,
             Dictionary<string, double> priorWeights)
         {
+            abundances = GeneNameUtility.ToCellAbundances(abundances);
             var r = _scorer.Score(abundances, keyMarkers, excludedCellTypes, priorWeights);
             var result = new CellTypePredictionResult { ScorerMethod = "Quantitative" };
             if (r.TopClass == null || r.Probabilities.Count == 0) return result;

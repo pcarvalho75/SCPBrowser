@@ -80,6 +80,12 @@ namespace SCPBrowser.Services
             public bool UseQuantitativeScorer { get; set; } = true;
 
             /// <summary>
+            /// Score with the app's Profile method (<see cref="ProfileMethodClassifier"/>, the Spearman correlation of the
+            /// cell with each class profile) instead of QScore or Standard. A candidate scorer, when set, comes first.
+            /// </summary>
+            public bool UseProfileMethod { get; set; }
+
+            /// <summary>
             /// Calibrate the redesign's channel weights by inner CV on each fold's training cells. TRUE reflects the
             /// benchmark (labels available); FALSE (equal weights) reflects what LIVE classification would actually
             /// run, since the production path has no calibration step and no labels for unknown cells. This flag is
@@ -342,17 +348,21 @@ namespace SCPBrowser.Services
             {
                 Labels = labels,
                 TotalCells = labelMap.Count,
-                IsQuantitativeScorer = options.UseQuantitativeScorer && options.Candidate == CandidateScorer.None,
+                IsQuantitativeScorer = options.UseQuantitativeScorer && !options.UseProfileMethod && options.Candidate == CandidateScorer.None,
                 ScorerName = options.Candidate == CandidateScorer.PerProteinLog
                     ? "Per-protein log score (Pearson on log2, across-class mean removed per protein; candidate)"
                     : options.Candidate == CandidateScorer.ProfileCorrelationAndPerProteinLog
                     ? "Mean of the profile correlation and the per-protein log score (candidate)"
                     : options.Candidate == CandidateScorer.ProfileCorrelation
                     ? "Profile correlation (Spearman of the cell against each class profile)"
+                    : options.UseProfileMethod
+                    ? "Profile classifier (the app's Profile method: Spearman correlation of the cell with each class profile)"
                     : options.UseQuantitativeScorer
                     ? "QScore classifier (margin specificity + AUROC + detection likelihood, product-of-experts fusion)"
                     : "Standard 4-metric (Spearman + specificity + enrichment + coverage, arithmetic mean)",
-                ChannelNames = options.UseQuantitativeScorer
+                ChannelNames = options.UseProfileMethod && options.Candidate == CandidateScorer.None
+                    ? new[] { "ProfileCorrelation" }
+                    : options.UseQuantitativeScorer
                     ? new[] { "Spearman", "SignatureRank", "AUROC", "DetectionLL" }
                     : new[] { "Spearman", "Specificity", "Enrichment", "Coverage" }
             };
@@ -703,7 +713,8 @@ namespace SCPBrowser.Services
             Options optionsForCalibration = null)
         {
             var candidate = optionsForCalibration?.Candidate ?? CandidateScorer.None;
-            bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None;
+            bool useProfile = optionsForCalibration?.UseProfileMethod == true && candidate == CandidateScorer.None;
+            bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None && !useProfile;
             var results = new List<CellPrediction>();
             int skipped = 0;
 
@@ -712,7 +723,10 @@ namespace SCPBrowser.Services
                 return new FoldResult(results, 0, $"Fold {fold} (repeat {repeat}) produced an empty reference and was skipped.");
 
             int universeSize = UniverseFromDb(db).Count;
-            var predictor = !useQuant && candidate == CandidateScorer.None ? new CellTypePredictor(db, -1, minPercentExpressing) : null;
+            var predictor = !useQuant && !useProfile && candidate == CandidateScorer.None ? new CellTypePredictor(db, -1, minPercentExpressing) : null;
+            var profile = useProfile && db.CellTypeProfiles.Count >= 2 ? new ProfileMethodClassifier(db) : null;
+            if (useProfile && profile == null)
+                return new FoldResult(results, 0, $"Fold {fold} (repeat {repeat}) has fewer than two classes in its reference and was skipped.");
 
             // The redesign's channel weights are learned by an INNER CV over this fold's TRAINING cells only, so the
             // held-out cells never influence them. Without labels this calibration is impossible — which is exactly
@@ -739,7 +753,7 @@ namespace SCPBrowser.Services
                 // calls Hypergeometric(N, K, n) with n = ALL detected genes and N = reference universe. n > N is
                 // mathematically undefined and Math.NET throws (no try/catch upstream). The quantitative scorer has
                 // no such call and is safe at any gene count, so only skip on the Standard path.
-                if (!useQuant && candidate == CandidateScorer.None && abundances.Count > universeSize)
+                if (!useQuant && !useProfile && candidate == CandidateScorer.None && abundances.Count > universeSize)
                 {
                     skipped++;
                     continue;
@@ -771,6 +785,27 @@ namespace SCPBrowser.Services
                     {
                         cp.ClassScores[kv.Key] = kv.Value;
                         cp.RawMetrics[kv.Key] = new[] { kv.Value };
+                    }
+                }
+                else if (useProfile)
+                {
+                    // Exactly what the app's Profile method calls, with no key markers, exclusions or priors.
+                    var pr = profile.PredictCellType(abundances, null, null, null);
+                    if (pr?.TopCellType == null) continue;
+                    cp = new CellPrediction
+                    {
+                        RunName = run,
+                        TrueLabel = labelMap.TryGetValue(run, out var tp) ? tp : "",
+                        PredictedLabel = pr.TopCellType,
+                        Repeat = repeat,
+                        Fold = fold,
+                        TopProbability = pr.Confidence,
+                        DetectedGenes = abundances.Count
+                    };
+                    foreach (var kv in pr.Scores)
+                    {
+                        cp.ClassScores[kv.Key] = kv.Value.CompositeScore;
+                        cp.RawMetrics[kv.Key] = new[] { kv.Value.SpearmanCorrelation };
                     }
                 }
                 else if (useQuant)
@@ -1014,12 +1049,14 @@ namespace SCPBrowser.Services
 
                 // Subset stability must use the SAME scorer the report is branded with, or the "uncertainty" figure
                 // silently measures a different classifier than everything else in the report.
-                bool useQuant = options.UseQuantitativeScorer;
+                bool useProfile = options.UseProfileMethod;
+                bool useQuant = options.UseQuantitativeScorer && !useProfile;
                 var db = BuildReference(cache, trainMap);
                 if (db == null || db.CellTypeProfiles.Count < 2) continue;
                 int universe = UniverseFromDb(db).Count;
 
-                var stdPredictor = useQuant ? null : new CellTypePredictor(db, -1, options.MinPercentExpressing);
+                var profileClassifier = useProfile ? new ProfileMethodClassifier(db) : null;
+                var stdPredictor = useQuant || useProfile ? null : new CellTypePredictor(db, -1, options.MinPercentExpressing);
                 var quantScorer = useQuant ? new QuantitativeCellTypeScorer(db) : null;
 
                 // Calibrate exactly as ScoreCells does, from this fold's TRAINING cells only. Without this the
@@ -1031,7 +1068,8 @@ namespace SCPBrowser.Services
                     quantScorer.SetChannelWeights(CalibrateQuantViaInnerCv(cache, trainMap, options, f));
 
                 Func<Dictionary<string, double>, string> topClass = subset =>
-                    useQuant ? quantScorer.Score(subset)?.TopClass : stdPredictor.PredictCellType(subset)?.TopCellType;
+                    useProfile ? profileClassifier.PredictCellType(subset, null, null, null)?.TopCellType
+                    : useQuant ? quantScorer.Score(subset)?.TopClass : stdPredictor.PredictCellType(subset)?.TopCellType;
 
                 foreach (var run in testRuns)
                 {
@@ -1047,7 +1085,7 @@ namespace SCPBrowser.Services
                             if (rng.NextDouble() < options.SubsetFraction) subset[kv.Key] = kv.Value;
 
                         if (subset.Count < 10) continue;
-                        if (!useQuant && subset.Count > universe) continue; // n>N guard is only for the shipped hypergeometric
+                        if (!useQuant && !useProfile && subset.Count > universe) continue; // n>N guard is only for the shipped hypergeometric
 
                         var top = topClass(subset);
                         if (top != null) calls.Add(top);

@@ -57,6 +57,13 @@ namespace SCPBrowser
         private bool _hvpUnscored;
         private Dictionary<string, int> _plateMappingPerFile;
         private readonly Dictionary<int, string> _plateIdToName = new Dictionary<int, string>();
+
+        /// <summary>Reason the last automatic classification failed; shown in the header until predictions arrive.</summary>
+        private string _classificationFailure;
+        /// <summary>Reason the last redraw failed; shown in the header until a redraw succeeds.</summary>
+        private string _drawFailure;
+        /// <summary>Options of the last header, so a failure reported later can rebuild it.</summary>
+        private ScatterPlotOptions _lastHeaderOptions;
         private HashSet<string> _checkedPlates = new HashSet<string>();
         private ProjectDatabaseService _databaseService;
         private DimensionReductionSettings? _dimRedSettings;
@@ -799,6 +806,11 @@ namespace SCPBrowser
             _cellTypePredictions = predictions;
             _cellTypeColorMap = colorMap;
             bool hasPredictions = predictions != null && predictions.Count > 0;
+            if (hasPredictions && _classificationFailure != null)
+            {
+                _classificationFailure = null;
+                RewriteHeader();
+            }
             ColorByCellTypeItem.IsEnabled = hasPredictions;
             UpdateCellTypeItemAppearance(hasPredictions);
 
@@ -1205,6 +1217,8 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[KMeans] {ex}");
+                if (KMeansStatusLabel != null)
+                    KMeansStatusLabel.Text = "k-means failed: " + ex.GetBaseException().Message;
             }
             finally
             {
@@ -1747,6 +1761,7 @@ namespace SCPBrowser
         /// </summary>
         private async Task RefreshChartAsync()
         {
+            _drawFailure = null;
             try
             {
             if (_currentData == null || _currentData.PeptideCountPerFile.Count == 0)
@@ -1954,7 +1969,75 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[RefreshChart] {ex}");
+                // A redraw that failed leaves the previous picture under a header that no longer describes it: say so.
+                _drawFailure = ex.GetBaseException().Message;
+                RewriteHeader();
             }
+        }
+
+        /// <summary>
+        /// Reports that the automatic cell-type classification failed. Shown in the plot header until the next
+        /// predictions arrive.
+        /// </summary>
+        public void ShowClassificationFailure(string reason)
+        {
+            // The header is one running line: a message written as paragraphs is folded into it.
+            _classificationFailure = string.IsNullOrWhiteSpace(reason)
+                ? "no reason given"
+                : System.Text.RegularExpressions.Regex.Replace(reason.Trim(), @"\s+", " ");
+            RewriteHeader();
+        }
+
+        /// <summary>Header notes for failures outside the embedding: classification and drawing.</summary>
+        private string FailureNotes()
+        {
+            string notes = "";
+            if (!string.IsNullOrEmpty(_classificationFailure))
+                notes += "  |  Automatic classification failed: " + _classificationFailure;
+            if (!string.IsNullOrEmpty(_drawFailure))
+                notes += "  |  Drawing failed: " + _drawFailure;
+            return notes;
+        }
+
+        /// <summary>Rebuilds the header from the last options, or shows the failure notes alone when there are none.</summary>
+        private void RewriteHeader()
+        {
+            if (_currentData != null && _lastHeaderOptions != null)
+            {
+                try
+                {
+                    UpdatePlotHeader(_currentData.PeptideCountPerFile.Count, _lastHeaderOptions);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[RewriteHeader] {ex}");
+                }
+            }
+            // No header to rebuild: keep the text shown, with its failure notes replaced by the current ones.
+            string text = StripFailureNotes(PlotGroupBoxHeader.Text) + FailureNotes();
+            if (text.StartsWith(HeaderSeparator, StringComparison.Ordinal))
+                text = text.Substring(HeaderSeparator.Length);
+            PlotGroupBoxHeader.Text = text;
+        }
+
+        private const string HeaderSeparator = "  |  ";
+
+        /// <summary>The header text up to its first failure note (see <see cref="FailureNotes"/>).</summary>
+        private static string StripFailureNotes(string header)
+        {
+            if (string.IsNullOrEmpty(header)) return "";
+            int cut = -1;
+            foreach (var marker in new[] { "Automatic classification failed: ", "Drawing failed: " })
+            {
+                int i = header.IndexOf(marker, StringComparison.Ordinal);
+                if (i >= 0 && (cut < 0 || i < cut)) cut = i;
+            }
+            if (cut < 0) return header;
+            string head = header.Substring(0, cut);
+            return head.EndsWith(HeaderSeparator, StringComparison.Ordinal)
+                ? head.Substring(0, head.Length - HeaderSeparator.Length)
+                : head;
         }
 
         /// <summary>Shows/hides the batch-correction warning in the plot header based on the scatter's last run.</summary>
@@ -1969,6 +2052,7 @@ namespace SCPBrowser
             if (embedded)
             {
                 foreach (var w in new[] { ScatterPlot?.BatchCorrectionWarning, ScatterPlot?.CoverageFloorWarning,
+                                          ScatterPlot?.PcaConvergenceWarning,
                                           view == "UMAP" ? ScatterPlot?.UmapEngineWarning : null })
                     if (!string.IsNullOrEmpty(w)) parts.Add(w);
             }
@@ -2067,6 +2151,7 @@ namespace SCPBrowser
 
         private void UpdatePlotHeader(int fileCount, ScatterPlotOptions options)
         {
+            _lastHeaderOptions = options;
             string baseHeader;
 
             if (options.UsePcaView)
@@ -2105,6 +2190,13 @@ namespace SCPBrowser
 
             // State how many proteins the embedding actually used. Which proteins enter PCA/UMAP is a methods-level
             // decision, and it was previously invisible - the filter checkbox did not mean what it appeared to.
+            // An embedding that could not be computed says why first, before any count that describes it.
+            string embeddingFailure = (options.UsePcaView || options.UseUmapView)
+                ? ScatterPlot.EmbeddingFailure(options.UseUmapView)
+                : null;
+            if (!string.IsNullOrEmpty(embeddingFailure))
+                baseHeader += "  |  " + embeddingFailure;
+
             if (options.UsePcaView || options.UseUmapView)
             {
                 // The count that matters is what entered the embedding, after HVP selection AND the detection
@@ -2157,14 +2249,16 @@ namespace SCPBrowser
                 if (droppedByPopulation > 0)
                     baseHeader += $"  |  recomputed without {droppedByPopulation} hidden cell{(droppedByPopulation == 1 ? "" : "s")}";
 
-                if (ScatterPlot.LastCohortTooSmall)
-                    baseHeader += "  |  too few cells left to compute an embedding — re-check a population";
+                if (ScatterPlot.LastCohortTooSmall && string.IsNullOrEmpty(embeddingFailure))
+                    baseHeader += "  |  too few cells left to compute an embedding: re-check a population";
             }
 
             // The HVP filter was asked for but nothing could be scored, so it was bypassed. Say so — a silent
             // fallback would present an embedding computed on ALL proteins as a highly-variable-protein embedding.
             if (_hvpUnscored && options.DimRedSettings?.UseHvpFilter == true)
                 baseHeader += "  |  HVP filter inactive: too few cells to score variability — using all proteins";
+
+            baseHeader += FailureNotes();
 
             // The data themselves were changed before any of the above: say so on every view.
             if (!string.IsNullOrEmpty(NegativeControlTag))

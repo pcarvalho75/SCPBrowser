@@ -107,6 +107,40 @@ namespace SCPBrowser
                    screenPoint.Y <= canvasHeight - PlotMarginBottom;
         }
 
+        /// <summary>Draws the empty plot frame with a message in its middle, for a view that has nothing to plot.</summary>
+        public void DrawMessageFrame(Canvas canvas, double canvasWidth, double canvasHeight, string message)
+        {
+            double plotWidth = canvasWidth - PlotMarginLeft - PlotMarginRight;
+            double plotHeight = canvasHeight - PlotMarginTop - PlotMarginBottom;
+            if (plotWidth <= 0 || plotHeight <= 0)
+                return;
+
+            var frame = new Rectangle
+            {
+                Width = plotWidth,
+                Height = plotHeight,
+                Stroke = new SolidColorBrush(Color.FromRgb(170, 170, 170)),
+                StrokeThickness = 1
+            };
+            Canvas.SetLeft(frame, PlotMarginLeft);
+            Canvas.SetTop(frame, PlotMarginTop);
+            canvas.Children.Add(frame);
+
+            var text = new TextBlock
+            {
+                Text = message,
+                FontSize = 14,
+                Foreground = new SolidColorBrush(Color.FromRgb(70, 70, 70)),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = Math.Max(60, plotWidth - 40)
+            };
+            text.Measure(new Size(text.MaxWidth, double.PositiveInfinity));
+            Canvas.SetLeft(text, PlotMarginLeft + (plotWidth - text.DesiredSize.Width) / 2);
+            Canvas.SetTop(text, PlotMarginTop + (plotHeight - text.DesiredSize.Height) / 2);
+            canvas.Children.Add(text);
+        }
+
         public void DrawAxesAndGrid(Canvas canvas, double canvasWidth, double canvasHeight)
         {
             double plotWidth = canvasWidth - PlotMarginLeft - PlotMarginRight;

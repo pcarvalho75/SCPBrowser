@@ -2117,23 +2117,21 @@ namespace SCPBrowser
                         ContaminantRatioCutoff = _lastAppliedContaminantCutoff
                     };
 
-            // Run heavy PCA/UMAP on background thread with loading overlay
-            bool willInvalidate = false;
+            // Run heavy PCA/UMAP on a background thread behind the wait screen, unless the embedding these inputs call for
+            // is stored or cached already (the plot keys embeddings by their content). Anything that changes what the
+            // embedding is built from (data, proteins, settings, batch correction, the cohort with grey dots hidden, the
+            // labels of a guided embedding) gives a new key and so a compute here, never a freeze in UpdatePlot.
             if (options.UsePcaView || options.UseUmapView)
             {
-                // Check if caches will be invalidated by changed settings
-                bool batchChanged = (options.ApplyBatchCorrection) != ScatterPlot.PreviousApplyBatchCorrection;
-                bool dimRedChanged = options.DimRedSettings != null && options.DimRedSettings.DiffersFrom(ScatterPlot.PreviousDimRedSettings);
-                bool dataChanged = _currentData != ScatterPlot.CurrentData;
-                // Hiding or revealing grey dots changes WHICH cells the embedding is built from, which is just as
-                // much a recompute as changing a setting. Without this the work fell through to UpdatePlot and ran
-                // synchronously on the UI thread, freezing the window with no wait screen.
-                bool cohortChanged = ScatterPlot.WillCohortChange(options);
-                willInvalidate = batchChanged || dimRedChanged || dataChanged || cohortChanged;
+                // The content key reads every quantity once per data object: do that off the UI thread.
+                var data = _currentData;
+                await Task.Run(() => EmbeddingEngine.PrepareContentKey(data));
+                if (IsStaleRefresh(generation))
+                    return;
             }
-
-            bool needsHeavyCompute = (options.UsePcaView && (ScatterPlot.NeedsPcaCompute || willInvalidate))
-                                  || (options.UseUmapView && (ScatterPlot.NeedsUmapCompute || willInvalidate));
+            bool needsHeavyCompute = (options.UsePcaView || options.UseUmapView)
+                                  && !ScatterPlot.HasEmbeddingFor(_currentData, options);
+            bool willInvalidate = needsHeavyCompute && !ScatterPlot.NeedsPcaCompute;
 
             MainWindow? mainWindow = null;
             if (needsHeavyCompute)

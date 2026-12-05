@@ -137,7 +137,6 @@ namespace SCPBrowser
         private List<string> StoredRawFiles => _embedding?.DimRedRawFiles;
         private SelectionManager _selectionManager;
         private bool _isRefreshing = false;
-        private DimensionReductionSettings? _previousDimRedSettings;
         private const double HoverTolerance = 12;
         private bool _suppressSelectionEvents = false;
         private IReadOnlyDictionary<string, int> _lastRunToCluster;
@@ -189,16 +188,26 @@ namespace SCPBrowser
 
         /// <summary>
         /// Names the axes currently drawn: the Peptide/TIC view with its scale, or the one computed PCA or UMAP layout
-        /// on screen (a recomputed layout is new axes). A lasso outline is valid only on the axes it was drawn on.
+        /// on screen (a recomputed layout is new axes, a cached one is the same). A lasso outline is valid only on the
+        /// axes it was drawn on.
         /// </summary>
         private string CurrentAxesKey()
         {
             var o = _currentOptions;
             if (o == null) return "";
-            if (o.UsePcaView) return "pca#" + PcaComputeCount;
-            if (o.UseUmapView) return "umap#" + UmapComputeCount;
+            if (o.UsePcaView) return "pca#" + LayoutId(StoredPca);
+            if (o.UseUmapView) return "umap#" + LayoutId(StoredUmap);
             return o.UseLogLog ? "qc-log" : "qc-linear";
         }
+
+        // A number for each computed layout object (a PCA result, a UMAP layout), given the first time it is drawn. A
+        // layout taken back from the embedding cache keeps its number, so a lasso outline matches exactly the layout it
+        // was drawn on, whatever was computed in between.
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, System.Runtime.CompilerServices.StrongBox<int>> _layoutIds = new();
+        private int _nextLayoutId;
+
+        private int LayoutId(object layout) =>
+            layout == null ? 0 : _layoutIds.GetValue(layout, _ => new System.Runtime.CompilerServices.StrongBox<int>(++_nextLayoutId)).Value;
 
         /// <summary>
         /// Selects the cells inside a polygon given in screen coordinates of the current view, as drawing a lasso does.
@@ -235,29 +244,101 @@ namespace SCPBrowser
         public int PcaComputeCount => Volatile.Read(ref _pcaComputeCount);
         /// <summary>How many times this control has started a UMAP layout (a diagnostic for redundant work).</summary>
         public int UmapComputeCount => Volatile.Read(ref _umapComputeCount);
-        public bool PreviousApplyBatchCorrection => _previousApplyBatchCorrection;
-        public DimensionReductionSettings? PreviousDimRedSettings => _previousDimRedSettings;
         public ProteomicsData CurrentData => _currentData;
 
         /// <summary>
         /// Force-clears PCA/UMAP caches so the next UpdatePlot recomputes from scratch.
         /// </summary>
-        public void InvalidateCaches() => ClearEmbedding();
+        /// <summary>Forgets every stored embedding, so the next draw computes afresh (the settings dialog's Apply).</summary>
+        public void InvalidateCaches()
+        {
+            _embeddingCache.Clear();
+            ClearEmbedding();
+        }
 
         /// <summary>Drops the stored embedding and what was said about it (failure reasons, convergence).</summary>
         private void ClearEmbedding()
         {
             _embedding = null;
+            _embeddingKey = null;
             _embeddingGeneration++;
+        }
+
+        /// <summary>Content key of the stored embedding (see EmbeddingEngine.ContentKey); null when none is stored.</summary>
+        private string _embeddingKey;
+
+        /// <summary>The finished embeddings of the last few inputs, most recent first, so going back to one is free.</summary>
+        private readonly List<(string Key, EmbeddingEngine Engine)> _embeddingCache = new();
+        private const int EmbeddingCacheSize = 3;
+
+        private EmbeddingEngine CachedEmbedding(string key) =>
+            _embeddingCache.FirstOrDefault(c => string.Equals(c.Key, key, StringComparison.Ordinal)).Engine;
+
+        private void RememberEmbedding(string key, EmbeddingEngine engine)
+        {
+            _embeddingCache.RemoveAll(c => string.Equals(c.Key, key, StringComparison.Ordinal));
+            _embeddingCache.Insert(0, (key, engine));
+            if (_embeddingCache.Count > EmbeddingCacheSize)
+                _embeddingCache.RemoveRange(EmbeddingCacheSize, _embeddingCache.Count - EmbeddingCacheSize);
+        }
+
+        /// <summary>
+        /// Takes the inputs of a draw and makes the stored embedding the one they call for: the one already stored, a
+        /// cached one with the same content, or none yet (to be computed). The Peptide/TIC view needs no embedding and
+        /// leaves the stored one and the cache alone, so going back to PCA or UMAP finds them.
+        /// </summary>
+        private void SelectEmbeddingFor(ProteomicsData data, ScatterPlotOptions options)
+        {
+            _hvpProteinIds = HvpIdsOf(options);
+            _currentData = data;
+            _currentOptions = options;
+            if (data == null || options == null || !(options.UsePcaView || options.UseUmapView))
+                return;
+
+            string key = EmbeddingEngine.ContentKey(data, options, _hvpProteinIds, _hideUnselected);
+            if (_embedding != null && string.Equals(key, _embeddingKey, StringComparison.Ordinal))
+                return;
+
+            var cached = CachedEmbedding(key);
+            ClearEmbedding();
+            _embeddingKey = key;
+            if (cached != null)
+            {
+                _embedding = cached;
+                RememberEmbedding(key, cached);
+            }
+        }
+
+        private static HashSet<string> HvpIdsOf(ScatterPlotOptions options) =>
+            options?.HvpResults != null && options.HvpResults.Count > 0
+                ? new HashSet<string>(options.HvpResults.Where(h => h.IsHighlyVariable).Select(h => h.ProteinId))
+                : null;
+
+        /// <summary>
+        /// True when the embedding the view needs for these inputs is stored or cached already, so drawing them computes
+        /// nothing (the host shows its wait screen otherwise).
+        /// </summary>
+        public bool HasEmbeddingFor(ProteomicsData data, ScatterPlotOptions options)
+        {
+            if (data == null || options == null || !(options.UsePcaView || options.UseUmapView))
+                return true;
+            string key = EmbeddingEngine.ContentKey(data, options, HvpIdsOf(options), _hideUnselected);
+            var engine = string.Equals(key, _embeddingKey, StringComparison.Ordinal) && _embedding != null
+                ? _embedding
+                : CachedEmbedding(key);
+            if (engine == null)
+                return false;
+            return options.UseUmapView ? engine.UmapResult != null : engine.PcaResult != null;
         }
 
         /// <summary>
         /// Starts a computation from a snapshot of the current inputs: a new PCA (and UMAP), or a UMAP that reuses the
         /// stored PCA. The snapshot is copied, so later changes to the shared legend sets or settings cannot reach it.
         /// </summary>
-        private EmbeddingEngine StartEmbedding(ScatterPlotOptions options, bool freshPca, out int generation)
+        private EmbeddingEngine StartEmbedding(ScatterPlotOptions options, bool freshPca, out int generation, out string key)
         {
             generation = ++_embeddingGeneration;
+            key = _embeddingKey;
             return freshPca || _embedding == null
                 ? new EmbeddingEngine(options, _hvpProteinIds, _hideUnselected, CountPcaStarted, CountUmapStarted)
                 : EmbeddingEngine.ContinueFrom(_embedding, options, CountUmapStarted);
@@ -271,16 +352,22 @@ namespace SCPBrowser
                 engine.ComputeUmap(data);
         }
 
-        /// <summary>Keeps a finished computation if nothing dropped or replaced the embedding since it started.</summary>
-        private void AdoptEmbedding(EmbeddingEngine engine, int generation)
+        /// <summary>
+        /// Keeps a finished computation if nothing dropped or replaced the embedding since it started, and remembers it
+        /// under its content key.
+        /// </summary>
+        private void AdoptEmbedding(EmbeddingEngine engine, int generation, string key)
         {
-            if (generation == _embeddingGeneration)
-                _embedding = engine;
+            if (generation != _embeddingGeneration)
+                return;
+            _embedding = engine;
+            _embeddingKey = key;
+            if (key != null)
+                RememberEmbedding(key, engine);
         }
 
         private void CountPcaStarted() => Interlocked.Increment(ref _pcaComputeCount);
         private void CountUmapStarted() => Interlocked.Increment(ref _umapComputeCount);
-        private bool _previousApplyBatchCorrection = false;
         private HashSet<string> _hvpProteinIds;
 
         /// <summary>Fraction of the stored embedding's matrix that was imputed rather than measured.</summary>
@@ -289,8 +376,6 @@ namespace SCPBrowser
         /// <summary>Cells left out of the stored embedding because their population was unchecked AND grey dots are hidden.</summary>
         public int LastExcludedByPopulationFilter => _embedding?.LastExcludedByPopulationFilter ?? 0;
 
-        /// <summary>Signature of the cohort the last embedding was computed over; a change forces a recompute.</summary>
-        private string _previousCohortKey;
 
         /// <summary>True when the stored attempt had too few cells to embed (fewer than 3).</summary>
         public bool LastCohortTooSmall => _embedding?.LastCohortTooSmall ?? false;
@@ -307,34 +392,6 @@ namespace SCPBrowser
         /// <summary>See <see cref="EmbeddingEngine.PcaConvergenceNote"/>.</summary>
         public static string PcaConvergenceNote(bool[] componentConverged, int maxIterations) =>
             EmbeddingEngine.PcaConvergenceNote(componentConverged, maxIterations);
-
-        /// <summary>
-        /// Identifies WHICH cells will enter the embedding.
-        ///
-        /// While grey dots are shown, unchecked populations are still on screen and still legitimately define the
-        /// axes, so the cohort is simply "everything" and toggling a legend checkbox must NOT trigger an expensive
-        /// recompute. Once grey dots are hidden those cells are gone from the figure, so the checked sets become
-        /// part of the cohort's identity and any change to them has to invalidate the embedding.
-        /// </summary>
-        /// <summary>
-        /// Whether these options would change the set of cells entering the embedding, and therefore force a
-        /// recompute. The caller needs this BEFORE calling UpdatePlot so it can put the work on a background
-        /// thread behind the wait screen - otherwise the recompute runs on the UI thread and the window freezes.
-        /// </summary>
-        public bool WillCohortChange(ScatterPlotOptions options)
-            => !string.Equals(CohortKey(options), _previousCohortKey, StringComparison.Ordinal);
-
-        private string CohortKey(ScatterPlotOptions options)
-        {
-            if (!_hideUnselected) return "ALL";
-
-            string Join(HashSet<string> s) =>
-                s == null || s.Count == 0 ? "-" : string.Join("", s.OrderBy(x => x, StringComparer.Ordinal));
-
-            return "HIDE|" + Join(options?.CheckedCellTypes)
-                 + "|" + Join(options?.CheckedBioConditions)
-                 + "|" + Join(options?.CheckedPlates);
-        }
 
         private Dictionary<string, int> _plateMappingPerFile;
 
@@ -519,39 +576,7 @@ namespace SCPBrowser
             if (data == null || data.PeptideCountPerFile.Count == 0)
                 return;
 
-            // Mirror the cache invalidation logic from UpdatePlot
-            HashSet<string> newHvpIds = null;
-            if (options?.HvpResults != null && options.HvpResults.Count > 0)
-            {
-                newHvpIds = new HashSet<string>(
-                    options.HvpResults
-                        .Where(h => h.IsHighlyVariable)
-                        .Select(h => h.ProteinId));
-            }
-
-            bool hvpChanged = !HvpSetsEqual(_hvpProteinIds, newHvpIds);
-            bool batchCorrectionChanged = (options?.ApplyBatchCorrection ?? false) != _previousApplyBatchCorrection;
-            var currentDimRedSettings = options?.DimRedSettings;
-            bool dimRedSettingsChanged = currentDimRedSettings != null &&
-                (currentDimRedSettings.DiffersFrom(_previousDimRedSettings));
-
-            // Cohort change = the SET OF CELLS entering the embedding changed (grey dots hidden with a different
-            // set of populations checked). That invalidates the embedding just as surely as a settings change.
-            string cohortKey = CohortKey(options);
-            bool cohortChanged = !string.Equals(cohortKey, _previousCohortKey, StringComparison.Ordinal);
-
-            if (_currentData != data || hvpChanged || batchCorrectionChanged || dimRedSettingsChanged || cohortChanged)
-            {
-                ClearEmbedding();
-            }
-
-            // Update tracking fields so UpdatePlot won't re-invalidate
-            _hvpProteinIds = newHvpIds;
-            _previousApplyBatchCorrection = options?.ApplyBatchCorrection ?? false;
-            _previousDimRedSettings = currentDimRedSettings?.Clone();
-            _previousCohortKey = cohortKey;
-            _currentData = data;
-            _currentOptions = options;
+            SelectEmbeddingFor(data, options);
 
             bool needsPca = (options.UsePcaView || options.UseUmapView) && StoredPca == null;
             bool needsUmap = options.UseUmapView && StoredUmap == null;
@@ -560,9 +585,9 @@ namespace SCPBrowser
             {
                 // A pure computation on a pool thread over a snapshot of the inputs; the result is adopted back here, on
                 // the UI thread, only if nothing dropped the embedding meanwhile.
-                var engine = StartEmbedding(options, freshPca: needsPca, out int generation);
+                var engine = StartEmbedding(options, freshPca: needsPca, out int generation, out string key);
                 await Task.Run(() => RunEmbedding(engine, data, needsPca, needsUmap));
-                AdoptEmbedding(engine, generation);
+                AdoptEmbedding(engine, generation, key);
             }
         }
 
@@ -573,38 +598,7 @@ namespace SCPBrowser
                 return;
             }
 
-            // Extract HVP protein IDs from options
-            HashSet<string> newHvpIds = null;
-            if (options?.HvpResults != null && options.HvpResults.Count > 0)
-            {
-                newHvpIds = new HashSet<string>(
-                    options.HvpResults
-                        .Where(h => h.IsHighlyVariable)
-                        .Select(h => h.ProteinId));
-            }
-
-            // Clear PCA/UMAP if data changed OR if HVP set changed OR if batch correction toggled OR if dim red settings changed
-            bool hvpChanged = !HvpSetsEqual(_hvpProteinIds, newHvpIds);
-            bool batchCorrectionChanged = (options?.ApplyBatchCorrection ?? false) != _previousApplyBatchCorrection;
-            var currentDimRedSettings = options?.DimRedSettings;
-            bool dimRedSettingsChanged = currentDimRedSettings != null && 
-                (currentDimRedSettings.DiffersFrom(_previousDimRedSettings));
-
-            string cohortKey = CohortKey(options);
-            bool cohortChanged = !string.Equals(cohortKey, _previousCohortKey, StringComparison.Ordinal);
-
-            if (_currentData != data || hvpChanged || batchCorrectionChanged || dimRedSettingsChanged || cohortChanged)
-            {
-                ClearEmbedding();
-            }
-
-            _hvpProteinIds = newHvpIds;
-            _previousApplyBatchCorrection = options?.ApplyBatchCorrection ?? false;
-            _previousDimRedSettings = currentDimRedSettings?.Clone();
-            _previousCohortKey = cohortKey;
-
-            _currentData = data;
-            _currentOptions = options;
+            SelectEmbeddingFor(data, options);
 
             if (data != null && data.PeptideCountPerFile.Count > 0)
             {
@@ -613,9 +607,9 @@ namespace SCPBrowser
                 bool needsUmap = options.UseUmapView && StoredUmap == null;
                 if (needsPca || needsUmap)
                 {
-                    var engine = StartEmbedding(options, freshPca: StoredPca == null, out int generation);
+                    var engine = StartEmbedding(options, freshPca: StoredPca == null, out int generation, out string key);
                     RunEmbedding(engine, data, needsPca, needsUmap);
-                    AdoptEmbedding(engine, generation);
+                    AdoptEmbedding(engine, generation, key);
                 }
             }
 
@@ -739,14 +733,6 @@ namespace SCPBrowser
                 _suppressSelectionEvents = false;
                 _isRefreshing = false;
             }
-        }
-
-        private bool HvpSetsEqual(HashSet<string> a, HashSet<string> b)
-        {
-            if (a == null && b == null) return true;
-            if (a == null || b == null) return false;
-            if (a.Count != b.Count) return false;
-            return a.SetEquals(b);
         }
 
         /// <summary>

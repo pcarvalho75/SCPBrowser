@@ -8,9 +8,10 @@ using SCPBrowser.Tests.Infrastructure;
 namespace SCPBrowser.Tests.Views;
 
 /// <summary>
-/// Numbers a project keeps (the seeded settings, the classification confidence threshold) and the prior weight a user
-/// types are written and read the same way on every computer. A project written under en-US and opened under pt-BR or
-/// de-DE (or the other way round) keeps its values: "0.05" never reads back as 5.
+/// Numbers a project keeps (the seeded settings, the GO parameters, the classification confidence threshold, the
+/// Settings panel) are written and read the same way on every computer: a project written under en-US and opened under
+/// pt-BR or de-DE, or written by an older version under pt-BR and opened under en-US, keeps its values ("0.05" never
+/// reads back as 5). A prior weight the user types is read by the typed-number rule, never silently reinterpreted.
 /// </summary>
 public class PersistedNumberCultureTests
 {
@@ -157,4 +158,144 @@ public class PersistedNumberCultureTests
 
         Assert.Equal(1.5, weight, 6);
     }
+
+    [Theory]
+    [InlineData("pt-BR", "0.05", "3")]
+    [InlineData("de-DE", "0.05", "3")]
+    [InlineData("en-US", "0,05", "3")]
+    public async Task TheGoAnalysisRunsWithTheStoredParameters(string culture, string storedPValue, string storedOverlap)
+    {
+        string project = await NewProjectAsync();
+        var db = new ProjectDatabaseService(project);
+        await db.SetSettingAsync("GOPValueCutoff", storedPValue);
+        await db.SetSettingAsync("GOMinimumOverlap", storedOverlap);
+        SqliteConnection.ClearAllPools();
+
+        // The parameters LoadGoEnrichmentAsync hands to the enrichment (a GO database is needed past this point).
+        var (pValue, overlap) = await Sta.RunAsync(async () =>
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            return await MainControl.ReadGoParametersAsync(new ProjectDatabaseService(project));
+        });
+
+        Assert.Equal(0.05, pValue, 12);
+        Assert.Equal(3, overlap);
+    }
+
+    [Theory]
+    [InlineData("en-US", "0,02", "0,75")]
+    [InlineData("pt-BR", "0.02", "0.75")]
+    public async Task TheSettingsPanelShowsTheStoredValuesAndKeepsThemOnAnUnrelatedSave(string culture, string pValue, string threshold)
+    {
+        string project = await NewProjectAsync();
+        var db = new ProjectDatabaseService(project);
+        await db.SetSettingAsync("GOPValueCutoff", pValue);
+        await db.SetSettingAsync("ClassificationConfidenceThreshold", threshold);
+        SqliteConnection.ClearAllPools();
+        var saved = (P: AppSettings.Get<double>("GOPValueCutoff"), O: AppSettings.Get<int>("GOMinimumOverlap"),
+                     C: AppSettings.Get<double>("ClassificationConfidenceThreshold"));
+
+        try
+        {
+            var shown = await Sta.RunAsync(async () =>
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                var panel = new SettingsControl();
+                panel.SetDatabaseService(new ProjectDatabaseService(project));
+                await (Task)typeof(SettingsControl).GetMethod("LoadSettingsAsync", Private)!.Invoke(panel, null)!;
+                var p = ((Xceed.Wpf.Toolkit.DoubleUpDown)panel.FindName("PValueUpDown")).Value;
+                var c = ((Xceed.Wpf.Toolkit.DoubleUpDown)panel.FindName("ConfidenceThresholdUpDown")).Value;
+
+                // An unrelated edit, then Save.
+                var overlap = (Xceed.Wpf.Toolkit.IntegerUpDown)panel.FindName("MinOverlapUpDown");
+                overlap.Value = (overlap.Value ?? 3) + 1;
+                typeof(SettingsControl).GetMethod("SaveSettings_Click", Private)!.Invoke(panel, [panel, new System.Windows.RoutedEventArgs()]);
+                return (p, c);
+            });
+
+            string? storedP = null, storedC = null;
+            for (int i = 0; i < 200; i++)
+            {
+                storedP = await StoredTextAsync(project, "GOPValueCutoff");
+                storedC = await StoredTextAsync(project, "ClassificationConfidenceThreshold");
+                if (storedP != pValue && storedC != threshold) break;
+                await Task.Delay(10);
+            }
+
+            Assert.Equal(0.02, shown.p);
+            Assert.Equal(0.75, shown.c);
+            Assert.Equal(0.02, double.Parse(storedP!, NumberStyles.Float, CultureInfo.InvariantCulture));
+            Assert.Equal(0.75, double.Parse(storedC!, NumberStyles.Float, CultureInfo.InvariantCulture));
+        }
+        finally
+        {
+            // Save also writes the user settings; put them back.
+            AppSettings.Set("GOPValueCutoff", saved.P);
+            AppSettings.Set("GOMinimumOverlap", saved.O);
+            AppSettings.Set("ClassificationConfidenceThreshold", saved.C);
+            AppSettings.Save();
+        }
+    }
+
+    [Theory]
+    [InlineData("en-US", "0,5", 0.5)]
+    [InlineData("en-US", "0.5", 0.5)]
+    [InlineData("pt-BR", "0,5", 0.5)]
+    [InlineData("pt-BR", "0.5", 0.5)]
+    [InlineData("de-DE", "0,5", 0.5)]
+    [InlineData("de-DE", "0.5", 0.5)]
+    [InlineData("en-US", "1,000.5", 1000.5)]
+    [InlineData("pt-BR", "1.000,5", 1000.5)]
+    [InlineData("en-US", "1000", 1000.0)]
+    public void ATypedPriorWeightIsReadByTheTypedNumberRule(string culture, string typed, double expected)
+    {
+        var (weight, problem) = TypePriorWeight(culture, typed);
+        Assert.Null(problem);
+        Assert.Equal(expected, weight, 9);
+    }
+
+    [Theory]
+    [InlineData("en-US", "1,000")]
+    [InlineData("en-US", "1.000")]
+    [InlineData("pt-BR", "1,000")]
+    [InlineData("pt-BR", "1.000")]
+    [InlineData("de-DE", "1,000")]
+    [InlineData("de-DE", "1.000")]
+    public void ATypedPriorWeightThatCouldBeAThousandOrOneIsNotApplied(string culture, string typed)
+    {
+        var (weight, problem) = TypePriorWeight(culture, typed);
+        Assert.True(double.IsNaN(weight), $"applied {weight}");
+        Assert.Equal($"\"{typed}\" could be read as 1000 or as 1. Type it without a thousands separator: 1000 or 1.", problem);
+    }
+
+    [Theory]
+    [InlineData("pt-BR", "1,000.5")]
+    [InlineData("en-US", "1.000,5")]
+    public void ATypedPriorWeightInTheOtherConventionIsNotApplied(string culture, string typed)
+    {
+        var (weight, problem) = TypePriorWeight(culture, typed);
+        Assert.True(double.IsNaN(weight), $"applied {weight}");
+        Assert.StartsWith($"\"{typed}\" is not a number written as {culture} writes them", problem);
+    }
+
+    /// <summary>
+    /// Types <paramref name="typed"/> into a prior weight box under <paramref name="culture"/> and leaves the box.
+    /// Returns the weight applied (NaN when none) and the message the box shows (null when none).
+    /// </summary>
+    private static (double Weight, string? Problem) TypePriorWeight(string culture, string typed) => Sta.Run(() =>
+    {
+        var saved = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+        try
+        {
+            var browser = new OmicBrowserControl();
+            var box = new TextBox { Text = typed, Tag = "HeLa", ToolTip = "Prior weight for this cell type (auto-normalized when reclassifying)" };
+            typeof(OmicBrowserControl).GetMethod("PriorWeight_LostFocus", Private)!
+                .Invoke(browser, [box, new System.Windows.RoutedEventArgs()]);
+            double weight = browser.GetPriorWeights().TryGetValue("HeLa", out double w) ? w : double.NaN;
+            string? problem = box.ToolTip as string;
+            return (weight, problem == "Prior weight for this cell type (auto-normalized when reclassifying)" ? null : problem);
+        }
+        finally { CultureInfo.CurrentCulture = saved; }
+    });
 }

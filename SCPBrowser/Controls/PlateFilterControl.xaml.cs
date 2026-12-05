@@ -382,6 +382,21 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Ticks or unticks one plate by name and raises the selection change, as clicking its button does. False when
+        /// no plate has that name.
+        /// </summary>
+        internal bool SetPlateSelected(string plateName, bool selected)
+        {
+            var item = _plateItems.FirstOrDefault(p => string.Equals(p.PlateName, plateName, StringComparison.Ordinal));
+            if (item == null)
+                return false;
+            item.IsSelected = selected;
+            UpdateSummaryText();
+            RaisePlateSelectionChanged();
+            return true;
+        }
+
+        /// <summary>
         /// Selects all plates
         /// </summary>
         public void SelectAll()

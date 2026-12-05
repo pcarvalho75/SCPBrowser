@@ -49,7 +49,44 @@ namespace SCPBrowser
             if (!Services.PerfLog.ConfigureFromArgs(e.Args, out string? perfError))
                 MessageBox.Show(perfError, "SCP Browser - Timing Log", MessageBoxButton.OK, MessageBoxImage.Warning);
 
+            var (script, dump) = Services.ScriptRunner.RequestedPaths(e.Args);
+            if (script != null)
+                StartScript(script, dump!);
+
             base.OnStartup(e);
+        }
+
+        /// <summary>
+        /// --script actions.json [--dump state.json]: the main window opens off screen, the script runs once it is up,
+        /// and the application exits with the runner's code when the window has closed (see ScriptRunner).
+        /// </summary>
+        private void StartScript(string script, string dump)
+        {
+            var offScreen = new Style(typeof(MainWindow));
+            offScreen.Setters.Add(new Setter(Window.LeftProperty, -20000.0));
+            offScreen.Setters.Add(new Setter(Window.TopProperty, -20000.0));
+            offScreen.Setters.Add(new Setter(Window.ShowActivatedProperty, false));
+            offScreen.Setters.Add(new Setter(Window.ShowInTaskbarProperty, false));
+            Resources[typeof(MainWindow)] = offScreen;
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(async () =>
+            {
+                int code;
+                try
+                {
+                    code = MainWindow is MainWindow window
+                        ? await Services.ScriptRunner.RunAsync(window, script, dump)
+                        : 2;
+                }
+                catch (Exception ex)
+                {
+                    TryWriteErrorLog(ex, "script run");
+                    code = 3;
+                }
+                Environment.ExitCode = code;
+                Shutdown(code);
+            }));
         }
 
         protected override void OnExit(ExitEventArgs e)

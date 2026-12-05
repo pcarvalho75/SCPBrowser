@@ -742,6 +742,9 @@ namespace SCPBrowser
             ProteinHistogram.SetExcludedRuns(excludedRuns);
         }
 
+        /// <summary>The runs the contaminant-ratio cutoff leaves out, and the cutoff, for the histogram to grey and explain.</summary>
+        public void SetContaminantExclusions(IEnumerable<string> runs, double cutoff) => ProteinHistogram.SetContaminantExclusions(runs, cutoff);
+
         /// <summary>
         /// Sets the plate color map for both histogram and distribution controls
         /// </summary>

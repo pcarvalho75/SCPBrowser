@@ -773,7 +773,7 @@ namespace SCPBrowser
                 if (_dataFilterService.OriginalData != null && !IsLoadingProjectData)
                 {
                     _dataFilterService.ProteinCutoff = newCutoff;
-                    await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                    await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the protein cutoff");
                 }
 
                 LoadingOverlay.Hide();
@@ -810,7 +810,7 @@ namespace SCPBrowser
                 if (!IsLoadingProjectData)
                 {
                     _dataFilterService.UpperProteinCutoff = newUpperCutoff;
-                    await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                    await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the upper protein cutoff");
                 }
             }
             catch (Exception ex)
@@ -880,7 +880,7 @@ namespace SCPBrowser
                 }
 
                 _dataFilterService.SelectedPlateIds = e.SelectedPlateIds;
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the plate bar");
             }
             catch (Exception ex)
             {
@@ -2828,7 +2828,7 @@ namespace SCPBrowser
             SetContaminantRatios(originalData);
 
             // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants
-            await _dataFilterService.ApplyFiltersAsync(_parquetService);
+            await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the contaminant list");
 
             // Refresh the Explorer chart with updated ratios (excluded runs stay in it, drawn grey)
             PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
@@ -3398,7 +3398,7 @@ namespace SCPBrowser
                 if (_projectDatabaseService != null)
                     await _projectDatabaseService.SetSettingAsync("ContaminantRatioCutoff",
                         cutoff.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the contaminant ratio cutoff");
             }
             catch (Exception ex)
             {

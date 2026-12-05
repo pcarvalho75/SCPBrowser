@@ -1,0 +1,139 @@
+using System.Security.Cryptography;
+using System.Text;
+using SCPBrowser.Models;
+using SCPBrowser.Services;
+using SCPBrowser.Tests.Classification;
+using SCPBrowser.Tests.Infrastructure;
+using Xunit.Abstractions;
+
+namespace SCPBrowser.Tests.State;
+
+/// <summary>
+/// What a filter pass gives, pinned to the values the pass gave before it moved to a background task: every stage's
+/// runs and values, the runs each cutoff left out, and the highly variable proteins.
+/// </summary>
+public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposable
+{
+    private readonly string _folder = TestData.NewScratchFolder("filterpass");
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private static string Hash(IEnumerable<string> items) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", items))))[..12];
+
+    /// <summary>One line per stage: runs, data fingerprint, and the runs left out.</summary>
+    private static string Describe(DataFilterService f) => string.Join(" | ",
+        $"plates {ViewState.Fingerprint(f.PlateFilteredData)}",
+        $"proteins {ViewState.Fingerprint(f.ProteinCutoffFilteredData)}",
+        $"filtered {ViewState.Fingerprint(f.FilteredData)}",
+        $"contaminantOut {Hash(f.ContaminantRatioExcludedRuns.OrderBy(r => r, StringComparer.Ordinal))}:{f.ContaminantRatioExcludedRuns.Count}",
+        $"storedOut {Hash(f.StoredExclusionExcludedRuns.OrderBy(r => r, StringComparer.Ordinal))}:{f.StoredExclusionExcludedRuns.Count}",
+        $"hvp {Hash((f.HvpResults ?? new()).Where(h => h.IsHighlyVariable).Select(h => h.ProteinId).OrderBy(p => p, StringComparer.Ordinal))}:{f.HvpResults?.Count(h => h.IsHighlyVariable) ?? -1}");
+
+    /// <summary>
+    /// GroundTruth2 (a copy, given contaminant ratios and two contaminant proteins so every stage has work) through four
+    /// settings: the defaults; a protein cutoff of 1500 and an upper one of 3000; a contaminant cutoff of 0.3; and a run
+    /// the project excludes. Each pass gives exactly the stages it gave before.
+    /// </summary>
+    [DataFact]
+    public async Task EveryStageGivesWhatItGaveBefore()
+    {
+        string project = ProjectWindow.CopyGroundTruth2(_folder);
+        var parquet = new ParquetDataService(project);
+        var filter = new DataFilterService { SelectedPlateIds = [1] };
+        var data = filter.SubsetRuns(GroundTruth2.Data, GroundTruth2.Data.RawFileNames);
+        for (int i = 0; i < data.RawFileNames.Count; i++)
+            data.TargetProteinRatioPerFile[data.RawFileNames[i]] = (i % 10) / 10.0;
+        foreach (string protein in data.ProteinQuantMatrix.Keys.OrderBy(p => p, StringComparer.Ordinal).Take(2))
+            data.ContaminantIds.Add(protein);
+        filter.SetOriginalData(data);
+
+        var seen = new List<string>();
+        await filter.ApplyFiltersAsync(parquet);
+        seen.Add(Describe(filter));
+
+        filter.ProteinCutoff = 1500;
+        filter.UpperProteinCutoff = 3000;
+        await filter.ApplyFiltersAsync(parquet);
+        seen.Add(Describe(filter));
+
+        filter.ContaminantRatioCutoff = 0.3;
+        await filter.ApplyFiltersAsync(parquet);
+        seen.Add(Describe(filter));
+
+        await new ProjectDatabaseService(project).EnsureExcludedRunsTableExistsAsync();
+        Assert.True(await new ProjectDatabaseService(project).ExcludeRunAsync(filter.FilteredData.RawFileNames[0], "test"));
+        await filter.LoadStoredExclusionsAsync(new ProjectDatabaseService(project));
+        await filter.ApplyFiltersAsync(parquet);
+        seen.Add(Describe(filter));
+
+        foreach (string line in seen)
+            output.WriteLine(line);
+        Assert.Equal(Expected, seen);
+    }
+
+    /// <summary>
+    /// A pass over a large synthetic matrix (1,200 cells by 2,000 proteins) on a window's thread: the thread keeps
+    /// running its timer while the pass runs (no gap near the pass's length), and the pass's results appear all at once
+    /// when it ends (while it runs, the previous, empty state is what a view reads).
+    /// </summary>
+    [Fact]
+    public async Task APassLeavesTheWindowThreadFreeAndReplacesItsResultsAtOnce()
+    {
+        var data = SCPBrowser.Tests.Plot.SyntheticProject.Create(1200, 2000, seed: 41);
+        var filter = new DataFilterService { SelectedPlateIds = [1] };
+        filter.SetOriginalData(data);
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(DataFilterService).GetField("_rawFileToPlateId", flags)!.SetValue(filter, data.RawFileNames.ToDictionary(r => r, _ => 1));
+        typeof(DataFilterService).GetField("_plateMappingLoaded", flags)!.SetValue(filter, true);
+
+        TimeSpan passTime = default, longestGap = default;
+        bool sawHalfResult = false;
+        int ticks = 0;
+        await Sta.RunAsync(async () =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            TimeSpan last = clock.Elapsed;
+            var timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal)
+            {
+                Interval = TimeSpan.FromMilliseconds(15),
+            };
+            timer.Tick += (_, _) =>
+            {
+                var now = clock.Elapsed;
+                if (now - last > longestGap) longestGap = now - last;
+                last = now;
+                ticks++;
+                // While the pass runs, a view sees the state before it: no stage half replaced.
+                if (filter.FilteredData != null || filter.ProteinCutoffFilteredData != null || filter.PlateFilteredData != null)
+                    sawHalfResult |= filter.FilteredData == null || filter.HvpResults == null;
+            };
+            timer.Start();
+            var started = clock.Elapsed;
+            last = started;
+            await filter.ApplyFiltersAsync(null);
+            passTime = clock.Elapsed - started;
+            timer.Stop();
+            if (clock.Elapsed - last > longestGap) longestGap = clock.Elapsed - last;   // the stretch after the last tick
+        });
+
+        output.WriteLine($"pass {passTime.TotalMilliseconds:F0} ms, longest gap {longestGap.TotalMilliseconds:F0} ms, {ticks} ticks");
+        Assert.True(passTime > TimeSpan.FromMilliseconds(300), $"the pass took {passTime.TotalMilliseconds:F0} ms, too short to show anything");
+        Assert.True(longestGap < TimeSpan.FromMilliseconds(250) && longestGap < passTime / 2,
+            $"the window's thread stopped for {longestGap.TotalMilliseconds:F0} ms of a {passTime.TotalMilliseconds:F0} ms pass");
+        Assert.False(sawHalfResult, "a view could read one stage of the pass before the others");
+        Assert.Equal(1200, filter.FilteredData.RawFileNames.Count);
+        Assert.NotNull(filter.HvpResults);
+    }
+
+    private static readonly string[] Expected =
+    [
+        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=113 proteins=3006 values=209725 #c989c7ec0659e5c3 | filtered runs=113 proteins=3006 values=209725 #c989c7ec0659e5c3 | contaminantOut E3B0C44298FC:0 | storedOut E3B0C44298FC:0 | hvp D44E16AAFD6D:2000",
+        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 | filtered runs=87 proteins=3006 values=175564 #2e3d974e829183e4 | contaminantOut E3B0C44298FC:0 | storedOut E3B0C44298FC:0 | hvp 59908D37325A:2000",
+        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 | filtered runs=34 proteins=3003 values=70800 #75b968602e20c932 | contaminantOut 5B75EB60EDB8:53 | storedOut E3B0C44298FC:0 | hvp CB90A87D452B:1947",
+        "plates runs=113 proteins=3008 values=209834 #01bf0c267f360494 | proteins runs=87 proteins=3006 values=175564 #2e3d974e829183e4 | filtered runs=33 proteins=3003 values=68918 #61d6866fec91e242 | contaminantOut 5B75EB60EDB8:53 | storedOut C8F8E1A2B9DC:1 | hvp 9D868B0153C4:1924",
+    ];
+}

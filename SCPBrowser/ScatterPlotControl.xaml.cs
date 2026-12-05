@@ -703,6 +703,12 @@ namespace SCPBrowser
         public int RedrawCount => _redrawCount;
 
         /// <summary>
+        /// Runs of the last Peptide/TIC draw left out because their total intensity is not a finite number (they have
+        /// no position on its axes); 0 after any other draw.
+        /// </summary>
+        public int RunsWithoutFiniteTotalIntensity { get; private set; }
+
+        /// <summary>
         /// Draws the current data and options from the stored embedding and coordinates. It never computes an
         /// embedding: a view whose embedding is missing draws the frame that says why.
         /// </summary>
@@ -733,6 +739,7 @@ namespace SCPBrowser
                 PlotCanvas.Children.Clear();
                 _dataPoints.Clear();
                 _pointLayer.Show(_dataPoints);
+                RunsWithoutFiniteTotalIntensity = 0;
                 _pointGrid = null;
                 TooltipBorder.Visibility = Visibility.Collapsed;
 
@@ -1206,14 +1213,18 @@ namespace SCPBrowser
             var ticValues = rawFiles.Select(rf => data.TotalIonCurrentPerFile.ContainsKey(rf) ?
                 data.TotalIonCurrentPerFile[rf] : 0).ToList();
 
+            // A run whose total intensity is not a finite number (the reader accepts a NaN quantity) has no position on
+            // these axes: it is left out of this view, as a run whose TIC is zero or less is, it does not shape the
+            // axes, and it is counted so that the header can say so.
+            RunsWithoutFiniteTotalIntensity = ticValues.Count(v => !double.IsFinite(v));
+            var axisTicValues = ticValues.Select(v => double.IsFinite(v) ? v : 0).ToList();
+
             _plotRenderer.IsGeneMatrix = data.IsGeneMatrix;
-            _plotRenderer.CalculateAxisRanges(peptideCounts, ticValues, options.UseLogLog);
+            _plotRenderer.CalculateAxisRanges(peptideCounts, axisTicValues, options.UseLogLog);
             _viewTransform = _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             _plotRenderer.DrawAxesAndGrid(PlotCanvas, canvasWidth, canvasHeight);
 
-            // A run whose TIC is zero or less has no place on these axes and is left out. (A TIC that is not a number
-            // is not "zero or less": such a run stays among the points, as it always has.)
-            var placed = rawFiles.Select((run, i) => (run, i)).Where(x => !(ticValues[x.i] <= 0))
+            var placed = rawFiles.Select((run, i) => (run, i)).Where(x => double.IsFinite(ticValues[x.i]) && ticValues[x.i] > 0)
                 .Select(x => new PlacedRun(x.run, 0, 0, _viewTransform.DataToScreen(peptideCounts[x.i], ticValues[x.i])));
             _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, MaxContaminantRatio(rawFiles, data));
             ShowPoints();

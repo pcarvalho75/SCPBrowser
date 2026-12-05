@@ -8,6 +8,7 @@ namespace SCPBrowser.Tests.Plot
     /// A lasso is kept as the run names it selected and the axes it was drawn on: switching view keeps the same cells
     /// selected and hides the outline, switching back shows the outline again, and new data clears it.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class LassoByNameTests
     {
         private sealed class Explorer
@@ -110,17 +111,20 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void ClickOnAPointInAnotherView_KeepsTheOutlineHidden()
         {
+            var data = SyntheticProject.Create(20, 40, seed: 64);
+            var plot = Sta.Run(() =>
+            {
+                var p = new ScatterPlotControl();
+                p.Measure(new Size(800, 600));
+                p.Arrange(new Rect(0, 0, 800, 600));
+                p.UpdateLayout();
+                p.UpdatePlot(data, new ScatterPlotOptions { UseLogLog = true });
+                p.SelectByLasso(AroundFirstTen(p));
+                return p;
+            });
+            PlotDrawing.Draw(plot, data, new ScatterPlotOptions { UseUmapView = true });
             var (outlineAfterSwitch, outlineAfterClick, selected) = Sta.Run(() =>
             {
-                var plot = new ScatterPlotControl();
-                plot.Measure(new Size(800, 600));
-                plot.Arrange(new Rect(0, 0, 800, 600));
-                plot.UpdateLayout();
-                var data = SyntheticProject.Create(20, 40, seed: 64);
-                plot.UpdatePlot(data, new ScatterPlotOptions { UseLogLog = true });
-                plot.SelectByLasso(AroundFirstTen(plot));
-
-                plot.UpdatePlot(data, new ScatterPlotOptions { UseUmapView = true });
                 bool afterSwitch = plot.IsLassoOutlineShown;
 
                 // A click on a dot of the UMAP: the path a mouse click takes once it lands on a point.

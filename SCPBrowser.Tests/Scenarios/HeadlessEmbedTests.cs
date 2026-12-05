@@ -73,7 +73,7 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
         var parquet = new ParquetDataService(project);
         var run = (await parquet.GetRawFilesAsync()).First(r => r.RawFileName == ExcludedRun);
         await parquet.ExcludeRunAsync(run.RawFileId, "excluded by hand");
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
     }
 
     private sealed record Compared(IReadOnlyDictionary<string, (float X, float Y)> Written, IReadOnlyDictionary<string, (float X, float Y)> Stored);

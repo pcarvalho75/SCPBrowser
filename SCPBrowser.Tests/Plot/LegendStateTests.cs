@@ -165,5 +165,59 @@ namespace SCPBrowser.Tests.Plot
             Assert.Equal(total, selected);
             AssertAgree(Sta.Run(() => Agreement(explorer, p => p.PlateName)));
         }
+
+        private static void SetBox(Explorer e, string value, bool ticked) =>
+            ((Panel)e.Control.FindName("BioConditionCheckboxes")).Children.OfType<CheckBox>()
+                .First(c => (string)c.Tag == value).IsChecked = ticked;
+
+        [Fact]
+        public async Task EmptyIntersection_KeepsTheLegendChoices()
+        {
+            // Condition A lives on Plate 1 only, B on Plate 2 only.
+            var explorer = await CreateAsync(Conditions(Repeat(("A", 10), ("B", 10))), withPlates: true);
+            Sta.Run(() => SetBox(explorer, "B", false));
+            Sta.Run(() => Select(explorer.Control, "ColorModeComboBox", "Plate"));
+            await Idle(explorer);
+
+            // A with Plate 2: no run at all. Then Plate 1 back: the A runs return.
+            Sta.Run(() => SetBox(explorer, "Plate 1", false));
+            Sta.Run(() => SetBox(explorer, "Plate 1", true));
+            await Idle(explorer);
+
+            var (conditions, plates, selected, selectedConditions) = Sta.Run(() => (
+                explorer.Control.CheckedBioConditions.OrderBy(x => x).ToList(),
+                explorer.Control.CheckedPlates.OrderBy(x => x).ToList(),
+                explorer.Plot.DataPoints.Count(p => p.IsSelected),
+                explorer.Plot.DataPoints.Where(p => p.IsSelected).Select(p => p.BiologicalCondition).Distinct().ToList()));
+            Assert.Equal(new[] { "A" }, conditions);
+            Assert.Equal(new[] { "Plate 1", "Plate 2" }, plates);
+            Assert.Equal(10, selected);
+            Assert.Equal(new[] { "A" }, selectedConditions);
+        }
+
+        [Fact]
+        public async Task SelectAllWithAPopulationLeftOutOfTheUmap_BringsItBack()
+        {
+            var explorer = await CreateAsync(Conditions(Repeat(("A", 15), ("B", 15))));
+            Sta.Run(() =>
+            {
+                Select(explorer.Control, "ViewModeComboBox", "UMAP");
+                ((CheckBox)explorer.Control.FindName("HideGreyDotsCheckBox")).IsChecked = true;
+            });
+            await Idle(explorer);
+            Sta.Run(() => SetBox(explorer, "B", false));
+            await Idle(explorer);
+            Assert.Equal(15, Sta.Run(() => explorer.Plot.EmbeddingCohortSize));
+
+            Sta.Run(() => ((Button)explorer.Control.FindName("SelectAllButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+            await Idle(explorer);
+
+            var (cohort, visible, selected) = Sta.Run(() => (explorer.Plot.EmbeddingCohortSize,
+                explorer.Plot.DataPoints.Count(p => p.Visual?.Visibility == Visibility.Visible),
+                explorer.Plot.DataPoints.Count(p => p.IsSelected)));
+            Assert.Equal(30, cohort);
+            Assert.Equal(30, visible);
+            Assert.Equal(30, selected);
+        }
     }
 }

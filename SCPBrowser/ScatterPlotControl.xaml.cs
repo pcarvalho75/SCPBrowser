@@ -102,6 +102,12 @@ namespace SCPBrowser
     public class PlotSelectionChangedEventArgs : EventArgs
     {
         public List<DataPoint> SelectedPoints { get; set; } = new();
+
+        /// <summary>
+        /// True when the user cleared the selection on purpose (a click on blank plot area). An empty selection that
+        /// the legend's choices merely produce (an intersection with no runs) is not a clear.
+        /// </summary>
+        public bool ClearedByUser { get; set; }
     }
 
     public class PointInteractionEventArgs : EventArgs
@@ -469,7 +475,7 @@ namespace SCPBrowser
         /// CODEMERGER NOTE: If you add a new code path that fires SelectionChanged,
         /// use RaiseSelectionChanged instead of SelectionChanged?.Invoke directly.
         /// </summary>
-        private void RaiseSelectionChanged(List<DataPoint> selectedPoints)
+        private void RaiseSelectionChanged(List<DataPoint> selectedPoints, bool clearedByUser = false)
         {
             if (_suppressSelectionEvents)
             {
@@ -478,7 +484,11 @@ namespace SCPBrowser
             }
 
 
-            SelectionChanged?.Invoke(this, new PlotSelectionChangedEventArgs { SelectedPoints = selectedPoints });
+            SelectionChanged?.Invoke(this, new PlotSelectionChangedEventArgs
+            {
+                SelectedPoints = selectedPoints,
+                ClearedByUser = clearedByUser,
+            });
         }
 
         private bool _hideUnselected = false;
@@ -1130,7 +1140,7 @@ namespace SCPBrowser
                 ApplySelectionStyling(point, false);
             }
 
-            RaiseSelectionChanged(new List<DataPoint>());
+            RaiseSelectionChanged(new List<DataPoint>(), clearedByUser: true);
         }
 
         public void SelectAll()

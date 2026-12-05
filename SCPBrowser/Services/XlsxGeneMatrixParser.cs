@@ -18,10 +18,24 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class XlsxGeneMatrixParser
     {
+        /// <summary>
+        /// Headers of the annotation columns DIA-NN writes beside the samples of its gene and protein-group matrices.
+        /// A column with one of these headers is never a sample, whatever its cells hold: N.Sequences and
+        /// N.Proteotypic.Sequences hold numbers, which would otherwise read as intensities of two extra "cells".
+        /// </summary>
+        public static readonly IReadOnlySet<string> AnnotationHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Protein.Group", "Protein.Ids", "Protein.Names", "Genes", "First.Protein.Description",
+            "N.Sequences", "N.Proteotypic.Sequences",
+        };
+
         public static ProteomicsData Parse(string filePath)
         {
             var m = XlsxGeneMatrixReader.Read(filePath);
             int n = m.SampleHeaders.Count;
+
+            // Annotation columns are left out before anything counts them as samples.
+            var isAnnotation = m.SampleHeaders.Select(h => AnnotationHeaders.Contains(h?.Trim() ?? "")).ToArray();
 
             // Derive a canonical run name + biological condition (cell type) per sample column, guaranteeing unique runs.
             var runNames = new string[n];
@@ -29,6 +43,7 @@ namespace SCPBrowser.Services
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < n; i++)
             {
+                if (isAnnotation[i]) continue;
                 var (run, cond) = DeriveRunAndCondition(m.SampleHeaders[i]);
                 if (string.IsNullOrEmpty(run)) run = $"sample_{i + 1}";
                 if (!used.Add(run))
@@ -50,6 +65,7 @@ namespace SCPBrowser.Services
             // PeptideCountPerFile in particular must contain every run or the Explorer X-axis throws.
             for (int i = 0; i < n; i++)
             {
+                if (isAnnotation[i]) continue;
                 string run = runNames[i];
                 data.ProteinCountPerFile[run] = 0;
                 data.TotalIonCurrentPerFile[run] = 0.0;
@@ -68,7 +84,7 @@ namespace SCPBrowser.Services
                 foreach (var kv in row)
                 {
                     int sampleIdx = kv.Key;
-                    if (sampleIdx < 0 || sampleIdx >= n) continue;
+                    if (sampleIdx < 0 || sampleIdx >= n || isAnnotation[sampleIdx]) continue;
                     double val = kv.Value;
                     string run = runNames[sampleIdx];
 
@@ -97,6 +113,7 @@ namespace SCPBrowser.Services
 
             // Drop sample columns with zero detected genes — either leading annotation columns of a pg-style matrix
             // (their cells are text, not intensities) or genuinely empty samples; neither is a real run.
+            runNames = runNames.Where(r => r != null).ToArray(); // the annotation columns have none
             var emptyRuns = runNames.Where(r => data.ProteinCountPerFile[r] == 0).ToHashSet();
             if (emptyRuns.Count > 0)
             {

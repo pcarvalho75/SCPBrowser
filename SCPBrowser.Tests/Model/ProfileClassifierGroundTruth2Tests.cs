@@ -11,11 +11,43 @@ namespace SCPBrowser.Tests.Model;
 /// profile-correlation row (QScore's Spearman channel alone): for every scored cell the classifier is given the same
 /// reference (built by the same builder from the same training runs) and the same extraction of the cell, and must
 /// return the harness's value for every class, bit for bit, and the harness's call. The training runs of each harness
-/// pass are read back from the cells it scored, so no draw of the harness is repeated here.
+/// pass are read back from the cells it scored, so no draw of the harness is repeated here, except in the benchmark of
+/// small references, which checks its own draws against the harness first.
 /// </summary>
 public class ProfileClassifierGroundTruth2Tests(ITestOutputHelper output)
 {
+    /// <summary>The harness's stratified five-fold pass (seed 42): every cell scored once, against the other four folds.</summary>
     [DataFact]
+    public void AFiveFoldPassMatchesTheHarnessCellByCell()
+    {
+        var data = GroundTruth2.Data;
+        var labels = Labels(data);
+        var options = GroundTruth2.LeaveOneOutOptions(quantitative: true);
+        options.RunLoocv = false;
+        var report = ClassifierEvaluationService.Run(data, options);
+
+        var folds = report.PerCell.GroupBy(p => p.Fold).OrderBy(g => g.Key).Select(g => g.ToList()).ToList();
+        Assert.Equal(5, folds.Count);
+        Assert.Equal(90, folds.Sum(f => f.Count));
+        int correct = 0;
+        foreach (var fold in folds)
+        {
+            var scored = fold.Select(p => p.RunName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var train = labels.Where(kv => !scored.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            var classifier = new ProfileClassifier(BuildReference(data, train));
+            foreach (var cell in fold)
+            {
+                var result = Score(classifier, data, cell);
+                AssertSameAsHarness(result, cell);
+                if (result.TopClass == cell.TrueLabel) correct++;
+            }
+        }
+        output.WriteLine($"Profile classifier, five-fold pass: {correct} of 90");
+    }
+
+    /// <summary>Leave-one-out over the 90 cells: every call equals the harness's and all 90 are right.</summary>
+    [BenchmarkFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
     public void LeaveOneOutMatchesTheHarnessCellByCellAndCallsNinetyOfNinety()
     {
         var data = GroundTruth2.Data;
@@ -43,9 +75,9 @@ public class ProfileClassifierGroundTruth2Tests(ITestOutputHelper output)
     /// The regime of the benchmark table: a reference of 2 cells per class in each of 200 draws (seed 42), every other
     /// cell scored. The harness is run on the first 30 draws: each of its passes must have drawn the reference
     /// <see cref="HarnessDraw"/> gives, and the classifier must match it cell by cell. The 200 draws are then scored by
-    /// the classifier alone, which saves running the harness's four channels 200 times. About half a minute.
+    /// the classifier alone, which saves running the harness's four channels 200 times.
     /// </summary>
-    [DataFact]
+    [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void AReferenceOfTwoCellsPerClassMatchesTheHarnessCellByCellAndCallsAtLeast99Percent()
     {

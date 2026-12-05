@@ -305,8 +305,8 @@ namespace SCPBrowser
                 {
                     var pStr = await _databaseService.GetSettingAsync("GOPValueCutoff");
                     var mStr = await _databaseService.GetSettingAsync("GOMinimumOverlap");
-                    if (pStr != null && double.TryParse(pStr, out var p)) pValueCutoff = p;
-                    if (mStr != null && int.TryParse(mStr, out var m)) minOverlap = m;
+                    if (pStr != null && PersistedNumber.TryRead(pStr, out double p)) pValueCutoff = p;
+                    if (mStr != null && PersistedNumber.TryRead(mStr, out int m)) minOverlap = m;
                 }
 
                 _goEnrichmentResults = await System.Threading.Tasks.Task.Run(() =>

@@ -35,7 +35,7 @@ namespace SCPBrowser.Models
 
         /// <summary>
         /// Fingerprint of the data object the view draws from (<see cref="Fingerprint"/>): equal fingerprints mean the
-        /// same runs and proteins.
+        /// same runs, proteins and values.
         /// </summary>
         public string DataVersion { get; set; } = string.Empty;
 
@@ -59,8 +59,9 @@ namespace SCPBrowser.Models
                       .OrderBy(r => r, StringComparer.Ordinal).ToList();
 
         /// <summary>
-        /// "runs=N proteins=P #hash", the hash taken over the sorted run names and the sorted protein ids. Empty for no
-        /// data. It names the content, not the object, so two views that hold equal copies get equal fingerprints.
+        /// "runs=N proteins=P values=V #hash", the hash taken over the sorted run names, then for each protein (sorted)
+        /// its id and every measured value with its run (sorted by run). Empty for no data. It names the content, not
+        /// the object: two views that hold equal copies get equal fingerprints, and a change of any value changes it.
         /// </summary>
         public static string Fingerprint(ProteomicsData? data)
         {
@@ -69,9 +70,18 @@ namespace SCPBrowser.Models
             ulong hash = Fnv.Start;
             foreach (string run in Sorted(data.RawFileNames))
                 hash = Fnv.Add(hash, "r:" + run);
+            long values = 0;
             foreach (string protein in data.ProteinQuantMatrix.Keys.OrderBy(p => p, StringComparer.Ordinal))
+            {
                 hash = Fnv.Add(hash, "p:" + protein);
-            return $"runs={data.RawFileNames.Count} proteins={data.ProteinQuantMatrix.Count} #{hash:x16}";
+                foreach (var (run, value) in data.ProteinQuantMatrix[protein].OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                {
+                    hash = Fnv.Add(hash, run);
+                    hash = Fnv.Add(hash, BitConverter.DoubleToInt64Bits(value));
+                    values++;
+                }
+            }
+            return $"runs={data.RawFileNames.Count} proteins={data.ProteinQuantMatrix.Count} values={values} #{hash:x16}";
         }
 
         /// <summary>"n=K #hash" over the entries sorted by key, each as key=#RRGGBB. Empty for no map.</summary>
@@ -100,6 +110,16 @@ namespace SCPBrowser.Models
         {
             public const ulong Start = 14695981039346656037UL;
             private const ulong Prime = 1099511628211UL;
+
+            public static ulong Add(ulong hash, long item)
+            {
+                for (int i = 0; i < 8; i++)
+                {
+                    hash ^= (byte)(item >> (8 * i));
+                    hash *= Prime;
+                }
+                return hash;
+            }
 
             public static ulong Add(ulong hash, string item)
             {

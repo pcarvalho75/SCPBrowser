@@ -250,15 +250,22 @@ namespace SCPBrowser
             double tEnrichment = TEnrichment;
             double tCoverage = TCoverage;
 
-            // Auto-scale specificity temperature to median of values (prevents extreme softmax with large scores)
-            var specValues = results.Values.Select(s => s.SpecificityScore).OrderBy(v => v).ToList();
-            double medianSpec = specValues[specValues.Count / 2];
-            double tSpecificity = Math.Max(medianSpec * TSpecificityMedianFactor, TSpecificityFloor);
-
-            var pSpearman = SoftmaxOverMetric(cellTypes, ct => results[ct].SpearmanCorrelation, tSpearman);
-            var pSpecificity = SoftmaxOverMetric(cellTypes, ct => results[ct].SpecificityScore, tSpecificity);
-            var pEnrichment = SoftmaxOverMetric(cellTypes, ct => -Math.Log10(Math.Max(results[ct].HypergeometricPValue, 1e-300)), tEnrichment);
-            var pCoverage = SoftmaxOverMetric(cellTypes, ct => results[ct].MarkerCoverage, tCoverage);
+            var channels = ChannelProbabilities(
+                cellTypes.Select(ct => results[ct].SpearmanCorrelation).ToList(),
+                cellTypes.Select(ct => results[ct].SpecificityScore).ToList(),
+                cellTypes.Select(ct => results[ct].HypergeometricPValue).ToList(),
+                cellTypes.Select(ct => results[ct].MarkerCoverage).ToList());
+            var pSpearman = new Dictionary<string, double>();
+            var pSpecificity = new Dictionary<string, double>();
+            var pEnrichment = new Dictionary<string, double>();
+            var pCoverage = new Dictionary<string, double>();
+            for (int i = 0; i < cellTypes.Count; i++)
+            {
+                pSpearman[cellTypes[i]] = channels[0][i];
+                pSpecificity[cellTypes[i]] = channels[1][i];
+                pEnrichment[cellTypes[i]] = channels[2][i];
+                pCoverage[cellTypes[i]] = channels[3][i];
+            }
 
             // 4. Average per-metric probabilities → base CompositeScore.
             //
@@ -329,10 +336,32 @@ namespace SCPBrowser
         /// P(ct) = exp(value_ct / T) / Σ exp(value_i / T)
         /// Max subtraction used for numerical stability.
         /// </summary>
-        private Dictionary<string, double> SoftmaxOverMetric(
-            List<string> cellTypes, Func<string, double> metricSelector, double temperature)
+        /// <summary>
+        /// The four per-metric probabilities over the classes, in the order Spearman, specificity, enrichment
+        /// (-log10 of the hypergeometric p-value) and coverage: a softmax of each metric at its temperature, the
+        /// specificity temperature taken from the median of the classes' values. The composite score is their mean.
+        /// The lists hold one value per class, in the same class order.
+        /// </summary>
+        public static double[][] ChannelProbabilities(IReadOnlyList<double> spearman, IReadOnlyList<double> specificity,
+            IReadOnlyList<double> hypergeometricP, IReadOnlyList<double> coverage)
         {
-            var values = cellTypes.Select(ct => metricSelector(ct) / temperature).ToArray();
+            // Auto-scale specificity temperature to median of values (prevents extreme softmax with large scores)
+            var specValues = specificity.OrderBy(v => v).ToList();
+            double medianSpec = specValues[specValues.Count / 2];
+            double tSpecificity = Math.Max(medianSpec * TSpecificityMedianFactor, TSpecificityFloor);
+
+            return new[]
+            {
+                Softmax(spearman, TSpearman),
+                Softmax(specificity, tSpecificity),
+                Softmax(hypergeometricP.Select(p => -Math.Log10(Math.Max(p, 1e-300))).ToList(), TEnrichment),
+                Softmax(coverage, TCoverage),
+            };
+        }
+
+        private static double[] Softmax(IReadOnlyList<double> metric, double temperature)
+        {
+            var values = metric.Select(v => v / temperature).ToArray();
 
             // Subtract max for numerical stability
             double maxVal = values.Max();
@@ -340,9 +369,9 @@ namespace SCPBrowser
             for (int i = 0; i < values.Length; i++)
                 sumExp += Math.Exp(values[i] - maxVal);
 
-            var result = new Dictionary<string, double>();
-            for (int i = 0; i < cellTypes.Count; i++)
-                result[cellTypes[i]] = Math.Exp(values[i] - maxVal) / sumExp;
+            var result = new double[values.Length];
+            for (int i = 0; i < values.Length; i++)
+                result[i] = Math.Exp(values[i] - maxVal) / sumExp;
 
             return result;
         }

@@ -1160,9 +1160,12 @@ namespace SCPBrowser
         {
             var result = MessageBox.Show(
                 "This will delete all saved cell type classifications.\n\n" +
-                "They are not computed again until you ask: choose Cell Type in the Explorer's Color by list " +
-                "(with a reference profile loaded), or run the marker classification again.\n\n" +
-                "Continue?",
+                (MainControlTab.IsTranscriptomicDatabaseLoaded()
+                    ? "With a reference profile loaded, the cells are classified again when you choose Cell Type in the " +
+                      "Explorer's Color by list, and automatically the next time the project is opened."
+                    : "No reference profile is loaded, so they come back only when you run the marker classification " +
+                      "again in the Project Browser, or import a reference.") +
+                "\n\nContinue?",
                 "Clear Classifications",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
@@ -1223,7 +1226,8 @@ namespace SCPBrowser
 
             return referenceLoaded
                 ? "Cell type classifications cleared.\n\n" +
-                  "To classify the cells again, choose Cell Type in the Explorer's Color by list."
+                  "The cells are classified again when you choose Cell Type in the Explorer's Color by list, and " +
+                  "automatically the next time the project is opened."
                 : "Cell type classifications cleared.\n\n" +
                   "No reference profile is loaded. To classify the cells again, import one (Import > Omic Profile...) " +
                   "or run the marker classification again in the Project Browser.";
@@ -1279,11 +1283,11 @@ namespace SCPBrowser
         private async Task SeedProjectSettingsAsync(ProjectDatabaseService db)
         {
             if (await db.GetSettingAsync("GOPValueCutoff") == null)
-                await db.SetSettingAsync("GOPValueCutoff", Settings.Default.GOPValueCutoff.ToString());
+                await db.SetSettingAsync("GOPValueCutoff", PersistedNumber.Write(Settings.Default.GOPValueCutoff));
             if (await db.GetSettingAsync("GOMinimumOverlap") == null)
-                await db.SetSettingAsync("GOMinimumOverlap", Settings.Default.GOMinimumOverlap.ToString());
+                await db.SetSettingAsync("GOMinimumOverlap", PersistedNumber.Write(Settings.Default.GOMinimumOverlap));
             if (await db.GetSettingAsync("ClassificationConfidenceThreshold") == null)
-                await db.SetSettingAsync("ClassificationConfidenceThreshold", Settings.Default.ClassificationConfidenceThreshold.ToString());
+                await db.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(Settings.Default.ClassificationConfidenceThreshold));
         }
 
         private void CloseProject()        {

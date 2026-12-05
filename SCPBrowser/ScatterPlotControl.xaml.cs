@@ -1942,7 +1942,7 @@ namespace SCPBrowser
             if (!string.IsNullOrEmpty(point.PredictedCellType))
             {
                 string confidenceStr = point.FullPrediction != null 
-                    ? $" — {point.FullPrediction.Confidence:P1} confidence" 
+                    ? $" — {ClassifierMethods.DescribeConfidence(point.FullPrediction.ScorerMethod, point.FullPrediction.Confidence)}" 
                     : "";
                 tooltipText += $"\nCell Type: {point.PredictedCellType}{confidenceStr}";
                 
@@ -1956,8 +1956,8 @@ namespace SCPBrowser
                         string indicator = kvp.Key == point.PredictedCellType ? "★" : "○";
                         
                         // Show composite score with marker and prior adjustments
-                        string markerAdj = score.KeyMarkerAdjustment != 0 
-                            ? $" (marker: {score.KeyMarkerAdjustment:+0.0;-0.0})" 
+                        string markerAdj = score.KeyMarkerAdjustment != 0
+                            ? ClassifierMethods.DescribeMarkerAdjustment(point.FullPrediction.ScorerMethod, score.KeyMarkerAdjustment)
                             : "";
                         string priorAdj = score.PriorAdjustment != 0
                             ? $" (prior: {score.PriorAdjustment:+0.0;-0.0})"
@@ -1967,7 +1967,7 @@ namespace SCPBrowser
                         // Per-metric components are specific to the Standard 4-metric scorer. The Quantitative
                         // redesign has no specificity/hypergeometric/coverage analogue, so show only its Spearman
                         // rather than fake 0.00 / -0.0 for the others.
-                        if (point.FullPrediction.ScorerMethod == "Quantitative")
+                        if (!ClassifierMethods.HasStandardMetrics(point.FullPrediction.ScorerMethod))
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
                         else
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {-Math.Log10(Math.Max(score.HypergeometricPValue, 1e-300)):F1}, Cov: {score.MarkerCoverage:F3}";

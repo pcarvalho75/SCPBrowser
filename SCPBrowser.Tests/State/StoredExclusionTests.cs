@@ -1,0 +1,68 @@
+using SCPBrowser.Services;
+using SCPBrowser.Tests.Classification;
+using SCPBrowser.Tests.Infrastructure;
+
+namespace SCPBrowser.Tests.State;
+
+/// <summary>A run the project's database excludes stays out of the filtered data, with the reason recorded for it.</summary>
+[Collection(TimingLogCollection.Name)] // serial with the other tests that create the main window
+public sealed class StoredExclusionTests : IDisposable
+{
+    private const string Run = "20230929_yzc_A549_4.raw.dia";
+    private readonly string _folder = TestData.NewScratchFolder("storedexcl");
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    [DataFact]
+    public async Task FilterPassLeavesOutStoredExclusionsAfterTheContaminantStageAndKeepsTheirReason()
+    {
+        string project = ProjectWindow.CopyGroundTruth2(_folder);
+        var parquet = new ParquetDataService(project);
+        await new ProjectDatabaseService(project).EnsureExcludedRunsTableExistsAsync();
+        int id = (await parquet.GetRawFileNameToIdMappingAsync())[Run];
+        await parquet.ExcludeRunAsync(id, "excluded by hand for a test");
+
+        var filter = new DataFilterService { SelectedPlateIds = [1] };
+        filter.SetOriginalData(GroundTruth2.Data);
+        await filter.LoadStoredExclusionsAsync(new ProjectDatabaseService(project));
+        await filter.ApplyFiltersAsync(parquet);
+
+        Assert.Equal("excluded by hand for a test", filter.StoredExclusions[Run]);
+        Assert.DoesNotContain(Run, filter.FilteredData.RawFileNames);
+        Assert.Contains(Run, filter.ProteinCutoffFilteredData.RawFileNames);   // still there for a view to draw grey
+        Assert.Equal([Run], filter.StoredExclusionExcludedRuns);
+        Assert.Equal(GroundTruth2.Data.RawFileNames.Count - 1, filter.FilteredData.RawFileNames.Count);
+        Assert.Contains("1 runs excluded by hand", filter.DescribeCohort());
+    }
+
+    /// <summary>Untick a run in the Explorer's Selected Points grid, open the project again: the run is not in the filtered data.</summary>
+    [DataFact]
+    public async Task RunExcludedInTheExplorerIsAbsentFromTheFilteredDataAfterReopen()
+    {
+        string project = ProjectWindow.CopyGroundTruth2(_folder);
+        Models.ViewState export = null!;
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "open", Project = project });
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Explorer" });
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "excludeRun", Run = Run, From = "explorer" });
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "open", Project = project });
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "openExportPanel" });
+                export = window.DescribeViews().Single(v => v.View == "Export");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Assert.Equal(GroundTruth2.Data.RawFileNames.Count - 1, export.RunSets["data"].Count);
+        Assert.DoesNotContain(Run, export.RunSets["data"]);
+    }
+}

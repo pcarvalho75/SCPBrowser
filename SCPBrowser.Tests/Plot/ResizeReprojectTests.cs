@@ -96,6 +96,28 @@ namespace SCPBrowser.Tests.Plot
         }
 
         [Fact]
+        public void ResizingOnePixelAtATime_EndsDrawnAtTheFinalSize()
+        {
+            var probe = CreateUmapPlot(hideUnticked: false);
+            double rightmostBefore = Sta.Run(() => probe.Plot.DataPoints.Max(p => p.XScreen));
+
+            // A slow drag of the window edge: one hundred one-pixel steps, each under the old two-pixel threshold.
+            Sta.Run(() =>
+            {
+                for (int w = 801; w <= 900; w++)
+                    Layout(probe.Plot, w, 600);
+            });
+            Settle();
+
+            var (redraws, rightmostAfter, umap) = Sta.Run(() =>
+                (probe.Plot.RedrawCount, probe.Plot.DataPoints.Max(p => p.XScreen), probe.Plot.UmapComputeCount));
+            Assert.Equal(probe.Redraws + 1, redraws);
+            // The plot is 100 px wider and the points are spread over it.
+            Assert.True(rightmostAfter > rightmostBefore + 80, $"rightmost point at {rightmostAfter}, was {rightmostBefore}");
+            Assert.Equal(probe.Umap, umap);
+        }
+
+        [Fact]
         public void Resizing_AfterALegendUntickWithHiddenPopulations_DoesNotRecompute()
         {
             var probe = CreateUmapPlot(hideUnticked: true);

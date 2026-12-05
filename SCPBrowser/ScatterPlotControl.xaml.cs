@@ -615,6 +615,8 @@ namespace SCPBrowser
         private int _redrawCount;
         /// <summary>Set when the last draw was skipped because the canvas had no size yet.</summary>
         private bool _drawSkippedForSize;
+        /// <summary>The canvas size of the last redraw; a resize redraws once the size has moved away from it.</summary>
+        private Size _drawnSize;
         /// <summary>How many times this control has redrawn its canvas (a diagnostic for redundant work).</summary>
         public int RedrawCount => _redrawCount;
 
@@ -633,6 +635,7 @@ namespace SCPBrowser
             _suppressSelectionEvents = true;
             _redrawCount++;
             _drawSkippedForSize = false;
+            _drawnSize = new Size(PlotCanvas.ActualWidth, PlotCanvas.ActualHeight);
 
             // Capture generation so deferred closures can detect staleness.
             // See _updateGeneration field comments for full explanation.
@@ -2078,26 +2081,24 @@ namespace SCPBrowser
 
         private void PlotCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            if (_currentData == null || _isRefreshing)
+            // No early return while a redraw runs: the settled size is checked by the timer below, whose redraw has its
+            // own guard, so no size change is ever dropped.
+            if (_currentData == null)
                 return;
 
             // Determine if this is an initialization resize (from 0x0)
             bool isInitialization = (e.PreviousSize.Width == 0 || e.PreviousSize.Height == 0);
 
-            // Check if size actually changed meaningfully
-            double widthChange = Math.Abs(e.NewSize.Width - e.PreviousSize.Width);
-            double heightChange = Math.Abs(e.NewSize.Height - e.PreviousSize.Height);
-
-            if (isInitialization)
+            if (isInitialization && !_isRefreshing)
             {
                 _resizeDebounce?.Stop();
                 RedrawAfterResize();
                 return;
             }
-            if (widthChange <= 2.0 && heightChange <= 2.0)
-                return;
 
-            // Dragging a window edge raises this many times a second: redraw once the size has settled.
+            // Dragging a window edge raises this many times a second, often a pixel at a time: wait until the size has
+            // settled, then compare it with the size last drawn (not with the previous event), so many small steps add
+            // up to a redraw.
             if (_resizeDebounce == null)
             {
                 _resizeDebounce = new System.Windows.Threading.DispatcherTimer(
@@ -2108,7 +2109,10 @@ namespace SCPBrowser
                 _resizeDebounce.Tick += (_, _) =>
                 {
                     _resizeDebounce.Stop();
-                    RedrawAfterResize();
+                    bool sameAsDrawn = Math.Abs(PlotCanvas.ActualWidth - _drawnSize.Width) <= 2.0
+                                    && Math.Abs(PlotCanvas.ActualHeight - _drawnSize.Height) <= 2.0;
+                    if (!sameAsDrawn || _drawSkippedForSize)
+                        RedrawAfterResize();
                 };
             }
             _resizeDebounce.Stop();

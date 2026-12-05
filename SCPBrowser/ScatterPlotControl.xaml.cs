@@ -941,138 +941,15 @@ namespace SCPBrowser
             Canvas.SetTop(yLabel, MarginTop + plotHeight / 2 + 25);
             PlotCanvas.Children.Add(yLabel);
 
-            // Pre-compute max contaminant ratio for Viridis gradient (default coloring)
-            double maxContaminantRatio = rawFiles
-                .Select(rf => data.TargetProteinRatioPerFile.TryGetValue(rf, out double r) ? r : 0)
-                .DefaultIfEmpty(0)
-                .Max();
-            if (maxContaminantRatio < 0.01) maxContaminantRatio = 0.05;
-
-            // Draw data points
-            _dataPoints = new List<DataPoint>();
-            const double MarkerSize = 10;
-
             // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
             // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
             // the frame line, leaving half the marker hanging outside it on the right and at the top.
             var transform = new PlotTransform(umap1Min, umap1Max, umap2Min, umap2Max, logScale: false,
-                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: MarkerSize / 2.0 + 1, canvasWidth, canvasHeight);
+                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: PointDiameter / 2.0 + 1, canvasWidth, canvasHeight);
             _viewTransform = transform;
 
-            for (int i = 0; i < rawFiles.Count; i++)
-            {
-                Point screen = transform.DataToScreen(umap1[i], umap2[i]);
-                double screenX = screen.X;
-                double screenY = screen.Y;
-
-                // Determine color
-                Color markerColor = Color.FromRgb(100, 149, 237); // Default: cornflower blue
-                string cellType = null;
-                string bioCondition = null;
-                string plateName = null;
-                CellTypeScore predictionScore = null;
-
-                if (options.UseCellTypeColoring && options.CellTypePredictions != null)
-                {
-                    if (options.CellTypePredictions.TryGetValue(rawFiles[i], out var prediction) && prediction.TopCellType != null)
-                    {
-                        cellType = prediction.TopCellType;
-                        predictionScore = prediction.TopScore;
-                        if (options.CellTypeColorMap != null && options.CellTypeColorMap.TryGetValue(cellType, out var color))
-                        {
-                            markerColor = color;
-                        }
-                    }
-                }
-                else if (options.UseBioConditionColoring && options.BioConditionPerFile != null)
-                {
-                    if (options.BioConditionPerFile.TryGetValue(rawFiles[i], out var condition) && !string.IsNullOrEmpty(condition))
-                    {
-                        bioCondition = condition;
-                        if (options.BioConditionColorMap != null && options.BioConditionColorMap.TryGetValue(condition, out var color))
-                        {
-                            markerColor = color;
-                        }
-                    }
-                }
-                else if (options.UsePlateColoring && options.PlatePerFile != null)
-                {
-                    if (options.PlatePerFile.TryGetValue(rawFiles[i], out var plate) && !string.IsNullOrEmpty(plate))
-                    {
-                        plateName = plate;
-                        if (options.PlateColorMap != null && options.PlateColorMap.TryGetValue(plate, out var color))
-                        {
-                            markerColor = color;
-                        }
-                    }
-                }
-                else if (options.UseKMeansColoring)
-                {
-                    // Neutral until ApplyClusterColors stamps the cluster colours. Painting the contaminant
-                    // gradient here showed k-means points in the wrong colour scheme until clustering finished.
-                    markerColor = Color.FromRgb(150, 150, 160);
-                }
-                else
-                {
-                    // Default: Color by Contaminant Ratio (Viridis gradient)
-                    double ratio = data.TargetProteinRatioPerFile.TryGetValue(rawFiles[i], out double r) ? r : 0;
-                    double normalizedRatio = ratio / maxContaminantRatio;
-                    markerColor = ColorMapper.GetViridisColor(normalizedRatio);
-                }
-
-                // Get additional data for DataPoint
-                data.PeptideCountPerFile.TryGetValue(rawFiles[i], out int peptideCount);
-                data.TotalIonCurrentPerFile.TryGetValue(rawFiles[i], out double ticValue);
-                data.ProteinCountPerFile.TryGetValue(rawFiles[i], out int proteinCount);
-                data.TargetProteinRatioPerFile.TryGetValue(rawFiles[i], out double contaminantRatio);
-
-                // Get bio condition for tooltip if not coloring by it
-                if (bioCondition == null && options.BioConditionPerFile != null)
-                {
-                    options.BioConditionPerFile.TryGetValue(rawFiles[i], out bioCondition);
-                }
-
-                // Get cell type for tooltip if not coloring by it
-                if (cellType == null && options.CellTypePredictions != null)
-                {
-                    if (options.CellTypePredictions.TryGetValue(rawFiles[i], out var prediction))
-                    {
-                        cellType = prediction.TopCellType;
-                        predictionScore = prediction.TopScore;
-                    }
-                }
-
-                // Get plate name for tooltip if not coloring by it
-                if (plateName == null && options.PlatePerFile != null)
-                {
-                    options.PlatePerFile.TryGetValue(rawFiles[i], out plateName);
-                }
-
-                var dataPoint = new DataPoint
-                {
-                    RunName = rawFiles[i],
-                    XScreen = screenX,
-                    YScreen = screenY,
-                    XData = umap1[i],
-                    YData = umap2[i],
-                    PeptideCount = peptideCount,
-                    TicValue = ticValue,
-                    ProteinCount = proteinCount,
-                    ContaminantRatio = contaminantRatio,
-                    FillColor = UnselectedGray,
-                    StrokeColor = UnselectedGray,
-                    Opacity = UnselectedOpacity,
-                    Diameter = MarkerSize,
-                    BaseColor = markerColor,
-                    PredictedCellType = cellType,
-                    PredictionScore = predictionScore,
-                    BiologicalCondition = bioCondition,
-                    PlateName = plateName,
-                    FullPrediction = options.CellTypePredictions?.GetValueOrDefault(rawFiles[i])
-                };
-
-                _dataPoints.Add(dataPoint);
-            }
+            _dataPoints = DrawPoints(rawFiles.Select((run, i) => new PlacedRun(run, umap1[i], umap2[i], transform.DataToScreen(umap1[i], umap2[i]))),
+                PointView.Embedding, data, options, MaxContaminantRatio(rawFiles, data));
         }
 
         /// <summary>
@@ -1318,39 +1195,16 @@ namespace SCPBrowser
             var peptideCounts = rawFiles.Select(rf => data.PeptideCountPerFile[rf]).ToList();
             var ticValues = rawFiles.Select(rf => data.TotalIonCurrentPerFile.ContainsKey(rf) ?
                 data.TotalIonCurrentPerFile[rf] : 0).ToList();
-            var proteinCounts = rawFiles.Select(rf => data.ProteinCountPerFile.ContainsKey(rf) ?
-                data.ProteinCountPerFile[rf] : 0).ToList();
-            var contaminantRatios = rawFiles.Select(rf => data.TargetProteinRatioPerFile.ContainsKey(rf) ?
-                data.TargetProteinRatioPerFile[rf] : 0).ToList();
 
             _plotRenderer.IsGeneMatrix = data.IsGeneMatrix;
             _plotRenderer.CalculateAxisRanges(peptideCounts, ticValues, options.UseLogLog);
             _viewTransform = _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             _plotRenderer.DrawAxesAndGrid(PlotCanvas, canvasWidth, canvasHeight);
 
-            if (options.UseCellTypeColoring && options.CellTypePredictions != null)
-            {
-                _dataPoints = BuildDataPointsWithCellTypes(rawFiles, peptideCounts, ticValues,
-                    proteinCounts, contaminantRatios, canvasWidth, canvasHeight, options.CellTypePredictions,
-                    options.CellTypeColorMap, options.BioConditionPerFile);
-            }
-            else if (options.UseBioConditionColoring && options.BioConditionPerFile != null)
-            {
-                _dataPoints = BuildDataPointsWithBioConditions(rawFiles, peptideCounts, ticValues,
-                    proteinCounts, contaminantRatios, canvasWidth, canvasHeight, options.BioConditionPerFile,
-                    options.BioConditionColorMap, options.CellTypePredictions);
-            }
-            else if (options.UsePlateColoring && options.PlatePerFile != null)
-            {
-                _dataPoints = BuildDataPointsWithPlates(rawFiles, peptideCounts, ticValues,
-                    proteinCounts, contaminantRatios, canvasWidth, canvasHeight, options.PlatePerFile,
-                    options.PlateColorMap, options.CellTypePredictions, options.BioConditionPerFile);
-            }
-            else // Default: Color by Contaminant Ratio
-            {
-                _dataPoints = _plotRenderer.BuildDataPoints(_viewTransform, rawFiles, peptideCounts, ticValues,
-                    proteinCounts, contaminantRatios);
-            }
+            // A run without a TIC has no place on these axes.
+            var placed = rawFiles.Select((run, i) => (run, i)).Where(x => ticValues[x.i] > 0)
+                .Select(x => new PlacedRun(x.run, 0, 0, _viewTransform.DataToScreen(peptideCounts[x.i], ticValues[x.i])));
+            _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, MaxContaminantRatio(rawFiles, data));
             ShowPoints();
 
             if (_selectionManager.PolygonPointsData.Count > 0)
@@ -1373,6 +1227,195 @@ namespace SCPBrowser
             _pointLayer.Show(_dataPoints);
             _pointGrid = new PointGrid(_dataPoints, HoverTolerance);
             PlaceHighlightRings();
+        }
+
+        /// <summary>Which kind of view a point is drawn in: the Peptide/TIC scatter or an embedding (PCA, UMAP).</summary>
+        private enum PointView { PeptideTic, Embedding }
+
+        /// <summary>A run placed in a view: its data coordinates (an embedding's; zero on the Peptide/TIC axes) and its screen position.</summary>
+        private readonly record struct PlacedRun(string Run, double XData, double YData, Point Screen);
+
+        /// <summary>What a run's point shows: its colour, and the labels it carries for the tooltip and the legend filters.</summary>
+        private sealed class PointStyle
+        {
+            public Color Colour;
+            public string CellType;
+            public CellTypeScore Score;
+            public string Condition;
+            public string Plate;
+            public CellTypePredictionResult Prediction;
+        }
+
+        private const double PointDiameter = 10;
+        private static readonly Color UnassignedPeptideTicColour = Color.FromRgb(200, 200, 200);
+        private static readonly Color UnassignedEmbeddingColour = Color.FromRgb(100, 149, 237);
+        private static readonly Color KMeansPendingColour = Color.FromRgb(150, 150, 160);
+
+        /// <summary>The top of the contaminant colour scale: the largest ratio among <paramref name="runs"/>, or 5% when all are below 1%.</summary>
+        private static double MaxContaminantRatio(IEnumerable<string> runs, ProteomicsData data)
+        {
+            double max = runs.Select(run => data.TargetProteinRatioPerFile.TryGetValue(run, out double r) ? r : 0).DefaultIfEmpty(0).Max();
+            return max < 0.01 ? 0.05 : max;
+        }
+
+        private static Color ContaminantColour(string run, ProteomicsData data, double maxContaminantRatio) =>
+            ColorMapper.GetViridisColor((data.TargetProteinRatioPerFile.TryGetValue(run, out double r) ? r : 0) / maxContaminantRatio);
+
+        /// <summary>
+        /// The one point-style resolver: the colour of <paramref name="run"/>'s point in the colour mode of
+        /// <paramref name="options"/>, and the labels it carries. An embedding records every label and paints a run its
+        /// mode cannot place cornflower blue (k-means: neutral until the clusters are stamped). The Peptide/TIC view
+        /// records the labels of its mode and those its tooltip shows (none in the contaminant view, which k-means also
+        /// starts from) and paints such a run light grey.
+        /// </summary>
+        private static PointStyle ResolvePointStyle(string run, PointView view, ScatterPlotOptions options, ProteomicsData data, double maxContaminantRatio)
+        {
+            var style = new PointStyle();
+            var predictions = options.CellTypePredictions;
+            if (view == PointView.Embedding)
+            {
+                style.Colour = UnassignedEmbeddingColour;
+                if (options.UseCellTypeColoring && predictions != null)
+                {
+                    if (predictions.TryGetValue(run, out var prediction) && prediction.TopCellType != null)
+                    {
+                        style.CellType = prediction.TopCellType;
+                        style.Score = prediction.TopScore;
+                        if (options.CellTypeColorMap != null && options.CellTypeColorMap.TryGetValue(style.CellType, out var colour))
+                            style.Colour = colour;
+                    }
+                }
+                else if (options.UseBioConditionColoring && options.BioConditionPerFile != null)
+                {
+                    if (options.BioConditionPerFile.TryGetValue(run, out var condition) && !string.IsNullOrEmpty(condition))
+                    {
+                        style.Condition = condition;
+                        if (options.BioConditionColorMap != null && options.BioConditionColorMap.TryGetValue(condition, out var colour))
+                            style.Colour = colour;
+                    }
+                }
+                else if (options.UsePlateColoring && options.PlatePerFile != null)
+                {
+                    if (options.PlatePerFile.TryGetValue(run, out var plate) && !string.IsNullOrEmpty(plate))
+                    {
+                        style.Plate = plate;
+                        if (options.PlateColorMap != null && options.PlateColorMap.TryGetValue(plate, out var colour))
+                            style.Colour = colour;
+                    }
+                }
+                else if (options.UseKMeansColoring)
+                {
+                    // Neutral until ApplyClusterColors stamps the cluster colours. Painting the contaminant
+                    // gradient here showed k-means points in the wrong colour scheme until clustering finished.
+                    style.Colour = KMeansPendingColour;
+                }
+                else
+                {
+                    style.Colour = ContaminantColour(run, data, maxContaminantRatio);
+                }
+
+                // The labels the colour mode did not set, for the tooltip.
+                if (style.Condition == null && options.BioConditionPerFile != null)
+                    options.BioConditionPerFile.TryGetValue(run, out style.Condition);
+                if (style.CellType == null && predictions != null && predictions.TryGetValue(run, out var labelled))
+                {
+                    style.CellType = labelled.TopCellType;
+                    style.Score = labelled.TopScore;
+                }
+                if (style.Plate == null && options.PlatePerFile != null)
+                    options.PlatePerFile.TryGetValue(run, out style.Plate);
+                style.Prediction = predictions?.GetValueOrDefault(run);
+                return style;
+            }
+
+            style.Colour = UnassignedPeptideTicColour;
+            if (options.UseCellTypeColoring && predictions != null)
+            {
+                if (predictions.TryGetValue(run, out var prediction))
+                {
+                    style.CellType = prediction.TopCellType;
+                    style.Score = prediction.TopScore;
+                    if (!string.IsNullOrEmpty(style.CellType) && options.CellTypeColorMap != null && options.CellTypeColorMap.TryGetValue(style.CellType, out var colour))
+                        style.Colour = colour;
+                }
+                if (options.BioConditionPerFile != null)
+                    options.BioConditionPerFile.TryGetValue(run, out style.Condition);
+                style.Prediction = predictions.GetValueOrDefault(run);
+            }
+            else if (options.UseBioConditionColoring && options.BioConditionPerFile != null)
+            {
+                if (options.BioConditionPerFile.TryGetValue(run, out style.Condition) && !string.IsNullOrEmpty(style.Condition)
+                    && options.BioConditionColorMap != null && options.BioConditionColorMap.TryGetValue(style.Condition, out var colour))
+                    style.Colour = colour;
+                if (predictions != null && predictions.TryGetValue(run, out var prediction))
+                {
+                    style.CellType = prediction.TopCellType;
+                    style.Score = prediction.TopScore;
+                }
+                style.Prediction = predictions?.GetValueOrDefault(run);
+            }
+            else if (options.UsePlateColoring && options.PlatePerFile != null)
+            {
+                if (options.PlatePerFile.TryGetValue(run, out style.Plate) && !string.IsNullOrEmpty(style.Plate)
+                    && options.PlateColorMap != null && options.PlateColorMap.TryGetValue(style.Plate, out var colour))
+                    style.Colour = colour;
+                if (predictions != null && predictions.TryGetValue(run, out var prediction))
+                {
+                    style.CellType = prediction.TopCellType;
+                    style.Score = prediction.TopScore;
+                }
+                if (options.BioConditionPerFile != null)
+                    options.BioConditionPerFile.TryGetValue(run, out style.Condition);
+                style.Prediction = predictions?.GetValueOrDefault(run);
+            }
+            else
+            {
+                style.Colour = ContaminantColour(run, data, maxContaminantRatio);
+            }
+            return style;
+        }
+
+        /// <summary>
+        /// The one point builder of the three views: a point for each placed run, styled by
+        /// <see cref="ResolvePointStyle"/>, with the run's numbers. A Peptide/TIC point starts in its colour, as
+        /// included; an embedding point starts grey until the selection styles it.
+        /// </summary>
+        private static List<DataPoint> DrawPoints(IEnumerable<PlacedRun> runs, PointView view, ProteomicsData data, ScatterPlotOptions options, double maxContaminantRatio)
+        {
+            bool embedding = view == PointView.Embedding;
+            var points = new List<DataPoint>();
+            foreach (var placed in runs)
+            {
+                var style = ResolvePointStyle(placed.Run, view, options, data, maxContaminantRatio);
+                data.PeptideCountPerFile.TryGetValue(placed.Run, out int peptideCount);
+                data.TotalIonCurrentPerFile.TryGetValue(placed.Run, out double ticValue);
+                data.ProteinCountPerFile.TryGetValue(placed.Run, out int proteinCount);
+                data.TargetProteinRatioPerFile.TryGetValue(placed.Run, out double contaminantRatio);
+                points.Add(new DataPoint
+                {
+                    RunName = placed.Run,
+                    XScreen = placed.Screen.X,
+                    YScreen = placed.Screen.Y,
+                    XData = placed.XData,
+                    YData = placed.YData,
+                    PeptideCount = peptideCount,
+                    TicValue = ticValue,
+                    ProteinCount = proteinCount,
+                    ContaminantRatio = contaminantRatio,
+                    FillColor = embedding ? UnselectedGray : style.Colour,
+                    StrokeColor = embedding ? UnselectedGray : PointLayer.Outline,
+                    Opacity = embedding ? UnselectedOpacity : 1.0,
+                    Diameter = PointDiameter,
+                    BaseColor = style.Colour,
+                    IsSelected = !embedding,
+                    PredictedCellType = style.CellType,
+                    PredictionScore = style.Score,
+                    BiologicalCondition = style.Condition,
+                    PlateName = style.Plate,
+                    FullPrediction = style.Prediction,
+                });
+            }
+            return points;
         }
 
         private void DrawPcaChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
@@ -1467,331 +1510,18 @@ namespace SCPBrowser
             Canvas.SetTop(yLabel, MarginTop + plotHeight / 2 + 40);
             PlotCanvas.Children.Add(yLabel);
 
-            // Pre-compute max contaminant ratio for Viridis gradient (default coloring)
-            double maxContaminantRatio = rawFiles
-                .Select(rf => data.TargetProteinRatioPerFile.TryGetValue(rf, out double r) ? r : 0)
-                .DefaultIfEmpty(0)
-                .Max();
-            if (maxContaminantRatio < 0.01) maxContaminantRatio = 0.05;
-
-            // Draw data points
-            _dataPoints = new List<DataPoint>();
-            const double MarkerSize = 10;
-
             // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
             // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
             // the frame line, leaving half the marker hanging outside it on the right and at the top.
             var transform = new PlotTransform(pc1Min, pc1Max, pc2Min, pc2Max, logScale: false,
-                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: MarkerSize / 2.0 + 1, canvasWidth, canvasHeight);
+                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: PointDiameter / 2.0 + 1, canvasWidth, canvasHeight);
             _viewTransform = transform;
 
-            for (int i = 0; i < rawFiles.Count; i++)
-            {
-                Point screen = transform.DataToScreen(pc1Scores[i], pc2Scores[i]);
-                double screenX = screen.X;
-                double screenY = screen.Y;
-
-                // Determine color
-                Color markerColor = Color.FromRgb(100, 149, 237); // Default: cornflower blue
-                string cellType = null;
-                string bioCondition = null;
-                string plateName = null;
-                CellTypeScore predictionScore = null;
-
-                if (options.UseCellTypeColoring && options.CellTypePredictions != null)
-                {
-                    if (options.CellTypePredictions.TryGetValue(rawFiles[i], out var prediction) && prediction.TopCellType != null)
-                    {
-                        cellType = prediction.TopCellType;
-                        predictionScore = prediction.TopScore;
-                        if (options.CellTypeColorMap != null && options.CellTypeColorMap.TryGetValue(cellType, out var color))
-                        {
-                            markerColor = color;
-                        }
-                    }
-                }
-                else if (options.UseBioConditionColoring && options.BioConditionPerFile != null)
-                {
-                    if (options.BioConditionPerFile.TryGetValue(rawFiles[i], out var condition) && !string.IsNullOrEmpty(condition))
-                    {
-                        bioCondition = condition;
-                        if (options.BioConditionColorMap != null && options.BioConditionColorMap.TryGetValue(condition, out var color))
-                        {
-                            markerColor = color;
-                        }
-                    }
-                }
-                else if (options.UsePlateColoring && options.PlatePerFile != null)
-                {
-                    if (options.PlatePerFile.TryGetValue(rawFiles[i], out var plate) && !string.IsNullOrEmpty(plate))
-                    {
-                        plateName = plate;
-                        if (options.PlateColorMap != null && options.PlateColorMap.TryGetValue(plate, out var color))
-                        {
-                            markerColor = color;
-                        }
-                    }
-                }
-                else if (options.UseKMeansColoring)
-                {
-                    // Neutral until ApplyClusterColors stamps the cluster colours. Painting the contaminant
-                    // gradient here showed k-means points in the wrong colour scheme until clustering finished.
-                    markerColor = Color.FromRgb(150, 150, 160);
-                }
-                else
-                {
-                    // Default: Color by Contaminant Ratio (Viridis gradient)
-                    double ratio = data.TargetProteinRatioPerFile.TryGetValue(rawFiles[i], out double r) ? r : 0;
-                    double normalizedRatio = ratio / maxContaminantRatio;
-                    markerColor = ColorMapper.GetViridisColor(normalizedRatio);
-                }
-
-                // Get additional data for DataPoint
-                data.PeptideCountPerFile.TryGetValue(rawFiles[i], out int peptideCount);
-                data.TotalIonCurrentPerFile.TryGetValue(rawFiles[i], out double ticValue);
-                data.ProteinCountPerFile.TryGetValue(rawFiles[i], out int proteinCount);
-                data.TargetProteinRatioPerFile.TryGetValue(rawFiles[i], out double contaminantRatio);
-
-                // Get bio condition for tooltip if not coloring by it
-                if (bioCondition == null && options.BioConditionPerFile != null)
-                {
-                    options.BioConditionPerFile.TryGetValue(rawFiles[i], out bioCondition);
-                }
-
-                // Get cell type for tooltip if not coloring by it
-                if (cellType == null && options.CellTypePredictions != null)
-                {
-                    if (options.CellTypePredictions.TryGetValue(rawFiles[i], out var prediction))
-                    {
-                        cellType = prediction.TopCellType;
-                        predictionScore = prediction.TopScore;
-                    }
-                }
-
-                // Get plate name for tooltip if not coloring by it
-                if (plateName == null && options.PlatePerFile != null)
-                {
-                    options.PlatePerFile.TryGetValue(rawFiles[i], out plateName);
-                }
-
-                var dataPoint = new DataPoint
-                {
-                    RunName = rawFiles[i],
-                    XScreen = screenX,
-                    YScreen = screenY,
-                    XData = pc1Scores[i],
-                    YData = pc2Scores[i],
-                    PeptideCount = peptideCount,
-                    TicValue = ticValue,
-                    ProteinCount = proteinCount,
-                    ContaminantRatio = contaminantRatio,
-                    FillColor = UnselectedGray,
-                    StrokeColor = UnselectedGray,
-                    Opacity = UnselectedOpacity,
-                    Diameter = MarkerSize,
-                    BaseColor = markerColor,
-                    PredictedCellType = cellType,
-                    PredictionScore = predictionScore,
-                    BiologicalCondition = bioCondition,
-                    PlateName = plateName,
-                    FullPrediction = options.CellTypePredictions?.GetValueOrDefault(rawFiles[i])
-                };
-
-                _dataPoints.Add(dataPoint);
-            }
+            _dataPoints = DrawPoints(rawFiles.Select((run, i) => new PlacedRun(run, pc1Scores[i], pc2Scores[i], transform.DataToScreen(pc1Scores[i], pc2Scores[i]))),
+                PointView.Embedding, data, options, MaxContaminantRatio(rawFiles, data));
         }
 
 
-
-        private List<DataPoint> BuildDataPointsWithCellTypes(List<string> rawFiles, List<int> peptideCounts,
-      List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios,
-      double canvasWidth, double canvasHeight, Dictionary<string, CellTypePredictionResult> predictions,
-      Dictionary<string, Color> colorMap, Dictionary<string, string> bioConditions)
-        {
-            var dataPoints = new List<DataPoint>();
-            const double MarkerSize = 10;
-
-            for (int i = 0; i < rawFiles.Count; i++)
-            {
-                if (ticValues[i] <= 0)
-                    continue;
-
-                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
-
-                Color markerColor = Color.FromRgb(200, 200, 200);
-                string cellType = null;
-                CellTypeScore predictionScore = null;
-
-                if (predictions != null && predictions.ContainsKey(rawFiles[i]))
-                {
-                    var prediction = predictions[rawFiles[i]];
-                    cellType = prediction.TopCellType;
-                    predictionScore = prediction.TopScore;
-
-                    if (!string.IsNullOrEmpty(cellType) && colorMap != null && colorMap.ContainsKey(cellType))
-                    {
-                        markerColor = colorMap[cellType];
-                    }
-                }
-
-                string condition = null;
-                if (bioConditions != null && bioConditions.TryGetValue(rawFiles[i], out var cond))
-                {
-                    condition = cond;
-                }
-
-                dataPoints.Add(new DataPoint
-                {
-                    RunName = rawFiles[i],
-                    PeptideCount = peptideCounts[i],
-                    TicValue = ticValues[i],
-                    ProteinCount = proteinCounts[i],
-                    ContaminantRatio = contaminantRatios[i],
-                    XScreen = screenPos.X,
-                    YScreen = screenPos.Y,
-                    FillColor = markerColor,
-                    StrokeColor = PointLayer.Outline,
-                    Diameter = MarkerSize,
-                    BaseColor = markerColor,
-                    IsSelected = true,
-                    PredictedCellType = cellType,
-                    PredictionScore = predictionScore,
-                    BiologicalCondition = condition,
-                    FullPrediction = predictions?.GetValueOrDefault(rawFiles[i])
-                });
-            }
-
-            return dataPoints;
-        }
-
-        private List<DataPoint> BuildDataPointsWithPlates(List<string> rawFiles, List<int> peptideCounts,
-    List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios,
-    double canvasWidth, double canvasHeight, Dictionary<string, string> platePerFile,
-    Dictionary<string, Color> colorMap, Dictionary<string, CellTypePredictionResult> predictions,
-    Dictionary<string, string> bioConditions)
-        {
-            var dataPoints = new List<DataPoint>();
-            const double MarkerSize = 10;
-            var unassignedColor = Color.FromRgb(200, 200, 200);
-
-            for (int i = 0; i < rawFiles.Count; i++)
-            {
-                if (ticValues[i] <= 0)
-                    continue;
-
-                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
-
-                Color markerColor = unassignedColor;
-                string plateName = null;
-
-                if (platePerFile != null && platePerFile.TryGetValue(rawFiles[i], out plateName) && !string.IsNullOrEmpty(plateName))
-                {
-                    if (colorMap != null && colorMap.TryGetValue(plateName, out var color))
-                    {
-                        markerColor = color;
-                    }
-                }
-
-                // Get cell type and bio condition for tooltip
-                string cellType = null;
-                CellTypeScore predictionScore = null;
-                if (predictions != null && predictions.TryGetValue(rawFiles[i], out var prediction))
-                {
-                    cellType = prediction.TopCellType;
-                    predictionScore = prediction.TopScore;
-                }
-
-                string bioCondition = null;
-                if (bioConditions != null && bioConditions.TryGetValue(rawFiles[i], out var condition))
-                {
-                    bioCondition = condition;
-                }
-
-                dataPoints.Add(new DataPoint
-                {
-                    RunName = rawFiles[i],
-                    PeptideCount = peptideCounts[i],
-                    TicValue = ticValues[i],
-                    ProteinCount = proteinCounts[i],
-                    ContaminantRatio = contaminantRatios[i],
-                    XScreen = screenPos.X,
-                    YScreen = screenPos.Y,
-                    FillColor = markerColor,
-                    StrokeColor = PointLayer.Outline,
-                    Diameter = MarkerSize,
-                    BaseColor = markerColor,
-                    IsSelected = true,
-                    PredictedCellType = cellType,
-                    PredictionScore = predictionScore,
-                    BiologicalCondition = bioCondition,
-                    PlateName = plateName,
-                    FullPrediction = predictions?.GetValueOrDefault(rawFiles[i])
-                });
-            }
-
-            return dataPoints;
-        }
-    
-
-        private List<DataPoint> BuildDataPointsWithBioConditions(List<string> rawFiles, List<int> peptideCounts,
-            List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios,
-            double canvasWidth, double canvasHeight, Dictionary<string, string> bioConditions,
-            Dictionary<string, Color> colorMap, Dictionary<string, CellTypePredictionResult> predictions)
-        {
-            var dataPoints = new List<DataPoint>();
-            const double MarkerSize = 10;
-            var unassignedColor = Color.FromRgb(200, 200, 200);
-
-            for (int i = 0; i < rawFiles.Count; i++)
-            {
-                if (ticValues[i] <= 0)
-                    continue;
-
-                Point screenPos = _viewTransform.DataToScreen(peptideCounts[i], ticValues[i]);
-
-                Color markerColor = unassignedColor;
-                string condition = null;
-
-                if (bioConditions != null && bioConditions.TryGetValue(rawFiles[i], out condition) && !string.IsNullOrEmpty(condition))
-                {
-                    if (colorMap != null && colorMap.ContainsKey(condition))
-                    {
-                        markerColor = colorMap[condition];
-                    }
-                }
-
-                string cellType = null;
-                CellTypeScore predictionScore = null;
-                if (predictions != null && predictions.ContainsKey(rawFiles[i]))
-                {
-                    var prediction = predictions[rawFiles[i]];
-                    cellType = prediction.TopCellType;
-                    predictionScore = prediction.TopScore;
-                }
-
-                dataPoints.Add(new DataPoint
-                {
-                    RunName = rawFiles[i],
-                    PeptideCount = peptideCounts[i],
-                    TicValue = ticValues[i],
-                    ProteinCount = proteinCounts[i],
-                    ContaminantRatio = contaminantRatios[i],
-                    XScreen = screenPos.X,
-                    YScreen = screenPos.Y,
-                    FillColor = markerColor,
-                    StrokeColor = PointLayer.Outline,
-                    Diameter = MarkerSize,
-                    BaseColor = markerColor,
-                    IsSelected = true,
-                    PredictedCellType = cellType,
-                    PredictionScore = predictionScore,
-                    BiologicalCondition = condition,
-                    FullPrediction = predictions?.GetValueOrDefault(rawFiles[i])
-                });
-            }
-
-            return dataPoints;
-        }
 
         /// <summary>
         /// Puts the lasso outline back on screen from its data coordinates, but only on the axes it was drawn on; on

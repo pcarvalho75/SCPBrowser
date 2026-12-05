@@ -344,7 +344,7 @@ namespace SCPBrowser
                 cellType = pred?.TopCellType;
             if (!string.IsNullOrEmpty(cellType))
             {
-                if (o.CheckedCellTypes == null || o.CheckedCellTypes.Count == 0 || !o.CheckedCellTypes.Contains(cellType))
+                if (o.CheckedCellTypes != null && !o.CheckedCellTypes.Contains(cellType))
                     return false;
             }
 
@@ -354,7 +354,7 @@ namespace SCPBrowser
                 data.BiologicalConditionPerFile.TryGetValue(rawFile, out condition);
             if (!string.IsNullOrEmpty(condition))
             {
-                if (o.CheckedBioConditions == null || o.CheckedBioConditions.Count == 0 || !o.CheckedBioConditions.Contains(condition))
+                if (o.CheckedBioConditions != null && !o.CheckedBioConditions.Contains(condition))
                     return false;
             }
 
@@ -364,7 +364,7 @@ namespace SCPBrowser
                 o.PlatePerFile.TryGetValue(rawFile, out plate);
             if (!string.IsNullOrEmpty(plate))
             {
-                if (o.CheckedPlates == null || o.CheckedPlates.Count == 0 || !o.CheckedPlates.Contains(plate))
+                if (o.CheckedPlates != null && !o.CheckedPlates.Contains(plate))
                     return false;
             }
 
@@ -726,10 +726,7 @@ namespace SCPBrowser
                 if (options.CheckedCellTypes != null || options.CheckedBioConditions != null || options.CheckedPlates != null)
                 {
 
-                    UpdateSelectionWithFilters(
-                        options.CheckedCellTypes ?? new HashSet<string>(),
-                        options.CheckedBioConditions ?? new HashSet<string>(),
-                        options.CheckedPlates ?? new HashSet<string>());
+                    UpdateSelectionWithFilters(options.CheckedCellTypes, options.CheckedBioConditions, options.CheckedPlates);
                     int greyCount = _dataPoints.Count(p => !p.IsSelected);
 
                 }
@@ -1895,13 +1892,14 @@ namespace SCPBrowser
             if (_dataPoints == null || _dataPoints.Count == 0)
                 return;
 
-            // If all filter sets are empty and this isn't a user interaction, keep all points selected
+            // A legend set holds the ticked values of its category: an empty set means none is ticked, and a null set
+            // means the category is not filtered. With no filter of any kind and no user action, keep all selected.
             bool hasContaminantExclusions = _currentOptions?.ContaminantRatioExcludedRuns != null &&
                 _currentOptions.ContaminantRatioExcludedRuns.Count > 0;
 
-            bool hasNoFilters = (checkedCellTypes == null || checkedCellTypes.Count == 0) &&
-                               (checkedBioConditions == null || checkedBioConditions.Count == 0) &&
-                               (checkedPlates == null || checkedPlates.Count == 0) &&
+            bool hasNoFilters = checkedCellTypes == null &&
+                               checkedBioConditions == null &&
+                               checkedPlates == null &&
                                _lassoRunNames == null &&
                                !hasContaminantExclusions;
 
@@ -1947,9 +1945,8 @@ namespace SCPBrowser
 
                 // Cell type check
                 bool hasCellTypeData = !string.IsNullOrEmpty(point.PredictedCellType);
-                bool matchesCellType = checkedCellTypes != null && checkedCellTypes.Count > 0 &&
-                    hasCellTypeData && checkedCellTypes.Contains(point.PredictedCellType);
-                bool passesCellTypeFilter = !hasCellTypeData || matchesCellType;
+                bool passesCellTypeFilter = !hasCellTypeData || checkedCellTypes == null ||
+                    checkedCellTypes.Contains(point.PredictedCellType);
                 if (!passesCellTypeFilter)
                 {
                     point.ExclusionReasons |= ExclusionReason.UncheckedCellType;
@@ -1958,9 +1955,8 @@ namespace SCPBrowser
 
                 // Bio condition check
                 bool hasBioConditionData = !string.IsNullOrEmpty(point.BiologicalCondition);
-                bool matchesBioCondition = checkedBioConditions != null && checkedBioConditions.Count > 0 &&
-                    hasBioConditionData && checkedBioConditions.Contains(point.BiologicalCondition);
-                bool passesBioConditionFilter = !hasBioConditionData || matchesBioCondition;
+                bool passesBioConditionFilter = !hasBioConditionData || checkedBioConditions == null ||
+                    checkedBioConditions.Contains(point.BiologicalCondition);
                 if (!passesBioConditionFilter)
                 {
                     point.ExclusionReasons |= ExclusionReason.UncheckedBioCondition;
@@ -1969,9 +1965,7 @@ namespace SCPBrowser
 
                 // Plate check
                 bool hasPlateData = !string.IsNullOrEmpty(point.PlateName);
-                bool matchesPlate = checkedPlates != null && checkedPlates.Count > 0 &&
-                    hasPlateData && checkedPlates.Contains(point.PlateName);
-                bool passesPlateFilter = !hasPlateData || matchesPlate;
+                bool passesPlateFilter = !hasPlateData || checkedPlates == null || checkedPlates.Contains(point.PlateName);
                 if (!passesPlateFilter)
                 {
                     point.ExclusionReasons |= ExclusionReason.UncheckedPlate;

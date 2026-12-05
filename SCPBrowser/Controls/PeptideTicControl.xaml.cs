@@ -74,6 +74,66 @@ namespace SCPBrowser
         public HashSet<string> CheckedCellTypes => _checkedCellTypes;
         public HashSet<string> CheckedPlates => _checkedPlates;
 
+        // Whether each legend category has every value ticked, including values that appear later (a condition imported
+        // afterwards, a cell type from a new classification). Cleared once the user unticks a value; the category's set
+        // then holds exactly the ticked values, and an empty set means none is ticked.
+        private bool _allCellTypesTicked = true;
+        private bool _allBioConditionsTicked = true;
+        private bool _allPlatesTicked = true;
+
+        private bool IsAllTicked(HashSet<string> set) =>
+            ReferenceEquals(set, _checkedCellTypes) ? _allCellTypesTicked
+            : ReferenceEquals(set, _checkedPlates) ? _allPlatesTicked
+            : _allBioConditionsTicked;
+
+        private void SetAllTicked(HashSet<string> set, bool value)
+        {
+            if (ReferenceEquals(set, _checkedCellTypes)) _allCellTypesTicked = value;
+            else if (ReferenceEquals(set, _checkedPlates)) _allPlatesTicked = value;
+            else _allBioConditionsTicked = value;
+        }
+
+        private void SetAllCategoriesTicked(bool value)
+        {
+            _allCellTypesTicked = value;
+            _allBioConditionsTicked = value;
+            _allPlatesTicked = value;
+        }
+
+        /// <summary>The values a legend category can show now.</summary>
+        private List<string> LegendValues(HashSet<string> set)
+        {
+            if (ReferenceEquals(set, _checkedCellTypes))
+                return _cellTypeColorMap?.Keys.ToList() ?? new List<string>();
+            if (ReferenceEquals(set, _checkedPlates))
+                return _plateMappingPerFile != null ? GeneratePlateColorMap().Keys.ToList() : new List<string>();
+            return _currentData?.BiologicalConditionPerFile?.Values
+                .Where(c => !string.IsNullOrEmpty(c)).Distinct().ToList() ?? new List<string>();
+        }
+
+        /// <summary>
+        /// Gives every category whose values are all ticked a set holding every value it can show now. The sets are
+        /// shared with the plot's options, so they are filled in place.
+        /// </summary>
+        private void SyncAllTickedSets()
+        {
+            foreach (var set in new[] { _checkedCellTypes, _checkedBioConditions, _checkedPlates })
+            {
+                if (!IsAllTicked(set))
+                    continue;
+                var values = LegendValues(set);
+                set.Clear();
+                foreach (var value in values)
+                    set.Add(value);
+            }
+        }
+
+        /// <summary>After a legend tick: the category is all ticked again only when every value it shows is ticked.</summary>
+        private void NoteLegendTick(HashSet<string> set, bool ticked)
+        {
+            SetAllTicked(set, ticked && LegendValues(set).All(set.Contains));
+        }
+
         private async void SaveCheckedStatesAsync()
         {
             try
@@ -281,21 +341,26 @@ namespace SCPBrowser
                 // HashSet objects. If we replace them with new instances, the options
                 // object keeps pointing to the old ones, causing resize to use stale
                 // filter state (all items checked) instead of the restored state.
+                // A saved empty list meant "all ticked" when it was written; a non-empty list is exactly what was ticked.
                 if (cellTypes != null)
                 {
                     _checkedCellTypes.Clear();
                     foreach (var ct in cellTypes) _checkedCellTypes.Add(ct);
+                    _allCellTypesTicked = cellTypes.Count == 0;
                 }
                 if (bioConditions != null)
                 {
                     _checkedBioConditions.Clear();
                     foreach (var bc in bioConditions) _checkedBioConditions.Add(bc);
+                    _allBioConditionsTicked = bioConditions.Count == 0;
                 }
                 if (plates != null)
                 {
                     _checkedPlates.Clear();
                     foreach (var p in plates) _checkedPlates.Add(p);
+                    _allPlatesTicked = plates.Count == 0;
                 }
+                SyncAllTickedSets();
             }
             finally
             {
@@ -782,6 +847,7 @@ namespace SCPBrowser
                 _checkedCellTypes.Clear();
                 _checkedBioConditions.Clear();
                 _checkedPlates.Clear();
+                SetAllCategoriesTicked(true);
                 _currentSelectedPoints.Clear();
                 _bioConditionColorMap = null;
                 // The lasso is a selection too: its cells may not exist in the new data.
@@ -1093,8 +1159,7 @@ namespace SCPBrowser
             if (colorMap == null || colorMap.Count == 0)
                 return;
 
-            // If no items are currently checked, check all by default
-            bool checkAllByDefault = _checkedPlates.Count == 0;
+            bool checkAllByDefault = _allPlatesTicked;
 
             // Sort by count descending, then alphabetically as tiebreaker
             var sortedItems = counts != null && counts.Count > 0
@@ -1126,6 +1191,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         _checkedPlates.Add(key);
+                        NoteLegendTick(_checkedPlates, ticked: true);
                         OnLegendChecksChanged();
                     }
                 };
@@ -1138,6 +1204,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         _checkedPlates.Remove(key);
+                        NoteLegendTick(_checkedPlates, ticked: false);
                         OnLegendChecksChanged();
                     }
                 };
@@ -1452,7 +1519,20 @@ namespace SCPBrowser
         private Dictionary<string, Color> GenerateBioConditionColorMap()
         {
             if (_bioConditionColorMap != null && _bioConditionColorMap.Count > 0)
+            {
+                // A condition that appeared since the map was made (an import into the open project) gets a colour too,
+                // so the legend has a box for every condition on the plot; the existing colours are kept.
+                if (_currentData?.BiologicalConditionPerFile != null)
+                {
+                    foreach (var condition in _currentData.BiologicalConditionPerFile.Values
+                                 .Where(c => !string.IsNullOrEmpty(c)).Distinct().OrderBy(c => c))
+                    {
+                        if (!_bioConditionColorMap.ContainsKey(condition))
+                            _bioConditionColorMap[condition] = _colorPalette[_bioConditionColorMap.Count % _colorPalette.Length];
+                    }
+                }
                 return _bioConditionColorMap;
+            }
 
             if (_currentData == null || _currentData.BiologicalConditionPerFile.Count == 0)
                 return new Dictionary<string, Color>();
@@ -1548,8 +1628,7 @@ namespace SCPBrowser
             if (colorMap == null || colorMap.Count == 0)
                 return;
 
-            // If no items are currently checked, check all by default
-            bool checkAllByDefault = checkedItems.Count == 0;
+            bool checkAllByDefault = IsAllTicked(checkedItems);
 
             // Sort by count descending, then alphabetically as tiebreaker
             var sortedItems = counts != null && counts.Count > 0
@@ -1583,6 +1662,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         checkedItems.Add(key);
+                        NoteLegendTick(checkedItems, ticked: true);
                         OnLegendChecksChanged();
                     }
                 };
@@ -1595,6 +1675,7 @@ namespace SCPBrowser
                     if (s is CheckBox cb && cb.Tag is string key)
                     {
                         checkedItems.Remove(key);
+                        NoteLegendTick(checkedItems, ticked: false);
                         OnLegendChecksChanged();
                     }
                 };
@@ -1802,29 +1883,9 @@ namespace SCPBrowser
             var selectedColorItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             string colorMode = selectedColorItem?.Tag?.ToString() ?? "TargetRatio";
 
-            // Initialize ALL checked sets with all available values if they're empty
-            // This ensures filters work correctly even before user opens that category's panel
-            if (_checkedBioConditions.Count == 0 && _currentData.BiologicalConditionPerFile != null)
-            {
-                var uniqueConditions = _currentData.BiologicalConditionPerFile.Values
-                    .Where(c => !string.IsNullOrEmpty(c))
-                    .Distinct();
-                foreach (var condition in uniqueConditions)
-                    _checkedBioConditions.Add(condition);
-            }
-
-            if (_checkedPlates.Count == 0 && _plateMappingPerFile != null)
-            {
-                var plateColorMap = GeneratePlateColorMap();
-                foreach (var plateName in plateColorMap.Keys)
-                    _checkedPlates.Add(plateName);
-            }
-
-            if (_checkedCellTypes.Count == 0 && _cellTypeColorMap != null)
-            {
-                foreach (var cellType in _cellTypeColorMap.Keys)
-                    _checkedCellTypes.Add(cellType);
-            }
+            // A category with every value ticked gets every value it can show now, new ones included. An empty set is
+            // no longer read as "all": it means the user unticked everything, and the plot greys accordingly.
+            SyncAllTickedSets();
 
             // The k selector is only relevant in k-means mode.
             KMeansPanel.Visibility = colorMode == "KMeans" ? Visibility.Visible : Visibility.Collapsed;
@@ -1836,8 +1897,7 @@ namespace SCPBrowser
                 CheckboxScrollViewer.Visibility = Visibility.Visible;
                 ContaminantRatioLegendPanel.Visibility = Visibility.Collapsed;
                 DistributionPieChart.Visibility = Visibility.Visible;
-                if (BioConditionCheckboxes.Children.Count == 0)
-                    PopulateBioConditionCheckboxes();
+                RebuildLegend(PopulateBioConditionCheckboxes);
                 UpdatePieChart("BioCondition");
                 BioConditionPanel.Visibility = Visibility.Visible;
             }
@@ -1847,8 +1907,7 @@ namespace SCPBrowser
                 CheckboxScrollViewer.Visibility = Visibility.Visible;
                 ContaminantRatioLegendPanel.Visibility = Visibility.Collapsed;
                 DistributionPieChart.Visibility = Visibility.Visible;
-                if (BioConditionCheckboxes.Children.Count == 0)
-                    PopulateCellTypeCheckboxes();
+                RebuildLegend(PopulateCellTypeCheckboxes);
                 UpdatePieChart("CellType");
                 BioConditionPanel.Visibility = Visibility.Visible;
             }
@@ -1858,8 +1917,7 @@ namespace SCPBrowser
                 CheckboxScrollViewer.Visibility = Visibility.Visible;
                 ContaminantRatioLegendPanel.Visibility = Visibility.Collapsed;
                 DistributionPieChart.Visibility = Visibility.Visible;
-                if (BioConditionCheckboxes.Children.Count == 0)
-                    PopulatePlateCheckboxes();
+                RebuildLegend(PopulatePlateCheckboxes);
                 UpdatePieChart("Plate");
                 BioConditionPanel.Visibility = Visibility.Visible;
             }
@@ -2004,6 +2062,21 @@ namespace SCPBrowser
                 // A redraw that failed leaves the previous picture under a header that no longer describes it: say so.
                 _drawFailure = ex.GetBaseException().Message;
                 RewriteHeader();
+            }
+        }
+
+        /// <summary>The legend is rebuilt from the sets on every pass, so its boxes always show what the plot applies.</summary>
+        private void RebuildLegend(Action populate)
+        {
+            bool suppressed = _suppressCheckboxEvents;
+            _suppressCheckboxEvents = true;
+            try
+            {
+                populate();
+            }
+            finally
+            {
+                _suppressCheckboxEvents = suppressed;
             }
         }
 
@@ -2316,10 +2389,11 @@ namespace SCPBrowser
                 // Clear polygon selection
                 ScatterPlot.ClearSelection();
 
-                // Clear checkbox selections
+                // Clear checkbox selections: nothing is ticked now, and a refresh keeps it that way.
                 _checkedCellTypes.Clear();
                 _checkedBioConditions.Clear();
                 _checkedPlates.Clear();
+                SetAllCategoriesTicked(false);
 
                 // Uncheck all checkboxes visually
                 foreach (var child in BioConditionCheckboxes.Children)
@@ -2351,30 +2425,12 @@ namespace SCPBrowser
 
             try
             {
+                // Every category, not only the one on screen: a population unticked under another colour mode would
+                // otherwise stay greyed after Select All.
+                SetAllCategoriesTicked(true);
+                SyncAllTickedSets();
                 ScatterPlot.SelectAll();
-
-                // Determine which checked set the current checkboxes belong to
-                var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
-                string colorMode = selectedItem?.Tag?.ToString() ?? "TargetRatio";
-
-                HashSet<string> activeSet = colorMode switch
-                {
-                    "CellType" => _checkedCellTypes,
-                    "Plate" => _checkedPlates,
-                    _ => _checkedBioConditions
-                };
-
-                activeSet.Clear();
-
-                foreach (var child in BioConditionCheckboxes.Children)
-                {
-                    if (child is CheckBox cb)
-                    {
-                        cb.IsChecked = true;
-                        if (cb.Tag is string tag)
-                            activeSet.Add(tag);
-                    }
-                }
+                RebuildLegend(RefreshCheckboxUI);
 
                 _isLassoActive = false;
                 SetCellTypeCheckboxesEnabled(true);
@@ -2384,6 +2440,7 @@ namespace SCPBrowser
             {
                 _suppressCheckboxEvents = false;
             }
+            SaveCheckedStatesAsync();
         }
 
         /// <summary>
@@ -2650,6 +2707,7 @@ namespace SCPBrowser
                         _checkedCellTypes.Clear();
                         _checkedBioConditions.Clear();
                         _checkedPlates.Clear();
+                        SetAllCategoriesTicked(false);
 
                         foreach (var child in BioConditionCheckboxes.Children)
                         {

@@ -57,6 +57,13 @@ namespace SCPBrowser
         private bool _hvpUnscored;
         private Dictionary<string, int> _plateMappingPerFile;
         private readonly Dictionary<int, string> _plateIdToName = new Dictionary<int, string>();
+
+        /// <summary>Reason the last automatic classification failed; shown in the header until predictions arrive.</summary>
+        private string _classificationFailure;
+        /// <summary>Reason the last redraw failed; shown in the header until a redraw succeeds.</summary>
+        private string _drawFailure;
+        /// <summary>Options of the last header, so a failure reported later can rebuild it.</summary>
+        private ScatterPlotOptions _lastHeaderOptions;
         private HashSet<string> _checkedPlates = new HashSet<string>();
         private ProjectDatabaseService _databaseService;
         private DimensionReductionSettings? _dimRedSettings;
@@ -305,6 +312,7 @@ namespace SCPBrowser
 
             ScatterPlot.SelectionChanged += ScatterPlot_SelectionChanged;
             ScatterPlot.PointClicked += ScatterPlot_PointClicked;
+            ScatterPlot.RedrawRequested += (_, _) => RefreshChart();
             SelectedPointsGridPanel.GridSelectionChanged += SelectedPointsGridPanel_GridSelectionChanged;
 
             SelectedPointsGridPanel.RunInclusionChanged += SelectedPointsGridPanel_RunInclusionChanged;
@@ -799,6 +807,11 @@ namespace SCPBrowser
             _cellTypePredictions = predictions;
             _cellTypeColorMap = colorMap;
             bool hasPredictions = predictions != null && predictions.Count > 0;
+            if (hasPredictions && _classificationFailure != null)
+            {
+                _classificationFailure = null;
+                RewriteHeader();
+            }
             ColorByCellTypeItem.IsEnabled = hasPredictions;
             UpdateCellTypeItemAppearance(hasPredictions);
 
@@ -1205,6 +1218,8 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[KMeans] {ex}");
+                if (KMeansStatusLabel != null)
+                    KMeansStatusLabel.Text = "k-means failed: " + ex.GetBaseException().Message;
             }
             finally
             {
@@ -1710,28 +1725,56 @@ namespace SCPBrowser
             _colorPickerPopup.IsOpen = true;
         }
         /// <summary>
-        /// Fire-and-forget refresh, as used by the many UI handlers that do not need to await it. The task is kept so a
-        /// project load can wait for the Explorer to be drawn (WhenChartIdleAsync).
+        /// Fire-and-forget refresh, as used by the many UI handlers that do not need to await it. A project load waits
+        /// for the Explorer to be drawn with WhenChartIdleAsync.
         /// </summary>
-        private void RefreshChart()
+        private void RefreshChart() => _ = RefreshChartAsync();
+
+        /// <summary>
+        /// Bumped by every request to redraw. A pass draws only while the number it started with is still the current
+        /// one; requests made while a pass runs are served by one more pass that reads the state current at its start.
+        /// </summary>
+        private int _refreshGeneration;
+        private Task _refreshLoop = Task.CompletedTask;
+
+        /// <summary>
+        /// The one path that changes what the Explorer plots. Requests a pass and returns a task that completes when the
+        /// plot reflects the state at the time of the call or later (awaited by callers that must know when a
+        /// seconds-long recompute has finished). A burst of requests is served by a single pass, the latest state wins,
+        /// and passes never overlap, so at most one embedding is being computed at any time.
+        /// </summary>
+        private Task RefreshChartAsync()
         {
-            _pendingRefreshes.RemoveAll(t => t.IsCompleted);
-            _pendingRefreshes.Add(RefreshChartAsync());
+            _refreshGeneration++;
+            if (_refreshLoop.IsCompleted)
+                _refreshLoop = RunRefreshLoopAsync();
+            return _refreshLoop;
         }
 
-        private readonly List<Task> _pendingRefreshes = new();
+        private async Task RunRefreshLoopAsync()
+        {
+            int served;
+            do
+            {
+                // Let the rest of a burst (one handler often asks several times) arrive before the pass reads the state.
+                await Task.Yield();
+                served = _refreshGeneration;
+                await RefreshPassAsync(served);
+            }
+            while (served != _refreshGeneration);
+        }
 
-        /// <summary>Completes when no fire-and-forget redraw is running, including any started while waiting.</summary>
+        /// <summary>True when a newer request has arrived since the pass numbered <paramref name="generation"/> began.</summary>
+        private bool IsStaleRefresh(int generation) => generation != _refreshGeneration;
+
+        /// <summary>Completes when no redraw is running, including any requested while waiting.</summary>
         public async Task WhenChartIdleAsync()
         {
-            while (true)
+            while (!_refreshLoop.IsCompleted)
             {
-                _pendingRefreshes.RemoveAll(t => t.IsCompleted);
-                if (_pendingRefreshes.Count == 0)
-                    return;
                 try
                 {
-                    await Task.WhenAll(_pendingRefreshes.ToArray());
+                    await _refreshLoop;
                 }
                 catch (Exception ex)
                 {
@@ -1742,11 +1785,12 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Awaitable refresh, for callers that must know when the (possibly seconds-long) recompute has finished -
-        /// e.g. to re-enable the control that triggered it.
+        /// One redraw: legend, options, embedding, plot, header. After every wait it checks whether a newer request has
+        /// arrived; if so it stops without drawing, and the next pass draws the newer state.
         /// </summary>
-        private async Task RefreshChartAsync()
+        private async Task RefreshPassAsync(int generation)
         {
+            _drawFailure = null;
             try
             {
             if (_currentData == null || _currentData.PeptideCountPerFile.Count == 0)
@@ -1901,31 +1945,40 @@ namespace SCPBrowser
                 mainWindow = Window.GetWindow(this) as MainWindow;
                 // Inside a project load the load owns the wait screen: report on it, never hide it.
                 bool loadOwnsOverlay = mainWindow?.IsLoadingProjectData == true;
-                if (mainWindow != null)
+                try
                 {
-                    string computeType = options.UseUmapView ? "UMAP" : "PCA";
-                    if (loadOwnsOverlay)
+                    if (mainWindow != null)
                     {
-                        mainWindow.LoadingOverlay.SetProgress($"Computing {computeType}...");
-                        await Task.Delay(50); // as below, so the order of work during a load is unchanged
-                    }
-                    else
-                    {
-                        if (willInvalidate && !ScatterPlot.NeedsPcaCompute)
-                            mainWindow.LoadingOverlay.SetMessage($"Recomputing {computeType}");
+                        string computeType = options.UseUmapView ? "UMAP" : "PCA";
+                        if (loadOwnsOverlay)
+                        {
+                            mainWindow.LoadingOverlay.SetProgress($"Computing {computeType}...");
+                            await Task.Delay(50); // as below, so the order of work during a load is unchanged
+                        }
                         else
-                            mainWindow.LoadingOverlay.SetMessage($"Computing {computeType}");
-                        mainWindow.LoadingOverlay.SetProgress("This may take a moment...");
-                        mainWindow.LoadingOverlay.Show();
-                        await Task.Delay(50); // Let UI render the overlay
+                        {
+                            if (willInvalidate && !ScatterPlot.NeedsPcaCompute)
+                                mainWindow.LoadingOverlay.SetMessage($"Recomputing {computeType}");
+                            else
+                                mainWindow.LoadingOverlay.SetMessage($"Computing {computeType}");
+                            mainWindow.LoadingOverlay.SetProgress("This may take a moment...");
+                            mainWindow.LoadingOverlay.Show();
+                            await Task.Delay(50); // Let UI render the overlay
+                        }
                     }
+
+                    // Precompute on a background thread; UpdatePlot then draws from the filled caches. Skipped when a
+                    // newer request arrived during the delay: the next pass computes for that state instead.
+                    if (!IsStaleRefresh(generation))
+                        await ScatterPlot.PrecomputeIfNeededAsync(_currentData, options);
                 }
-
-                // Precompute on background thread — caches will be filled when UpdatePlot runs
-                await ScatterPlot.PrecomputeIfNeededAsync(_currentData, options);
-
-                if (!loadOwnsOverlay)
-                    mainWindow?.LoadingOverlay.Hide();
+                finally
+                {
+                    if (!loadOwnsOverlay)
+                        mainWindow?.LoadingOverlay.Hide();
+                }
+                if (IsStaleRefresh(generation))
+                    return;
             }
 
             ScatterPlot.UpdatePlot(_currentData, options);
@@ -1954,7 +2007,75 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[RefreshChart] {ex}");
+                // A redraw that failed leaves the previous picture under a header that no longer describes it: say so.
+                _drawFailure = ex.GetBaseException().Message;
+                RewriteHeader();
             }
+        }
+
+        /// <summary>
+        /// Reports that the automatic cell-type classification failed. Shown in the plot header until the next
+        /// predictions arrive.
+        /// </summary>
+        public void ShowClassificationFailure(string reason)
+        {
+            // The header is one running line: a message written as paragraphs is folded into it.
+            _classificationFailure = string.IsNullOrWhiteSpace(reason)
+                ? "no reason given"
+                : System.Text.RegularExpressions.Regex.Replace(reason.Trim(), @"\s+", " ");
+            RewriteHeader();
+        }
+
+        /// <summary>Header notes for failures outside the embedding: classification and drawing.</summary>
+        private string FailureNotes()
+        {
+            string notes = "";
+            if (!string.IsNullOrEmpty(_classificationFailure))
+                notes += "  |  Automatic classification failed: " + _classificationFailure;
+            if (!string.IsNullOrEmpty(_drawFailure))
+                notes += "  |  Drawing failed: " + _drawFailure;
+            return notes;
+        }
+
+        /// <summary>Rebuilds the header from the last options, or shows the failure notes alone when there are none.</summary>
+        private void RewriteHeader()
+        {
+            if (_currentData != null && _lastHeaderOptions != null)
+            {
+                try
+                {
+                    UpdatePlotHeader(_currentData.PeptideCountPerFile.Count, _lastHeaderOptions);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[RewriteHeader] {ex}");
+                }
+            }
+            // No header to rebuild: keep the text shown, with its failure notes replaced by the current ones.
+            string text = StripFailureNotes(PlotGroupBoxHeader.Text) + FailureNotes();
+            if (text.StartsWith(HeaderSeparator, StringComparison.Ordinal))
+                text = text.Substring(HeaderSeparator.Length);
+            PlotGroupBoxHeader.Text = text;
+        }
+
+        private const string HeaderSeparator = "  |  ";
+
+        /// <summary>The header text up to its first failure note (see <see cref="FailureNotes"/>).</summary>
+        private static string StripFailureNotes(string header)
+        {
+            if (string.IsNullOrEmpty(header)) return "";
+            int cut = -1;
+            foreach (var marker in new[] { "Automatic classification failed: ", "Drawing failed: " })
+            {
+                int i = header.IndexOf(marker, StringComparison.Ordinal);
+                if (i >= 0 && (cut < 0 || i < cut)) cut = i;
+            }
+            if (cut < 0) return header;
+            string head = header.Substring(0, cut);
+            return head.EndsWith(HeaderSeparator, StringComparison.Ordinal)
+                ? head.Substring(0, head.Length - HeaderSeparator.Length)
+                : head;
         }
 
         /// <summary>Shows/hides the batch-correction warning in the plot header based on the scatter's last run.</summary>
@@ -1969,6 +2090,7 @@ namespace SCPBrowser
             if (embedded)
             {
                 foreach (var w in new[] { ScatterPlot?.BatchCorrectionWarning, ScatterPlot?.CoverageFloorWarning,
+                                          ScatterPlot?.PcaConvergenceWarning,
                                           view == "UMAP" ? ScatterPlot?.UmapEngineWarning : null })
                     if (!string.IsNullOrEmpty(w)) parts.Add(w);
             }
@@ -2067,6 +2189,7 @@ namespace SCPBrowser
 
         private void UpdatePlotHeader(int fileCount, ScatterPlotOptions options)
         {
+            _lastHeaderOptions = options;
             string baseHeader;
 
             if (options.UsePcaView)
@@ -2105,6 +2228,13 @@ namespace SCPBrowser
 
             // State how many proteins the embedding actually used. Which proteins enter PCA/UMAP is a methods-level
             // decision, and it was previously invisible - the filter checkbox did not mean what it appeared to.
+            // An embedding that could not be computed says why first, before any count that describes it.
+            string embeddingFailure = (options.UsePcaView || options.UseUmapView)
+                ? ScatterPlot.EmbeddingFailure(options.UseUmapView)
+                : null;
+            if (!string.IsNullOrEmpty(embeddingFailure))
+                baseHeader += "  |  " + embeddingFailure;
+
             if (options.UsePcaView || options.UseUmapView)
             {
                 // The count that matters is what entered the embedding, after HVP selection AND the detection
@@ -2157,14 +2287,16 @@ namespace SCPBrowser
                 if (droppedByPopulation > 0)
                     baseHeader += $"  |  recomputed without {droppedByPopulation} hidden cell{(droppedByPopulation == 1 ? "" : "s")}";
 
-                if (ScatterPlot.LastCohortTooSmall)
-                    baseHeader += "  |  too few cells left to compute an embedding — re-check a population";
+                if (ScatterPlot.LastCohortTooSmall && string.IsNullOrEmpty(embeddingFailure))
+                    baseHeader += "  |  too few cells left to compute an embedding: re-check a population";
             }
 
             // The HVP filter was asked for but nothing could be scored, so it was bypassed. Say so — a silent
             // fallback would present an embedding computed on ALL proteins as a highly-variable-protein embedding.
             if (_hvpUnscored && options.DimRedSettings?.UseHvpFilter == true)
                 baseHeader += "  |  HVP filter inactive: too few cells to score variability — using all proteins";
+
+            baseHeader += FailureNotes();
 
             // The data themselves were changed before any of the above: say so on every view.
             if (!string.IsNullOrEmpty(NegativeControlTag))

@@ -68,7 +68,7 @@ public class SyncScenarioTests(ITestOutputHelper output)
 
     private static ViewState View(string name, IEnumerable<string> shown, IEnumerable<string>? greyed = null,
         IEnumerable<string>? byHand = null, IDictionary<string, string>? plates = null, IDictionary<string, string>? facts = null,
-        IEnumerable<string>? selected = null, IEnumerable<string>? held = null, IEnumerable<string>? contaminantRatio = null)
+        IEnumerable<string>? selected = null)
     {
         var v = new ViewState
         {
@@ -76,8 +76,6 @@ public class SyncScenarioTests(ITestOutputHelper output)
             RunsSelected = ViewState.Sorted(selected),
         };
         if (byHand != null) v.RunSets["excludedByHand"] = ViewState.Sorted(byHand);
-        if (held != null) v.RunSets["held"] = ViewState.Sorted(held);
-        if (contaminantRatio != null) v.RunSets["contaminantRatio"] = ViewState.Sorted(contaminantRatio);
         foreach (var (run, plate) in plates ?? new Dictionary<string, string>()) v.PlateOfRun[run] = plate;
         foreach (var (key, value) in facts ?? new Dictionary<string, string>()) v.Facts[key] = value;
         return v;
@@ -85,21 +83,21 @@ public class SyncScenarioTests(ITestOutputHelper output)
 
     private static ViewState Closed(string name) => new() { View = name, Facts = { ["open"] = "False" } };
 
-    // Five views that agree: r3 excluded by hand and greyed, r4 outside the protein range, so not held by the Explorer
-    // and greyed in Protein Groups.
+    // Five views that agree, and the filter pass's cohort: r3 excluded by hand and greyed, r4 outside the protein range,
+    // so left out by the filter pass and greyed in Protein Groups.
     private static List<ViewState> Agreeing()
     {
         var plates = new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1", ["r3"] = "P2", ["r4"] = "P2" };
         return
         [
             View("Explorer", ["r1", "r2", "r3"], greyed: ["r3"], byHand: ["r3"], plates: plates, selected: ["r1", "r3"],
-                facts: new Dictionary<string, string> { ["viewMode"] = "UMAP", ["colourMode"] = "Plate" },
-                held: ["r1", "r2", "r3"], contaminantRatio: []),
+                facts: new Dictionary<string, string> { ["viewMode"] = "UMAP", ["colourMode"] = "Plate" }),
             View("Protein Groups", ["r1", "r2", "r3", "r4"], greyed: ["r3", "r4"], byHand: ["r3"], plates: plates,
                 facts: new Dictionary<string, string> { ["proteinCutoff"] = "800", ["proteinCutoffBox"] = "800", ["upperProteinCutoff"] = "99999", ["upperProteinCutoffBox"] = "99999" }),
             View("Protein Matrix", ["r1", "r2"]),
             Closed("Project Browser"),
             Closed("Export"),
+            View("Cohort", ["r1", "r2"]),
         ];
     }
 
@@ -111,8 +109,9 @@ public class SyncScenarioTests(ITestOutputHelper output)
                                       "inSet:Explorer:excludedByHand:r3", "cutoffValue:800", "upperCutoffValue:99999", "view:UMAP", "colour:Plate" })
             Assert.Empty(SyncChecks.Evaluate("s", check, views));
 
-        views[4] = View("Export", ["r1", "r2"], byHand: ["r3"], plates: new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1" },
-            facts: new Dictionary<string, string> { ["open"] = "True" });
+        // The export holds the Explorer's selection, r1 and r3, less r3 excluded by hand.
+        views[4] = View("Export", ["r1"], byHand: ["r3"], plates: new Dictionary<string, string> { ["r1"] = "P1" },
+            facts: new Dictionary<string, string> { ["open"] = "True" }, selected: ["r1"]);
         foreach (var check in new[] { "included", "excludedByHand", "plates", "selection", "open:Export" })
             Assert.Empty(SyncChecks.Evaluate("s", check, views));
     }
@@ -123,13 +122,13 @@ public class SyncScenarioTests(ITestOutputHelper output)
         var views = new List<ViewState>
         {
             View("Explorer", ["r1", "r2"], byHand: ["r2"], greyed: ["r2"], plates: new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1" },
-                selected: ["r1", "r7"], facts: new Dictionary<string, string> { ["viewMode"] = "PeptideTic", ["colourMode"] = "Plate" },
-                held: ["r1", "r2"], contaminantRatio: []),
+                selected: ["r1", "r7"], facts: new Dictionary<string, string> { ["viewMode"] = "PeptideTic", ["colourMode"] = "Plate" }),
             View("Protein Groups", ["r1", "r2"], byHand: [], plates: new Dictionary<string, string> { ["r1"] = "P2", ["r2"] = "P1" },
                 facts: new Dictionary<string, string> { ["proteinCutoff"] = "1500", ["proteinCutoffBox"] = "800", ["upperProteinCutoff"] = "99999", ["upperProteinCutoffBox"] = "99999" }),
             View("Protein Matrix", ["r1", "r2", "r3"]),
             Closed("Project Browser"),
             Closed("Export"),
+            View("Cohort", ["r1"]),
         };
 
         string[] Ids(string check) => SyncChecks.Evaluate("s", check, views).Select(f => f.Id).ToArray();
@@ -149,30 +148,45 @@ public class SyncScenarioTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void TheMatrixViewsFollowTheFilteredDataAndTheExportFollowsTheSelection()
+    public void TheMatrixViewsFollowTheFilterPassAndTheExportFollowsTheSelection()
     {
-        // The Explorer holds r1 to r4; r2 is greyed by its legend only, r3 by the contaminant ratio, r4 by hand.
-        var explorer = View("Explorer", ["r1", "r2", "r3", "r4"], greyed: ["r2", "r3", "r4"], byHand: ["r4"],
-            held: ["r1", "r2", "r3", "r4"], contaminantRatio: ["r3"]);
-        List<ViewState> Views(IEnumerable<string> matrixRuns, IEnumerable<string> exported) =>
+        // The Explorer shows r1 to r4: r2 greyed by its legend only, r3 by the contaminant ratio, r4 by hand. It selects
+        // r1 and r4, so it hands r1 to the export. The filter pass kept r1 and r2.
+        var explorer = View("Explorer", ["r1", "r2", "r3", "r4"], greyed: ["r2", "r3", "r4"], byHand: ["r4"], selected: ["r1", "r4"]);
+        List<ViewState> Views(IEnumerable<string> matrixRuns, IEnumerable<string> exported, IEnumerable<string> exportSelection,
+            IEnumerable<string> cohort) =>
         [
             explorer,
             View("Protein Groups", matrixRuns),
             View("Protein Matrix", matrixRuns),
             Closed("Project Browser"),
-            View("Export", exported, facts: new Dictionary<string, string> { ["open"] = "True" }),
+            View("Export", exported, facts: new Dictionary<string, string> { ["open"] = "True" }, selected: exportSelection),
+            View("Cohort", cohort),
         ];
         string[] Ids(List<ViewState> views) => SyncChecks.Evaluate("s", "included", views).Select(f => f.Id).ToArray();
+        string[] matrixViews = ["s | included | Protein Groups vs Explorer", "s | included | Protein Matrix vs Explorer"];
 
-        // The legend's grey run stays in the matrix views; the export holds only what the Explorer leaves ungreyed.
-        Assert.Empty(Ids(Views(["r1", "r2"], ["r1"])));
-        Assert.Equal(["s | included | Protein Groups vs Explorer", "s | included | Protein Matrix vs Explorer"], Ids(Views(["r1"], ["r1"])));
-        Assert.Equal(["s | included | Protein Groups vs Explorer", "s | included | Protein Matrix vs Explorer"], Ids(Views(["r1", "r2", "r3"], ["r1"])));
-        Assert.Equal(["s | included | Export vs Explorer"], Ids(Views(["r1", "r2"], ["r1", "r2"])));
+        // The legend's grey run stays in the matrix views; the export holds the selection less the hand exclusion.
+        Assert.Empty(Ids(Views(["r1", "r2"], ["r1"], ["r1"], ["r1", "r2"])));
+        Assert.Equal(matrixViews, Ids(Views(["r1"], ["r1"], ["r1"], ["r1", "r2"])));
 
-        // Without the run sets the filtered data is read from, the matrix comparisons fail rather than pass.
-        explorer.RunSets.Remove("held");
-        Assert.Equal(["s | included | Explorer held missing"], Ids(Views(["r1", "r2"], ["r1"])));
+        // A filter pass that kept r5 which no view received: every view agrees with the others, and all are stale.
+        Assert.Equal(matrixViews, Ids(Views(["r1", "r2"], ["r1"], ["r1"], ["r1", "r2", "r5"])));
+
+        // The export showing what the Explorer leaves ungreyed is not enough: r2 is visible but not selected.
+        Assert.Equal(["s | included | Export vs Explorer"], Ids(Views(["r1", "r2"], ["r1", "r2"], ["r1", "r2"], ["r1", "r2"])));
+
+        // An export that derived its runs itself while the Explorer has a selection fails even when the runs agree.
+        Assert.Equal(["s | included | Export vs Explorer"], Ids(Views(["r1", "r2"], ["r1"], [], ["r1", "r2"])));
+
+        // With nothing selected the Explorer hands over nothing: the export derives its runs, and must not keep an old selection.
+        explorer.RunsSelected = [];
+        Assert.Empty(Ids(Views(["r1", "r2"], ["r1"], [], ["r1", "r2"])));
+        Assert.Equal(["s | included | Export vs Explorer"], Ids(Views(["r1", "r2"], ["r1"], ["r1"], ["r1", "r2"])));
+
+        // Without the filter pass's cohort the matrix comparisons fail rather than pass.
+        var noCohort = Views(["r1", "r2"], ["r1"], [], ["r1", "r2"]).Where(v => v.View != "Cohort").ToList();
+        Assert.Equal(["s | included | Cohort missing"], Ids(noCohort));
     }
 
     [Fact]

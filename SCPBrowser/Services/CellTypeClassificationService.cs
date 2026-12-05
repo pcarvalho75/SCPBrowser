@@ -18,9 +18,42 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// Per-class values of every stored call: one row per run and cell type the classifier scored, in the order it
-        /// listed them (rank 0 is the call). A value the method does not compute, or that was not a number, is NULL.
+        /// listed them (rank 0 is the call). A value the method does not compute (see <see cref="ComputedBy"/>), or that
+        /// was not a number, is NULL.
         /// </summary>
         public const string ClassScoresTable = "raw_file_cell_type_scores";
+
+        /// <summary>The per-class values a classification method can compute.</summary>
+        [Flags]
+        public enum StoredValues
+        {
+            None = 0,
+            Composite = 1,
+            Spearman = 2,
+            Specificity = 4,
+            PValue = 8,
+            Coverage = 16,
+            MarkerAdjustment = 32,
+            PriorAdjustment = 64,
+            Channels = 128,
+        }
+
+        /// <summary>
+        /// The values <paramref name="method"/> computes; the others are stored as NULL, "not computed". A placeholder a
+        /// method leaves in a field it has no analogue for (QScore's specificity 0, enrichment p-value 1 and coverage 0)
+        /// must not be stored, because the same numbers are measured results of the Standard method. A method not listed
+        /// here stores its pooled score, its profile correlation and its channels only.
+        /// </summary>
+        public static StoredValues ComputedBy(string method) => method switch
+        {
+            "Standard" => StoredValues.Composite | StoredValues.Spearman | StoredValues.Specificity | StoredValues.PValue
+                          | StoredValues.Coverage | StoredValues.MarkerAdjustment | StoredValues.PriorAdjustment,
+            "Quantitative" => StoredValues.Composite | StoredValues.Spearman | StoredValues.MarkerAdjustment
+                              | StoredValues.PriorAdjustment | StoredValues.Channels,
+            ClassifierMethods.Profile => StoredValues.Composite | StoredValues.Spearman | StoredValues.MarkerAdjustment,
+            MarkerClassificationService.MarkerScorerMethod => StoredValues.Composite,
+            _ => StoredValues.Composite | StoredValues.Spearman | StoredValues.Channels,
+        };
 
         /// <summary>
         /// Creates the per-class table and adds the columns of a complete stored call to the classifications table of a
@@ -60,9 +93,10 @@ namespace SCPBrowser.Services
             }
             foreach (var (name, type) in new[]
             {
-                ("marker_coverage", "REAL NOT NULL DEFAULT 0.0"),
-                ("key_marker_adjustment", "REAL NOT NULL DEFAULT 0.0"),
-                ("prior_adjustment", "REAL NOT NULL DEFAULT 0.0"),
+                // NULL when the method does not compute the value, and on rows saved before the columns existed.
+                ("marker_coverage", "REAL"),
+                ("key_marker_adjustment", "REAL"),
+                ("prior_adjustment", "REAL"),
                 ("parameters", "TEXT"),
             })
             {
@@ -75,7 +109,9 @@ namespace SCPBrowser.Services
 
         private static object DbValue(double value) => double.IsNaN(value) ? DBNull.Value : value;
 
-        private static double Finite(double value, double fallback) => double.IsNaN(value) ? fallback : value;
+        /// <summary>The value when the method computes it and it is a number; NULL otherwise.</summary>
+        private static object DbValue(StoredValues computed, StoredValues which, double value) =>
+            (computed & which) == which ? DbValue(value) : DBNull.Value;
 
         /// <summary>
         /// Saves cell type classifications to the database: per run the call with its method, its marker coverage, its
@@ -90,6 +126,7 @@ namespace SCPBrowser.Services
             await WithConnectionAsync(async connection =>
             {
                 await EnsureStoredResultSchemaAsync(connection);
+                var computed = ComputedBy(scorerMethod ?? "Standard");
                 using (var transaction = connection.BeginTransaction())
                 {
                     try
@@ -165,9 +202,9 @@ namespace SCPBrowser.Services
                                 insertCmd.Parameters.AddWithValue("@confidence", double.IsNaN(prediction.Confidence) ? 0.0 : prediction.Confidence);
                                 insertCmd.Parameters.AddWithValue("@scorerMethod", scorerMethod ?? "Standard");
                                 insertCmd.Parameters.AddWithValue("@timestamp", DateTime.UtcNow.ToString("o"));
-                                insertCmd.Parameters.AddWithValue("@coverage", Finite(prediction.TopScore?.MarkerCoverage ?? 0.0, 0.0));
-                                insertCmd.Parameters.AddWithValue("@markerAdjustment", Finite(prediction.TopScore?.KeyMarkerAdjustment ?? 0.0, 0.0));
-                                insertCmd.Parameters.AddWithValue("@priorAdjustment", Finite(prediction.TopScore?.PriorAdjustment ?? 0.0, 0.0));
+                                insertCmd.Parameters.AddWithValue("@coverage", DbValue(computed, StoredValues.Coverage, prediction.TopScore?.MarkerCoverage ?? double.NaN));
+                                insertCmd.Parameters.AddWithValue("@markerAdjustment", DbValue(computed, StoredValues.MarkerAdjustment, prediction.TopScore?.KeyMarkerAdjustment ?? double.NaN));
+                                insertCmd.Parameters.AddWithValue("@priorAdjustment", DbValue(computed, StoredValues.PriorAdjustment, prediction.TopScore?.PriorAdjustment ?? double.NaN));
                                 insertCmd.Parameters.AddWithValue("@parameters", (object)parameters ?? DBNull.Value);
 
                                 await insertCmd.ExecuteNonQueryAsync();
@@ -180,19 +217,20 @@ namespace SCPBrowser.Services
                                 {
                                     if (scoredType == null || score == null) continue;
                                     double Channel(int i) => score.Channels != null && score.Channels.Length > i ? score.Channels[i] : double.NaN;
+                                    object Value(StoredValues which, double value) => DbValue(computed, which, value);
                                     scoreParameters["@rawFileId"].Value = rawFileId;
                                     scoreParameters["@cellType"].Value = scoredType;
                                     scoreParameters["@rank"].Value = rank++;
-                                    scoreParameters["@composite"].Value = DbValue(score.CompositeScore);
-                                    scoreParameters["@spearman"].Value = DbValue(score.SpearmanCorrelation);
-                                    scoreParameters["@specificity"].Value = DbValue(score.SpecificityScore);
-                                    scoreParameters["@pvalue"].Value = DbValue(score.HypergeometricPValue);
-                                    scoreParameters["@coverage"].Value = DbValue(score.MarkerCoverage);
-                                    scoreParameters["@markerAdjustment"].Value = DbValue(score.KeyMarkerAdjustment);
-                                    scoreParameters["@priorAdjustment"].Value = DbValue(score.PriorAdjustment);
-                                    scoreParameters["@signatureRank"].Value = DbValue(Channel(1));
-                                    scoreParameters["@auroc"].Value = DbValue(Channel(2));
-                                    scoreParameters["@detection"].Value = DbValue(Channel(3));
+                                    scoreParameters["@composite"].Value = Value(StoredValues.Composite, score.CompositeScore);
+                                    scoreParameters["@spearman"].Value = Value(StoredValues.Spearman, score.SpearmanCorrelation);
+                                    scoreParameters["@specificity"].Value = Value(StoredValues.Specificity, score.SpecificityScore);
+                                    scoreParameters["@pvalue"].Value = Value(StoredValues.PValue, score.HypergeometricPValue);
+                                    scoreParameters["@coverage"].Value = Value(StoredValues.Coverage, score.MarkerCoverage);
+                                    scoreParameters["@markerAdjustment"].Value = Value(StoredValues.MarkerAdjustment, score.KeyMarkerAdjustment);
+                                    scoreParameters["@priorAdjustment"].Value = Value(StoredValues.PriorAdjustment, score.PriorAdjustment);
+                                    scoreParameters["@signatureRank"].Value = Value(StoredValues.Channels, Channel(1));
+                                    scoreParameters["@auroc"].Value = Value(StoredValues.Channels, Channel(2));
+                                    scoreParameters["@detection"].Value = Value(StoredValues.Channels, Channel(3));
                                     await insertScore.ExecuteNonQueryAsync();
                                 }
                             }

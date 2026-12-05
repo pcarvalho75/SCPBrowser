@@ -318,6 +318,8 @@ namespace SCPBrowser
 
             ConfidenceThresholdSlider.Value = Settings.Default.ClassificationConfidenceThreshold;
             ConfidenceThresholdLabel.Text = $"{Settings.Default.ClassificationConfidenceThreshold:P0}";
+            _confidenceSliderDebounce = new SliderDebouncer(
+                ConfidenceThresholdSlider, TimeSpan.FromMilliseconds(250), CommitConfidenceThreshold);
 
             _isInitialized = true;
         }
@@ -844,6 +846,8 @@ namespace SCPBrowser
             }
         }
 
+        private SliderDebouncer _confidenceSliderDebounce;
+
         private void ConfidenceThresholdSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (!_isInitialized || _cellTypePredictions == null || _cellTypePredictions.Count == 0)
@@ -852,13 +856,31 @@ namespace SCPBrowser
             double threshold = ConfidenceThresholdSlider.Value;
             ConfidenceThresholdLabel.Text = $"{threshold:P0}";
 
-            if (!_suppressSettingsSave)
+            if (_suppressSettingsSave)
             {
-                Settings.Default.ClassificationConfidenceThreshold = threshold;
-                Settings.Default.Save();
-                if (_databaseService != null)
-                    _ = _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", threshold.ToString());
+                // Set from code (project open, settings restore): applied at once, as before, and it supersedes a user
+                // change still waiting to be committed.
+                _confidenceSliderDebounce.Cancel();
+                ApplyConfidenceThreshold(threshold);
+                return;
             }
+
+            // A user change. Each apply rebuilds the legend and the pie and redraws the Explorer, and a drag across the
+            // snapped ticks used to apply (and save) once per tick. Commit once per drag, or once the slider has been
+            // quiet for a moment after arrow keys or track clicks.
+            _confidenceSliderDebounce.Schedule();
+        }
+
+        private void CommitConfidenceThreshold()
+        {
+            if (_cellTypePredictions == null || _cellTypePredictions.Count == 0)
+                return;
+
+            double threshold = ConfidenceThresholdSlider.Value;
+            Settings.Default.ClassificationConfidenceThreshold = threshold;
+            Settings.Default.Save();
+            if (_databaseService != null)
+                _ = _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", threshold.ToString());
 
             ApplyConfidenceThreshold(threshold);
         }

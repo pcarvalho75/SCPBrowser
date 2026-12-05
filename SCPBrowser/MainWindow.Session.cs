@@ -32,20 +32,6 @@ namespace SCPBrowser
         /// <summary>Errors of the resets of the last project switch ("view: message"); empty when all of them ran.</summary>
         public IReadOnlyList<string> ProjectResetErrors { get; private set; } = Array.Empty<string>();
 
-        /// <summary>
-        /// Forwards the Explorer's changes to the open session's versions (see <see cref="ProjectSession.Changed"/>): its
-        /// selection (legend ticks, lasso, include boxes, threshold) and how it shows the cells (view, colouring, grey dots
-        /// hidden). Wired once, in the constructor; each change goes to the session open at that moment.
-        /// </summary>
-        private void ForwardExplorerChangesToSession()
-        {
-            PeptideTicTab.SelectionChangedForBioTessera += (_, _) => _session?.NotifyChanged(SessionChange.Selection);
-            PeptideTicTab.ViewModeComboBox.SelectionChanged += (_, _) => _session?.NotifyChanged(SessionChange.View);
-            PeptideTicTab.ColorModeComboBox.SelectionChanged += (_, _) => _session?.NotifyChanged(SessionChange.View);
-            PeptideTicTab.HideGreyDotsCheckBox.Checked += (_, _) => _session?.NotifyChanged(SessionChange.View);
-            PeptideTicTab.HideGreyDotsCheckBox.Unchecked += (_, _) => _session?.NotifyChanged(SessionChange.View);
-        }
-
         /// <summary>Runs every registered reset; called only when there is a project to leave.</summary>
         private void ResetViewsForProjectSwitch()
         {

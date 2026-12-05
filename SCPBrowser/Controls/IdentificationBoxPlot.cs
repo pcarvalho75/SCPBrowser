@@ -559,7 +559,14 @@ namespace SCPBrowser
         }
 
         private static string FormatTick(Layout layout, double value) =>
-            value.ToString(layout.GroupThousands ? "N0" : "0", CultureInfo.CurrentCulture);
+            value.ToString(layout.GroupThousands ? "N0" : "0", NumberCulture(layout.ForExport));
+
+        /// <summary>
+        /// The culture of the numbers drawn: the user's on screen; invariant in a saved or copied figure, which is read
+        /// by others, so 10000 reads "10,000" and never "10.000" (ten, to an English reader).
+        /// </summary>
+        internal static CultureInfo NumberCulture(bool forExport) =>
+            forExport ? CultureInfo.InvariantCulture : CultureInfo.CurrentCulture;
 
         private static double YToScreen(Layout layout, double value) =>
             layout.Plot.Bottom - (value - layout.YMin) / (layout.YMax - layout.YMin) * layout.Plot.Height;
@@ -617,13 +624,15 @@ namespace SCPBrowser
         }
 
         /// <summary>The same figure as RenderToBitmap, as SVG (vector, text as outlines; 1 unit = 1/96 inch).</summary>
-        public string RenderToSvg()
+        public string RenderToSvg() => DrawingSvgWriter.Write(RenderToDrawing(), ExportSize);
+
+        /// <summary>The figure as saved, at ExportSize, as a drawing (1 unit = 1/96 inch).</summary>
+        public DrawingGroup RenderToDrawing()
         {
-            var size = ExportSize;
             var drawing = new DrawingGroup();
             using (var dc = drawing.Open())
-                Draw(dc, size, 1.0, forExport: true);
-            return DrawingSvgWriter.Write(drawing, size);
+                Draw(dc, ExportSize, 1.0, forExport: true);
+            return drawing;
         }
 
         private void Draw(DrawingContext dc, Size size, double pixelsPerDip, bool forExport)
@@ -901,7 +910,8 @@ namespace SCPBrowser
             int n = box.Stats?.N ?? 0;
             double room = box.Category.Boxes.Count > 1 ? layout.ClusterStep : layout.SlotWidth;
             bool narrow = room < 44;
-            var text = MakeText(narrow ? n.ToString(CultureInfo.CurrentCulture) : $"n={n}", narrow ? 10 : 11, CountTextColor, layout.PixelsPerDip);
+            var culture = NumberCulture(layout.ForExport);
+            var text = MakeText(narrow ? n.ToString(culture) : "n=" + n.ToString(culture), narrow ? 10 : 11, CountTextColor, layout.PixelsPerDip);
             double cx = BoxCenterX(layout, box);
             dc.DrawText(text, new Point(cx - text.Width / 2, layout.CountTop));
         }

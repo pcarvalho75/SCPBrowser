@@ -307,6 +307,9 @@ namespace SCPBrowser
                 ClearCellTypeClassificationsMenuItem.IsEnabled = true;
                 ReloadProjectDataMenuItem.IsEnabled = true;
 
+                // The Explorer forgets the previous project's lasso before anything of this one loads.
+                PeptideTicTab.ResetForNewProject();
+
                 // Load and show plate filter control
                 LoadingOverlay.SetProgress("Loading plates...");
                 await PlateFilterControl.LoadPlatesAsync(projectDbPath);

@@ -912,6 +912,17 @@ namespace SCPBrowser
             SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
         }
 
+        /// <summary>
+        /// Forgets what the Explorer holds of the previous project and that would otherwise outlive the switch: the
+        /// lasso. Called when another project opens, before any of its data arrives (a project without data never sends
+        /// any, so new data alone cannot be the signal).
+        /// </summary>
+        public void ResetForNewProject()
+        {
+            ScatterPlot.ClearLasso();
+            _isLassoActive = false;
+        }
+
         public void UpdateChart(ProteomicsData data)
         {
             UpdateChart(data, clearSelections: true);

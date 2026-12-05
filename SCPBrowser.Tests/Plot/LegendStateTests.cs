@@ -12,6 +12,7 @@ namespace SCPBrowser.Tests.Plot
     /// values arrive ticked), an empty legend means nothing is ticked rather than everything, the legend is rebuilt
     /// from the sets on each refresh, and Select All resets every category.
     /// </summary>
+    [Collection(UmapCollection.Name)]
     public class LegendStateTests
     {
         private sealed class Explorer

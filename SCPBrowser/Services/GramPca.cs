@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using MathNet.Numerics.LinearAlgebra;
 using PCANipals;
@@ -207,23 +208,76 @@ namespace SCPBrowser.Services
                 : TopEigenFull(symmetric, k);
 
         /// <summary>
-        /// Lanczos with full reorthogonalisation: the Krylov basis of the matrix grows one product at a time, and the
-        /// eigenpairs of its small tridiagonal projection converge to the matrix's largest ones. It stops when each of the
-        /// k leading pairs has a residual |G u - theta u| below 1e-12 of the largest eigenvalue, which bounds the error of
-        /// the pair directly; null when that does not happen within the step budget, so the caller decomposes in full.
-        /// A fixed start vector makes the result the same on every run.
+        /// The k largest eigenpairs by Lanczos with full reorthogonalisation and deflated restarts. One Lanczos run builds
+        /// the Krylov basis of the matrix from one start vector and holds at most one direction of each repeated
+        /// eigenvalue, so a run alone cannot show that a leading eigenvalue is not repeated. After each run the next one
+        /// starts from a fresh vector and keeps every basis vector orthogonal to all the eigenvectors found so far: it
+        /// works on the rest of the space, where a missing direction of a repeated eigenvalue is the largest one left. The
+        /// restarts go on until a run finds nothing above the current k-th eigenvalue. Each run stops when its leading
+        /// pairs have residuals |G u - theta u| below 1e-12 of the largest eigenvalue, or when its basis cannot grow (the
+        /// space it can reach is exhausted). Null when a run does not converge within its step budget or the restarts do
+        /// not settle, so the caller decomposes in full. Fixed start vectors make the result the same on every run.
         /// </summary>
         public static (double[] Values, double[,] Vectors)? TopEigenLanczos(double[,] g, int k)
         {
             int m = g.GetLength(0);
-            int maxSteps = Math.Min(m, Math.Max(20 * k, 600));
+            var foundVectors = new List<double[]>();
+            var foundValues = new List<double>();
+            for (int restart = 0; restart < k + 5; restart++)
+            {
+                if (foundVectors.Count >= m)
+                    break;
+                var run = LanczosRun(g, k, foundVectors, 20261205 + restart);
+                if (run == null)
+                    return null;
+                double kth = foundValues.Count >= k ? foundValues.OrderByDescending(v => v).ElementAt(k - 1) : double.NegativeInfinity;
+                double largest = Math.Max(foundValues.Count > 0 ? foundValues.Max() : 0, run.Value.Values.Length > 0 ? run.Value.Values[0] : 0);
+                double tolerance = 1e-10 * Math.Max(largest, 1e-300);
+                bool added = false;
+                for (int h = 0; h < run.Value.Values.Length; h++)
+                {
+                    if (run.Value.Values[h] <= kth + tolerance)
+                        continue;
+                    foundValues.Add(run.Value.Values[h]);
+                    foundVectors.Add(run.Value.Vectors[h]);
+                    added = true;
+                }
+                if (!added && foundValues.Count >= k)
+                {
+                    var order = Enumerable.Range(0, foundValues.Count).OrderByDescending(i => foundValues[i]).Take(k).ToArray();
+                    var values = new double[k];
+                    var vectors = new double[m, k];
+                    for (int h = 0; h < k; h++)
+                    {
+                        values[h] = Math.Max(0, foundValues[order[h]]);
+                        for (int i = 0; i < m; i++) vectors[i, h] = foundVectors[order[h]][i];
+                    }
+                    return (values, vectors);
+                }
+            }
+            return null;
+        }
+
+        // One Lanczos run on the matrix with the vectors in deflate projected out (start vector and every new basis vector
+        // kept orthogonal to them). Returns its converged leading pairs, largest first (fewer than k when the reachable
+        // space is smaller), or null when the step budget runs out first.
+        private static (double[] Values, double[][] Vectors)? LanczosRun(double[,] g, int k, List<double[]> deflate, int seed)
+        {
+            int m = g.GetLength(0);
+            int maxSteps = Math.Min(m - deflate.Count, Math.Max(20 * k, 600));
+            if (maxSteps <= 0)
+                return (Array.Empty<double>(), Array.Empty<double[]>());
             var basis = new List<double[]>();
             var alpha = new List<double>();
             var beta = new List<double>();
 
-            var rng = new Random(20261205);
+            var rng = new Random(seed);
             var v = new double[m];
             for (int i = 0; i < m; i++) v[i] = rng.NextDouble() - 0.5;
+            for (int pass = 0; pass < 2; pass++)
+                foreach (var d in deflate) Subtract(v, d, Dot(v, d));
+            if (Math.Sqrt(Dot(v, v)) < 1e-12)
+                return (Array.Empty<double>(), Array.Empty<double[]>());
             Normalize(v);
 
             for (int step = 0; step < maxSteps; step++)
@@ -237,52 +291,62 @@ namespace SCPBrowser.Services
                     for (int j = 0; j < m; j++) s += g[i, j] * current[j];
                     w[i] = s;
                 });
-                double a = Dot(w, v);
-                alpha.Add(a);
-                // Full reorthogonalisation, twice, against every basis vector: keeps the basis orthonormal in floating
-                // point, which plain Lanczos loses as eigenpairs converge.
+                alpha.Add(Dot(w, v));
+                // Full reorthogonalisation, twice, against the deflated vectors and every basis vector: keeps the basis
+                // orthonormal in floating point and out of the space already found.
                 for (int pass = 0; pass < 2; pass++)
-                    foreach (var b in basis)
-                    {
-                        double c = Dot(w, b);
-                        for (int i = 0; i < m; i++) w[i] -= c * b[i];
-                    }
+                {
+                    foreach (var d in deflate) Subtract(w, d, Dot(w, d));
+                    foreach (var b in basis) Subtract(w, b, Dot(w, b));
+                }
                 double norm = Math.Sqrt(Dot(w, w));
-
                 bool last = step == maxSteps - 1;
-                if (basis.Count >= k && (basis.Count % 25 == 0 || last || norm < 1e-12))
+                bool exhausted = norm < 1e-12 * Math.Max(1.0, Math.Abs(alpha[0]));
+
+                if (exhausted || basis.Count % 25 == 0 || last)
                 {
                     var (theta, s) = TridiagonalEigen(alpha, beta);
                     int size = theta.Length;
+                    int wanted = Math.Min(k, size);
                     double largest = Math.Max(theta[0], 1e-300);
-                    bool done = true;
-                    for (int h = 0; h < k && done; h++)
-                        if (norm * Math.Abs(s[size - 1, h]) > 1e-12 * largest) done = false;
-                    if (done || norm < 1e-12)
+                    bool converged = exhausted;
+                    if (!exhausted && size >= k)
                     {
-                        if (size < k) return null;
-                        var values = new double[k];
-                        var vectors = new double[m, k];
-                        for (int h = 0; h < k; h++)
+                        converged = true;
+                        for (int h = 0; h < k && converged; h++)
+                            if (norm * Math.Abs(s[size - 1, h]) > 1e-12 * largest) converged = false;
+                    }
+                    if (converged)
+                    {
+                        var values = new double[wanted];
+                        var vectors = new double[wanted][];
+                        for (int h = 0; h < wanted; h++)
                         {
-                            values[h] = Math.Max(0, theta[h]);
+                            values[h] = theta[h];
+                            var u = new double[m];
                             for (int r = 0; r < size; r++)
                             {
                                 double coefficient = s[r, h];
                                 var b = basis[r];
-                                for (int i = 0; i < m; i++) vectors[i, h] += coefficient * b[i];
+                                for (int i = 0; i < m; i++) u[i] += coefficient * b[i];
                             }
+                            vectors[h] = u;
                         }
                         return (values, vectors);
                     }
+                    if (last)
+                        return null;
                 }
-                if (last || norm < 1e-12)
-                    return null;
                 beta.Add(norm);
                 for (int i = 0; i < m; i++) w[i] /= norm;
                 v = w;
             }
             return null;
+        }
+
+        private static void Subtract(double[] v, double[] d, double c)
+        {
+            for (int i = 0; i < v.Length; i++) v[i] -= c * d[i];
         }
 
         // Eigenpairs of the symmetric tridiagonal matrix with diagonal alpha and off-diagonal beta, largest first.

@@ -152,9 +152,12 @@ namespace SCPBrowser
         /// <summary>The drawn points by screen position, for finding the one under the mouse; built with each draw.</summary>
         private PointGrid _pointGrid;
 
-        /// <summary>The runs ringed by <see cref="HighlightPoints"/>, and their rings on the overlay.</summary>
+        /// <summary>
+        /// The runs ringed by <see cref="HighlightPoints"/>, and the ring of each drawn point of theirs on the overlay,
+        /// shown exactly while its point is (see <see cref="SyncHighlightRing"/>).
+        /// </summary>
         private readonly List<string> _highlightedRuns = new();
-        private readonly List<Ellipse> _highlightRings = new();
+        private readonly Dictionary<DataPoint, Ellipse> _highlightRingOf = new();
         private const double HighlightRingDiameter = 18;
         private static readonly SolidColorBrush HighlightBrush = FrozenBrush(Color.FromRgb(232, 89, 12));
 
@@ -499,6 +502,7 @@ namespace SCPBrowser
                 point.IsHidden = _hideUnselected;
             }
             _pointLayer.InvalidateVisual();
+            SyncHighlightRing(point);
         }
 
         public void ApplyModuleScores(IReadOnlyList<ModuleScore>? scores)
@@ -618,7 +622,8 @@ namespace SCPBrowser
                     point.IsHidden = hide;
             }
             _pointLayer.InvalidateVisual();
-            PlaceHighlightRings();
+            foreach (var point in _highlightRingOf.Keys)
+                SyncHighlightRing(point);
         }
 
         /// <summary>
@@ -1218,7 +1223,8 @@ namespace SCPBrowser
         /// <summary>
         /// Rings the points of <paramref name="runNames"/> on the overlay (a row clicked in the Selected Points grid);
         /// null or empty takes the rings away. No point changes colour, size or selection. The rings follow their runs
-        /// through a redraw and through Hide Grey Dots (a hidden point is not ringed), and go when other data is drawn.
+        /// through a redraw, show only while their point is shown (a point hidden in place, by Hide Grey Dots or a legend
+        /// untick, loses its ring until it is shown again), and go when other data is drawn.
         /// </summary>
         public void HighlightPoints(List<string> runNames)
         {
@@ -1233,14 +1239,14 @@ namespace SCPBrowser
 
         private void PlaceHighlightRings()
         {
-            foreach (var ring in _highlightRings)
+            foreach (var ring in _highlightRingOf.Values)
                 _overlay.Children.Remove(ring);
-            _highlightRings.Clear();
+            _highlightRingOf.Clear();
             if (_highlightedRuns.Count == 0)
                 return;
 
             var wanted = new HashSet<string>(_highlightedRuns, StringComparer.Ordinal);
-            foreach (var point in _dataPoints.Where(p => !p.IsHidden && p.RunName != null && wanted.Contains(p.RunName)))
+            foreach (var point in _dataPoints.Where(p => p.RunName != null && wanted.Contains(p.RunName)))
             {
                 var ring = new Ellipse
                 {
@@ -1252,8 +1258,16 @@ namespace SCPBrowser
                 Canvas.SetLeft(ring, point.XScreen - HighlightRingDiameter / 2);
                 Canvas.SetTop(ring, point.YScreen - HighlightRingDiameter / 2);
                 _overlay.Children.Add(ring);
-                _highlightRings.Add(ring);
+                _highlightRingOf[point] = ring;
+                SyncHighlightRing(point);
             }
+        }
+
+        /// <summary>Shows the ring of <paramref name="point"/>, if it has one, exactly while the point itself is shown.</summary>
+        private void SyncHighlightRing(DataPoint point)
+        {
+            if (_highlightRingOf.TryGetValue(point, out var ring))
+                ring.Visibility = point.IsHidden ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void DrawChart(ProteomicsData data, ScatterPlotOptions options)

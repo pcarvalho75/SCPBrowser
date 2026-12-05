@@ -85,6 +85,79 @@ namespace SCPBrowser.Tests.Plot
         }
 
         [Fact]
+        public async Task RingedPointHiddenInPlace_LosesItsRing_AndGetsItBackWhenShownAgain()
+        {
+            var data = SyntheticProject.Create(20, 10, seed: 244);
+            for (int i = 0; i < data.RawFileNames.Count; i++)
+                data.BiologicalConditionPerFile[data.RawFileNames[i]] = i < 10 ? "A" : "B";
+            var (control, plot) = Sta.Run(() =>
+            {
+                var c = new PeptideTicControl();
+                c.Measure(new Size(1400, 900));
+                c.Arrange(new Rect(0, 0, 1400, 900));
+                c.UpdateLayout();
+                c.EnableBioConditionClassification(true);
+                c.UpdateChart(data);
+                var colour = (ComboBox)c.FindName("ColorModeComboBox");
+                colour.SelectedItem = colour.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "BioCondition");
+                ((CheckBox)c.FindName("HideGreyDotsCheckBox")).IsChecked = true;
+                return (c, (ScatterPlotControl)c.FindName("ScatterPlot"));
+            });
+            await Sta.RunAsync(() => control.WhenChartIdleAsync());
+            Sta.WaitForIdle();
+
+            // A row of condition A is clicked: its point is ringed.
+            string run = Sta.Run(() =>
+            {
+                var grid = (DataGrid)((SelectedPointsGridControl)control.FindName("SelectedPointsGridPanel")).FindName("SelectedPointsGrid");
+                var row = grid.Items.OfType<SelectedPointData>().First(r => r.BiologicalCondition == "A");
+                grid.SelectedItem = row;
+                return row.RunName;
+            });
+            void SetA(bool ticked) => ((Panel)control.FindName("BioConditionCheckboxes")).Children.OfType<CheckBox>()
+                .First(b => (string)b.Tag == "A").IsChecked = ticked;
+            (bool RingShown, int OrangePixels, bool PointHidden) Look() => Sta.Run(() =>
+            {
+                plot.UpdateLayout();
+                var canvas = (Canvas)plot.FindName("PlotCanvas");
+                var overlay = canvas.Children.OfType<Canvas>().Single();
+                var point = plot.DataPoints.Single(p => p.RunName == run);
+                bool shown = overlay.Children.OfType<Ellipse>().Any(e => e.Width == 18 && e.StrokeThickness == 2 && e.Visibility == Visibility.Visible);
+                var pixels = Pixels(canvas, out int width);
+                int orange = 0;
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    int x = (i / 4) % width, y = (i / 4) / width;
+                    if (Math.Abs(x - point.XScreen) > 11 || Math.Abs(y - point.YScreen) > 11) continue;
+                    int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
+                    if (Math.Abs(r - 232) < 30 && Math.Abs(g - 89) < 40 && b < 60) orange++;
+                }
+                return (shown, orange, point.IsHidden);
+            });
+
+            var ringed = Look();
+            // Condition A is unticked while grey dots are hidden: the point is hidden in place, and so is its ring.
+            Sta.Run(() => SetA(false));
+            await Sta.RunAsync(() => control.WhenChartIdleAsync());
+            Sta.WaitForIdle();
+            var hidden = Look();
+            // Ticked again: the point and its ring are back.
+            Sta.Run(() => SetA(true));
+            await Sta.RunAsync(() => control.WhenChartIdleAsync());
+            Sta.WaitForIdle();
+            var back = Look();
+
+            Assert.True(ringed.RingShown);
+            Assert.True(ringed.OrangePixels > 0);
+            Assert.True(hidden.PointHidden);
+            Assert.False(hidden.RingShown);
+            Assert.Equal(0, hidden.OrangePixels);
+            Assert.False(back.PointHidden);
+            Assert.True(back.RingShown);
+            Assert.True(back.OrangePixels > 0);
+        }
+
+        [Fact]
         public void Ring_FollowsItsRunThroughARedraw_AndGoesWithOtherData()
         {
             var data = SyntheticProject.Create(20, 10, seed: 242);

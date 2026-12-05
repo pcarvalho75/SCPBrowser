@@ -107,9 +107,8 @@ internal static class LoadProject
             Confidence = 1.0,
             ScorerMethod = MarkerClassificationService.MarkerScorerMethod,
         });
-        int importId = (await new ParquetDataService(projectDbPath).GetMostRecentImportIdAsync())!.Value;
         await new CellTypeClassificationService(projectDbPath)
-            .SaveCellTypeClassificationsAsync(importId, predictions, MarkerClassificationService.MarkerScorerMethod);
+            .SaveCellTypeClassificationsAsync(predictions, MarkerClassificationService.MarkerScorerMethod);
         SqliteConnection.ClearAllPools();
         return labels;
     }

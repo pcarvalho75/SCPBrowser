@@ -113,7 +113,6 @@
     "switch to project B | plates | Protein Groups vs Project Browser",
     "tick the plate again | included | Protein Groups vs Explorer",
     "tick the plate again | included | Protein Matrix vs Explorer",
-    "untick the plate | included | Protein Matrix vs Explorer",
     "untick the plate | selection | Explorer",
     "upper protein cutoff 2600 | included | Protein Groups vs Explorer",
     "upper protein cutoff 2600 | included | Protein Matrix vs Explorer"

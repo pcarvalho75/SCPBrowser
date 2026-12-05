@@ -65,15 +65,7 @@ namespace SCPBrowser.Services
             if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2)
                 throw new InvalidOperationException("Need at least two conditions to build a confidence map.");
 
-            var db = new TranscriptomicDatabase
-            {
-                CellTypeProfiles = parsed.CellTypeProfiles
-                    .GroupBy(p => p.CellType, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
-                CellTypeMetadata = (parsed.CellTypeMetadata ?? new List<CellTypeMetadata>())
-                    .GroupBy(m => m.CellType, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
-            };
+            var db = TranscriptomicDatabase.FromParsed(parsed);
 
             IClassifier clf = string.Equals(method, "Quantitative", StringComparison.OrdinalIgnoreCase)
                 ? new QuantitativeClassifier(db) : new StandardClassifier(db);
@@ -167,14 +159,7 @@ namespace SCPBrowser.Services
 
                 var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
                 if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                var db = new TranscriptomicDatabase
-                {
-                    CellTypeProfiles = parsed.CellTypeProfiles.GroupBy(p => p.CellType, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
-                    CellTypeMetadata = (parsed.CellTypeMetadata ?? new List<CellTypeMetadata>())
-                        .GroupBy(m => m.CellType, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
-                };
+                var db = TranscriptomicDatabase.FromParsed(parsed);
                 IClassifier clf = string.Equals(method, "Quantitative", StringComparison.OrdinalIgnoreCase)
                     ? new QuantitativeClassifier(db) : new StandardClassifier(db);
 

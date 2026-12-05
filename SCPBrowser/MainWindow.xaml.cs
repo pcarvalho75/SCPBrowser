@@ -1779,9 +1779,10 @@ namespace SCPBrowser
 
                 // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
                 // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
-                var keyMarkers = ProjectBrowserDialog?.GetKeyMarkers();
-                var excludedCellTypes = ProjectBrowserDialog?.GetExcludedCellTypes();
-                var priorWeights = ProjectBrowserDialog?.GetPriorWeights();
+                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var keyMarkers = classification.MarkersToApply;
+                var excludedCellTypes = classification.ExcludedCellTypes;
+                var priorWeights = classification.PriorWeights;
 
                 var result = await System.Threading.Tasks.Task.Run(() =>
                     Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights));
@@ -3038,10 +3039,11 @@ namespace SCPBrowser
                 var progressReporter = new SilentProgressReporter();
 
                 // Get predictions from MainControl (which uses CellTypeClassificationManager)
-                // Pass key markers from ProjectBrowser for classification
-                var keyMarkers = ProjectBrowserDialog.GetKeyMarkers();
-                var excludedCellTypes = ProjectBrowserDialog.GetExcludedCellTypes();
-                var priorWeights = ProjectBrowserDialog.GetPriorWeights();
+                // The project's key markers, exclusions and weights, whether or not the reference browser was opened
+                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var keyMarkers = classification.MarkersToApply;
+                var excludedCellTypes = classification.ExcludedCellTypes;
+                var priorWeights = classification.PriorWeights;
                 bool recompute = await ReclassifyPendingAsync();
                 var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                     proteomicsData,
@@ -3139,10 +3141,11 @@ namespace SCPBrowser
                 var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
 
                 // Get predictions from MainControl (which uses CellTypeClassificationManager)
-                // Pass key markers from ProjectBrowser for classification
-                var keyMarkers = ProjectBrowserDialog.GetKeyMarkers();
-                var excludedCellTypes = ProjectBrowserDialog.GetExcludedCellTypes();
-                var priorWeights = ProjectBrowserDialog.GetPriorWeights();
+                // The project's key markers, exclusions and weights, whether or not the reference browser was opened
+                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var keyMarkers = classification.MarkersToApply;
+                var excludedCellTypes = classification.ExcludedCellTypes;
+                var priorWeights = classification.PriorWeights;
                 bool recompute = await ReclassifyPendingAsync();
                 var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                     proteomicsData,
@@ -3518,7 +3521,10 @@ namespace SCPBrowser
         {
             try
             {
-                bool applyMarkers = e.ApplyKeyMarkers;
+                // The request's flag and the project's: the browser's close always asks for its markers, and the
+                // user's "apply key markers" choice is kept with the project.
+                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                bool applyMarkers = e.ApplyKeyMarkers && classification.ApplyKeyMarkers;
 
 
                 if (applyMarkers)
@@ -3541,11 +3547,11 @@ namespace SCPBrowser
                 }
 
                 // Get key markers only if applying them, and get excluded cell types
-                var keyMarkers = applyMarkers ? ProjectBrowserDialog.GetKeyMarkers() : null;
-                var excludedCellTypes = ProjectBrowserDialog.GetExcludedCellTypes();
+                var keyMarkers = applyMarkers ? classification.KeyMarkers : null;
+                var excludedCellTypes = classification.ExcludedCellTypes;
 
                 var predictions = await ReclassifyAllRunsAsync(e.ClassificationMethod, keyMarkers, excludedCellTypes,
-                    e.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
+                    classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
                 if (predictions == null)
                 {
                     LoadingOverlay.Hide();

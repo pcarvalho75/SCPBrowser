@@ -74,9 +74,15 @@ public class StoredResultTests(ITestOutputHelper output)
         return rows;
     }
 
-    /// <summary>Equal to the last bit, NaN included (a value the method did not compute is stored as NULL).</summary>
-    private static void Same(double expected, double actual) =>
+    /// <summary>
+    /// Equal to the last bit, NaN included (a value the method did not compute is stored as NULL), except for the sign
+    /// of a zero, which SQLite does not keep.
+    /// </summary>
+    private static void Same(double expected, double actual)
+    {
+        if (expected == 0.0 && actual == 0.0) return;
         Assert.Equal(BitConverter.DoubleToInt64Bits(expected), BitConverter.DoubleToInt64Bits(actual));
+    }
 
     [Fact]
     public async Task EveryClassOfEveryRunIsStoredWithTheClassifiersOwnValues()
@@ -146,6 +152,35 @@ public class StoredResultTests(ITestOutputHelper output)
         using var parameters = JsonDocument.Parse(rows[0].Parameters);
         Assert.Equal("Standard", parameters.RootElement.GetProperty("method").GetString());
         Assert.Equal(CellTypePredictor.TSpearman, parameters.RootElement.GetProperty("softmax_temperatures").GetProperty("spearman").GetDouble());
+    }
+
+    [Fact]
+    public async Task TheProfileMethodStoresItsCorrelationAndMarkerShareAndNothingItDoesNotCompute()
+    {
+        var (data, path, manager) = await ProjectAsync(ClassifierMethods.Profile);
+        var markers = new Dictionary<string, HashSet<string>> { ["C1"] = [TestProjects.Gene(1), TestProjects.Gene(4)] };
+
+        var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, keyMarkers: markers, forceRecompute: true,
+                                                                     priorWeights: new Dictionary<string, double> { ["C2"] = 3.0 });
+
+        var scores = await ReadScoresAsync(path);
+        Assert.Equal(predictions.Values.Sum(p => p.Scores.Count), scores.Count);
+        foreach (var s in scores)
+        {
+            var score = predictions[s.Run].Scores[s.CellType];
+            Same(score.CompositeScore, s.Composite);
+            Same(score.SpearmanCorrelation, s.Spearman);
+            Same(score.KeyMarkerAdjustment, s.MarkerAdjustment);
+            // The profile correlation with its marker share is all the method computes; it applies no prior.
+            Assert.True(double.IsNaN(s.Specificity) && double.IsNaN(s.PValue) && double.IsNaN(s.Coverage) && double.IsNaN(s.PriorAdjustment));
+            Assert.True(double.IsNaN(s.SignatureRank) && double.IsNaN(s.Auroc) && double.IsNaN(s.Detection));
+        }
+        foreach (var row in await ReadRowsAsync(path))
+        {
+            Assert.Equal(ClassifierMethods.Profile, row.Method);
+            Same(predictions[row.Run].TopScore.KeyMarkerAdjustment, row.MarkerAdjustment);
+            Assert.True(double.IsNaN(row.Coverage) && double.IsNaN(row.PriorAdjustment));
+        }
     }
 
     [Fact]

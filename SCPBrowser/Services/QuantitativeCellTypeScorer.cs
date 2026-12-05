@@ -261,18 +261,11 @@ namespace SCPBrowser.Services
                 if (_channelWeight[m] <= 1e-9) continue;         // calibrated out
 
                 var vals = classes.Select(c => result.Channels[c][m]).ToArray();
-                double mean = vals.Average();
-                double sd = Math.Sqrt(vals.Sum(v => (v - mean) * (v - mean)) / Math.Max(1, vals.Length - 1));
-                if (sd < 1e-12 || double.IsNaN(sd)) continue;    // genuinely uninformative here: skip, don't dilute
+                var p = StandardisedSoftmax(vals, out double sd);
+                if (p == null || double.IsNaN(sd)) continue;    // genuinely uninformative here: skip, don't dilute
 
-                var z = vals.Select(v => (v - mean) / sd).ToArray();
-                double mx = z.Max();
-                double sum = z.Sum(v => Math.Exp(v - mx));
                 for (int i = 0; i < classes.Count; i++)
-                {
-                    double p = Math.Exp(z[i] - mx) / sum;
-                    logAcc[classes[i]] += _channelWeight[m] * Math.Log(Math.Max(p, 1e-12));
-                }
+                    logAcc[classes[i]] += _channelWeight[m] * PoolTerm(p[i]);
                 channelsUsed++;
             }
 
@@ -339,6 +332,29 @@ namespace SCPBrowser.Services
             result.Confidence = probs[top];
             return result;
         }
+
+        /// <summary>
+        /// One channel's probabilities over the classes: its values standardised by their spread (mean removed, divided
+        /// by the sample standard deviation), then a softmax. Null when the spread is below 1e-12: the channel does not
+        /// tell the classes apart. <paramref name="spread"/> is the standard deviation (NaN when a value is NaN).
+        /// </summary>
+        public static double[] StandardisedSoftmax(IReadOnlyList<double> values, out double spread)
+        {
+            double mean = values.Average();
+            double sd = Math.Sqrt(values.Sum(v => (v - mean) * (v - mean)) / Math.Max(1, values.Count - 1));
+            spread = sd;
+            if (sd < 1e-12) return null;
+
+            var z = values.Select(v => (v - mean) / sd).ToArray();
+            double mx = z.Max();
+            double sum = z.Sum(v => Math.Exp(v - mx));
+            var p = new double[z.Length];
+            for (int i = 0; i < z.Length; i++) p[i] = Math.Exp(z[i] - mx) / sum;
+            return p;
+        }
+
+        /// <summary>What a channel's probability adds to a class's pooled log score (before the channel's weight).</summary>
+        public static double PoolTerm(double probability) => Math.Log(Math.Max(probability, 1e-12));
 
         // ---- Channel implementations ---------------------------------------------------------------------------
 

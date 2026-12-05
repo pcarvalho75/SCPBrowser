@@ -2557,6 +2557,11 @@ namespace SCPBrowser
 
             try
             {
+                // The view and colour mode saved with the project are read first, before any step below touches the
+                // Explorer: a change of either list writes it back to the project, so a later read could find what a
+                // step of this load selected (Cell Type, after classifying) instead of what the user saved.
+                var (savedView, savedColor) = await ReadSavedViewStateAsync();
+
                 // Every Explorer view says when negative controls changed the data it shows.
                 var removal = MainControlTab.BackgroundRemoval;
                 PeptideTicTab.NegativeControlTag = removal?.HeaderTag() ?? string.Empty;
@@ -2625,16 +2630,17 @@ namespace SCPBrowser
 
 
 
-                // Auto-run cell type classification if reference database is loaded
+                // Auto-run cell type classification if reference database is loaded. The Explorer turns to Cell Type
+                // only in a project that saved no colour mode; otherwise the saved one is restored below.
                 if (cellTypeAvailable)
                 {
                     LoadingOverlay.SetProgress("Classifying cell types...");
-                    await AutoRunCellTypeClassificationAsync();
+                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: string.IsNullOrEmpty(savedColor));
                 }
 
                 // Restore checkbox states from database
                 LoadingOverlay.SetProgress("Restoring the saved view...");
-                await RestoreCheckedStatesAsync();
+                await RestoreCheckedStatesAsync(savedView, savedColor);
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.
@@ -2736,7 +2742,19 @@ namespace SCPBrowser
             PeptideTicTab.UpdateChart(_dataFilterService.FilteredData);
         }
 
-        private async Task RestoreCheckedStatesAsync()
+        /// <summary>The Explorer view and colour mode saved with the project (null when none is saved).</summary>
+        private async Task<(string? View, string? Color)> ReadSavedViewStateAsync()
+        {
+            if (_projectDatabaseService == null) return (null, null);
+            return (await _projectDatabaseService.GetSettingAsync("ViewMode"),
+                    await _projectDatabaseService.GetSettingAsync("ColorMode"));
+        }
+
+        /// <summary>
+        /// Restores the Explorer's legend, colours, cutoff and the view and colour mode <paramref name="savedView"/> and
+        /// <paramref name="savedColor"/> read at the start of the load.
+        /// </summary>
+        private async Task RestoreCheckedStatesAsync(string? savedView, string? savedColor)
         {
             if (_projectDatabaseService == null) return;
 
@@ -2762,8 +2780,6 @@ namespace SCPBrowser
                     System.Globalization.CultureInfo.InvariantCulture, out double cutoffValue))
                 PeptideTicTab.RestoreContaminantCutoff(cutoffValue);
 
-            var savedView = await _projectDatabaseService.GetSettingAsync("ViewMode");
-            var savedColor = await _projectDatabaseService.GetSettingAsync("ColorMode");
             if (!string.IsNullOrEmpty(savedView) || !string.IsNullOrEmpty(savedColor))
                 PeptideTicTab.RestoreViewState(savedView, savedColor);
 
@@ -2820,9 +2836,10 @@ namespace SCPBrowser
         private ProteomicsData? ClassificationData => MainControlTab.AnalysisData;
 
         /// <summary>
-        /// Automatically runs cell type classification when project loads
+        /// Automatically runs cell type classification when project loads. With <paramref name="selectCellTypeMode"/>
+        /// the Explorer turns to Cell Type colouring once the cells have classes.
         /// </summary>
-        private async Task AutoRunCellTypeClassificationAsync()
+        private async Task AutoRunCellTypeClassificationAsync(bool selectCellTypeMode = true)
         {
             try
             {
@@ -2871,8 +2888,8 @@ namespace SCPBrowser
                 // Get color map
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
-                // Pass predictions to PeptideTicTab (this will also select Cell Type mode)
-                PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode: true);
+                // Pass predictions to PeptideTicTab (this will also select Cell Type mode when asked)
+                PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
 
 
             }

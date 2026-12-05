@@ -519,6 +519,7 @@ namespace SCPBrowser
             ScatterPlot.SelectionChanged += ScatterPlot_SelectionChanged;
             ScatterPlot.PointClicked += ScatterPlot_PointClicked;
             ScatterPlot.RedrawRequested += (_, _) => RefreshChart();
+            ScatterPlot.ExportInfoProvider = BuildExportInfo;
             SelectedPointsGridPanel.GridSelectionChanged += SelectedPointsGridPanel_GridSelectionChanged;
 
             SelectedPointsGridPanel.RunInclusionChanged += SelectedPointsGridPanel_RunInclusionChanged;
@@ -1544,6 +1545,8 @@ namespace SCPBrowser
                     TicValue = p.TicValue,
                     ProteinCount = p.ProteinCount,
                     ContaminantRatioPercent = $"{p.ContaminantRatio * 100:F2}%",
+                    ContaminantRatio = p.ContaminantRatio,
+                    Score = p.PredictionScore?.CompositeScore,
                     CellType = p.PredictedCellType ?? "",
                     CellTypeBrush = GetCellTypeBrush(p.PredictedCellType),
                     BiologicalCondition = p.BiologicalCondition ?? "",
@@ -2223,6 +2226,40 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// What an exported image of the plot carries besides the plot: the header as shown above it (view, counts,
+        /// cells in the embedding, warnings) and the legend of the colour mode on screen, with unticked values marked.
+        /// </summary>
+        private PlotExportInfo BuildExportInfo()
+        {
+            var header = new List<string> { PlotGroupBoxHeader.Text };
+            if (BatchCorrectionWarningText.Visibility == Visibility.Visible)
+                header.Add(BatchCorrectionWarningText.Text);
+
+            string mode = CurrentColoringMode();
+            var legend = new List<PlotLegendEntry>();
+            string title = LegendPanelTitle.Text;
+            if (mode == "KMeans")
+            {
+                foreach (var kv in _clusterColorMap.OrderBy(kv => ParseClusterId(kv.Key)))
+                    legend.Add(new PlotLegendEntry(kv.Key, kv.Value, true));
+            }
+            else if (mode == "TargetRatio")
+            {
+                title = "Colour: contaminant ratio (Viridis scale, low to high)";
+            }
+            else
+            {
+                foreach (var box in BioConditionCheckboxes.Children.OfType<CheckBox>())
+                {
+                    var swatch = (box.Content as Panel)?.Children.OfType<Rectangle>().FirstOrDefault();
+                    var colour = (swatch?.Fill as SolidColorBrush)?.Color ?? Colors.Gray;
+                    legend.Add(new PlotLegendEntry(box.Tag as string ?? "", colour, box.IsChecked == true));
+                }
+            }
+            return new PlotExportInfo { HeaderLines = header, LegendTitle = title, Legend = legend };
+        }
+
+        /// <summary>
         /// Reports that the automatic cell-type classification failed. Shown in the plot header until the next
         /// predictions arrive.
         /// </summary>
@@ -2794,6 +2831,8 @@ namespace SCPBrowser
                     TicValue = p.TicValue,
                     ProteinCount = p.ProteinCount,
                     ContaminantRatioPercent = $"{p.ContaminantRatio * 100:F2}%",
+                    ContaminantRatio = p.ContaminantRatio,
+                    Score = p.PredictionScore?.CompositeScore,
                     ExclusionReason = p.ExclusionDetail ?? ""
                 }).ToList();
 

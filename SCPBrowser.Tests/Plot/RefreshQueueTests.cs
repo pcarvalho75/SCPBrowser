@@ -79,29 +79,39 @@ namespace SCPBrowser.Tests.Plot
             Assert.InRange(umap1 - umap0, 1, 2);
         }
 
+        private sealed class ResizeProbe
+        {
+            public ScatterPlotControl Plot = null!;
+            public int ComputesBefore;
+            public int Requests;
+        }
+
         [Fact]
         public void Resize_WithTheEmbeddingMissing_AsksTheHostInsteadOfComputing()
         {
-            var (computesDuringResize, requests) = Sta.Run(() =>
+            var probe = Sta.Run(() =>
             {
-                var plot = new ScatterPlotControl();
-                plot.Measure(new Size(800, 600));
-                plot.Arrange(new Rect(0, 0, 800, 600));
-                plot.UpdateLayout();
-                // Ten cells: the UMAP cannot be computed, so the embedding of the current view stays missing.
-                plot.UpdatePlot(SyntheticProject.Create(10, 40), new ScatterPlotOptions { UseUmapView = true });
-                int requested = 0;
-                plot.RedrawRequested += (_, _) => requested++;
-                int before = plot.UmapComputeCount;
+                var p = new ResizeProbe { Plot = new ScatterPlotControl() };
+                p.Plot.Measure(new Size(800, 600));
+                p.Plot.Arrange(new Rect(0, 0, 800, 600));
+                p.Plot.UpdateLayout();
+                p.Plot.UpdatePlot(SyntheticProject.Create(20, 40), new ScatterPlotOptions { UseUmapView = true });
+                // The embedding is dropped (as a settings change does) and not yet recomputed.
+                p.Plot.InvalidateCaches();
+                p.Plot.RedrawRequested += (_, _) => p.Requests++;
+                p.ComputesBefore = p.Plot.UmapComputeCount;
 
-                plot.Measure(new Size(900, 700));
-                plot.Arrange(new Rect(0, 0, 900, 700));
-                plot.UpdateLayout();
-                return (plot.UmapComputeCount - before, requested);
+                p.Plot.Measure(new Size(900, 700));
+                p.Plot.Arrange(new Rect(0, 0, 900, 700));
+                p.Plot.UpdateLayout();
+                return p;
             });
+            // A resize is acted on once the size has been still for 100 ms.
+            Thread.Sleep(300);
+            Sta.WaitForIdle();
 
-            Assert.Equal(0, computesDuringResize);
-            Assert.True(requests >= 1);
+            Assert.Equal(0, Sta.Run(() => probe.Plot.UmapComputeCount - probe.ComputesBefore));
+            Assert.Equal(1, Sta.Run(() => probe.Requests));
         }
     }
 }

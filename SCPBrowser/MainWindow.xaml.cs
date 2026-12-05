@@ -334,6 +334,9 @@ namespace SCPBrowser
                 ClearCellTypeClassificationsMenuItem.IsEnabled = true;
                 ReloadProjectDataMenuItem.IsEnabled = true;
 
+                // The Explorer forgets the previous project's lasso before anything of this one loads.
+                PeptideTicTab.ResetForNewProject();
+
                 // Load and show plate filter control
                 LoadingOverlay.SetProgress("Loading plates...");
                 await PlateFilterControl.LoadPlatesAsync(projectDbPath);
@@ -2737,29 +2740,12 @@ namespace SCPBrowser
         {
             if (_projectDatabaseService == null) return;
 
-            var cellTypes = await _projectDatabaseService.GetSettingAsync("CheckedCellTypes");
-            var bioConditions = await _projectDatabaseService.GetSettingAsync("CheckedBioConditions");
-            var plates = await _projectDatabaseService.GetSettingAsync("CheckedPlates");
-
             var cellTypeColors = await _projectDatabaseService.GetSettingAsync("CellTypeColors");
             var bioConditionColors = await _projectDatabaseService.GetSettingAsync("BioConditionColors");
             var plateColors = await _projectDatabaseService.GetSettingAsync("PlateColors");
 
-            // Restore checkbox states
-            if (cellTypes != null || bioConditions != null || plates != null)
-            {
-                var checkedCellTypes = cellTypes != null
-                    ? new HashSet<string>(cellTypes.Split(',').Where(s => !string.IsNullOrEmpty(s)))
-                    : null;
-                var checkedBioConditions = bioConditions != null
-                    ? new HashSet<string>(bioConditions.Split(',').Where(s => !string.IsNullOrEmpty(s)))
-                    : null;
-                var checkedPlates = plates != null
-                    ? new HashSet<string>(plates.Split(',').Where(s => !string.IsNullOrEmpty(s)))
-                    : null;
-
-                PeptideTicTab.RestoreCheckedStates(checkedCellTypes, checkedBioConditions, checkedPlates);
-            }
+            // The Explorer reads its own legend state: the unticked values, escaped (older projects: the ticked lists).
+            await PeptideTicTab.RestoreLegendStateAsync(_projectDatabaseService);
 
             // "Hide Grey Dots" is restored with the checked sets, not separately: the two together decide which
             // cells the embedding is built from, so reopening a project with one restored and the other not would

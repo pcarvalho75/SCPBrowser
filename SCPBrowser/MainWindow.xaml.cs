@@ -2718,7 +2718,7 @@ namespace SCPBrowser
                 PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
 
 
-                ProteinMatrixTab.UpdateMatrix(ProteinMatrixData(), _dataFilterService.HvpResults);
+                ProteinMatrixTab.FollowSession(_session, () => (ProteinMatrixData(), _dataFilterService.HvpResults));
 
                 // Initialize protein coverage panel
                 LoadingOverlay.SetProgress("Preparing protein coverage...");

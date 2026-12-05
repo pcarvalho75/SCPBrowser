@@ -64,6 +64,36 @@ namespace SCPBrowser
         {
             InitializeComponent();
             AddBulkContaminantMenuItems();
+            _sessionSync = new SessionViewSync(this, SessionChange.Data, RefreshFromSession);
+        }
+
+        // The matrix follows the open project's session: after a filter pass it is built again from _sessionContent,
+        // at once if it is shown, otherwise when it is next shown.
+        private readonly SessionViewSync _sessionSync;
+        private Func<(ProteomicsData? Data, List<HvpResult>? Hvp)>? _sessionContent;
+
+        /// <summary>
+        /// Builds the matrix now from <paramref name="content"/> (its data and HVP results) and then follows
+        /// <paramref name="session"/>: when a filter pass changes the session's data, the matrix is built again from
+        /// <paramref name="content"/>, at once if it is shown, otherwise the next time it is shown.
+        /// </summary>
+        public void FollowSession(ProjectSession? session, Func<(ProteomicsData? Data, List<HvpResult>? Hvp)> content)
+        {
+            _sessionContent = content;
+            _sessionSync.Follow(session);
+            _sessionSync.Sync();
+        }
+
+        /// <summary>True when the session followed has new data the matrix has not been built from yet.</summary>
+        public bool IsBehindSession => _sessionSync.IsBehind;
+
+        private void RefreshFromSession()
+        {
+            if (_sessionContent == null)
+                return;
+            var (data, hvp) = _sessionContent();
+            if (data != null)
+                UpdateMatrix(data, hvp!);   // null HVP results are taken (no Var_Std column)
         }
 
         /// <summary>
@@ -128,16 +158,14 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// What the Protein Matrix shows: one column per run, one row per protein group, header colours by condition,
-        /// the proteins marked as contaminants and the rows selected. Reads only.
-        /// </summary>
-        /// <summary>
         /// Forgets the open project: its data, table, annotations, contaminant marks and database path, so nothing of it
-        /// is shown, exported or written (Apply Contaminants) once another project is open. Registered as the matrix's
-        /// reset for a project switch.
+        /// is shown, exported or written (Apply Contaminants) once another project is open, and stops following its
+        /// session. Registered as the matrix's reset for a project switch.
         /// </summary>
         public void ResetForProjectSwitch()
         {
+            _sessionSync.Follow(null);
+            _sessionContent = null;
             _currentData = null;
             _hvpResults = null;
             _hvpLookup = null;
@@ -153,8 +181,14 @@ namespace SCPBrowser
             ExportButton.IsEnabled = false;
         }
 
+        /// <summary>
+        /// What the Protein Matrix shows when it is opened: one column per run, one row per protein group, header colours
+        /// by condition, the proteins marked as contaminants and the rows selected. A matrix behind on its session is
+        /// built first, as opening it would; nothing else changes.
+        /// </summary>
         public Models.ViewState DescribeState()
         {
+            _sessionSync.Sync();
             var inv = CultureInfo.InvariantCulture;
             var state = new Models.ViewState { View = "Protein Matrix", HasData = _currentData != null };
             state.Facts["proteinRows"] = (_fullDataTable?.Rows.Count ?? 0).ToString(inv);
@@ -964,30 +998,7 @@ namespace SCPBrowser
 
             try
             {
-                using (var writer = new StreamWriter(dialog.FileName))
-                {
-                    var columnNames = _fullDataTable.Columns.Cast<DataColumn>()
-                        .Select(column => EscapeCsvField(column.ColumnName));
-                    writer.WriteLine(string.Join(",", columnNames));
-
-                    foreach (DataRowView rowView in _fullDataTable.DefaultView)
-                    {
-                        var fields = rowView.Row.ItemArray.Select(field =>
-                        {
-                            if (field == DBNull.Value)
-                                return "";
-                            // The quant columns and Var_Std are typeof(double), and this is a COMMA-separated
-                            // file: on a comma-decimal locale a culture-formatted "1234,56" silently splits one
-                            // cell into two fields and shifts every column right of it. "R" round-trips the
-                            // stored value exactly, matching ClassifierEvaluationService.WritePerCellCsv.
-                            if (field is double doubleValue)
-                                return EscapeCsvField(doubleValue.ToString("R", CultureInfo.InvariantCulture));
-                            return EscapeCsvField(field.ToString());
-                        });
-                        writer.WriteLine(string.Join(",", fields));
-                    }
-                }
-
+                WriteCsv(dialog.FileName);
                 MessageBox.Show($"Data exported successfully to:\n{dialog.FileName}", "Export Complete",
                     MessageBoxButton.OK, MessageBoxImage.Information);
             }
@@ -995,6 +1006,32 @@ namespace SCPBrowser
             {
                 MessageBox.Show($"Error exporting data: {ex.Message}", "Export Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>Writes the rows the matrix shows (its search applied), every column, to a CSV file.</summary>
+        public void WriteCsv(string path)
+        {
+            using var writer = new StreamWriter(path);
+            var columnNames = _fullDataTable.Columns.Cast<DataColumn>()
+                .Select(column => EscapeCsvField(column.ColumnName));
+            writer.WriteLine(string.Join(",", columnNames));
+
+            foreach (DataRowView rowView in _fullDataTable.DefaultView)
+            {
+                var fields = rowView.Row.ItemArray.Select(field =>
+                {
+                    if (field == DBNull.Value)
+                        return "";
+                    // The quant columns and Var_Std are typeof(double), and this is a COMMA-separated
+                    // file: on a comma-decimal locale a culture-formatted "1234,56" silently splits one
+                    // cell into two fields and shifts every column right of it. "R" round-trips the
+                    // stored value exactly, matching ClassifierEvaluationService.WritePerCellCsv.
+                    if (field is double doubleValue)
+                        return EscapeCsvField(doubleValue.ToString("R", CultureInfo.InvariantCulture));
+                    return EscapeCsvField(field.ToString());
+                });
+                writer.WriteLine(string.Join(",", fields));
             }
         }
 

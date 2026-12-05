@@ -234,6 +234,7 @@ namespace SCPBrowser
 
             _projectLoadInProgress = true;
             SetProjectEntryPointsEnabled(false);
+            using var perf = PerfLog.Stage("open", $"project={projectDbPath}");
 
             try
             {
@@ -2439,10 +2440,14 @@ namespace SCPBrowser
             // timer mid-load) show and hide the screen for their own work, and a hide uncovered the window for most
             // of the load (SpaceProjectV3: from 3.7 s to 16.9 s of an 18.6 s open).
             LoadingOverlay.BeginHold();
+            // A load, or a rebuild of the analyses from the loaded data, with everything its DataLoaded starts.
+            using var perf = PerfLog.Stage("load");
             try
             {
                 await load();
                 await _postLoadWork;
+                perf.Detail = $"runs={MainControlTab.LoadedData?.RawFileNames.Count ?? 0} "
+                            + $"filtered={_dataFilterService?.FilteredData?.RawFileNames.Count ?? 0}";
             }
             finally
             {

@@ -13,6 +13,10 @@ namespace SCPBrowser
     public class CellTypePredictor
     {
         private readonly TranscriptomicDatabase _database;
+        // Each class's median and percent-expressing columns, keyed with GeneNameUtility.Comparer whatever comparer
+        // the profile's own dictionaries were built with, so gene matching never depends on the reference's producer.
+        private readonly Dictionary<string, Dictionary<string, double>> _medianByClass = new();
+        private readonly Dictionary<string, Dictionary<string, double>> _percentByClass = new();
         private readonly Dictionary<string, double> _geneSpecificity;
         private readonly Dictionary<string, HashSet<string>> _cellTypeMarkers;
         private readonly double _minPercentExpressing;
@@ -61,6 +65,12 @@ namespace SCPBrowser
             if (_database.CellTypeProfiles == null || _database.CellTypeProfiles.Count == 0)
                 throw new ArgumentException("No cell type profiles found in the reference database. Import omic reference data first.", nameof(database));
 
+            foreach (var (cellType, profile) in _database.CellTypeProfiles)
+            {
+                _medianByClass[cellType] = GeneNameUtility.ToReferenceColumn(profile.MedianExpression);
+                _percentByClass[cellType] = GeneNameUtility.ToReferenceColumn(profile.PercentExpressing);
+            }
+
             // Pre-calculate gene specificity and marker sets for efficient prediction
             _geneSpecificity = CalculateGeneSpecificity();
 
@@ -78,17 +88,17 @@ namespace SCPBrowser
         /// </summary>
         private Dictionary<string, double> CalculateGeneSpecificity()
         {
-            var specificity = new Dictionary<string, double>();
+            var specificity = new Dictionary<string, double>(GeneNameUtility.Comparer);
             int totalCellTypes = _database.CellTypeProfiles.Count;
 
             if (totalCellTypes == 0)
                 return specificity;
 
             // Collect all unique genes across all cell type profiles
-            var allGenes = new HashSet<string>();
-            foreach (var profile in _database.CellTypeProfiles.Values)
+            var allGenes = new HashSet<string>(GeneNameUtility.Comparer);
+            foreach (var median in _medianByClass.Values)
             {
-                foreach (var gene in profile.MedianExpression.Keys)
+                foreach (var gene in median.Keys)
                 {
                     allGenes.Add(gene);
                 }
@@ -100,9 +110,9 @@ namespace SCPBrowser
                 int cellTypesExpressingGene = 0;
 
                 // Count how many cell types express this gene (median > 0)
-                foreach (var profile in _database.CellTypeProfiles.Values)
+                foreach (var median in _medianByClass.Values)
                 {
-                    if (profile.MedianExpression.ContainsKey(gene) && profile.MedianExpression[gene] > 0)
+                    if (median.TryGetValue(gene, out double value) && value > 0)
                     {
                         cellTypesExpressingGene++;
                     }
@@ -130,15 +140,16 @@ namespace SCPBrowser
             //Console.WriteLine($"[DEBUG-MARKERS] Total cell types: {_database.CellTypeProfiles.Count}");
             //Console.WriteLine($"[DEBUG-MARKERS] Total genes in specificity map: {_geneSpecificity.Count}");
 
-            foreach (var (cellType, profile) in _database.CellTypeProfiles)
+            foreach (var (cellType, median) in _medianByClass)
             {
-                markers[cellType] = new HashSet<string>();
+                var percent = _percentByClass[cellType];
+                markers[cellType] = new HashSet<string>(GeneNameUtility.Comparer);
                 int candidateGenes = 0;
                 int passedSpecificity = 0;
                 int passedPercent = 0;
 
                 // Consider genes that are both specific and well-expressed in this cell type
-                foreach (var (gene, medianExpression) in profile.MedianExpression)
+                foreach (var (gene, medianExpression) in median)
                 {
                     if (medianExpression <= 0)
                         continue;
@@ -153,13 +164,13 @@ namespace SCPBrowser
 
                         // Optional: Also check that gene is expressed in a good fraction of cells
                         // This makes markers more robust
-                        if (profile.PercentExpressing.TryGetValue(gene, out double percentExpressing) &&
+                        if (percent.TryGetValue(gene, out double percentExpressing) &&
                             percentExpressing >= _minPercentExpressing)
                         {
                             passedPercent++;
                             markers[cellType].Add(gene);
                         }
-                        else if (!profile.PercentExpressing.ContainsKey(gene))
+                        else if (!percent.ContainsKey(gene))
                         {
                             // If PercentExpressing not available, just use specificity
                             markers[cellType].Add(gene);
@@ -194,6 +205,9 @@ namespace SCPBrowser
         {
             if (proteinAbundances == null || proteinAbundances.Count == 0)
                 return new CellTypePredictionResult();
+
+            // Gene names are matched without regard to case, as in the reference columns above.
+            proteinAbundances = GeneNameUtility.ToCellAbundances(proteinAbundances);
 
             // Calculate median abundance for determining "high" vs "low" abundance
             double medianAbundance = proteinAbundances.Values.OrderBy(x => x).ElementAt(proteinAbundances.Count / 2);
@@ -416,7 +430,7 @@ namespace SCPBrowser
         /// </summary>
         private CellTypeScore CalculateRawMetrics(Dictionary<string, double> proteinAbundances, string cellType)
         {
-            if (!_database.CellTypeProfiles.ContainsKey(cellType))
+            if (!_medianByClass.TryGetValue(cellType, out var median))
             {
                 return new CellTypeScore
                 {
@@ -427,13 +441,11 @@ namespace SCPBrowser
                 };
             }
 
-            var profile = _database.CellTypeProfiles[cellType];
-
             // 1. Spearman correlation
-            double spearmanCorr = CalculateSpearmanCorrelation(proteinAbundances, profile);
+            double spearmanCorr = CalculateSpearmanCorrelation(proteinAbundances, median);
 
             // 2. Specificity-weighted score (Unbounded range)
-            double specificityScore = CalculateSpecificityWeightedScore(proteinAbundances, profile);
+            double specificityScore = CalculateSpecificityWeightedScore(proteinAbundances, median);
 
             // 3. Hypergeometric p-value (Probability 0-1)
             double hypergeometricPValue = CalculateHypergeometricPValue(proteinAbundances.Keys.ToList(), cellType);
@@ -458,11 +470,11 @@ namespace SCPBrowser
         /// Calculates Spearman rank correlation between proteomics and transcriptomics
         /// Uses cell type profile median expression values (NOT individual cells)
         /// </summary>
-        private double CalculateSpearmanCorrelation(Dictionary<string, double> proteinAbundances, CellTypeProfile profile)
+        private double CalculateSpearmanCorrelation(Dictionary<string, double> proteinAbundances, Dictionary<string, double> median)
         {
             // Find common genes between proteomics data and this cell type profile
             var commonProteins = proteinAbundances.Keys
-                .Where(p => profile.MedianExpression.ContainsKey(p) && profile.MedianExpression[p] > 0)
+                .Where(p => median.TryGetValue(p, out double m) && m > 0)
                 .ToList();
 
             if (commonProteins.Count < 3)
@@ -470,7 +482,7 @@ namespace SCPBrowser
 
             // Get the raw values (not ranks). The library will handle ranking.
             var proteomicsValues = commonProteins.Select(p => proteinAbundances[p]);
-            var transcriptomicsValues = commonProteins.Select(p => profile.MedianExpression[p]);
+            var transcriptomicsValues = commonProteins.Select(p => median[p]);
 
             try
             {
@@ -489,17 +501,16 @@ namespace SCPBrowser
         /// Calculates a specificity-weighted score that prioritizes cell-type-specific genes
         /// Genes that are more specific to this cell type contribute more to the score
         /// </summary>
-        private double CalculateSpecificityWeightedScore(Dictionary<string, double> proteinAbundances, CellTypeProfile profile)
+        private double CalculateSpecificityWeightedScore(Dictionary<string, double> proteinAbundances, Dictionary<string, double> median)
         {
             double totalScore = 0;
             int matchCount = 0;
 
             foreach (var (protein, abundance) in proteinAbundances)
             {
-                if (!profile.MedianExpression.ContainsKey(protein))
+                if (!median.TryGetValue(protein, out double medianExpression))
                     continue;
 
-                double medianExpression = profile.MedianExpression[protein];
                 if (medianExpression <= 0)
                     continue;
 

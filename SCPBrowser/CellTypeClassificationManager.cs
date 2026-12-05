@@ -31,6 +31,15 @@ namespace SCPBrowser
         private string _cachedProjectPath;
 
         /// <summary>
+        /// Raised by every classification pass when it starts, by a change of method and by a reference load. A pass
+        /// that finds it raised since it started has been overtaken: it stores nothing and does not become current.
+        /// </summary>
+        private long _passVersion;
+
+        /// <summary>One pass at a time checks that it is current, stores its rows and becomes the cache.</summary>
+        private readonly SemaphoreSlim _storeGate = new SemaphoreSlim(1, 1);
+
+        /// <summary>
         /// Path of the reference database currently loaded into <see cref="_database"/>, or null if none. This
         /// manager is a session-lifetime singleton reused across project opens, so the loaded reference must be
         /// identified by WHERE IT CAME FROM - otherwise opening a second project keeps the first project's
@@ -73,6 +82,7 @@ namespace SCPBrowser
                 ClassificationMethod = method;            // no reference yet — build when it loads
             }
             _cachedPredictions = null;                    // cached calls were produced by the previous method
+            Interlocked.Increment(ref _passVersion);      // a pass still running for the previous method is overtaken
         }
 
         private IClassifier BuildClassifier(string method)
@@ -100,6 +110,7 @@ namespace SCPBrowser
                 throw new FileNotFoundException("Reference database not found", databasePath);
 
             _database = await _referenceService.LoadTranscriptomicDataAsync(databasePath);
+            Interlocked.Increment(ref _passVersion);      // a pass still running against the previous reference is overtaken
 
             // Record WHICH reference is loaded, and drop any cache built against the previous one. Both matter for
             // the same reason: this manager outlives a single project.
@@ -227,25 +238,44 @@ namespace SCPBrowser
             var excludedCopy = excludedCellTypes == null ? null : new HashSet<string>(excludedCellTypes, excludedCellTypes.Comparer);
             var priorsCopy = priorWeights == null ? null : new Dictionary<string, double>(priorWeights, priorWeights.Comparer);
             var reporter = OnCallingThread(progressReporter);
-            var predictions = await Task.Run(() => PredictCellTypesForAllRuns(proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy));
 
-            // 5. Save to database (delete old ones first if forcing recompute)
-            progressReporter?.ReportMessage("Saving classifications to database...");
+            // The pass is bound now, before it is queued, to the classifier, the reference and the method it scores
+            // with; nothing it does later reads the manager's current state, which another project or method may have
+            // replaced by the time it ends.
+            var classifier = _classifier;
+            var reference = _database;
+            string method = classifier?.MethodName ?? ClassificationMethod;
+            long pass = Interlocked.Increment(ref _passVersion);
+            var predictions = await Task.Run(() => ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy));
 
-            var saveCellTypeService = new CellTypeClassificationService(projectDatabasePath);
-            // Always clear before saving: a method switch replaces the other classifier's rows wholesale so the
-            // table never mixes methods (the table is single-method-at-a-time by design).
-            await saveCellTypeService.DeleteAllCellTypeClassificationsAsync(importId);
-            await saveCellTypeService.SaveCellTypeClassificationsAsync(importId, predictions, ClassificationMethod);
+            await _storeGate.WaitAsync();
+            try
+            {
+                // Overtaken while it ran (by a later pass, another method or another reference): it stores nothing and
+                // does not replace the newer results.
+                if (Interlocked.Read(ref _passVersion) != pass)
+                    throw new ClassificationSupersededException();
 
+                // 5. Save to database (delete old ones first if forcing recompute)
+                progressReporter?.ReportMessage("Saving classifications to database...");
 
+                var saveCellTypeService = new CellTypeClassificationService(projectDatabasePath);
+                // Always clear before saving: a method switch replaces the other classifier's rows wholesale so the
+                // table never mixes methods (the table is single-method-at-a-time by design).
+                await saveCellTypeService.DeleteAllCellTypeClassificationsAsync(importId);
+                await saveCellTypeService.SaveCellTypeClassificationsAsync(importId, predictions, method);
 
-            // 6. Store in cache (keyed to this project + import + method) and return
-            _cachedPredictions = predictions;
-            _cachedImportId = importId;
-            _cachedMethod = ClassificationMethod;
-            _cachedProjectPath = projectDatabasePath;
-            return _cachedPredictions;
+                // 6. Store in cache (keyed to this project + import + method) and return
+                _cachedPredictions = predictions;
+                _cachedImportId = importId;
+                _cachedMethod = method;
+                _cachedProjectPath = projectDatabasePath;
+                return predictions;
+            }
+            finally
+            {
+                _storeGate.Release();
+            }
         }
 
         /// <summary>
@@ -261,6 +291,26 @@ namespace SCPBrowser
             if (!IsLoaded)
                 throw new InvalidOperationException("Reference database not loaded");
 
+            return ClassifyRuns(_classifier, _database, proteomicsData, progressReporter, keyMarkers, excludedCellTypes, priorWeights);
+        }
+
+        /// <summary>
+        /// Classifies every run of <paramref name="proteomicsData"/> with <paramref name="classifier"/> against
+        /// <paramref name="reference"/>, using nothing else of the manager, so a pass is bound to what it was started
+        /// with. Throws <see cref="GeneOverlapException"/> when the reference shares too few genes with the data.
+        /// Compiled fully optimized from the first call: unoptimized code keeps every temporary reported live to the
+        /// end of the method, which would hold one run's abundances of an earlier block for the whole pass.
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+        private static Dictionary<string, CellTypePredictionResult> ClassifyRuns(
+            IClassifier classifier,
+            TranscriptomicDatabase reference,
+            ProteomicsData proteomicsData,
+            IProgressReporter progressReporter,
+            Dictionary<string, HashSet<string>> keyMarkers,
+            HashSet<string> excludedCellTypes,
+            Dictionary<string, double> priorWeights)
+        {
             var predictions = new Dictionary<string, CellTypePredictionResult>();
 
             if (proteomicsData == null || proteomicsData.RawFileNames == null)
@@ -268,13 +318,10 @@ namespace SCPBrowser
                 return predictions;
             }
 
-            var classifier = _classifier;               // one classifier for the whole pass, even if the method changes meanwhile
-            bool ready = IsLoaded && classifier != null;
+            bool ready = reference != null && classifier != null;
             var runs = proteomicsData.RawFileNames.ToList();
             int totalRuns = proteomicsData.TotalRawFiles;
-            var results = new CellTypePredictionResult[runs.Count];
-            var genesOfRun = new IReadOnlyCollection<string>[runs.Count];
-            var overlap = new GeneOverlap(ReferenceGenes());
+            var overlap = new GeneOverlap(ReferenceGenes(reference));
             int done = 0, reportEvery = Math.Max(1, runs.Count / 100);
             using var perf = PerfLog.Stage("classify runs",
                 $"runs={runs.Count} method={classifier?.MethodName ?? "none"} threads={Environment.ProcessorCount}");
@@ -289,30 +336,27 @@ namespace SCPBrowser
                 int end = Math.Min(runs.Count, start + RunsPerPass);
                 var abundancesByRun = ExtractGeneAbundances(proteomicsData,
                     runs.Skip(start).Take(end - start).Where(r => !string.IsNullOrEmpty(r)), geneNames: geneNames);
+                var results = new CellTypePredictionResult[end - start];
                 Parallel.For(start, end, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, i =>
                 {
                     string runName = runs[i];
-                    if (!ready || string.IsNullOrEmpty(runName))
-                    {
-                        results[i] = new CellTypePredictionResult();
-                    }
-                    else
-                    {
-                        var proteinAbundances = abundancesByRun[runName];
-                        genesOfRun[i] = proteinAbundances.Keys;
-                        results[i] = classifier.PredictCellType(proteinAbundances, keyMarkers, excludedCellTypes, priorWeights);
-                    }
+                    results[i - start] = !ready || string.IsNullOrEmpty(runName)
+                        ? new CellTypePredictionResult()
+                        : classifier.PredictCellType(abundancesByRun[runName], keyMarkers, excludedCellTypes, priorWeights);
                     int n = Interlocked.Increment(ref done);
                     if (n == runs.Count || n % reportEvery == 0)
                         progressReporter?.ReportProgress($"Classifying run {n} of {totalRuns}");
                 });
-            }
 
-            // In run order, as before: the overlap count, then the results.
-            for (int i = 0; i < runs.Count; i++)
-            {
-                if (genesOfRun[i] != null) overlap.Add(genesOfRun[i]);
-                if (runs[i] != null) predictions[runs[i]] = results[i];
+                // In run order, as before: the overlap count, then the results. The block's abundances are then let go,
+                // before the next block, so a pass never holds more than one block of them; the dictionary is emptied as
+                // well, so that nothing still pointing at it (the finished loop's closure) keeps the runs' abundances.
+                for (int i = start; i < end; i++)
+                {
+                    if (ready && !string.IsNullOrEmpty(runs[i])) overlap.Add(abundancesByRun[runs[i]].Keys);
+                    if (runs[i] != null) predictions[runs[i]] = results[i - start];
+                }
+                abundancesByRun.Clear();
             }
 
             // Labels from a reference that shares too few genes with the data mean nothing, so none is returned.
@@ -340,12 +384,12 @@ namespace SCPBrowser
             public void ReportProgress(string progressDetail) => _context.Post(_ => _inner.ReportProgress(progressDetail), null);
         }
 
-        /// <summary>Every gene of the loaded reference, compared with the shared gene-name comparer.</summary>
-        private HashSet<string> ReferenceGenes()
+        /// <summary>Every gene of a reference, compared with the shared gene-name comparer.</summary>
+        private static HashSet<string> ReferenceGenes(TranscriptomicDatabase reference)
         {
             var genes = new HashSet<string>(GeneNameUtility.Comparer);
-            if (_database?.CellTypeProfiles == null) return genes;
-            foreach (var profile in _database.CellTypeProfiles.Values)
+            if (reference?.CellTypeProfiles == null) return genes;
+            foreach (var profile in reference.CellTypeProfiles.Values)
                 foreach (var gene in profile.MedianExpression.Keys)
                     genes.Add(gene);
             return genes;
@@ -898,5 +942,16 @@ namespace SCPBrowser
     public sealed class GeneOverlapException : InvalidOperationException
     {
         public GeneOverlapException(string message) : base(message) { }
+    }
+
+    /// <summary>
+    /// A classification pass was overtaken while it ran: another project, method or reference was chosen, or a newer
+    /// pass started. It stored nothing, and its labels must not be shown as the current ones.
+    /// </summary>
+    public sealed class ClassificationSupersededException : OperationCanceledException
+    {
+        public ClassificationSupersededException()
+            : base("This classification was replaced by a newer one (another project, method or reference was chosen " +
+                   "while it ran); its labels were neither stored nor shown.") { }
     }
 }

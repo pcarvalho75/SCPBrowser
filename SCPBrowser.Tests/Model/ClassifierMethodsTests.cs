@@ -60,6 +60,18 @@ public class ClassifierMethodsTests
     }
 
     [Fact]
+    public void OnlyTheProfileMethodLeavesPriorsOutAndShowsItsMarkersOnTheMargin()
+    {
+        Assert.False(ClassifierMethods.AppliesPriors("Profile"));
+        Assert.True(ClassifierMethods.AppliesPriors("Quantitative"));
+        Assert.True(ClassifierMethods.AppliesPriors("Standard"));
+        Assert.True(ClassifierMethods.AppliesPriors("Marker"));
+        Assert.Equal(" (markers: +0.008 on the margin)", ClassifierMethods.DescribeMarkerAdjustment("Profile", 0.0083));
+        Assert.Equal(" (markers: -0.024 on the margin)", ClassifierMethods.DescribeMarkerAdjustment("profile", -0.0241));
+        Assert.Equal($" (marker: {0.3:+0.0;-0.0})", ClassifierMethods.DescribeMarkerAdjustment("Quantitative", 0.3));
+    }
+
+    [Fact]
     public void AProfileConfidenceIsShownAsADecisionMarginAndTheOthersAsBefore()
     {
         Assert.Equal("decision margin 0.048", ClassifierMethods.DescribeConfidence("Profile", 0.0482));

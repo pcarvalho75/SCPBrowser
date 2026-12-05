@@ -60,8 +60,9 @@ public class MethodSelectorTests
     }
 
     /// <summary>
-    /// The diagnostics export of a Profile classification leaves the Standard scorer's columns blank (specificity,
-    /// p-value, coverage), lists no marker-set columns (the method keeps none), and carries the profile correlation.
+    /// The diagnostics export of a Profile classification says which method made each row (so the Confidence column
+    /// reads as the decision margin), leaves the Standard scorer's columns blank (specificity, p-value, coverage) and the
+    /// prior adjustment blank (the method applies no prior), lists no marker-set columns, and carries the correlation.
     /// </summary>
     [Fact]
     public async Task TheDiagnosticsOfAProfileClassificationLeaveTheStandardColumnsBlank()
@@ -86,13 +87,17 @@ public class MethodSelectorTests
         var header = lines[0].Split('\t');
         Assert.DoesNotContain(header, h => h.StartsWith("Marker_", StringComparison.Ordinal));
         int specificity = Array.IndexOf(header, "SpecificityScore"), p = Array.IndexOf(header, "HypergeometricPValue"),
-            coverage = Array.IndexOf(header, "MarkerCoverage"), spearman = Array.IndexOf(header, "SpearmanCorr");
+            coverage = Array.IndexOf(header, "MarkerCoverage"), spearman = Array.IndexOf(header, "SpearmanCorr"),
+            method = Array.IndexOf(header, "Method"), prior = Array.IndexOf(header, "PriorAdjustment");
+        Assert.Equal(Array.IndexOf(header, "Confidence") + 1, method);
         Assert.Equal(data.RawFileNames.Count + 1, lines.Length);
         foreach (var row in lines.Skip(1).Select(l => l.Split('\t')))
         {
             Assert.Equal("", row[specificity]);
             Assert.Equal("", row[p]);
             Assert.Equal("", row[coverage]);
+            Assert.Equal("", row[prior]);
+            Assert.Equal("Profile", row[method]);
             Assert.NotEqual("", row[spearman]);
         }
     }

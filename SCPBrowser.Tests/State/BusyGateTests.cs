@@ -25,12 +25,12 @@ public sealed class BusyGateTests : IDisposable
         bool loadWasRunning = false;
         string[] enabledDuringLoad = [];
         string[] disabledAfterLoad = [];
-        bool reloadAllowedDuringLoad = true, reloadAllowedAfterLoad = false;
+        bool reloadAllowedDuringLoad = true, reloadAllowedAfterLoad = false, keyStartedReload = false;
 
         PerfLog.Start(log);
         await Sta.RunAsync(async () =>
         {
-            MainWindow window = ProjectWindow.Show();
+            MainWindow window = ProjectWindow.Create();
             try
             {
                 Task open = ProjectWindow.OpenAsync(window, project);
@@ -58,6 +58,14 @@ public sealed class BusyGateTests : IDisposable
                 disabledAfterLoad = ProjectWindow.TopMenus(window).Where(m => !m.IsEnabled)
                     .Select(m => m.Header?.ToString() ?? "?").ToArray();
                 reloadAllowedAfterLoad = MainWindow.ReloadProjectDataCommand.CanExecute(null, window);
+
+                // The key reaches the hidden window's bindings: once the load is over, F5 does start a reload.
+                PerfLog.Stop();
+                ProjectWindow.PressKey(window, Key.F5);
+                keyStartedReload = window.IsBusy;
+                var limitAfter = System.Diagnostics.Stopwatch.StartNew();
+                while (window.IsBusy && limitAfter.Elapsed < TimeSpan.FromSeconds(90))
+                    await Task.Delay(20);
             }
             finally
             {
@@ -76,5 +84,6 @@ public sealed class BusyGateTests : IDisposable
 
         Assert.Empty(disabledAfterLoad);
         Assert.True(reloadAllowedAfterLoad, "F5 stayed disabled after the load ended.");
+        Assert.True(keyStartedReload, "F5 pressed after the load started no reload, so the key press is not reaching the window.");
     }
 }

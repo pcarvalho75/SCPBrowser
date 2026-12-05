@@ -342,9 +342,13 @@ namespace SCPBrowser
             {
                 if (IsEnoughForMostCells) return;
 
-                int genes = Median(_cells.Select(c => c.genes));
-                int inReference = Median(_cells.Select(c => c.inReference));
-                int percent = (int)Math.Round(100.0 * Median(_cells.Select(c => (double)c.inReference / c.genes)));
+                // One real cell is quoted, the one with the median share of its genes in the reference, so the two
+                // counts and the percentage describe the same cell.
+                var (genes, inReference) = _cells
+                    .OrderBy(c => (double)c.inReference / c.genes)
+                    .ThenBy(c => c.genes)
+                    .ElementAt((_cells.Count - 1) / 2);
+                int percent = (int)Math.Round(100.0 * inReference / genes);
                 var referenceExamples = _referenceGenes.OrderBy(g => g, StringComparer.Ordinal).Take(3).ToList();
 
                 var message = new System.Text.StringBuilder();
@@ -359,17 +363,6 @@ namespace SCPBrowser
                 throw new GeneOverlapException(message.ToString());
             }
 
-            private static int Median(IEnumerable<int> values)
-            {
-                var sorted = values.OrderBy(v => v).ToList();
-                return sorted.Count == 0 ? 0 : sorted[(sorted.Count - 1) / 2];
-            }
-
-            private static double Median(IEnumerable<double> values)
-            {
-                var sorted = values.OrderBy(v => v).ToList();
-                return sorted.Count == 0 ? 0 : sorted[(sorted.Count - 1) / 2];
-            }
         }
 
         /// <summary>

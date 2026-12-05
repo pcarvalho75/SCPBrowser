@@ -110,6 +110,17 @@ namespace SCPBrowser
         public bool ClearedByUser { get; set; }
     }
 
+    /// <summary>What an exported figure carries besides the plot: the header lines and the legend shown beside it.</summary>
+    public sealed class PlotExportInfo
+    {
+        public IReadOnlyList<string> HeaderLines { get; init; } = Array.Empty<string>();
+        public string LegendTitle { get; init; }
+        public IReadOnlyList<PlotLegendEntry> Legend { get; init; } = Array.Empty<PlotLegendEntry>();
+    }
+
+    /// <summary>One legend line of an exported figure; an entry not shown on the plot is marked as hidden.</summary>
+    public sealed record PlotLegendEntry(string Label, Color Colour, bool Shown);
+
     public class PointInteractionEventArgs : EventArgs
     {
         public DataPoint? DataPoint { get; set; }
@@ -2024,8 +2035,100 @@ namespace SCPBrowser
             TooltipBorder.Visibility = Visibility.Collapsed;
         }
 
+        /// <summary>
+        /// Supplies the header lines and the legend of an exported figure; set by the host that shows them on screen.
+        /// </summary>
+        public Func<PlotExportInfo> ExportInfoProvider { get; set; }
+
+        private const int ExportScale = 3;
+
+        /// <summary>
+        /// The figure the image export writes: the header lines above (what the figure was computed on, such as the
+        /// cells in the embedding), the plot as drawn, and the legend beside it. Laid out and ready to render; null when
+        /// the plot has no size.
+        /// </summary>
+        public FrameworkElement BuildExportFigure()
+        {
+            int width = (int)PlotCanvas.ActualWidth;
+            int height = (int)PlotCanvas.ActualHeight;
+            if (width <= 0 || height <= 0)
+                return null;
+
+            var info = ExportInfoProvider?.Invoke() ?? new PlotExportInfo();
+
+            // The plot as drawn, at the export resolution, without a hover tooltip.
+            var previousVisibility = TooltipBorder.Visibility;
+            TooltipBorder.Visibility = Visibility.Collapsed;
+            var plotBitmap = new RenderTargetBitmap(
+                width * ExportScale, height * ExportScale, 96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
+            try
+            {
+                plotBitmap.Render(PlotCanvas);
+            }
+            finally
+            {
+                TooltipBorder.Visibility = previousVisibility;
+            }
+
+            var legend = new StackPanel { Margin = new Thickness(12, 8, 12, 8), MinWidth = 120 };
+            if (!string.IsNullOrWhiteSpace(info.LegendTitle))
+                legend.Children.Add(new TextBlock { Text = info.LegendTitle, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+            foreach (var entry in info.Legend)
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 3) };
+                line.Children.Add(new Rectangle
+                {
+                    Width = 12,
+                    Height = 12,
+                    Fill = new SolidColorBrush(entry.Shown ? entry.Colour : UnselectedGray),
+                    Stroke = Brushes.Black,
+                    StrokeThickness = 1,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                line.Children.Add(new TextBlock
+                {
+                    Text = entry.Shown ? entry.Label : entry.Label + " (hidden)",
+                    Foreground = entry.Shown ? Brushes.Black : Brushes.Gray,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                legend.Children.Add(line);
+            }
+
+            var header = new StackPanel { Margin = new Thickness(8, 6, 8, 2) };
+            foreach (var text in info.HeaderLines.Where(t => !string.IsNullOrWhiteSpace(t)))
+                header.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
+
+            var figure = new Grid { Background = Brushes.White };
+            figure.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            figure.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            figure.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            figure.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var plotImage = new Image { Source = plotBitmap, Width = width, Height = height };
+            Grid.SetRow(header, 0);
+            Grid.SetColumnSpan(header, 2);
+            Grid.SetRow(plotImage, 1);
+            Grid.SetRow(legend, 1);
+            Grid.SetColumn(legend, 1);
+            figure.Children.Add(header);
+            figure.Children.Add(plotImage);
+            figure.Children.Add(legend);
+
+            // The header wraps within the figure's width rather than widening it.
+            legend.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            header.MaxWidth = width + legend.DesiredSize.Width;
+            figure.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            figure.Arrange(new Rect(figure.DesiredSize));
+            figure.UpdateLayout();
+            return figure;
+        }
+
         private void MenuSavePlotImage_Click(object sender, RoutedEventArgs e)
         {
+            var figure = BuildExportFigure();
+            if (figure == null)
+                return;
+
             var dlg = new SaveFileDialog
             {
                 Filter = "PNG Image|*.png",
@@ -2036,22 +2139,12 @@ namespace SCPBrowser
             if (dlg.ShowDialog() != true)
                 return;
 
-            const int scale = 3;
-            int width = (int)PlotCanvas.ActualWidth;
-            int height = (int)PlotCanvas.ActualHeight;
-
-            if (width <= 0 || height <= 0)
-                return;
-
-            // Hide tooltip so it doesn't render in the saved image
-            var previousVisibility = TooltipBorder.Visibility;
-            TooltipBorder.Visibility = Visibility.Collapsed;
-
             try
             {
                 var rtb = new RenderTargetBitmap(
-                    width * scale, height * scale, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-                rtb.Render(PlotCanvas);
+                    (int)Math.Ceiling(figure.ActualWidth * ExportScale), (int)Math.Ceiling(figure.ActualHeight * ExportScale),
+                    96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
+                rtb.Render(figure);
 
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(rtb));
@@ -2065,10 +2158,6 @@ namespace SCPBrowser
             {
                 MessageBox.Show($"Failed to save image: {ex.Message}", "Save Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                TooltipBorder.Visibility = previousVisibility;
             }
         }
 

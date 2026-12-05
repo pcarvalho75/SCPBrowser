@@ -136,6 +136,49 @@ public sealed class CellNameMatchTests
     }
 
     [Fact]
+    public void ACellWithDrop42AtA1IsNotLinkedToRun42A1B2()
+    {
+        // The name holds the cell's drop number and its well, and a second well: it cannot single out the cell.
+        var s = Only(Cell(1, 42, "A1"), Raw(10, "run_42_A1_B2"));
+
+        Assert.Null(s.RawFileId);
+        Assert.Equal(CellRunReconciliationService.AmbiguousMethod, s.Method);
+    }
+
+    /// <summary>Every combination of the drop number matching or not and the name holding one well (the cell's) or two.</summary>
+    [Theory]
+    [InlineData("run_42_A1", true)]
+    [InlineData("run_42_A1_B2", false)]
+    [InlineData("run_A1", true)]
+    [InlineData("run_A1_B2", false)]
+    [InlineData("run_7_A1", true)]
+    [InlineData("run_7_A1_B2", false)]
+    public void ANameWithTwoWellsNeverLinksWhateverTheDropNumberSays(string name, bool linked)
+    {
+        var s = Only(Cell(1, 42, "A1"), Raw(10, name));
+
+        Assert.Equal(linked ? 10 : null, s.RawFileId);
+    }
+
+    [Fact]
+    public void ANameHoldingTheDropNumbersOfTwoCellsLinksNeither()
+    {
+        var suggestions = CellRunReconciliationService.SuggestByName(
+            [Cell(1, 42, "C3"), Cell(2, 43, "C4")], [Raw(10, "run_42_43")]);
+
+        Assert.All(suggestions, s => Assert.Null(s.RawFileId));
+    }
+
+    [Fact]
+    public void ADateInTheNameIsNoEvidenceForAnotherCell()
+    {
+        var s = Only(Cell(1, 42, "D6"), Raw(10, "20261205_run_42"));
+
+        Assert.Equal(10, s.RawFileId);
+        Assert.Equal(0.9, s.Confidence);
+    }
+
+    [Fact]
     public void CellsWhoseOnlyMatchIsTheSameRawFileAreAmbiguousAndNotAssigned()
     {
         var suggestions = CellRunReconciliationService.SuggestByName(

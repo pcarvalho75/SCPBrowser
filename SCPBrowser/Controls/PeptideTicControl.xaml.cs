@@ -1177,7 +1177,7 @@ namespace SCPBrowser
                     if (originalTop != "Undetermined")
                         prediction.TopCellType = originalTop;
                 }
-                if (prediction.Confidence < threshold)
+                if (ClassifierMethods.ConfidenceThresholdApplies(prediction.ScorerMethod) && prediction.Confidence < threshold)
                 {
                     prediction.TopCellType = "Undetermined";
                 }

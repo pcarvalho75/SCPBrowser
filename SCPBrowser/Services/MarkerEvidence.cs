@@ -59,6 +59,12 @@ namespace SCPBrowser.Services
         double CellPercentile, double DeclaredClassPercentile, double OtherClassPercentile,
         double MarginShare, double Contribution);
 
+    /// <summary>
+    /// The user's prior weights per class (a missing class weighs 1; class names match without case) and the reference's
+    /// own scale, which puts a prior on the margin's scale (<see cref="ReferenceScale.PriorShift"/>).
+    /// </summary>
+    public sealed record PriorWeights(ReferenceScale Scale, IReadOnlyDictionary<string, double> Weights);
+
     /// <summary>Settings of the second look; the defaults are the ones measured on GroundTruth2 (see the design note).</summary>
     public sealed record MarkerEvidenceOptions
     {
@@ -112,7 +118,14 @@ namespace SCPBrowser.Services
         public IReadOnlyList<MarkerTerm> Markers { get; init; }
         /// <summary>The counted markers' contribution together.</summary>
         public double MarkerContribution => Markers.Sum(m => m.Contribution);
-        /// <summary>Profile margin, plus the separating genes' contribution, plus each marker's contribution, in that order.</summary>
+        /// <summary>
+        /// The margin the prior weights of the two leading classes are worth (positive toward the leader), not capped:
+        /// a prior is the user's own statement, not evidence from the cell. Zero when no prior applies.
+        /// </summary>
+        public double PriorContribution { get; init; }
+        /// <summary>False when no prior was given or the reference has no scale to put it on the margin's.</summary>
+        public bool PriorApplied { get; init; }
+        /// <summary>Profile margin, plus the separating genes' contribution, plus each marker's contribution, plus the prior, in that order.</summary>
         public double DecisionValue { get; init; }
         /// <summary>The leading class when the decision value is zero or above, otherwise the runner-up.</summary>
         public string Call => DecisionValue >= 0 ? Leader : RunnerUp;
@@ -149,7 +162,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public static SecondLook Evaluate(ProfileClassifier classifier, ProfileResult result,
             Dictionary<string, double> abundances, IEnumerable<MarkerDeclaration> markers = null,
-            MarkerEvidenceOptions options = null)
+            MarkerEvidenceOptions options = null, PriorWeights priors = null)
         {
             if (classifier == null) throw new ArgumentNullException(nameof(classifier));
             if (result == null || result.Classes.Count < 2 || !result.Classes[0].IsScored || !result.Classes[1].IsScored)
@@ -237,6 +250,20 @@ namespace SCPBrowser.Services
             double decision = margin + referenceScaled;
             foreach (var t in terms) decision += t.Contribution;
 
+            // The prior, on the margin's scale, after the capped terms and outside the cap.
+            double prior = 0.0;
+            bool priorApplied = false;
+            if (priors?.Scale != null && priors.Weights != null && priors.Weights.Count > 0)
+            {
+                double shift = priors.Scale.PriorShift(leader, runnerUp, PriorWeight(priors.Weights, leader), PriorWeight(priors.Weights, runnerUp));
+                if (!double.IsNaN(shift))
+                {
+                    prior = shift;
+                    priorApplied = true;
+                    decision += prior;
+                }
+            }
+
             return new SecondLook
             {
                 Leader = leader,
@@ -248,6 +275,8 @@ namespace SCPBrowser.Services
                 SeparatingGenes = separating,
                 ReferenceContribution = referenceScaled,
                 Markers = terms,
+                PriorContribution = prior,
+                PriorApplied = priorApplied,
                 DecisionValue = decision
             };
         }
@@ -301,6 +330,14 @@ namespace SCPBrowser.Services
                 double term = sign * (rx[i] - mx) * (ry[i] - my) / d;
                 shares[genes[i]] = shares.TryGetValue(genes[i], out double s) ? s + term : term;
             }
+        }
+
+        /// <summary>A class's prior weight: 1 when not given, and at least 0.01, as the other methods take it.</summary>
+        private static double PriorWeight(IReadOnlyDictionary<string, double> weights, string cls)
+        {
+            foreach (var (name, weight) in weights)
+                if (string.Equals(name, cls, StringComparison.OrdinalIgnoreCase)) return Math.Max(weight, 0.01);
+            return 1.0;
         }
 
         private static double Weight(MarkerStrength strength, MarkerEvidenceOptions options) => strength switch

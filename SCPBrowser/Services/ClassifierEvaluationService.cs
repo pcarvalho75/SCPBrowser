@@ -340,12 +340,15 @@ namespace SCPBrowser.Services
             if (options.IsStressed)
                 report.StressDescription = options.DescribeStress();
 
+            // Every cell's gene intensities, extracted once for all the references and scorings below.
+            var cache = new RunCache(data, labelMap.Keys);
+
             var allPredictions = new List<CellPrediction>();
             int repeats = options.Repeats;
             if (options.LeaveOneClassOut)
             {
                 // ---- Each class left out of the reference in turn ---------------------------------------------
-                allPredictions = LeaveOneClassOutPredictions(data, labelMap, byClass, report, progress, options);
+                allPredictions = LeaveOneClassOutPredictions(cache, labelMap, byClass, report, progress, options);
                 repeats = labels.Count;
             }
             else if (options.ReferenceCellsPerClass is int perClass)
@@ -354,42 +357,34 @@ namespace SCPBrowser.Services
                 // Drawn exactly as the learning curve draws them, so its k-point and this agree for the same draws.
                 if (perClass >= minClass)
                     report.Warnings.Add($"A reference of {perClass} cells per class leaves no test cell in a class of {minClass}.");
+                var draws = new List<(Dictionary<string, string> train, HashSet<string> test)>();
                 for (int rep = 0; rep < Math.Max(1, options.Repeats); rep++)
-                {
-                    progress?.Report($"Reference draw {rep + 1}/{options.Repeats} ({perClass} cells per class)...");
-                    var rng = new Random(options.Seed * 31 + perClass * 7 + rep);
-                    var trainMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    var testRuns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var c in byClass)
-                    {
-                        var shuffled = c.Value.OrderBy(_ => rng.Next()).ToList();
-                        foreach (var run in shuffled.Take(perClass)) trainMap[run] = c.Key;
-                        foreach (var run in shuffled.Skip(perClass)) testRuns.Add(run);
-                    }
-                    allPredictions.AddRange(ScoreCells(data, trainMap, testRuns, labelMap, rep, 0, report, progress, options.MinPercentExpressing, data, options));
-                }
+                    draws.Add(DrawReference(byClass, perClass, new Random(options.Seed * 31 + perClass * 7 + rep)));
+                progress?.Report($"{draws.Count} reference draws ({perClass} cells per class)...");
+                allPredictions = Merge(report, InParallel(draws.Count, rep =>
+                    ScoreCells(cache, draws[rep].train, draws[rep].test, labelMap, rep, 0, options.MinPercentExpressing, options)));
             }
             else
             {
                 // ---- Primary: stratified repeated k-fold CV ---------------------------------------------------
+                // The folds are drawn in order (each repeat from its own seed), then scored in parallel and merged in
+                // repeat and fold order.
+                var jobs = new List<(int rep, int fold, Dictionary<string, string> train, HashSet<string> test)>();
                 for (int rep = 0; rep < Math.Max(1, options.Repeats); rep++)
                 {
-                    progress?.Report($"Cross-validation repeat {rep + 1}/{options.Repeats}...");
-                    var rng = new Random(options.Seed + rep);
-                    var folds = StratifiedFolds(byClass, options.Folds, rng);
-
+                    var folds = StratifiedFolds(byClass, options.Folds, new Random(options.Seed + rep));
                     for (int f = 0; f < options.Folds; f++)
                     {
                         var testRuns = folds[f];
                         if (testRuns.Count == 0) continue;
-
                         var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key))
                                                .ToDictionary(kv => kv.Key, kv => kv.Value);
-
-                        var preds = ScoreCells(data, trainMap, testRuns, labelMap, rep, f, report, progress, options.MinPercentExpressing, data, options);
-                        allPredictions.AddRange(preds);
+                        jobs.Add((rep, f, trainMap, testRuns));
                     }
                 }
+                progress?.Report($"Cross-validation: {options.Repeats} repeats x {options.Folds} folds...");
+                allPredictions = Merge(report, InParallel(jobs.Count, i =>
+                    ScoreCells(cache, jobs[i].train, jobs[i].test, labelMap, jobs[i].rep, jobs[i].fold, options.MinPercentExpressing, options)));
             }
 
             report.PerCell = allPredictions;
@@ -403,16 +398,17 @@ namespace SCPBrowser.Services
             if (options.RunLoocv && !options.LeaveOneClassOut && !options.ReferenceCellsPerClass.HasValue)
             {
                 progress?.Report("Leave-one-out cross-validation...");
-                int correct = 0, n = 0;
-                foreach (var run in labelMap.Keys.OrderBy(r => r, StringComparer.Ordinal))
+                var cells = labelMap.Keys.OrderBy(r => r, StringComparer.Ordinal).ToList();
+                var results = InParallel(cells.Count, i =>
                 {
+                    string run = cells[i];
                     var testRuns = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { run };
                     var trainMap = labelMap.Where(kv => !string.Equals(kv.Key, run, StringComparison.OrdinalIgnoreCase))
                                            .ToDictionary(kv => kv.Key, kv => kv.Value);
-                    var preds = ScoreCells(data, trainMap, testRuns, labelMap, -1, -1, report, null, options.MinPercentExpressing, data, options);
-                    report.LoocvPerCell.AddRange(preds);
-                    foreach (var p in preds) { n++; if (p.Correct) correct++; }
-                }
+                    return ScoreCells(cache, trainMap, testRuns, labelMap, -1, -1, options.MinPercentExpressing, options);
+                });
+                report.LoocvPerCell.AddRange(Merge(report, results));
+                int correct = report.LoocvPerCell.Count(p => p.Correct), n = report.LoocvPerCell.Count;
                 report.LoocvCorrect = correct;
                 report.LoocvTotal = n;
                 report.LoocvAccuracy = n > 0 ? (double)correct / n : (double?)null;
@@ -426,7 +422,20 @@ namespace SCPBrowser.Services
             }
 
             // ---- Learning curve ------------------------------------------------------------------------------
-            foreach (int k in (options.LearningCurveSizes ?? new List<int>()).OrderBy(x => x))
+            // Every draw of every size is scored in parallel; the sizes are then reported in order.
+            var sizes = (options.LearningCurveSizes ?? new List<int>()).OrderBy(x => x).ToList();
+            var curveJobs = new List<(int k, Dictionary<string, string> train, HashSet<string> test)>();
+            foreach (int k in sizes.Where(k => k >= 1 && k < minClass))
+                for (int r = 0; r < Math.Max(1, options.LearningCurveRepeats); r++)
+                {
+                    var (train, test) = DrawReference(byClass, k, new Random(options.Seed * 31 + k * 7 + r));
+                    curveJobs.Add((k, train, test));
+                }
+            if (curveJobs.Count > 0)
+                progress?.Report($"Learning curve: {curveJobs.Count} reference draws...");
+            var curveResults = InParallel(curveJobs.Count, i =>
+                ScoreCells(cache, curveJobs[i].train, curveJobs[i].test, labelMap, -2, curveJobs[i].k, options.MinPercentExpressing, options));
+            foreach (int k in sizes)
             {
                 if (k < 1) continue;
                 if (k >= minClass)
@@ -434,24 +443,10 @@ namespace SCPBrowser.Services
                     report.Warnings.Add($"Learning-curve k={k} skipped: smallest class has only {minClass} cells (no test cells left).");
                     continue;
                 }
-                progress?.Report($"Learning curve: {k} reference cells/class...");
-                int correct = 0, total = 0, skipped = 0;
-                for (int r = 0; r < Math.Max(1, options.LearningCurveRepeats); r++)
-                {
-                    var rng = new Random(options.Seed * 31 + k * 7 + r);
-                    var trainMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    var testRuns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var c in byClass)
-                    {
-                        var shuffled = c.Value.OrderBy(_ => rng.Next()).ToList();
-                        foreach (var run in shuffled.Take(k)) trainMap[run] = c.Key;
-                        foreach (var run in shuffled.Skip(k)) testRuns.Add(run);
-                    }
-                    var before = report.SkippedNGreaterThanN;
-                    var preds = ScoreCells(data, trainMap, testRuns, labelMap, -2, k, report, null, options.MinPercentExpressing, data, options);
-                    skipped += report.SkippedNGreaterThanN - before;
-                    foreach (var p in preds) { total++; if (p.Correct) correct++; }
-                }
+                var ofSize = Enumerable.Range(0, curveJobs.Count).Where(i => curveJobs[i].k == k).Select(i => curveResults[i]).ToList();
+                int skipped = ofSize.Sum(r => r.Skipped);
+                var preds = Merge(report, ofSize);
+                int correct = preds.Count(p => p.Correct), total = preds.Count;
                 report.LearningCurve.Add(new LearningCurvePoint
                 {
                     ReferenceCellsPerClass = k,
@@ -465,13 +460,31 @@ namespace SCPBrowser.Services
             if (options.RunSubsetStability)
             {
                 progress?.Report($"Protein-subset resampling ({options.SubsetRepeats} x {options.SubsetFraction:P0})...");
-                RunSubsetStability(data, labelMap, byClass, options, report, progress);
+                RunSubsetStability(cache, labelMap, byClass, options, report, progress);
             }
 
             return report;
         }
 
         // ---------------------------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// A reference of <paramref name="perClass"/> cells per class drawn with <paramref name="rng"/> (each class's
+        /// cells shuffled in turn), and every other cell to score.
+        /// </summary>
+        private static (Dictionary<string, string> train, HashSet<string> test) DrawReference(
+            Dictionary<string, List<string>> byClass, int perClass, Random rng)
+        {
+            var trainMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var testRuns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in byClass)
+            {
+                var shuffled = c.Value.OrderBy(_ => rng.Next()).ToList();
+                foreach (var run in shuffled.Take(perClass)) trainMap[run] = c.Key;
+                foreach (var run in shuffled.Skip(perClass)) testRuns.Add(run);
+            }
+            return (trainMap, testRuns);
+        }
 
         private static Dictionary<string, string> BuildLabelMap(ProteomicsData data, HashSet<string> include)
         {
@@ -501,17 +514,61 @@ namespace SCPBrowser.Services
             return result;
         }
 
-        /// <summary>Builds an in-memory predictor from the training runs only. Nothing is written to disk.</summary>
-        private static CellTypePredictor BuildPredictor(ProteomicsData data, Dictionary<string, string> trainMap,
-            double minPercentExpressing = 0.2)
+        /// <summary>
+        /// The gene intensities of every cell of an evaluation, extracted once and shared, read only, by every reference
+        /// and every scored cell of it (the folds run in parallel).
+        /// </summary>
+        private sealed class RunCache
         {
-            var refService = new ReferenceDataService();
-            var parsed = refService.BuildProteomicReference(data, trainMap);
-            if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count == 0)
-                return null;
+            private readonly ProteomicsData _data;
+            private readonly Dictionary<string, Dictionary<string, double>> _intensities;
 
-            var db = TranscriptomicDatabase.FromParsed(parsed);
-            return new CellTypePredictor(db, -1, minPercentExpressing);
+            public RunCache(ProteomicsData data, IEnumerable<string> runs)
+            {
+                _data = data;
+                _intensities = CellTypeClassificationManager.ExtractGeneAbundances(data, runs);
+            }
+
+            public IReadOnlyDictionary<string, Dictionary<string, double>> All => _intensities;
+
+            /// <summary>One cell's gene intensities; a cell outside the evaluation is extracted on the spot.</summary>
+            public Dictionary<string, double> Of(string run) =>
+                _intensities.TryGetValue(run, out var intensities) ? intensities : CellTypeClassificationManager.ExtractProteinAbundances(_data, run);
+        }
+
+        /// <summary>
+        /// The one way the harness builds a reference: in memory, from the training cells only, with nothing written to
+        /// disk. Null when the training cells give no profile.
+        /// </summary>
+        private static TranscriptomicDatabase BuildReference(RunCache cache, Dictionary<string, string> trainMap)
+        {
+            var parsed = new ReferenceDataService().BuildProteomicReference(cache.All, trainMap);
+            return parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count == 0 ? null : TranscriptomicDatabase.FromParsed(parsed);
+        }
+
+        /// <summary>What scoring one fold gave: its predictions, the cells it could not score and its warning, if any.</summary>
+        private sealed record FoldResult(List<CellPrediction> Predictions, int Skipped, string Warning);
+
+        /// <summary>Runs <paramref name="count"/> independent jobs on all processors; the results keep the job order.</summary>
+        private static FoldResult[] InParallel(int count, Func<int, FoldResult> job)
+        {
+            var results = new FoldResult[count];
+            Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) },
+                i => results[i] = job(i));
+            return results;
+        }
+
+        /// <summary>Adds the folds' skipped counts and warnings to the report in job order and returns their predictions.</summary>
+        private static List<CellPrediction> Merge(Report report, IEnumerable<FoldResult> results)
+        {
+            var all = new List<CellPrediction>();
+            foreach (var r in results)
+            {
+                all.AddRange(r.Predictions);
+                report.SkippedNGreaterThanN += r.Skipped;
+                if (r.Warning != null) report.Warnings.Add(r.Warning);
+            }
+            return all;
         }
 
         /// <summary>
@@ -527,35 +584,31 @@ namespace SCPBrowser.Services
             return universe;
         }
 
-        private static List<CellPrediction> ScoreCells(
-            ProteomicsData data,
+        /// <summary>
+        /// Builds the reference from <paramref name="trainMap"/> and scores <paramref name="testRuns"/> against it. Touches
+        /// nothing shared, so folds can run in parallel; the caller merges the results in order.
+        /// </summary>
+        private static FoldResult ScoreCells(
+            RunCache cache,
             Dictionary<string, string> trainMap,
             HashSet<string> testRuns,
             Dictionary<string, string> labelMap,
             int repeat,
             int fold,
-            Report report,
-            IProgress<string> progress,
             double minPercentExpressing = 0.2,
-            ProteomicsData dataForCalibration = null,
             Options optionsForCalibration = null)
         {
             var candidate = optionsForCalibration?.Candidate ?? CandidateScorer.None;
             bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None;
             var results = new List<CellPrediction>();
+            int skipped = 0;
 
-            var refService = new ReferenceDataService();
-            var parsed = refService.BuildProteomicReference(data, trainMap);
-            if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count == 0)
-            {
-                report.Warnings.Add($"Fold {fold} (repeat {repeat}) produced an empty reference — skipped.");
-                return results;
-            }
-
-            var db = TranscriptomicDatabase.FromParsed(parsed);
+            var db = BuildReference(cache, trainMap);
+            if (db == null)
+                return new FoldResult(results, 0, $"Fold {fold} (repeat {repeat}) produced an empty reference and was skipped.");
 
             int universeSize = UniverseFromDb(db).Count;
-            var predictor = new CellTypePredictor(db, -1, minPercentExpressing);
+            var predictor = !useQuant && candidate == CandidateScorer.None ? new CellTypePredictor(db, -1, minPercentExpressing) : null;
 
             // The redesign's channel weights are learned by an INNER CV over this fold's TRAINING cells only, so the
             // held-out cells never influence them. Without labels this calibration is impossible — which is exactly
@@ -566,13 +619,13 @@ namespace SCPBrowser.Services
                 quant = new QuantitativeCellTypeScorer(db);
                 // Equal weights (CalibrateQuantWeights == false) == the live-production configuration: no labels to
                 // learn from. Only calibrate when explicitly asked (the benchmark condition).
-                if (optionsForCalibration?.CalibrateQuantWeights == true && dataForCalibration != null)
-                    quant.SetChannelWeights(CalibrateQuantViaInnerCv(dataForCalibration, trainMap, optionsForCalibration, fold));
+                if (optionsForCalibration?.CalibrateQuantWeights == true)
+                    quant.SetChannelWeights(CalibrateQuantViaInnerCv(cache, trainMap, optionsForCalibration, fold));
             }
 
             foreach (var run in testRuns)
             {
-                var abundances = CellTypeClassificationManager.ExtractProteinAbundances(data, run);
+                var abundances = cache.Of(run);
                 if (optionsForCalibration != null && optionsForCalibration.QueryCut != QueryCutMode.None)
                     abundances = CutQuery(abundances, optionsForCalibration.QueryCut, optionsForCalibration.QueryFraction,
                                           CutRandom(optionsForCalibration.Seed, repeat, run));
@@ -584,7 +637,7 @@ namespace SCPBrowser.Services
                 // no such call and is safe at any gene count, so only skip on the Standard path.
                 if (!useQuant && candidate == CandidateScorer.None && abundances.Count > universeSize)
                 {
-                    report.SkippedNGreaterThanN++;
+                    skipped++;
                     continue;
                 }
 
@@ -658,7 +711,7 @@ namespace SCPBrowser.Services
                 results.Add(cp);
             }
 
-            return results;
+            return new FoldResult(results, skipped, null);
         }
 
         /// <summary>
@@ -666,39 +719,36 @@ namespace SCPBrowser.Services
         /// the reference), and every kept cell leave-one-out against the other kept cells. Repeat = the index of the
         /// class left out, in name order.
         /// </summary>
-        private static List<CellPrediction> LeaveOneClassOutPredictions(ProteomicsData data, Dictionary<string, string> labelMap,
+        private static List<CellPrediction> LeaveOneClassOutPredictions(RunCache cache, Dictionary<string, string> labelMap,
             Dictionary<string, List<string>> byClass, Report report, IProgress<string> progress, Options options)
         {
-            var all = new List<CellPrediction>();
+            // One job for each class's own cells and one per kept cell, all run in parallel and merged in this order.
+            var jobs = new List<(int ci, string left, Dictionary<string, string> train, HashSet<string> test, bool known)>();
             var classes = byClass.Keys.OrderBy(c => c, StringComparer.Ordinal).ToList();
             for (int ci = 0; ci < classes.Count; ci++)
             {
                 string left = classes[ci];
-                progress?.Report($"Leaving out {left} ({ci + 1}/{classes.Count})...");
                 var kept = labelMap.Where(kv => !string.Equals(kv.Value, left, StringComparison.OrdinalIgnoreCase))
                                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
-
-                var unknown = new HashSet<string>(byClass[left], StringComparer.OrdinalIgnoreCase);
-                foreach (var p in ScoreCells(data, kept, unknown, labelMap, ci, -1, report, null, options.MinPercentExpressing, data, options))
-                {
-                    p.TrueClassInReference = false;
-                    p.LeftOutClass = left;
-                    all.Add(p);
-                }
-
+                jobs.Add((ci, left, kept, new HashSet<string>(byClass[left], StringComparer.OrdinalIgnoreCase), false));
                 foreach (var run in kept.Keys.OrderBy(r => r, StringComparer.Ordinal))
                 {
                     var train = kept.Where(kv => !string.Equals(kv.Key, run, StringComparison.OrdinalIgnoreCase))
                                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
-                    var test = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { run };
-                    foreach (var p in ScoreCells(data, train, test, labelMap, ci, -1, report, null, options.MinPercentExpressing, data, options))
-                    {
-                        p.LeftOutClass = left;
-                        all.Add(p);
-                    }
+                    jobs.Add((ci, left, train, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { run }, true));
                 }
             }
-            return all;
+
+            progress?.Report($"Leaving out each of {classes.Count} classes ({jobs.Count} references)...");
+            var results = InParallel(jobs.Count, i =>
+                ScoreCells(cache, jobs[i].train, jobs[i].test, labelMap, jobs[i].ci, -1, options.MinPercentExpressing, options));
+            for (int i = 0; i < jobs.Count; i++)
+                foreach (var p in results[i].Predictions)
+                {
+                    p.TrueClassInReference = jobs[i].known;
+                    p.LeftOutClass = jobs[i].left;
+                }
+            return Merge(report, results);
         }
 
         /// <summary>Per class left out: what its cells were called and how well known cells stand apart from them.</summary>
@@ -834,7 +884,7 @@ namespace SCPBrowser.Services
         /// RELATIVE quantity that shrinks toward 1/N as classes are added), this is an empirical per-cell stability.
         /// </summary>
         private static void RunSubsetStability(
-            ProteomicsData data,
+            RunCache cache,
             Dictionary<string, string> labelMap,
             Dictionary<string, List<string>> byClass,
             Options options,
@@ -856,9 +906,8 @@ namespace SCPBrowser.Services
                 // Subset stability must use the SAME scorer the report is branded with, or the "uncertainty" figure
                 // silently measures a different classifier than everything else in the report.
                 bool useQuant = options.UseQuantitativeScorer;
-                var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
-                if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                var db = TranscriptomicDatabase.FromParsed(parsed);
+                var db = BuildReference(cache, trainMap);
+                if (db == null || db.CellTypeProfiles.Count < 2) continue;
                 int universe = UniverseFromDb(db).Count;
 
                 var stdPredictor = useQuant ? null : new CellTypePredictor(db, -1, options.MinPercentExpressing);
@@ -870,14 +919,14 @@ namespace SCPBrowser.Services
                 // The gap is not academic: equal-weight log-pooling lets a weak channel veto a strong one (see the
                 // note in QuantitativeCellTypeScorer), which is precisely this configuration.
                 if (useQuant && options.CalibrateQuantWeights)
-                    quantScorer.SetChannelWeights(CalibrateQuantViaInnerCv(data, trainMap, options, f));
+                    quantScorer.SetChannelWeights(CalibrateQuantViaInnerCv(cache, trainMap, options, f));
 
                 Func<Dictionary<string, double>, string> topClass = subset =>
                     useQuant ? quantScorer.Score(subset)?.TopClass : stdPredictor.PredictCellType(subset)?.TopCellType;
 
                 foreach (var run in testRuns)
                 {
-                    var full = CellTypeClassificationManager.ExtractProteinAbundances(data, run);
+                    var full = cache.Of(run);
                     if (full.Count == 0) continue;
                     var calls = new List<string>();
 
@@ -1263,7 +1312,7 @@ namespace SCPBrowser.Services
                                   .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList(), StringComparer.OrdinalIgnoreCase);
 
             var sb = new StringBuilder();
-            var throwaway = new Report { Labels = new List<string>() };
+            var cache = new RunCache(data, labelMap.Keys);
 
             int totalCorrect = 0, totalCells = 0;
             int shippedCorrect = 0, spearmanOnlyCorrect = 0;
@@ -1293,8 +1342,8 @@ namespace SCPBrowser.Services
                         if (innerTest.Count == 0) continue;
                         var innerTrainMap = outerTrainMap.Where(kv => !innerTest.Contains(kv.Key))
                                                          .ToDictionary(kv => kv.Key, kv => kv.Value);
-                        innerPreds.AddRange(ScoreCells(data, innerTrainMap, innerTest, labelMap, -3, i,
-                            throwaway, null, options.MinPercentExpressing));
+                        innerPreds.AddRange(ScoreCells(cache, innerTrainMap, innerTest, labelMap, -3, i,
+                            options.MinPercentExpressing).Predictions);
                     }
 
                     int bestMask = 15; double bestAcc = -1;
@@ -1312,8 +1361,8 @@ namespace SCPBrowser.Services
                     picks.Add(MaskName(bestMask));
 
                     // ---- OUTER: evaluate the chosen subset on cells that never influenced the choice ----
-                    var outerPreds = ScoreCells(data, outerTrainMap, outerTest, labelMap, -4, o,
-                        throwaway, null, options.MinPercentExpressing);
+                    var outerPreds = ScoreCells(cache, outerTrainMap, outerTest, labelMap, -4, o,
+                        options.MinPercentExpressing).Predictions;
                     totalCorrect += CountCorrectForMask(outerPreds, bestMask);
                     totalCells += outerPreds.Count;
                     shippedCorrect += CountCorrectForMask(outerPreds, 15);
@@ -1352,8 +1401,7 @@ namespace SCPBrowser.Services
             var folds = StratifiedFolds(byClass, options.Folds, new Random(options.Seed));
             var trainMap = labelMap.Where(kv => !folds[0].Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
-            var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
-            var db = TranscriptomicDatabase.FromParsed(parsed);
+            var db = BuildReference(new RunCache(data, trainMap.Keys), trainMap);
             var predictor = new CellTypePredictor(db, -1, options.MinPercentExpressing);
             var classes = db.CellTypeProfiles.Keys.OrderBy(c => c).ToList();
 
@@ -1461,6 +1509,7 @@ namespace SCPBrowser.Services
             var byClass = labelMap.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
                                   .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList(), StringComparer.OrdinalIgnoreCase);
 
+            var cache = new RunCache(data, labelMap.Keys);
             int shipped = 0, quant = 0, spearmanOnly = 0, shippedCalibrated = 0, total = 0;
             var shippedWeights = new double[4];
             var chanCorrect = new int[4];
@@ -1479,27 +1528,26 @@ namespace SCPBrowser.Services
                     if (testRuns.Count == 0) continue;
                     var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
-                    var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
-                    if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                    var db = TranscriptomicDatabase.FromParsed(parsed);
+                    var db = BuildReference(cache, trainMap);
+                    if (db == null || db.CellTypeProfiles.Count < 2) continue;
 
                     var shippedPredictor = new CellTypePredictor(db, -1, options.MinPercentExpressing);
                     var quantScorer = new QuantitativeCellTypeScorer(db);
                     int universe = UniverseFromDb(db).Count;
 
                     // Learn channel weights by INNER CV inside the training set (no memorisation bias, no test leakage).
-                    var wQuant = CalibrateQuantViaInnerCv(data, trainMap, options, f);
+                    var wQuant = CalibrateQuantViaInnerCv(cache, trainMap, options, f);
                     quantScorer.SetChannelWeights(wQuant);
                     for (int m = 0; m < 4; m++) learnedWeights[m] += wQuant[m];
                     calibrations++;
 
                     // ABLATION: shipped channels, redesign's fusion rule. Weights from TRAIN cells only.
-                    var wShipped = CalibrateShippedChannels(data, trainMap, shippedPredictor, universe, db.CellTypeProfiles.Count);
+                    var wShipped = CalibrateShippedChannels(cache, trainMap, shippedPredictor, universe, db.CellTypeProfiles.Count);
                     for (int m = 0; m < 4; m++) shippedWeights[m] += wShipped[m];
 
                     foreach (var run in testRuns)
                     {
-                        var ab = CellTypeClassificationManager.ExtractProteinAbundances(data, run);
+                        var ab = cache.Of(run);
                         if (ab.Count == 0 || ab.Count > universe) continue;
                         string truth = labelMap[run];
                         total++;
@@ -1572,14 +1620,14 @@ namespace SCPBrowser.Services
         };
 
         /// <summary>Learns per-channel reliability weights for the SHIPPED channels from TRAINING cells only.</summary>
-        private static double[] CalibrateShippedChannels(ProteomicsData data, Dictionary<string, string> trainMap,
+        private static double[] CalibrateShippedChannels(RunCache cache, Dictionary<string, string> trainMap,
             CellTypePredictor predictor, int universe, int classCount)
         {
             var correct = new int[4];
             int n = 0;
             foreach (var kv in trainMap)
             {
-                var ab = CellTypeClassificationManager.ExtractProteinAbundances(data, kv.Key);
+                var ab = cache.Of(kv.Key);
                 if (ab.Count == 0 || ab.Count > universe) continue;
                 var pr = predictor.PredictCellType(ab);
                 if (pr?.Scores == null || pr.Scores.Count == 0) continue;
@@ -1637,7 +1685,7 @@ namespace SCPBrowser.Services
         /// training cell against a reference built WITHOUT it, so the weights reflect generalisation.
         /// Leak-free: the outer test fold plays no part.
         /// </summary>
-        private static double[] CalibrateQuantViaInnerCv(ProteomicsData data, Dictionary<string, string> trainMap,
+        private static double[] CalibrateQuantViaInnerCv(RunCache cache, Dictionary<string, string> trainMap,
             Options options, int seedSalt)
         {
             var innerByClass = trainMap.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
@@ -1653,14 +1701,13 @@ namespace SCPBrowser.Services
                 var innerTrain = trainMap.Where(kv => !innerTest.Contains(kv.Key))
                                          .ToDictionary(kv => kv.Key, kv => kv.Value);
 
-                var parsed = new ReferenceDataService().BuildProteomicReference(data, innerTrain);
-                if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                var db = TranscriptomicDatabase.FromParsed(parsed);
+                var db = BuildReference(cache, innerTrain);
+                if (db == null || db.CellTypeProfiles.Count < 2) continue;
                 var scorer = new QuantitativeCellTypeScorer(db);   // equal voice while measuring
 
                 foreach (var run in innerTest)
                 {
-                    var ab = CellTypeClassificationManager.ExtractProteinAbundances(data, run);
+                    var ab = cache.Of(run);
                     if (ab.Count == 0) continue;
                     var r = scorer.Score(ab);
                     if (r.Channels.Count == 0) continue;

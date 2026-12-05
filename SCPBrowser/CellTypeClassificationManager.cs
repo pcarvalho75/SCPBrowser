@@ -404,19 +404,9 @@ namespace SCPBrowser
             var cellTypes = _database.CellTypeProfiles.Keys.OrderBy(ct => ct).ToList();
             var colorMap = new Dictionary<string, System.Windows.Media.Color>();
 
-            // Curated hues that avoid yellow (poor contrast on white/light backgrounds).
-            // Hue 60° (yellow) is replaced by 25° (orange).
+            var palette = CellTypePalette(cellTypes.Count);
             for (int i = 0; i < cellTypes.Count; i++)
-            {
-                var hue = (i * 360.0 / cellTypes.Count) % 360;
-
-                // Shift yellow range (45–75°) to dark purple (~280°)
-                if (hue >= 45 && hue <= 75)
-                    hue = 280;
-
-                var color = ColorFromHSV(hue, 0.7, 0.9);
-                colorMap[cellTypes[i]] = color;
-            }
+                colorMap[cellTypes[i]] = palette[i];
 
             // Add Undetermined as grey
             colorMap["Undetermined"] = System.Windows.Media.Color.FromRgb(180, 180, 180);
@@ -471,10 +461,43 @@ namespace SCPBrowser
             return abundances;
         }
 
+        /// <summary>Most hues in one tier of <see cref="CellTypePalette"/>; more types add a darker, then a lighter tier.</summary>
+        private const int HuesPerTier = 10;
+
+        /// <summary>Saturation and value of each tier: the usual shade, a darker one and a lighter one.</summary>
+        private static readonly (double saturation, double value)[] PaletteTiers = { (0.70, 0.90), (0.90, 0.62), (0.42, 0.98) };
+
+        /// <summary>
+        /// Colours for <paramref name="count"/> cell types, in order. Hues are spread evenly round the colour wheel from
+        /// red, leaving out yellow (40 to 80 degrees), which reads poorly on white. Up to ten types share one tier;
+        /// beyond that the types are split evenly over tiers of the usual, a darker and a lighter shade, and each tier's
+        /// hues are offset so that no two types share a hue. The colours are distinct from each other and from the
+        /// "Undetermined" grey for every count up to 30.
+        /// </summary>
+        public static IReadOnlyList<System.Windows.Media.Color> CellTypePalette(int count)
+        {
+            var colours = new List<System.Windows.Media.Color>(Math.Max(0, count));
+            if (count <= 0) return colours;
+
+            int tiers = (count + HuesPerTier - 1) / HuesPerTier;
+            int huesPerTier = (count + tiers - 1) / tiers;
+            for (int i = 0; i < count; i++)
+            {
+                int tier = i / huesPerTier, slot = i % huesPerTier;
+                var (saturation, value) = PaletteTiers[tier % PaletteTiers.Length];
+                // Position on the 320 degrees of the wheel that are not yellow; the tier offset puts its hues between
+                // the hues of the tiers before it.
+                double position = (slot + (double)tier / tiers) / huesPerTier * 320.0;
+                double hue = position < 40.0 ? position : position + 40.0;
+                colours.Add(ColorFromHSV(hue, saturation, value));
+            }
+            return colours;
+        }
+
         /// <summary>
         /// Converts HSV color space to RGB
         /// </summary>
-        private System.Windows.Media.Color ColorFromHSV(double hue, double saturation, double value)
+        private static System.Windows.Media.Color ColorFromHSV(double hue, double saturation, double value)
         {
             int hi = Convert.ToInt32(Math.Floor(hue / 60)) % 6;
             double f = hue / 60 - Math.Floor(hue / 60);

@@ -58,10 +58,13 @@ public static class TestProjects
     /// <summary>
     /// A two-class reference (A and B) over the given feature names, every feature detected in every cell of a class.
     /// </summary>
-    public static TranscriptomicDatabase Reference(IReadOnlyList<string> features)
+    public static TranscriptomicDatabase Reference(IReadOnlyList<string> features) => Reference(features, ["A", "B"]);
+
+    /// <summary>A reference over the given features with one profile per class name.</summary>
+    public static TranscriptomicDatabase Reference(IReadOnlyList<string> features, IReadOnlyList<string> classes)
     {
         var db = new TranscriptomicDatabase();
-        foreach (string cls in new[] { "A", "B" })
+        foreach (string cls in classes)
         {
             var profile = new CellTypeProfile { CellType = cls, CellCount = 5 };
             for (int i = 0; i < features.Count; i++)

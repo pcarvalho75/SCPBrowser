@@ -758,6 +758,7 @@ namespace SCPBrowser
         {
             if (s == null) return;
             ZScaleCheckBox.IsChecked = s.ZScoreScale;
+            ObservedScalingCheckBox.IsChecked = s.ScaleOnObservedValues;
             ClipMaxTextBox.Text = s.ClipMaxValue.ToString("G", CultureInfo.InvariantCulture);
             PcaComponentsTextBox.Text = s.NumPcaComponents.ToString();
             PcsForUmapTextBox.Text = s.NumPcsForUmap.ToString();
@@ -824,6 +825,7 @@ namespace SCPBrowser
             // symptom was a plot that no longer matched the saved analysis.
             var s = _dimRedSettings?.Clone() ?? DimensionReductionSettings.CreateDefaults();
             s.ZScoreScale = ZScaleCheckBox.IsChecked == true;
+            s.ScaleOnObservedValues = ObservedScalingCheckBox.IsChecked == true;
             s.Normalization = (Models.CellNormalization)ReadComboTag(NormalizationComboBox, (int)s.Normalization);
             s.MissingValues = (Models.MissingValueMode)ReadComboTag(MissingValuesComboBox, (int)s.MissingValues);
             if (double.TryParse(ClipMaxTextBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double clip))
@@ -2483,6 +2485,8 @@ namespace SCPBrowser
                 int smoothK = ScatterPlot.SmoothingApplied;
                 if (smoothK > 0)
                     baseHeader += $"  |  kNN-smoothed (k={smoothK})";
+                if (options.DimRedSettings?.ZScoreScale == true)
+                    baseHeader += options.DimRedSettings.ScaleOnObservedValues ? "  |  z-scored on measured values" : "  |  z-scored with missing values filled";
 
                 // The depth diagnostic. Above roughly 0.5 the leading components are tracking how deeply each
                 // cell was measured, and the populations on screen may be depth strata rather than biology.

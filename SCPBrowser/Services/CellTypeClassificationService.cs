@@ -50,6 +50,7 @@ namespace SCPBrowser.Services
                           | StoredValues.Coverage | StoredValues.MarkerAdjustment | StoredValues.PriorAdjustment,
             "Quantitative" => StoredValues.Composite | StoredValues.Spearman | StoredValues.MarkerAdjustment
                               | StoredValues.PriorAdjustment | StoredValues.Channels,
+            ClassifierMethods.Profile => StoredValues.Composite | StoredValues.Spearman | StoredValues.MarkerAdjustment,
             MarkerClassificationService.MarkerScorerMethod => StoredValues.Composite,
             _ => StoredValues.Composite | StoredValues.Spearman | StoredValues.Channels,
         };

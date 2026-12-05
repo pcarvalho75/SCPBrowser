@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 using SCPBrowser.Models;
 
 namespace SCPBrowser.Services
@@ -144,18 +146,43 @@ namespace SCPBrowser.Services
 
         private readonly Dictionary<string, HashSet<string>> _keptSets = new(StringComparer.Ordinal);
 
-        /// <summary>One line for exports and headers that must say the data were cleaned; empty when nothing changed.</summary>
+        /// <summary>
+        /// One line for exports that must say the data were cleaned: the rule, the blanks it used and the measurements
+        /// it removed, with numbers in invariant form whatever the machine's culture. Empty when nothing changed.
+        /// </summary>
         public string ShortNote()
         {
-            string description = Describe();
+            string description = Describe(CultureInfo.InvariantCulture);
             return description.Length == 0 ? string.Empty : "Negative controls: " + description;
+        }
+
+        /// <summary>
+        /// The short form for a plot header: the rule and the measurements it removed, or that blank runs were left
+        /// out; empty when the data are as loaded. Numbers in invariant form, since the header is saved with figures.
+        /// </summary>
+        public string HeaderTag()
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var parts = new List<string>();
+            if (Removes)
+                parts.Add(string.Format(inv, "background removed ({0}): {1:N0} of {2:N0} measurements",
+                    RuleText(Plan.Settings, inv), MeasurementsRemovedByFrequency + MeasurementsRemovedByIntensity, MeasurementsTotal));
+            if (ExcludedBlankRuns.Count > 0)
+                parts.Add(Removes ? string.Format(inv, "{0:N0} blank run(s) left out", ExcludedBlankRuns.Count) : "blank runs left out");
+            return string.Join(", ", parts);
         }
 
         /// <summary>The cleaned data; null when only the summary was asked for.</summary>
         public ProteomicsData? Cleaned { get; internal set; }
 
-        /// <summary>One line for status bars and reports.</summary>
-        public string Describe()
+        // Removal on, with at least one selected blank to estimate the background from.
+        private bool Removes => Plan.Settings.RemovesBackground && Plan.BlankRuns.Count > 0 && Plan.SelectedBlanks.Count > 0;
+
+        /// <summary>One line for status bars and reports, with numbers in the machine's culture.</summary>
+        public string Describe() => Describe(CultureInfo.CurrentCulture);
+
+        /// <summary>One line naming the rule, the blanks it used and what it removed, with numbers in <paramref name="culture"/>.</summary>
+        public string Describe(IFormatProvider culture)
         {
             var s = Plan.Settings;
             var parts = new List<string>();
@@ -167,18 +194,33 @@ namespace SCPBrowser.Services
                     parts.Add("background removal on, but no blank run is selected, so nothing is removed");
                 else
                 {
-                    var rules = new List<string>();
-                    if (s.UseFrequency) rules.Add($"found in at least {s.MinFraction:P0} of blanks");
-                    if (s.UseIntensity) rules.Add($"below {s.IntensityFactor:0.##}x the {(s.BlankLevel == BlankLevelStatistic.Max ? "max" : "median")} blank level");
-                    parts.Add($"background removal on ({string.Join(s.RequireBothRules ? " and " : " or ", rules)}; {Plan.SelectedBlanks.Count} blank run(s), " +
-                              $"{(s.PerPlate ? "per plate" : "whole project")}): " +
-                              $"{MeasurementsRemovedByFrequency + MeasurementsRemovedByIntensity:N0} of {MeasurementsTotal:N0} measurements removed, " +
-                              $"{ProteinsRemovedEverywhere} protein(s) left with no measurement");
+                    string byRule = s.UseFrequency && s.UseIntensity && !s.RequireBothRules
+                        ? string.Format(culture, " ({0:N0} by frequency, {1:N0} by intensity)", MeasurementsRemovedByFrequency, MeasurementsRemovedByIntensity)
+                        : "";
+                    parts.Add(string.Format(culture,
+                        "background removal on ({0}; {1:N0} blank run(s), {2}): {3:N0} of {4:N0} measurements removed{5}, {6:N0} protein(s) left with no measurement",
+                        RuleText(s, culture), Plan.SelectedBlanks.Count, s.PerPlate ? "per plate" : "whole project",
+                        MeasurementsRemovedByFrequency + MeasurementsRemovedByIntensity, MeasurementsTotal, byRule, ProteinsRemovedEverywhere));
                 }
             }
             if (ExcludedBlankRuns.Count > 0)
-                parts.Add($"{ExcludedBlankRuns.Count} blank run(s) left out of the analyses");
+                parts.Add(string.Format(culture, "{0:N0} blank run(s) left out of the analyses", ExcludedBlankRuns.Count));
             return string.Join("; ", parts);
+        }
+
+        /// <summary>
+        /// The removal rule in words, for example "found in at least 50% of blanks and below 2x the max blank level":
+        /// "and" when a measurement is removed only where both rules apply, "or" when either removes it.
+        /// </summary>
+        public static string RuleText(NegativeControlSettings s, IFormatProvider culture)
+        {
+            var rules = new List<string>();
+            if (s.UseFrequency)
+                rules.Add(string.Format(culture, "found in at least {0}% of blanks", (s.MinFraction * 100).ToString("0.##", culture)));
+            if (s.UseIntensity)
+                rules.Add(string.Format(culture, "below {0}x the {1} blank level", s.IntensityFactor.ToString("0.##", culture),
+                    s.BlankLevel == BlankLevelStatistic.Max ? "max" : "median"));
+            return string.Join(s.RequireBothRules ? " and " : " or ", rules);
         }
     }
 
@@ -230,6 +272,27 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class BackgroundRemovalService
     {
+        /// <summary>
+        /// The negative-control settings a new project starts with. Background removal stays off until the user switches
+        /// it on; once on, a measurement is removed only when its protein is found in at least half of the selected
+        /// blanks AND the measurement is below twice the protein's highest blank level, so a cell with clearly more of a
+        /// blank protein than any blank keeps it. A project with no saved negative-control settings (every project made
+        /// before this default) keeps the defaults of <see cref="NegativeControlSettings"/>: the frequency rule alone.
+        /// </summary>
+        public static NegativeControlSettings NewProjectSettings() => new()
+        {
+            RemovalEnabled = false,
+            UseFrequency = true,
+            MinFraction = 0.5,
+            UseIntensity = true,
+            IntensityFactor = 2,
+            RequireBothRules = true,
+            BlankLevel = BlankLevelStatistic.Max
+        };
+
+        /// <summary>Saves <see cref="NewProjectSettings"/> into a project that was just created.</summary>
+        public static Task SaveNewProjectSettingsAsync(ProjectDatabaseService db) => NewProjectSettings().SaveAsync(db);
+
         /// <summary>
         /// Works out the blank runs, the selected blanks and the background of every scope.
         /// </summary>

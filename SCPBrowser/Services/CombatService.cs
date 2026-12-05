@@ -31,6 +31,12 @@ namespace SCPBrowser.Services
             public int NumBatches { get; set; }
             public int NumSamples { get; set; }
             public int NumFeatures { get; set; }
+
+            /// <summary>
+            /// Features <see cref="ApplyOnObserved"/> returned unchanged: measured in fewer than two batches, or with
+            /// measured cells that cannot separate the covariate from the batches. Always 0 for <see cref="Apply"/>.
+            /// </summary>
+            public int FeaturesNotCorrected { get; set; }
         }
 
         /// <summary>
@@ -134,6 +140,297 @@ namespace SCPBrowser.Services
                 NumSamples = nSamples,
                 NumFeatures = nFeatures
             };
+        }
+
+        /// <summary>
+        /// ComBat estimated and applied on the measured entries only, as sva's ComBat does with missing values: each
+        /// feature's regression on the design, its pooled variance, the batch means and variances, the empirical Bayes
+        /// priors and the adjustment all use the samples where the feature was measured
+        /// (<paramref name="observed"/>). Unmeasured entries come back unchanged, for the caller to fill afterwards from
+        /// the corrected values. Filling first and correcting after pulls every batch mean toward the global mean, so
+        /// at 60% missing only about 40% of a batch offset is removed; estimated on measured entries the whole offset is.
+        /// With every entry measured the result equals <see cref="Apply(double[,], List{int}, List{int})"/> to rounding.
+        /// A feature measured in fewer than two batches, or whose measured samples cannot separate the covariate from
+        /// the batches, comes back unchanged and is counted in <see cref="ComBatResult.FeaturesNotCorrected"/>.
+        /// </summary>
+        /// <param name="data">Data matrix [Samples x Features]; only measured entries are read.</param>
+        /// <param name="observed">True where the entry was measured, same shape as <paramref name="data"/>.</param>
+        public ComBatResult ApplyOnObserved(double[,] data, bool[,] observed, List<int> batchLabels, List<int> biologicalCovariates = null)
+        {
+            if (data == null || observed == null)
+                return Fail("Data cannot be null.");
+            int nSamples = data.GetLength(0);
+            int nFeatures = data.GetLength(1);
+            if (observed.GetLength(0) != nSamples || observed.GetLength(1) != nFeatures)
+                return Fail("The measured-entry mask must match the data.");
+            if (batchLabels == null || batchLabels.Count != nSamples)
+                return Fail("Batch labels must match number of samples.");
+            if (biologicalCovariates != null && biologicalCovariates.Count != nSamples)
+                return Fail("Biological covariates must match number of samples.");
+            for (int i = 0; i < nSamples; i++)
+                for (int j = 0; j < nFeatures; j++)
+                    if (observed[i, j] && (double.IsNaN(data[i, j]) || double.IsInfinity(data[i, j])))
+                        return Fail("ComBat cannot use a measured value that is not a number.");
+
+            var uniqueBatches = batchLabels.Distinct().OrderBy(x => x).ToArray();
+            int nBatches = uniqueBatches.Length;
+            var corrected = (double[,])data.Clone();
+            if (nBatches < 2)
+            {
+                return new ComBatResult
+                {
+                    Success = true,
+                    CorrectedData = corrected,
+                    ErrorMessage = "Only one batch found, no correction applied.",
+                    NumBatches = 1,
+                    NumSamples = nSamples,
+                    NumFeatures = nFeatures
+                };
+            }
+
+            var batchOf = batchLabels.Select(l => Array.IndexOf(uniqueBatches, l)).ToArray();
+            var nPerBatch = new int[nBatches];
+            foreach (int b in batchOf) nPerBatch[b]++;
+
+            var design = BuildDesignMatrix(nSamples, batchLabels.ToArray(), uniqueBatches, biologicalCovariates?.ToArray());
+            int designRank = design.Rank();
+            if (designRank < design.ColumnCount)
+                return Fail($"Batch-correction design is rank-deficient (rank {designRank} of {design.ColumnCount} columns) - " +
+                            "the biological covariate is confounded with batch and cannot be separated from it.");
+            var x = design.ToArray();
+            int p = design.ColumnCount;
+
+            // Step 2 per feature, on its measured samples: regression, grand mean, pooled variance, standardised data.
+            var fits = new FeatureFit[nFeatures];
+            Parallel.For(0, nFeatures, f => fits[f] = FitMeasured(data, observed, f, x, p, batchOf, nBatches, nPerBatch));
+
+            // Step 3: batch means and variances of the standardised measured values.
+            var gammaHat = new double[nBatches, nFeatures];
+            var deltaHat = new double[nBatches, nFeatures];
+            var nMeasured = new int[nBatches, nFeatures];
+            for (int f = 0; f < nFeatures; f++)
+            {
+                var fit = fits[f];
+                if (fit == null) continue;
+                for (int b = 0; b < nBatches; b++)
+                {
+                    double sum = 0;
+                    int n = 0;
+                    foreach (int s in fit.Rows)
+                        if (batchOf[s] == b) { sum += fit.SData[s]; n++; }
+                    nMeasured[b, f] = n;
+                    if (n == 0) continue;
+                    double mean = sum / n;
+                    gammaHat[b, f] = mean;
+                    if (n < 2)
+                    {
+                        deltaHat[b, f] = 1.0;
+                        continue;
+                    }
+                    double sumSq = 0;
+                    foreach (int s in fit.Rows)
+                        if (batchOf[s] == b) { double d = fit.SData[s] - mean; sumSq += d * d; }
+                    deltaHat[b, f] = sumSq / (n - 1);
+                    if (deltaHat[b, f] < 1e-10) deltaHat[b, f] = 1e-10;
+                }
+            }
+
+            // Step 4: empirical Bayes per batch, over the features measured in it.
+            var gammaStar = new double[nBatches, nFeatures];
+            var deltaStar = new double[nBatches, nFeatures];
+            Parallel.For(0, nBatches, b => ShrinkMeasured(b, fits, batchOf, gammaHat, deltaHat, nMeasured, gammaStar, deltaStar, nFeatures));
+
+            // Step 5: adjust the measured entries.
+            int notCorrected = 0;
+            for (int f = 0; f < nFeatures; f++)
+            {
+                var fit = fits[f];
+                if (fit == null) { notCorrected++; continue; }
+                double sqrtVarPooled = Math.Sqrt(fit.VarPooled);
+                foreach (int s in fit.Rows)
+                {
+                    int b = batchOf[s];
+                    double sqrtDelta = Math.Sqrt(deltaStar[b, f]);
+                    if (sqrtDelta < 1e-10) sqrtDelta = 1e-10;
+                    double adjusted = (fit.SData[s] - gammaStar[b, f]) / sqrtDelta;
+                    corrected[s, f] = adjusted * sqrtVarPooled + fit.StandMean(s, x);
+                }
+            }
+
+            return new ComBatResult
+            {
+                Success = true,
+                CorrectedData = corrected,
+                NumBatches = nBatches,
+                NumSamples = nSamples,
+                NumFeatures = nFeatures,
+                FeaturesNotCorrected = notCorrected
+            };
+        }
+
+        // One feature's model on its measured samples.
+        private sealed class FeatureFit
+        {
+            public int[] Rows;            // measured samples, in sample order
+            public double[] SData;        // standardised value per sample (read at Rows only)
+            public double VarPooled;
+            public double GrandMean;
+            public int[] CovariateColumns; // design columns of covariate levels seen among the measured samples
+            public double[] CovariateCoefficients;
+
+            public double StandMean(int s, double[,] x)
+            {
+                double m = GrandMean;
+                for (int k = 0; k < CovariateColumns.Length; k++)
+                    m += x[s, CovariateColumns[k]] * CovariateCoefficients[k];
+                return m;
+            }
+        }
+
+        // Null when the feature cannot be corrected: measured in fewer than two batches, or a rank-deficient design.
+        private static FeatureFit FitMeasured(double[,] data, bool[,] observed, int f, double[,] x, int p, int[] batchOf,
+            int nBatches, int[] nPerBatch)
+        {
+            int nSamples = data.GetLength(0);
+            var rows = new List<int>();
+            for (int s = 0; s < nSamples; s++)
+                if (observed[s, f]) rows.Add(s);
+
+            var columns = new List<int>();
+            for (int c = 0; c < p; c++)
+            {
+                foreach (int s in rows)
+                    if (x[s, c] != 0) { columns.Add(c); break; }
+            }
+            var batchColumns = columns.Where(c => c < nBatches).ToList();
+            if (batchColumns.Count < 2)
+                return null;
+
+            var xf = Matrix<double>.Build.Dense(rows.Count, columns.Count);
+            var y = Vector<double>.Build.Dense(rows.Count);
+            for (int r = 0; r < rows.Count; r++)
+            {
+                for (int k = 0; k < columns.Count; k++)
+                    xf[r, k] = x[rows[r], columns[k]];
+                y[r] = data[rows[r], f];
+            }
+            var qr = xf.QR();
+            var diag = Enumerable.Range(0, columns.Count).Select(k => Math.Abs(qr.R[k, k])).ToArray();
+            if (diag.Length == 0 || diag.Min() <= 1e-10 * Math.Max(1.0, diag.Max()))
+                return null;
+            var coef = qr.Solve(y);
+
+            // Grand mean: batch coefficients weighted by batch size, over the batches the feature was measured in.
+            double weight = batchColumns.Sum(c => (double)nPerBatch[c]);
+            double grandMean = 0;
+            for (int k = 0; k < columns.Count; k++)
+                if (columns[k] < nBatches)
+                    grandMean += (nPerBatch[columns[k]] / weight) * coef[k];
+
+            var covariateColumns = new List<int>();
+            var covariateCoefficients = new List<double>();
+            for (int k = 0; k < columns.Count; k++)
+                if (columns[k] >= nBatches) { covariateColumns.Add(columns[k]); covariateCoefficients.Add(coef[k]); }
+
+            var fitted = xf * coef;
+            double sumSq = 0;
+            for (int r = 0; r < rows.Count; r++)
+            {
+                double res = y[r] - fitted[r];
+                sumSq += res * res;
+            }
+            double varPooled = sumSq / rows.Count;
+            if (varPooled < 1e-10) varPooled = 1e-10;
+
+            var fit = new FeatureFit
+            {
+                Rows = rows.ToArray(),
+                SData = new double[nSamples],
+                VarPooled = varPooled,
+                GrandMean = grandMean,
+                CovariateColumns = covariateColumns.ToArray(),
+                CovariateCoefficients = covariateCoefficients.ToArray()
+            };
+            double sqrtVar = Math.Sqrt(varPooled);
+            foreach (int s in fit.Rows)
+                fit.SData[s] = (data[s, f] - fit.StandMean(s, x)) / sqrtVar;
+            return fit;
+        }
+
+        // Priors from the batch's estimates over the features measured in it, then the iterative posterior means with
+        // each feature's own number of measured samples in the batch.
+        private static void ShrinkMeasured(int b, FeatureFit[] fits, int[] batchOf, double[,] gammaHat, double[,] deltaHat,
+            int[,] nMeasured, double[,] gammaStar, double[,] deltaStar, int nFeatures)
+        {
+            var features = Enumerable.Range(0, nFeatures).Where(f => fits[f] != null && nMeasured[b, f] > 0).ToArray();
+            int m = features.Length;
+            if (m == 0)
+                return;
+
+            double gammaBar = features.Sum(f => gammaHat[b, f]) / m;
+            double t2 = m > 1 ? features.Sum(f => (gammaHat[b, f] - gammaBar) * (gammaHat[b, f] - gammaBar)) / (m - 1) : 0;
+            if (t2 < 1e-10) t2 = 1e-10;
+            double deltaMean = features.Sum(f => deltaHat[b, f]) / m;
+            double deltaVar = m > 1 ? features.Sum(f => (deltaHat[b, f] - deltaMean) * (deltaHat[b, f] - deltaMean)) / (m - 1) : 0;
+            if (deltaVar < 1e-10) deltaVar = 1e-10;
+            double aPrior = (2 * deltaVar + deltaMean * deltaMean) / deltaVar;
+            double bPrior = (deltaMean * deltaVar + deltaMean * deltaMean * deltaMean) / deltaVar;
+
+            var gOld = new double[m];
+            var dOld = new double[m];
+            var gNew = new double[m];
+            var dNew = new double[m];
+            for (int k = 0; k < m; k++)
+            {
+                gOld[k] = gammaHat[b, features[k]];
+                dOld[k] = deltaHat[b, features[k]];
+            }
+
+            for (int iter = 0; iter < MaxIterations; iter++)
+            {
+                for (int k = 0; k < m; k++)
+                {
+                    int f = features[k];
+                    int n = nMeasured[b, f];
+                    gNew[k] = (t2 * n * gammaHat[b, f] + dOld[k] * gammaBar) / (t2 * n + dOld[k]);
+                }
+                for (int k = 0; k < m; k++)
+                {
+                    int f = features[k];
+                    var fit = fits[f];
+                    double sumSq = 0;
+                    foreach (int s in fit.Rows)
+                        if (batchOf[s] == b) { double d = fit.SData[s] - gNew[k]; sumSq += d * d; }
+                    dNew[k] = (0.5 * sumSq + bPrior) / (nMeasured[b, f] / 2.0 + aPrior - 1.0);
+                    if (dNew[k] < 1e-10) dNew[k] = 1e-10;
+                }
+
+                double maxGammaChange = 0;
+                double maxDeltaChange = 0;
+                for (int k = 0; k < m; k++)
+                {
+                    if (Math.Abs(gOld[k]) > 1e-10)
+                    {
+                        double rel = Math.Abs(gNew[k] - gOld[k]) / Math.Abs(gOld[k]);
+                        if (rel > maxGammaChange) maxGammaChange = rel;
+                    }
+                    if (Math.Abs(dOld[k]) > 1e-10)
+                    {
+                        double rel = Math.Abs(dNew[k] - dOld[k]) / Math.Abs(dOld[k]);
+                        if (rel > maxDeltaChange) maxDeltaChange = rel;
+                    }
+                }
+                if (Math.Max(maxGammaChange, maxDeltaChange) < ConvergenceThreshold)
+                    break;
+                Array.Copy(gNew, gOld, m);
+                Array.Copy(dNew, dOld, m);
+            }
+
+            for (int k = 0; k < m; k++)
+            {
+                gammaStar[b, features[k]] = gNew[k];
+                deltaStar[b, features[k]] = dNew[k];
+            }
         }
 
         /// <summary>

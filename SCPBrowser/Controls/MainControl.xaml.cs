@@ -690,15 +690,6 @@ namespace SCPBrowser
             // Store in memory for future use
             _cellTypePredictions = predictions;
 
-            // =================================================================
-            // === ADD THESE TWO LINES TO CALL THE DEBUG METHOD ===
-            var firstRunName = proteomicsData.RawFileNames.FirstOrDefault();
-            if (firstRunName != null)
-            {
-                _cellTypeClassificationManager.DiagnoseProteinGeneMapping(proteomicsData, firstRunName);
-            }
-            // =================================================================
-
             return predictions;
         }
 
@@ -741,6 +732,9 @@ namespace SCPBrowser
         {
             ProteinHistogram.SetExcludedRuns(excludedRuns);
         }
+
+        /// <summary>The runs the contaminant-ratio cutoff leaves out, and the cutoff, for the histogram to grey and explain.</summary>
+        public void SetContaminantExclusions(IEnumerable<string> runs, double cutoff) => ProteinHistogram.SetContaminantExclusions(runs, cutoff);
 
         /// <summary>
         /// What the Protein Groups tab shows: its per-run bar chart (the runs, the bars greyed out, plates and plate

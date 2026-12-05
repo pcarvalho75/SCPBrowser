@@ -263,17 +263,113 @@ namespace SCPBrowser
 
             int currentRun = 0;
             int totalRuns = proteomicsData.TotalRawFiles;
+            var overlap = new GeneOverlap(ReferenceGenes());
 
             foreach (var runName in proteomicsData.RawFileNames)
             {
                 currentRun++;
                 progressReporter?.ReportProgress($"Classifying run {currentRun} of {totalRuns}: {runName}");
 
-                var prediction = PredictCellTypeForRun(proteomicsData, runName, keyMarkers, excludedCellTypes, priorWeights);
-                predictions[runName] = prediction;
+                if (!IsLoaded || _classifier == null || string.IsNullOrEmpty(runName))
+                {
+                    predictions[runName] = new CellTypePredictionResult();
+                    continue;
+                }
+
+                var proteinAbundances = ExtractProteinAbundances(proteomicsData, runName);
+                overlap.Add(proteinAbundances.Keys);
+                predictions[runName] = _classifier.PredictCellType(proteinAbundances, keyMarkers, excludedCellTypes, priorWeights);
             }
 
+            // Labels from a reference that shares too few genes with the data mean nothing, so none is returned.
+            overlap.ThrowIfTooSmall();
             return predictions;
+        }
+
+        /// <summary>Every gene of the loaded reference, compared with the shared gene-name comparer.</summary>
+        private HashSet<string> ReferenceGenes()
+        {
+            var genes = new HashSet<string>(GeneNameUtility.Comparer);
+            if (_database?.CellTypeProfiles == null) return genes;
+            foreach (var profile in _database.CellTypeProfiles.Values)
+                foreach (var gene in profile.MedianExpression.Keys)
+                    genes.Add(gene);
+            return genes;
+        }
+
+        /// <summary>
+        /// How many of each cell's genes the loaded reference knows. A cell has enough when at least
+        /// <see cref="MinGenesInReference"/> of its genes, and at least 30% of them, are in the reference.
+        /// Classification stops when most cells (the median cell) do not have enough: the reference then names its
+        /// features differently from the data (accessions against gene names, another species), and every label
+        /// would rest on a handful of genes. Cells with no detected gene take no part in the count.
+        /// </summary>
+        public sealed class GeneOverlap
+        {
+            public const int MinGenesInReference = 50;
+            public const int MinPercentInReference = 30;
+
+            private readonly HashSet<string> _referenceGenes;
+            private readonly List<(int genes, int inReference)> _cells = new();
+            private List<string> _dataExamples;
+
+            public GeneOverlap(HashSet<string> referenceGenes) => _referenceGenes = referenceGenes;
+
+            /// <summary>True when <paramref name="inReference"/> of a cell's <paramref name="genes"/> are enough.</summary>
+            public static bool IsEnough(int genes, int inReference) =>
+                inReference >= MinGenesInReference && inReference * 100L >= MinPercentInReference * (long)genes;
+
+            /// <summary>Records one cell's detected genes.</summary>
+            public void Add(IEnumerable<string> cellGenes)
+            {
+                int genes = 0, inReference = 0;
+                List<string> missing = _dataExamples == null ? new List<string>() : null;
+                foreach (var gene in cellGenes)
+                {
+                    genes++;
+                    if (_referenceGenes.Contains(gene)) inReference++;
+                    else missing?.Add(gene);
+                }
+                if (genes == 0) return;
+                _cells.Add((genes, inReference));
+                _dataExamples ??= missing.OrderBy(g => g, StringComparer.Ordinal).Take(3).ToList();
+            }
+
+            /// <summary>True when at least half of the cells with genes have enough of them in the reference.</summary>
+            public bool IsEnoughForMostCells => _cells.Count == 0 || _cells.Count(c => IsEnough(c.genes, c.inReference)) * 2 >= _cells.Count;
+
+            public void ThrowIfTooSmall()
+            {
+                if (IsEnoughForMostCells) return;
+
+                int genes = Median(_cells.Select(c => c.genes));
+                int inReference = Median(_cells.Select(c => c.inReference));
+                int percent = (int)Math.Round(100.0 * Median(_cells.Select(c => (double)c.inReference / c.genes)));
+                var referenceExamples = _referenceGenes.OrderBy(g => g, StringComparer.Ordinal).Take(3).ToList();
+
+                var message = new System.Text.StringBuilder();
+                message.AppendLine("Classification stopped: the reference shares too few genes with the data, so no cell was labelled.");
+                message.AppendLine();
+                message.AppendLine($"In the median cell, {inReference} of {genes} detected genes ({percent}%) are in the reference. " +
+                                   $"At least {MinGenesInReference} genes and {MinPercentInReference}% of a cell's genes are needed.");
+                if (_dataExamples?.Count > 0 && referenceExamples.Count > 0)
+                    message.AppendLine($"Names in the data look like {string.Join(", ", _dataExamples)}; names in the reference look like {string.Join(", ", referenceExamples)}.");
+                message.AppendLine();
+                message.Append("The reference may name proteins by accession while the data uses gene names (or the other way round), or come from another species.");
+                throw new GeneOverlapException(message.ToString());
+            }
+
+            private static int Median(IEnumerable<int> values)
+            {
+                var sorted = values.OrderBy(v => v).ToList();
+                return sorted.Count == 0 ? 0 : sorted[(sorted.Count - 1) / 2];
+            }
+
+            private static double Median(IEnumerable<double> values)
+            {
+                var sorted = values.OrderBy(v => v).ToList();
+                return sorted.Count == 0 ? 0 : sorted[(sorted.Count - 1) / 2];
+            }
         }
 
         /// <summary>
@@ -308,19 +404,9 @@ namespace SCPBrowser
             var cellTypes = _database.CellTypeProfiles.Keys.OrderBy(ct => ct).ToList();
             var colorMap = new Dictionary<string, System.Windows.Media.Color>();
 
-            // Curated hues that avoid yellow (poor contrast on white/light backgrounds).
-            // Hue 60° (yellow) is replaced by 25° (orange).
+            var palette = CellTypePalette(cellTypes.Count);
             for (int i = 0; i < cellTypes.Count; i++)
-            {
-                var hue = (i * 360.0 / cellTypes.Count) % 360;
-
-                // Shift yellow range (45–75°) to dark purple (~280°)
-                if (hue >= 45 && hue <= 75)
-                    hue = 280;
-
-                var color = ColorFromHSV(hue, 0.7, 0.9);
-                colorMap[cellTypes[i]] = color;
-            }
+                colorMap[cellTypes[i]] = palette[i];
 
             // Add Undetermined as grey
             colorMap["Undetermined"] = System.Windows.Media.Color.FromRgb(180, 180, 180);
@@ -375,10 +461,43 @@ namespace SCPBrowser
             return abundances;
         }
 
+        /// <summary>Most hues in one tier of <see cref="CellTypePalette"/>; more types add a darker, then a lighter tier.</summary>
+        private const int HuesPerTier = 10;
+
+        /// <summary>Saturation and value of each tier: the usual shade, a darker one and a lighter one.</summary>
+        private static readonly (double saturation, double value)[] PaletteTiers = { (0.70, 0.90), (0.90, 0.62), (0.42, 0.98) };
+
+        /// <summary>
+        /// Colours for <paramref name="count"/> cell types, in order. Hues are spread evenly round the colour wheel from
+        /// red, leaving out yellow (40 to 80 degrees), which reads poorly on white. Up to ten types share one tier;
+        /// beyond that the types are split evenly over tiers of the usual, a darker and a lighter shade, and each tier's
+        /// hues are offset so that no two types share a hue. The colours are distinct from each other and from the
+        /// "Undetermined" grey for every count up to 30.
+        /// </summary>
+        public static IReadOnlyList<System.Windows.Media.Color> CellTypePalette(int count)
+        {
+            var colours = new List<System.Windows.Media.Color>(Math.Max(0, count));
+            if (count <= 0) return colours;
+
+            int tiers = (count + HuesPerTier - 1) / HuesPerTier;
+            int huesPerTier = (count + tiers - 1) / tiers;
+            for (int i = 0; i < count; i++)
+            {
+                int tier = i / huesPerTier, slot = i % huesPerTier;
+                var (saturation, value) = PaletteTiers[tier % PaletteTiers.Length];
+                // Position on the 320 degrees of the wheel that are not yellow; the tier offset puts its hues between
+                // the hues of the tiers before it.
+                double position = (slot + (double)tier / tiers) / huesPerTier * 320.0;
+                double hue = position < 40.0 ? position : position + 40.0;
+                colours.Add(ColorFromHSV(hue, saturation, value));
+            }
+            return colours;
+        }
+
         /// <summary>
         /// Converts HSV color space to RGB
         /// </summary>
-        private System.Windows.Media.Color ColorFromHSV(double hue, double saturation, double value)
+        private static System.Windows.Media.Color ColorFromHSV(double hue, double saturation, double value)
         {
             int hi = Convert.ToInt32(Math.Floor(hue / 60)) % 6;
             double f = hue / 60 - Math.Floor(hue / 60);
@@ -645,7 +764,8 @@ namespace SCPBrowser
                 "KeyMarkerAdjustment",
                 "PriorAdjustment",
                 "ProteinsDetected",
-                "GenesMatched"
+                "GenesMatched",
+                "GeneOverlap"
             };
 
             // Add score columns for each cell type
@@ -686,6 +806,7 @@ namespace SCPBrowser
                 // a new scorer cannot silently start exporting fabricated metrics.
                 bool standard = string.Equals(result.ScorerMethod, "Standard", StringComparison.OrdinalIgnoreCase);
                 bool quant = !standard;
+                int genesMatched = CountGenesMatchingDatabase(proteinAbundances);
 
                 // Numbers go out with an invariant decimal point: this is a machine-readable export, and on a
                 // comma-decimal locale pandas/R would silently read every metric column as text or NaN.
@@ -702,7 +823,11 @@ namespace SCPBrowser
                     result.TopScore?.KeyMarkerAdjustment.ToString("F3", CultureInfo.InvariantCulture) ?? "",
                     result.TopScore?.PriorAdjustment.ToString("F3", CultureInfo.InvariantCulture) ?? "",
                     proteinAbundances.Count.ToString(),
-                    CountGenesMatchingDatabase(proteinAbundances).ToString()
+                    genesMatched.ToString(),
+                    // Share of the cell's genes that are in the reference (see GeneOverlap for the rule it feeds).
+                    proteinAbundances.Count > 0
+                        ? ((double)genesMatched / proteinAbundances.Count).ToString("F4", CultureInfo.InvariantCulture)
+                        : ""
                 };
 
                 // Add scores for each cell type
@@ -861,5 +986,14 @@ namespace SCPBrowser
 
             progress?.ReportProgress($"Exported gene presence for {allGenes.Count} genes across {cellTypes.Count} cell types");
         }
+    }
+
+    /// <summary>
+    /// Classification was stopped because the reference shares too few genes with the data; the message says how
+    /// many, gives example names from both sides and names the likely causes.
+    /// </summary>
+    public sealed class GeneOverlapException : InvalidOperationException
+    {
+        public GeneOverlapException(string message) : base(message) { }
     }
 }

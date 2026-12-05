@@ -32,7 +32,7 @@ namespace SCPBrowser
 
         /// <summary>
         /// When true the underlying data is a gene × sample matrix (no peptide/precursor dimension), so the axis
-        /// titles read "Proteins" / "Total Intensity" instead of "Peptides" / "Total Ion Current".
+        /// titles read "Proteins" / "Total Intensity" instead of "Peptides" / "Summed Precursor Quantity".
         /// </summary>
         public bool IsGeneMatrix { get; set; }
 
@@ -241,7 +241,9 @@ namespace SCPBrowser
             Canvas.SetTop(xLabel, canvasHeight - 20);
             canvas.Children.Add(xLabel);
 
-            string yBase = IsGeneMatrix ? "Total Intensity" : "Total Ion Current (MS1 Area)";
+            // The Y value of a run is the sum of DIA-NN's Precursor.Quantity over its passing precursors
+            // (ParquetDataService, ColumnMapping.DefaultQuantityColumn): neither a total ion current nor an MS1 area.
+            string yBase = IsGeneMatrix ? "Total Intensity" : "Summed Precursor Quantity";
             var yLabel = new TextBlock
             {
                 Text = _useLogLog ? $"{yBase} [Log Scale]" : yBase,

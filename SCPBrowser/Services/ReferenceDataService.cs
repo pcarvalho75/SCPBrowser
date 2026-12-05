@@ -615,36 +615,11 @@ namespace SCPBrowser.Services
                         ProteomicsData proteomicsData,
                         Dictionary<string, string> runCellTypeMap)
                     {
-                        // Step 1: For each run, extract gene → log2(intensity+1) 
-                        var runGeneAbundances = new Dictionary<string, Dictionary<string, double>>();
-
-                        foreach (var runName in runCellTypeMap.Keys)
-                        {
-                            // Same gene-name rule as the classifiers: names that differ only in case are one gene,
-                            // and the larger abundance is kept, as for two protein groups of the same gene.
-                            var abundances = new Dictionary<string, double>(GeneNameUtility.Comparer);
-
-                            foreach (var proteinGroup in proteomicsData.ProteinQuantMatrix.Keys)
-                            {
-                                if (!proteomicsData.ProteinQuantMatrix[proteinGroup].TryGetValue(runName, out double intensity))
-                                    continue;
-                                if (intensity <= 0)
-                                    continue;
-
-                                double logValue = Math.Log2(intensity + 1);
-
-                                var geneNames = GeneNameUtility.ExtractGeneNames(proteomicsData, proteinGroup);
-                                foreach (var geneName in geneNames)
-                                {
-                                    if (!abundances.ContainsKey(geneName))
-                                        abundances[geneName] = logValue;
-                                    else
-                                        abundances[geneName] = Math.Max(abundances[geneName], logValue);
-                                }
-                            }
-
-                            runGeneAbundances[runName] = abundances;
-                        }
+                        // Step 1: For each run, gene -> log2(intensity+1), built in one pass with the same rules as
+                        // the classifiers (a value above zero counts; names that differ only in case are one gene and
+                        // the larger value is kept, as for two protein groups of the same gene).
+                        var runGeneAbundances = CellTypeClassificationManager.ExtractGeneAbundances(
+                            proteomicsData, runCellTypeMap.Keys, intensity => Math.Log2(intensity + 1));
 
                         // Step 2: Collect all gene names across all runs
                         var allGenes = runGeneAbundances.Values

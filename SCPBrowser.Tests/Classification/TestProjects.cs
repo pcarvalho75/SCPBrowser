@@ -27,6 +27,43 @@ public static class TestProjects
         return path;
     }
 
+    /// <summary>
+    /// Registers <paramref name="runs"/> in the project as the runs of one plate and one import (import 1), so that
+    /// classifications of those runs can be stored, and sets the project's classification method.
+    /// </summary>
+    public static async Task AddRunsAsync(string path, IEnumerable<string> runs, string classificationMethod)
+    {
+        using (var connection = new SqliteConnection($"Data Source={path}"))
+        {
+            await connection.OpenAsync();
+            using var tx = connection.BeginTransaction();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = tx;
+                command.CommandText = @"
+                    INSERT INTO plates (project_id, plate_name) VALUES ((SELECT project_id FROM project_info LIMIT 1), 'Plate 1');
+                    INSERT INTO parquet_imports (plate_id, file_name, file_hash, import_timestamp, row_count, protein_count, cell_count, column_mapping)
+                        VALUES (last_insert_rowid(), 'test.parquet', 'test', '2026-12-05', 0, 0, 0, '{}');";
+                await command.ExecuteNonQueryAsync();
+            }
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = tx;
+                command.CommandText = @"INSERT INTO raw_files (import_id, plate_id, raw_file_name)
+                    VALUES ((SELECT MAX(import_id) FROM parquet_imports), (SELECT MAX(plate_id) FROM plates), @run)";
+                var name = command.Parameters.Add("@run", SqliteType.Text);
+                foreach (var run in runs)
+                {
+                    name.Value = run;
+                    await command.ExecuteNonQueryAsync();
+                }
+            }
+            await tx.CommitAsync();
+        }
+        await new ProjectDatabaseService(path).SetSettingAsync("classification_method", classificationMethod);
+        SqliteConnection.ClearAllPools();
+    }
+
     /// <summary>Gene name of gene number <paramref name="i"/> in the synthetic data sets.</summary>
     public static string Gene(int i) => $"GENE{i:D4}";
 

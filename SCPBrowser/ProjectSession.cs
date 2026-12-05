@@ -43,5 +43,11 @@ namespace SCPBrowser
 
         /// <summary>True once the open has read the project's information; the window counts the project as open from then on.</summary>
         public bool IsOpen { get; set; }
+
+        /// <summary>
+        /// The cell-type labels of this project's runs that every view shows and exports, from the profile classifier or
+        /// the marker classifier, keyed by run; null until the project's cells are classified.
+        /// </summary>
+        public Dictionary<string, CellTypePredictionResult>? Predictions { get; set; }
     }
 }

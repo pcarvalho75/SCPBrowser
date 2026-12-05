@@ -21,7 +21,10 @@ namespace SCPBrowser
     {
         private ProteomicsData _currentData;
         private bool _isInitialized = false;
+        // The labels as shown: derived from _storedPredictions at the current confidence threshold, never edited in place.
         private Dictionary<string, CellTypePredictionResult> _cellTypePredictions;
+        // The labels as classified, handed in by SetCellTypePredictions and never changed here.
+        private Dictionary<string, CellTypePredictionResult> _storedPredictions;
         private Dictionary<string, Color> _cellTypeColorMap;
         private Dictionary<string, RunGoEnrichmentResult> _goEnrichmentResults;
         private Dictionary<string, Color> _goTermColorMap;
@@ -1075,6 +1078,7 @@ namespace SCPBrowser
 
         public void SetCellTypePredictions(Dictionary<string, CellTypePredictionResult> predictions, Dictionary<string, Color> colorMap, bool selectCellTypeMode = false)
         {
+            _storedPredictions = predictions;
             _cellTypePredictions = predictions;
             _cellTypeColorMap = colorMap;
             bool hasPredictions = predictions != null && predictions.Count > 0;
@@ -1209,20 +1213,9 @@ namespace SCPBrowser
 
         private void ApplyConfidenceThreshold(double threshold)
         {
-            foreach (var kvp in _cellTypePredictions)
-            {
-                var prediction = kvp.Value;
-                if (prediction.Scores != null && prediction.Scores.Count > 0)
-                {
-                    string originalTop = prediction.Scores.First().Key;
-                    if (originalTop != "Undetermined")
-                        prediction.TopCellType = originalTop;
-                }
-                if (ClassifierMethods.ConfidenceThresholdApplies(prediction.ScorerMethod) && prediction.Confidence < threshold)
-                {
-                    prediction.TopCellType = "Undetermined";
-                }
-            }
+            // A view derived from the stored labels: the stored results are never relabelled, so a later, lower threshold
+            // shows every cell with its classified type again.
+            _cellTypePredictions = ConfidenceThresholdView.Apply(_storedPredictions, threshold);
 
             var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             if (selectedItem?.Tag?.ToString() == "CellType")

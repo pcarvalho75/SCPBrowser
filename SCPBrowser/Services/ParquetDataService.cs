@@ -966,12 +966,60 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<string> GetImportedFileNameByHashAsync(string fileHash)
         {
+            return await GetImportedFileNameByHashAsync(fileHash, exceptImportId: null);
+        }
+
+        /// <summary>
+        /// As <see cref="GetImportedFileNameByHashAsync(string)"/>, leaving out the import <paramref name="exceptImportId"/>
+        /// (the one an importer is about to replace with the same content).
+        /// </summary>
+        public async Task<string> GetImportedFileNameByHashAsync(string fileHash, int? exceptImportId)
+        {
             if (string.IsNullOrEmpty(fileHash))
                 return null;
 
             return await ExecuteScalarAsync<string>(
-                "SELECT file_name FROM parquet_imports WHERE file_hash = @fileHash LIMIT 1",
-                cmd => cmd.Parameters.AddWithValue("@fileHash", fileHash));
+                "SELECT file_name FROM parquet_imports WHERE file_hash = @fileHash AND import_id != @except LIMIT 1",
+                cmd =>
+                {
+                    cmd.Parameters.AddWithValue("@fileHash", fileHash);
+                    cmd.Parameters.AddWithValue("@except", exceptImportId ?? -1);
+                });
+        }
+
+        /// <summary>
+        /// The id of the import of this content, or, when no import has this hash, of an import of this file name
+        /// (rows written before hashes were recorded). Null when neither is in the project. The same order as the
+        /// importer's own check, so the import found is the one the user was asked about.
+        /// </summary>
+        public async Task<int?> FindImportIdAsync(string fileHash, string fileName)
+        {
+            if (!string.IsNullOrEmpty(fileHash))
+            {
+                var byHash = await QueryAsync(
+                    "SELECT import_id FROM parquet_imports WHERE file_hash = @fileHash LIMIT 1",
+                    reader => reader.GetInt32(0),
+                    cmd => cmd.Parameters.AddWithValue("@fileHash", fileHash));
+                if (byHash.Count > 0)
+                    return byHash[0];
+            }
+            if (string.IsNullOrEmpty(fileName))
+                return null;
+            var byName = await QueryAsync(
+                "SELECT import_id FROM parquet_imports WHERE file_name = @fileName LIMIT 1",
+                reader => reader.GetInt32(0),
+                cmd => cmd.Parameters.AddWithValue("@fileName", fileName));
+            return byName.Count > 0 ? byName[0] : null;
+        }
+
+        /// <summary>The run names one import registered in raw_files.</summary>
+        public async Task<HashSet<string>> GetRawFileNamesOfImportAsync(int importId)
+        {
+            var list = await QueryAsync(
+                "SELECT raw_file_name FROM raw_files WHERE import_id = @importId",
+                reader => reader.GetString(0),
+                cmd => cmd.Parameters.AddWithValue("@importId", importId));
+            return new HashSet<string>(list, StringComparer.Ordinal);
         }
 
         /// <summary>
@@ -983,6 +1031,17 @@ namespace SCPBrowser.Services
             var list = await QueryAsync(
                 "SELECT raw_file_name FROM raw_files",
                 reader => reader.GetString(0));
+
+            return new HashSet<string>(list, StringComparer.Ordinal);
+        }
+
+        /// <summary>Every run name registered in raw_files by imports other than <paramref name="exceptImportId"/>.</summary>
+        public async Task<HashSet<string>> GetAllRawFileNamesAsync(int exceptImportId)
+        {
+            var list = await QueryAsync(
+                "SELECT raw_file_name FROM raw_files WHERE import_id != @importId",
+                reader => reader.GetString(0),
+                cmd => cmd.Parameters.AddWithValue("@importId", exceptImportId));
 
             return new HashSet<string>(list, StringComparer.Ordinal);
         }

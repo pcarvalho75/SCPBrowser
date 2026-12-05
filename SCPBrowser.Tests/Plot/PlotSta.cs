@@ -8,14 +8,22 @@ using System.Windows.Threading;
 namespace SCPBrowser.Tests.Plot
 {
     /// <summary>
-    /// Runs WPF test bodies on a fresh STA thread. The Explorer's XAML takes two toolbar styles from the application
+    /// Runs WPF test bodies on a fresh STA thread, one body at a time: loading XAML (InitializeComponent) on two threads
+    /// at once fails inside WPF's resource package. The Explorer's XAML takes two toolbar styles from the application
     /// resources, so a bare Application carrying stand-ins for them is created once per process.
     /// </summary>
     internal static class PlotSta
     {
         private static readonly object AppLock = new();
+        private static readonly object RunLock = new();
 
         public static void Run(Action body)
+        {
+            lock (RunLock)
+                RunAlone(body);
+        }
+
+        private static void RunAlone(Action body)
         {
             ExceptionDispatchInfo failure = null;
             var thread = new Thread(() =>

@@ -37,6 +37,15 @@ namespace SCPBrowser.Services
             Random
         }
 
+        /// <summary>A candidate profile score judged in place of Standard or QScore (see <see cref="ProfileScores"/>).</summary>
+        public enum CandidateScorer
+        {
+            /// <summary>No candidate: Standard or QScore, as <see cref="Options.UseQuantitativeScorer"/> says.</summary>
+            None,
+            /// <summary><see cref="ProfileScores.PerProteinLog"/>: Pearson on log2, the across-class mean removed per protein.</summary>
+            PerProteinLog
+        }
+
         public sealed class Options
         {
             /// <summary>Conditions to benchmark. Null/empty = every condition present in the data.</summary>
@@ -80,6 +89,9 @@ namespace SCPBrowser.Services
             public double SubsetFraction { get; set; } = 0.5;
 
             // ---- Stress options. The defaults leave the evaluation exactly as it is. --------------------------------
+
+            /// <summary>A candidate profile score to judge instead of Standard or QScore; None runs those.</summary>
+            public CandidateScorer Candidate { get; set; } = CandidateScorer.None;
 
             /// <summary>How each scored cell is cut before scoring (every scored cell: folds, LOOCV, learning curve).</summary>
             public QueryCutMode QueryCut { get; set; } = QueryCutMode.None;
@@ -263,6 +275,8 @@ namespace SCPBrowser.Services
             public int LoocvTotal { get; set; }
             public double LoocvCiLow { get; set; }
             public double LoocvCiHigh { get; set; }
+            /// <summary>Every leave-one-out prediction (Repeat = -1), for per-channel and per-cell analysis.</summary>
+            public List<CellPrediction> LoocvPerCell { get; set; } = new List<CellPrediction>();
             public List<LearningCurvePoint> LearningCurve { get; set; } = new List<LearningCurvePoint>();
 
             /// <summary>run → fraction of protein-subsets agreeing with that cell's modal call.</summary>
@@ -302,8 +316,10 @@ namespace SCPBrowser.Services
             {
                 Labels = labels,
                 TotalCells = labelMap.Count,
-                IsQuantitativeScorer = options.UseQuantitativeScorer,
-                ScorerName = options.UseQuantitativeScorer
+                IsQuantitativeScorer = options.UseQuantitativeScorer && options.Candidate == CandidateScorer.None,
+                ScorerName = options.Candidate == CandidateScorer.PerProteinLog
+                    ? "Per-protein log score (Pearson on log2, across-class mean removed per protein; candidate)"
+                    : options.UseQuantitativeScorer
                     ? "QScore classifier (margin specificity + AUROC + detection likelihood, product-of-experts fusion)"
                     : "Standard 4-metric (Spearman + specificity + enrichment + coverage, arithmetic mean)",
                 ChannelNames = options.UseQuantitativeScorer
@@ -394,6 +410,7 @@ namespace SCPBrowser.Services
                     var trainMap = labelMap.Where(kv => !string.Equals(kv.Key, run, StringComparison.OrdinalIgnoreCase))
                                            .ToDictionary(kv => kv.Key, kv => kv.Value);
                     var preds = ScoreCells(data, trainMap, testRuns, labelMap, -1, -1, report, null, options.MinPercentExpressing, data, options);
+                    report.LoocvPerCell.AddRange(preds);
                     foreach (var p in preds) { n++; if (p.Correct) correct++; }
                 }
                 report.LoocvCorrect = correct;
@@ -523,7 +540,8 @@ namespace SCPBrowser.Services
             ProteomicsData dataForCalibration = null,
             Options optionsForCalibration = null)
         {
-            bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true;
+            var candidate = optionsForCalibration?.Candidate ?? CandidateScorer.None;
+            bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None;
             var results = new List<CellPrediction>();
 
             var refService = new ReferenceDataService();
@@ -564,7 +582,7 @@ namespace SCPBrowser.Services
                 // calls Hypergeometric(N, K, n) with n = ALL detected genes and N = reference universe. n > N is
                 // mathematically undefined and Math.NET throws (no try/catch upstream). The quantitative scorer has
                 // no such call and is safe at any gene count, so only skip on the Standard path.
-                if (!useQuant && abundances.Count > universeSize)
+                if (!useQuant && candidate == CandidateScorer.None && abundances.Count > universeSize)
                 {
                     report.SkippedNGreaterThanN++;
                     continue;
@@ -572,7 +590,28 @@ namespace SCPBrowser.Services
 
                 CellPrediction cp;
 
-                if (useQuant)
+                if (candidate == CandidateScorer.PerProteinLog)
+                {
+                    // Highest score wins; equal scores go to the first class name.
+                    var scores = ProfileScores.PerProteinLog(db, abundances);
+                    var top = scores.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).First();
+                    cp = new CellPrediction
+                    {
+                        RunName = run,
+                        TrueLabel = labelMap.TryGetValue(run, out var tc) ? tc : "",
+                        PredictedLabel = top.Key,
+                        Repeat = repeat,
+                        Fold = fold,
+                        TopProbability = top.Value,
+                        DetectedGenes = abundances.Count
+                    };
+                    foreach (var kv in scores)
+                    {
+                        cp.ClassScores[kv.Key] = kv.Value;
+                        cp.RawMetrics[kv.Key] = new[] { kv.Value };
+                    }
+                }
+                else if (useQuant)
                 {
                     var qr = quant.Score(abundances);
                     if (qr?.TopClass == null) continue;
@@ -1020,7 +1059,7 @@ namespace SCPBrowser.Services
         public static List<ChannelStat> ChannelStats(Report report)
         {
             var result = new List<ChannelStat>();
-            var single = report.PerCell.Where(p => p.Repeat == 0 && p.RawMetrics.Count > 0).ToList();
+            var single = report.PerCell.Where(p => p.Repeat == 0 && HasFourChannels(p)).ToList();
             if (single.Count == 0) return result;
 
             var spread = new List<double>[4];
@@ -1079,7 +1118,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public static string AnalyzeChannelCombinations(Report report)
         {
-            var preds = report.PerCell.Where(p => p.RawMetrics.Count > 0).ToList();
+            var preds = report.PerCell.Where(HasFourChannels).ToList();
             if (preds.Count == 0) return "(no raw metrics captured)";
 
             string[] names = report.ChannelNames;
@@ -1128,10 +1167,13 @@ namespace SCPBrowser.Services
 
         /// <summary>Structured channel-combination sweep — the data behind the ablation figure. Diagnostic only:
         /// the best subset is chosen post-hoc, so it is not a validated accuracy for that subset.</summary>
+        /// <summary>True when the prediction carries the four channel values of Standard or QScore (a candidate score has one).</summary>
+        private static bool HasFourChannels(CellPrediction p) => p.RawMetrics.Count > 0 && p.RawMetrics.Values.All(v => v.Length >= 4);
+
         public static List<ComboStat> ChannelCombinations(Report report)
         {
             var result = new List<ComboStat>();
-            var preds = report.PerCell.Where(p => p.RawMetrics.Count > 0).ToList();
+            var preds = report.PerCell.Where(HasFourChannels).ToList();
             if (preds.Count == 0) return result;
 
             string[] names = report.ChannelNames;
@@ -1357,7 +1399,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public static string ComparePoolingRules(Report report)
         {
-            var preds = report.PerCell.Where(p => p.RawMetrics.Count > 0).ToList();
+            var preds = report.PerCell.Where(HasFourChannels).ToList();
             if (preds.Count == 0) return "(no raw metrics)";
 
             int arithCorrect = 0, geoCorrect = 0;

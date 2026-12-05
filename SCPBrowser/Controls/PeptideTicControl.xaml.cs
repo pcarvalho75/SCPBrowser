@@ -150,7 +150,7 @@ namespace SCPBrowser
         /// </summary>
         private void SyncTickedSets()
         {
-            bool migrated = false;
+            var migrated = new List<HashSet<string>>();
             foreach (var ticked in TickedSets)
             {
                 var values = LegendValues(ticked);
@@ -161,7 +161,7 @@ namespace SCPBrowser
                     unticked.Clear();
                     unticked.UnionWith(values.Where(v => !restored.Contains(v)));
                     SetRestoredTicked(ticked, null);
-                    migrated = true;
+                    migrated.Add(ticked);
                 }
 
                 ticked.Clear();
@@ -169,8 +169,46 @@ namespace SCPBrowser
                     if (!unticked.Contains(value))
                         ticked.Add(value);
             }
-            if (migrated)
-                SaveCheckedStatesAsync();
+            if (migrated.Count > 0)
+                SaveLegendCategoriesAsync(migrated);
+        }
+
+        /// <summary>The setting keys of one legend category: its unticked values, and the ticked list older versions read.</summary>
+        private (string Unticked, string OldTicked) LegendKeysOf(HashSet<string> ticked) =>
+            ReferenceEquals(ticked, _checkedCellTypes) ? (UntickedCellTypesKey, "CheckedCellTypes")
+            : ReferenceEquals(ticked, _checkedPlates) ? (UntickedPlatesKey, "CheckedPlates")
+            : (UntickedBioConditionsKey, "CheckedBioConditions");
+
+        /// <summary>
+        /// Writes the legend keys of the given categories and nothing else: a category whose older ticked list is still
+        /// waiting for its values is skipped, so neither its new key nor its old list is written over before it has
+        /// been converted.
+        /// </summary>
+        private async Task SaveLegendKeysAsync(IEnumerable<HashSet<string>> categories)
+        {
+            if (_databaseService == null) return;
+            foreach (var ticked in categories.ToList())
+            {
+                if (RestoredTickedOf(ticked) != null)
+                    continue;
+                var (untickedKey, oldKey) = LegendKeysOf(ticked);
+                await _databaseService.SetSettingAsync(untickedKey, SerializeLegendValues(UntickedOf(ticked)));
+                // The ticked list in the form older versions of the app read.
+                await _databaseService.SetSettingAsync(oldKey, string.Join(",", ticked));
+            }
+        }
+
+        /// <summary>Saves the categories an older project's lists were just converted for; no other setting.</summary>
+        private async void SaveLegendCategoriesAsync(IEnumerable<HashSet<string>> categories)
+        {
+            try
+            {
+                await SaveLegendKeysAsync(categories);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[SaveLegendCategoriesAsync] {ex}");
+            }
         }
 
         /// <summary>After the user ticks or unticks one value in the legend.</summary>
@@ -201,41 +239,52 @@ namespace SCPBrowser
         public async Task RestoreLegendStateAsync(ProjectDatabaseService db)
         {
             if (db == null) return;
-            string cellTypes = await db.GetSettingAsync(UntickedCellTypesKey);
-            string conditions = await db.GetSettingAsync(UntickedBioConditionsKey);
-            string plates = await db.GetSettingAsync(UntickedPlatesKey);
 
-            if (cellTypes != null || conditions != null || plates != null)
+            // Each category on its own: its unticked values when they were saved, otherwise the ticked list an older
+            // version wrote (comma separated and unescaped), otherwise nothing (all ticked).
+            var saved = new List<(HashSet<string> Ticked, string Unticked, string OldTicked)>();
+            foreach (var ticked in TickedSets.ToList())
             {
-                _suppressCheckboxEvents = true;
-                try
-                {
-                    foreach (var (ticked, text) in new[] { (_checkedCellTypes, cellTypes), (_checkedBioConditions, conditions), (_checkedPlates, plates) })
-                    {
-                        SetRestoredTicked(ticked, null);
-                        var unticked = UntickedOf(ticked);
-                        unticked.Clear();
-                        if (text != null)
-                            unticked.UnionWith(ParseLegendValues(text));
-                    }
-                    SyncTickedSets();
-                }
-                finally
-                {
-                    _suppressCheckboxEvents = false;
-                }
-                ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: false);
-                return;
+                var (untickedKey, oldKey) = LegendKeysOf(ticked);
+                string unticked = await db.GetSettingAsync(untickedKey);
+                string old = unticked == null ? await db.GetSettingAsync(oldKey) : null;
+                saved.Add((ticked, unticked, old));
             }
 
-            // An older project: its ticked lists, comma separated and unescaped, as they were written.
-            static HashSet<string> OldList(string text) =>
-                text == null ? null : new HashSet<string>(text.Split(',').Where(s => !string.IsNullOrEmpty(s)));
-            string oldCellTypes = await db.GetSettingAsync("CheckedCellTypes");
-            string oldConditions = await db.GetSettingAsync("CheckedBioConditions");
-            string oldPlates = await db.GetSettingAsync("CheckedPlates");
-            if (oldCellTypes != null || oldConditions != null || oldPlates != null)
-                RestoreCheckedStates(OldList(oldCellTypes), OldList(oldConditions), OldList(oldPlates));
+            _suppressCheckboxEvents = true;
+            try
+            {
+                foreach (var (ticked, untickedText, oldText) in saved)
+                {
+                    var unticked = UntickedOf(ticked);
+                    if (untickedText != null)
+                    {
+                        SetRestoredTicked(ticked, null);
+                        unticked.Clear();
+                        unticked.UnionWith(ParseLegendValues(untickedText));
+                    }
+                    else if (oldText != null)
+                    {
+                        // An empty list meant "all ticked"; a non-empty one is exactly what was ticked, converted once
+                        // the category's values are known.
+                        var oldList = new HashSet<string>(oldText.Split(',').Where(v => !string.IsNullOrEmpty(v)), StringComparer.Ordinal);
+                        unticked.Clear();
+                        SetRestoredTicked(ticked, oldList.Count == 0 ? null : oldList);
+                    }
+                    else
+                    {
+                        // Nothing saved for this category in this project: all ticked, whatever an earlier project left.
+                        SetRestoredTicked(ticked, null);
+                        unticked.Clear();
+                    }
+                }
+                SyncTickedSets();
+            }
+            finally
+            {
+                _suppressCheckboxEvents = false;
+            }
+            ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: false);
         }
 
         private async void SaveCheckedStatesAsync()
@@ -243,13 +292,7 @@ namespace SCPBrowser
             try
             {
                 if (_databaseService == null) return;
-                await _databaseService.SetSettingAsync(UntickedCellTypesKey, SerializeLegendValues(_untickedCellTypes));
-                await _databaseService.SetSettingAsync(UntickedBioConditionsKey, SerializeLegendValues(_untickedBioConditions));
-                await _databaseService.SetSettingAsync(UntickedPlatesKey, SerializeLegendValues(_untickedPlates));
-                // The ticked lists in the form older versions of the app read.
-                await _databaseService.SetSettingAsync("CheckedCellTypes", string.Join(",", _checkedCellTypes));
-                await _databaseService.SetSettingAsync("CheckedBioConditions", string.Join(",", _checkedBioConditions));
-                await _databaseService.SetSettingAsync("CheckedPlates", string.Join(",", _checkedPlates));
+                await SaveLegendKeysAsync(TickedSets);
                 // Persisted with the checked sets because it belongs to the same decision: together they define
                 // WHICH cells the embedding is built from, so restoring one without the other would reopen the
                 // project showing a different cohort than the user left it in.
@@ -914,13 +957,15 @@ namespace SCPBrowser
 
         /// <summary>
         /// Forgets what the Explorer holds of the previous project and that would otherwise outlive the switch: the
-        /// lasso. Called when another project opens, before any of its data arrives (a project without data never sends
-        /// any, so new data alone cannot be the signal).
+        /// lasso and the legend state. Called when another project opens, before any of its data arrives (a project
+        /// without data never sends any, so new data alone cannot be the signal).
         /// </summary>
         public void ResetForNewProject()
         {
             ScatterPlot.ClearLasso();
             _isLassoActive = false;
+            // The legend state, including an older list still waiting to be converted, belongs to the old project.
+            TickAll();
         }
 
         public void UpdateChart(ProteomicsData data)

@@ -126,7 +126,61 @@ namespace SCPBrowser.Tests.Plot
             Assert.Equal(new[] { "B cell", CommaType }.OrderBy(x => x), types);
             Assert.Equal(new[] { "A" }, conditions);
             Assert.Equal("B", await db.GetSettingAsync(PeptideTicControl.UntickedBioConditionsKey));
-            Assert.Equal("", await db.GetSettingAsync(PeptideTicControl.UntickedCellTypesKey));
+            // Only what was converted is written: the empty cell-type list (all ticked) stays as it was.
+            Assert.Null(await db.GetSettingAsync(PeptideTicControl.UntickedCellTypesKey));
+            Assert.Equal("", await db.GetSettingAsync("CheckedCellTypes"));
+        }
+
+        [Fact]
+        public async Task Migration_LeavesHideGreyDotsAsSaved()
+        {
+            var db = NewProjectDb();
+            await db.SetSettingAsync("CheckedBioConditions", "A");
+            await db.SetSettingAsync("HideGreyDots", "True");
+
+            var control = await OpenAsync(db, Data(("A", 10), ("B", 10)));
+            await Sta.RunAsync(() => control.RestoreLegendStateAsync(db));
+            await SettleAsync(control);
+
+            Assert.Equal("B", await db.GetSettingAsync(PeptideTicControl.UntickedBioConditionsKey));
+            Assert.Equal("True", await db.GetSettingAsync("HideGreyDots"));
+        }
+
+        [Fact]
+        public async Task ACategoryWaitingForItsValues_KeepsItsOldListUntilItCanBeConverted()
+        {
+            var db = NewProjectDb();
+            await db.SetSettingAsync("CheckedBioConditions", "A");
+            await db.SetSettingAsync("CheckedCellTypes", "B cell");
+
+            // First open: no classification yet, so the cell types have no values; the conditions convert.
+            var first = Sta.Run(() =>
+            {
+                var c = new PeptideTicControl();
+                c.Measure(new Size(1400, 900));
+                c.Arrange(new Rect(0, 0, 1400, 900));
+                c.UpdateLayout();
+                c.EnableBioConditionClassification(true);
+                c.SetDatabaseService(db);
+                c.UpdateChart(Data(("A", 10), ("B", 10)));
+                return c;
+            });
+            await Sta.RunAsync(() => first.WhenChartIdleAsync());
+            await Sta.RunAsync(() => first.RestoreLegendStateAsync(db));
+            await SettleAsync(first);
+            // A later save, from any legend action, must not write over the waiting list either.
+            Sta.Run(() => Untick(first, "BioCondition", "A"));
+            await SettleAsync(first);
+
+            Assert.Null(await db.GetSettingAsync(PeptideTicControl.UntickedCellTypesKey));
+            Assert.Equal("B cell", await db.GetSettingAsync("CheckedCellTypes"));
+
+            // Second open, classified: exactly "B cell" is ticked, as the old list said.
+            var second = await OpenAsync(db, Data(("A", 10), ("B", 10)));
+            await Sta.RunAsync(() => second.RestoreLegendStateAsync(db));
+            await SettleAsync(second);
+            var types = Sta.Run(() => second.CheckedCellTypes.ToList());
+            Assert.Equal(new[] { "B cell" }, types);
         }
 
         [Fact]
@@ -138,6 +192,43 @@ namespace SCPBrowser.Tests.Plot
             Assert.Equal(values.OrderBy(v => v, StringComparer.Ordinal), PeptideTicControl.ParseLegendValues(text).OrderBy(v => v, StringComparer.Ordinal));
             Assert.Empty(PeptideTicControl.ParseLegendValues(""));
             Assert.Empty(PeptideTicControl.ParseLegendValues(null!));
+        }
+
+        [Fact]
+        public async Task AnotherProject_DoesNotInheritAListWaitingForItsValues()
+        {
+            var olderProject = NewProjectDb();
+            await olderProject.SetSettingAsync("CheckedCellTypes", "B cell");
+            var newProject = NewProjectDb();
+
+            // The older project's cell-type list waits: no classification there yet.
+            var control = Sta.Run(() =>
+            {
+                var c = new PeptideTicControl();
+                c.Measure(new Size(1400, 900));
+                c.Arrange(new Rect(0, 0, 1400, 900));
+                c.UpdateLayout();
+                c.SetDatabaseService(olderProject);
+                c.UpdateChart(Data(("A", 10), ("B", 10)));
+                return c;
+            });
+            await Sta.RunAsync(() => control.RestoreLegendStateAsync(olderProject));
+            await SettleAsync(control);
+
+            // Another project opens; it has no legend settings and it is classified.
+            Sta.Run(() => control.ResetForNewProject());
+            await Sta.RunAsync(() => control.RestoreLegendStateAsync(newProject));
+            Sta.Run(() =>
+            {
+                var data = Data(("A", 10), ("B", 10));
+                control.SetDatabaseService(newProject);
+                control.UpdateChart(data);
+                control.SetCellTypePredictions(Predictions(data), new Dictionary<string, Color>(TypeColours));
+            });
+            await SettleAsync(control);
+
+            var types = Sta.Run(() => control.CheckedCellTypes.OrderBy(t => t).ToList());
+            Assert.Equal(new[] { "B cell", CommaType }.OrderBy(t => t), types);
         }
     }
 }

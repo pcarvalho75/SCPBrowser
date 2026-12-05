@@ -9,7 +9,9 @@ namespace SCPBrowser.Tests.Plot
     /// <summary>
     /// Embeddings are kept by the content they are computed from, the last three of them: going back to a view or a
     /// cohort computed before costs nothing, the Peptide/TIC view in between drops nothing, a new labelling of a guided
-    /// embedding computes a new one, and the cohort key joins its values with a separator.
+    /// embedding computes a new one, and the cohort key joins its values with a separator. The key holds the protein
+    /// column order, data changed in place is read again once the caches are invalidated, and a layout reused under
+    /// new labels shows the label purity of those labels.
     /// </summary>
     public class EmbeddingCacheTests
     {
@@ -191,6 +193,127 @@ namespace SCPBrowser.Tests.Plot
             Assert.True(onDrawnLayout);
             Assert.False(onOtherLayout);
             Assert.True(backOnDrawn);
+        }
+
+        /// <summary>The same runs, quantities and conditions in a new object, the protein columns optionally reversed.</summary>
+        private static ProteomicsData Copy(ProteomicsData source, bool reverseColumns = false)
+        {
+            var copy = new ProteomicsData
+            {
+                RawFileNames = source.RawFileNames.ToList(),
+                PeptideCountPerFile = new(source.PeptideCountPerFile),
+                ProteinCountPerFile = new(source.ProteinCountPerFile),
+                TotalIonCurrentPerFile = new(source.TotalIonCurrentPerFile),
+                TargetProteinRatioPerFile = new(source.TargetProteinRatioPerFile),
+                BiologicalConditionPerFile = new(source.BiologicalConditionPerFile),
+                TotalRawFiles = source.TotalRawFiles,
+                TotalProteinGroups = source.TotalProteinGroups,
+            };
+            var columns = source.ProteinQuantMatrix.ToList();
+            if (reverseColumns) columns.Reverse();
+            foreach (var (protein, row) in columns)
+                copy.ProteinQuantMatrix[protein] = new Dictionary<string, double>(row);
+            return copy;
+        }
+
+        private static List<(string Run, double X, double Y)> Shown(ScatterPlotControl plot) =>
+            plot.DataPoints.Select(p => (p.RunName, p.XData, p.YData)).OrderBy(p => p.RunName, StringComparer.Ordinal).ToList();
+
+        private static ScatterPlotOptions Pca(DimensionReductionSettings settings) =>
+            new() { UsePcaView = true, DimRedSettings = settings };
+
+        [Fact]
+        public void ProteinColumnOrder_IsInTheKey_SoReorderedColumnsAreComputedAfresh()
+        {
+            // Four runs, two proteins of equal spread at right angles once centred: which split the one component
+            // shows depends on the order the columns come in.
+            static ProteomicsData TwoProteins(bool pFirst)
+            {
+                var data = new ProteomicsData();
+                foreach (var run in new[] { "r1", "r2", "r3", "r4" })
+                {
+                    data.RawFileNames.Add(run);
+                    data.PeptideCountPerFile[run] = 100;
+                    data.ProteinCountPerFile[run] = 2;
+                }
+                var p = new Dictionary<string, double> { ["r1"] = 1, ["r2"] = 1, ["r3"] = 3, ["r4"] = 3 };
+                var q = new Dictionary<string, double> { ["r1"] = 1, ["r2"] = 3, ["r3"] = 1, ["r4"] = 3 };
+                if (pFirst) { data.ProteinQuantMatrix["P"] = p; data.ProteinQuantMatrix["Q"] = q; }
+                else { data.ProteinQuantMatrix["Q"] = q; data.ProteinQuantMatrix["P"] = p; }
+                return data;
+            }
+            var settings = DimensionReductionSettings.CreateDefaults();
+            Assert.NotEqual(EmbeddingEngine.ContentKey(TwoProteins(true), Pca(settings), null, false),
+                EmbeddingEngine.ContentKey(TwoProteins(false), Pca(settings), null, false));
+
+            // The same through the plot: a matrix with its columns reversed is not served the layout of the original.
+            var data = SyntheticProject.Create(20, 40, seed: 166);
+            var reversed = Copy(data, reverseColumns: true);
+            var (computes, shown, fresh) = Sta.Run(() =>
+            {
+                var plot = LaidOutPlot();
+                plot.UpdatePlot(data, Pca(settings));
+                plot.UpdatePlot(reversed, Pca(settings));
+                var freshPlot = LaidOutPlot();
+                freshPlot.UpdatePlot(Copy(reversed), Pca(settings));
+                return (plot.PcaComputeCount, Shown(plot), Shown(freshPlot));
+            });
+            Assert.Equal(2, computes);
+            Assert.Equal(fresh, shown);
+        }
+
+        [Fact]
+        public void DataChangedInPlace_IsReadAgainAfterInvalidation_SoItsOldValuesKeepTheirOwnLayout()
+        {
+            var data = SyntheticProject.Create(20, 40, seed: 167);
+            var original = Copy(data);
+            var settings = DimensionReductionSettings.CreateDefaults();
+            var (computes, first, changed, shownForOriginal) = Sta.Run(() =>
+            {
+                var plot = LaidOutPlot();
+                plot.UpdatePlot(data, Pca(settings));
+                var firstShown = Shown(plot);
+                // One protein's abundance changed in place, same runs and proteins; the caller says so.
+                foreach (var run in data.RawFileNames.Take(10))
+                    data.ProteinQuantMatrix["P000"][run] *= 50;
+                plot.InvalidateCaches();
+                plot.UpdatePlot(data, Pca(settings));
+                var changedShown = Shown(plot);
+                // The old values again, in a new object: their own layout, not the one of the changed values.
+                plot.UpdatePlot(original, Pca(settings));
+                return (plot.PcaComputeCount, firstShown, changedShown, Shown(plot));
+            });
+            Assert.Equal(3, computes);
+            Assert.NotEqual(first, changed);
+            Assert.Equal(first, shownForOriginal);
+        }
+
+        [Fact]
+        public void UnguidedUmapReusedUnderNewLabels_ShowsThePurityOfTheNewLabels()
+        {
+            var data = SyntheticProject.Create(30, 40, seed: 168);
+            var settings = DimensionReductionSettings.CreateDefaults();
+            Dictionary<string, CellTypePredictionResult> Labels(Func<int, string> label) =>
+                data.RawFileNames.Select((r, i) => (r, i)).ToDictionary(x => x.r,
+                    x => new CellTypePredictionResult { TopCellType = label(x.i), Confidence = 0.9 });
+            ScatterPlotOptions Umap(Dictionary<string, CellTypePredictionResult> predictions) =>
+                new() { UseUmapView = true, CellTypePredictions = predictions, DimRedSettings = settings };
+
+            var (computes, first, shown, fresh) = Sta.Run(() =>
+            {
+                var plot = LaidOutPlot();
+                plot.UpdatePlot(data, Umap(Labels(_ => "T1")));
+                double? firstPurity = plot.LabelPurity;
+                // The same quantities in a new object, reclassified; grey dots shown, so the layout is the same one.
+                plot.UpdatePlot(Copy(data), Umap(Labels(i => i % 2 == 0 ? "T1" : "T2")));
+                var freshPlot = LaidOutPlot();
+                freshPlot.UpdatePlot(Copy(data), Umap(Labels(i => i % 2 == 0 ? "T1" : "T2")));
+                return (plot.UmapComputeCount, firstPurity, plot.LabelPurity, freshPlot.LabelPurity);
+            });
+            Assert.Equal(1, computes);
+            Assert.NotNull(fresh);
+            Assert.NotEqual(first, fresh);
+            Assert.Equal(fresh, shown);
         }
     }
 }

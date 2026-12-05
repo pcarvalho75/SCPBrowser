@@ -172,7 +172,8 @@ namespace SCPBrowser
         public event EventHandler<PlotSelectionChangedEventArgs> SelectionChanged;
         public event EventHandler<PointInteractionEventArgs> PointHovered;
         public event EventHandler<PointInteractionEventArgs> PointClicked;
-        public double? LabelPurity => _embedding?.LabelPurity;
+        /// <summary>The label purity of the layout on screen for the labels on screen (see EmbeddingEngine.LabelPurityFor).</summary>
+        public double? LabelPurity => _embedding?.LabelPurityFor(_currentOptions?.CellTypePredictions);
         public IReadOnlyList<DataPoint> DataPoints => _dataPoints;
         public bool NeedsPcaCompute => StoredPca == null;
         public bool NeedsUmapCompute => StoredUmap == null;
@@ -258,12 +259,14 @@ namespace SCPBrowser
         public ProteomicsData CurrentData => _currentData;
 
         /// <summary>
-        /// Force-clears PCA/UMAP caches so the next UpdatePlot recomputes from scratch.
+        /// Forgets every stored embedding and what was read of the data, so the next draw computes afresh from the data's
+        /// current values (the settings dialog's Apply). A data object is otherwise taken as fixed once drawn: a caller
+        /// that changes one in place calls this before drawing it again.
         /// </summary>
-        /// <summary>Forgets every stored embedding, so the next draw computes afresh (the settings dialog's Apply).</summary>
         public void InvalidateCaches()
         {
             _embeddingCache.Clear();
+            EmbeddingEngine.ForgetContentKeys();
             ClearEmbedding();
         }
 
@@ -600,6 +603,21 @@ namespace SCPBrowser
                 await Task.Run(() => RunEmbedding(engine, data, needsPca, needsUmap));
                 AdoptEmbedding(engine, generation, key);
             }
+        }
+
+        /// <summary>
+        /// When the label purity of the UMAP layout these inputs call for is not known yet for their labels (a layout
+        /// reused under new labels), computes it on a worker thread, so drawing does not.
+        /// </summary>
+        public Task PrepareLabelPurityAsync(ProteomicsData data, ScatterPlotOptions options)
+        {
+            SelectEmbeddingFor(data, options);
+            var engine = _embedding;
+            if (options?.UseUmapView != true || engine?.UmapResult == null)
+                return Task.CompletedTask;
+            var labels = options.CellTypePredictions?.ToDictionary(
+                kv => kv.Key, kv => new CellTypePredictionResult { TopCellType = kv.Value?.TopCellType });
+            return Task.Run(() => engine.LabelPurityFor(labels));
         }
 
         public void UpdatePlot(ProteomicsData data, ScatterPlotOptions options)

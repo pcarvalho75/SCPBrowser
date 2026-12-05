@@ -7,6 +7,7 @@ using SCPBrowser.Services;
 using SCPBrowser.Tests.Classification;
 using SCPBrowser.Tests.State;
 using SCPBrowser.Tests.Views;
+using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Load;
 
@@ -89,7 +90,7 @@ internal static class LoadProject
             await db.EnsureProteinContaminantsTableExistsAsync();
             await db.SaveContaminantsAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Contaminant });
         }
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         return project;
     }
 
@@ -109,7 +110,7 @@ internal static class LoadProject
         });
         await new CellTypeClassificationService(projectDbPath)
             .SaveCellTypeClassificationsAsync(predictions, MarkerClassificationService.MarkerScorerMethod);
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(projectDbPath);
         return labels;
     }
 

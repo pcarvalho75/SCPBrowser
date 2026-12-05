@@ -39,7 +39,7 @@ public class ReimportTests
         await SyntheticReport.StoreImportAsync(project, "report.parquet", plate,
             new Dictionary<string, int> { ["r1"] = plate, ["r2"] = plate }, hash);
         int importId = (await new ParquetDataService(project).GetRawFilesAsync()).Select(rf => rf.ImportId).Distinct().Single();
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         return new Project(folder, project, report, plate, importId);
     }
 
@@ -53,7 +53,7 @@ public class ReimportTests
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM parquet_imports";
         int imports = Convert.ToInt32(await command.ExecuteScalarAsync());
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         return (runs, imports);
     }
 
@@ -124,7 +124,7 @@ public class ReimportTests
             SELECT raw_file_id, 'HeLa', 1, 1, 1, 1 FROM raw_files;
             INSERT INTO excluded_runs (raw_file_id, exclusion_reason) SELECT raw_file_id, 'by hand' FROM raw_files WHERE raw_file_name = 'r2';";
         await command.ExecuteNonQueryAsync();
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
     }
 
     private static async Task ExecuteAsync(string project, string sql)
@@ -134,7 +134,7 @@ public class ReimportTests
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         await command.ExecuteNonQueryAsync();
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
     }
 
     private static async Task<(int Classifications, int Exclusions, int Quantities)> DependentRowsAsync(string project)
@@ -148,7 +148,7 @@ public class ReimportTests
             return Convert.ToInt32(await command.ExecuteScalarAsync());
         }
         var result = (await Count("raw_file_cell_type_classifications"), await Count("excluded_runs"), await Count("protein_quant_summary"));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(project);
         return result;
     }
 
@@ -211,7 +211,7 @@ public class ReimportTests
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM protein_quant_summary";
         Assert.Equal(3, Convert.ToInt32(await command.ExecuteScalarAsync()));
-        SqliteConnection.ClearAllPools();
+        SqlitePools.Release(p.Path);
     }
 
     [Fact]

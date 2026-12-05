@@ -339,7 +339,7 @@ namespace SCPBrowser
 
                 // Load and show plate filter control
                 LoadingOverlay.SetProgress("Loading plates...");
-                await PlateFilterControl.LoadPlatesAsync(projectDbPath);
+                await PlateFilterControl.LoadPlatesAsync(projectDbPath, opening: true);
                 PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
                 MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
                 await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
@@ -1322,7 +1322,7 @@ namespace SCPBrowser
                 return;
             }
 
-            var dialog = new NewPlateDialog { Owner = this };
+            var dialog = new NewPlateDialog { Owner = this, ExistingPlateNames = PlateFilterControl.PlateNames };
             if (dialog.ShowDialog() != true)
                 return;
 
@@ -2558,11 +2558,7 @@ namespace SCPBrowser
             {
                 // Every Explorer view says when negative controls changed the data it shows.
                 var removal = MainControlTab.BackgroundRemoval;
-                PeptideTicTab.NegativeControlTag =
-                    removal == null ? string.Empty
-                    : removal.Plan.Settings.RemovesBackground && removal.Plan.SelectedBlanks.Count > 0 ? "negative-control background removed"
-                    : removal.ExcludedBlankRuns.Count > 0 ? "blank runs left out"
-                    : string.Empty;
+                PeptideTicTab.NegativeControlTag = removal?.HeaderTag() ?? string.Empty;
 
                 // Store original data in filter service: the object the load built (a filter pass started during the
                 // load would already have replaced GetCurrentData with its plate-filtered copy of the previous data).

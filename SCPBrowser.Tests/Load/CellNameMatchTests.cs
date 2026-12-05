@@ -74,6 +74,68 @@ public sealed class CellNameMatchTests
     }
 
     [Fact]
+    public void ANumberAfterAnotherWellIsNotTakenAsTheCellsDropNumber()
+    {
+        // The only file names well A10 and ends in a replicate 1; the cell is at A1 with drop number 1.
+        var s = Only(Cell(1, 1, "A1"), Raw(10, "sample_A10_1"));
+
+        Assert.Null(s.RawFileId);
+    }
+
+    [Fact]
+    public void TheNumberOfASplitWellIsNotADropNumber()
+    {
+        // "sample_A_1" names well A1: it links the cell at A1, never a cell on another well whose drop number is 1.
+        var suggestions = CellRunReconciliationService.SuggestByName(
+            [Cell(1, 1, "B5"), Cell(2, 77, "A1")], [Raw(10, "sample_A_1")]);
+
+        Assert.Null(suggestions[0].RawFileId);
+        Assert.Equal(10, suggestions[1].RawFileId);
+        Assert.Equal(0.6, suggestions[1].Confidence);
+    }
+
+    [Fact]
+    public void AFileThatAnotherCellAlsoMatchesIsNotLinkedToEither()
+    {
+        // A1 matches "run_A1_B2" and "run_A1"; B2 matches only "run_A1_B2", which A1 matches too.
+        var suggestions = CellRunReconciliationService.SuggestByName(
+            [Cell(1, 101, "A1"), Cell(2, 102, "B2")], [Raw(10, "run_A1_B2"), Raw(11, "run_A1")]);
+
+        Assert.All(suggestions, s =>
+        {
+            Assert.Null(s.RawFileId);
+            Assert.Equal(CellRunReconciliationService.AmbiguousMethod, s.Method);
+        });
+    }
+
+    [Fact]
+    public void AFileNamingTwoWellsIsNotLinkedToOneOfThem()
+    {
+        var suggestions = CellRunReconciliationService.SuggestByName(
+            [Cell(1, 101, "A1"), Cell(2, 102, "B2")], [Raw(10, "run_A1_B2")]);
+
+        Assert.All(suggestions, s => Assert.Null(s.RawFileId));
+    }
+
+    [Fact]
+    public void AReplicateNumberIsNotADropNumber()
+    {
+        // The file's only number counts a replicate: no cell is linked to it, also not the cell whose drop number is 3.
+        var s = Only(Cell(1, 3, "C7"), Raw(10, "HeLa_rep_3"));
+
+        Assert.Null(s.RawFileId);
+    }
+
+    [Fact]
+    public void ADropNumberBesideTheCellsOwnWellLinksAtHighConfidence()
+    {
+        var s = Only(Cell(1, 42, "D6"), Raw(10, "plate2_42_D6"));
+
+        Assert.Equal(10, s.RawFileId);
+        Assert.Equal(0.9, s.Confidence);
+    }
+
+    [Fact]
     public void CellsWhoseOnlyMatchIsTheSameRawFileAreAmbiguousAndNotAssigned()
     {
         var suggestions = CellRunReconciliationService.SuggestByName(

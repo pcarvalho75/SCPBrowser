@@ -135,6 +135,24 @@ namespace SCPBrowser
         private readonly PointLayer _pointLayer = new();
 
         /// <summary>
+        /// Drawn above the points and everything else on the canvas: the lasso, as it is drawn and as it is kept, and
+        /// the ring around the point under the mouse. It takes no mouse input.
+        /// </summary>
+        private readonly Canvas _overlay = new() { IsHitTestVisible = false };
+        private const double HoverRingDiameter = 16;
+        private readonly Ellipse _hoverRing = new()
+        {
+            Width = HoverRingDiameter,
+            Height = HoverRingDiameter,
+            Stroke = new SolidColorBrush(Color.FromRgb(30, 30, 30)),
+            StrokeThickness = 1.5,
+            Visibility = Visibility.Collapsed,
+        };
+
+        /// <summary>The drawn points by screen position, for finding the one under the mouse; built with each draw.</summary>
+        private PointGrid _pointGrid;
+
+        /// <summary>
         /// The points on screen now: those the point layer draws, while it is on the canvas. Hidden points (grey dots
         /// with Hide Grey Dots on) are not among them, and a view drawn as a message frame (an embedding that could not
         /// be computed) has none. Reads only.
@@ -690,11 +708,19 @@ namespace SCPBrowser
                 PlotCanvas.Children.Clear();
                 _dataPoints.Clear();
                 _pointLayer.Show(_dataPoints);
+                _pointGrid = null;
                 TooltipBorder.Visibility = Visibility.Collapsed;
 
-                PlotCanvas.Children.Add(_selectionManager.GetDrawingPolyline());
-                PlotCanvas.Children.Add(_selectionManager.GetSelectionPolygon());
-                PlotCanvas.Children.Add(_selectionManager.GetStartPointIndicator());
+                if (_overlay.Children.Count == 0)
+                {
+                    _overlay.Children.Add(_selectionManager.GetDrawingPolyline());
+                    _overlay.Children.Add(_selectionManager.GetSelectionPolygon());
+                    _overlay.Children.Add(_selectionManager.GetStartPointIndicator());
+                    _overlay.Children.Add(_hoverRing);
+                    Panel.SetZIndex(_overlay, 1);
+                }
+                _hoverRing.Visibility = Visibility.Collapsed;
+                PlotCanvas.Children.Add(_overlay);
 
                 if (data == null || options == null || data.PeptideCountPerFile.Count == 0)
                 {
@@ -1288,6 +1314,7 @@ namespace SCPBrowser
             PlotCanvas.Children.Remove(_pointLayer);
             PlotCanvas.Children.Add(_pointLayer);
             _pointLayer.Show(_dataPoints);
+            _pointGrid = new PointGrid(_dataPoints, HoverTolerance);
         }
 
         private void DrawPcaChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
@@ -1840,7 +1867,7 @@ namespace SCPBrowser
                 return;
             }
 
-            if (FindPointAt(mousePos) is { } closest)
+            if (PointAt(mousePos) is { } closest)
             {
                 ShowHoverEffectAndTooltip(closest, mousePos);
                 PointHovered?.Invoke(this, new PointInteractionEventArgs { DataPoint = closest });
@@ -1859,18 +1886,18 @@ namespace SCPBrowser
         private void UpdatePointCursor(Point position)
         {
             bool embedding = _currentOptions?.UsePcaView == true || _currentOptions?.UseUmapView == true;
-            bool overPoint = embedding && _dataPoints.Any(p =>
+            bool overPoint = false;
+            if (embedding && PointAt(position) is { } nearest)
             {
-                if (p.IsHidden) return false;
-                double dx = p.XScreen - position.X, dy = p.YScreen - position.Y, r = p.Diameter / 2;
-                return dx * dx + dy * dy <= r * r;
-            });
+                double dx = nearest.XScreen - position.X, dy = nearest.YScreen - position.Y, r = nearest.Diameter / 2;
+                overPoint = dx * dx + dy * dy <= r * r;
+            }
             PlotCanvas.Cursor = overPoint ? Cursors.Hand : null;
         }
 
         private bool TryActivatePoint(Point position)
         {
-            if (FindPointAt(position) is not { } point)
+            if (PointAt(position) is not { } point)
                 return false;
 
             RedrawSelectionFromDataCoordinates(updateSelection: false);
@@ -1878,34 +1905,21 @@ namespace SCPBrowser
             return true;
         }
 
-        private DataPoint? FindPointAt(Point position)
-        {
-            DataPoint? closest = null;
-            double bestDistanceSquared = HoverTolerance * HoverTolerance;
-            foreach (var point in _dataPoints)
-            {
-                double dx = point.XScreen - position.X;
-                double dy = point.YScreen - position.Y;
-                double distanceSquared = dx * dx + dy * dy;
-                if (distanceSquared < bestDistanceSquared || (closest == null && distanceSquared == bestDistanceSquared))
-                {
-                    bestDistanceSquared = distanceSquared;
-                    closest = point;
-                }
-            }
-            return closest;
-        }
+        /// <summary>
+        /// The point the mouse at <paramref name="position"/> is on: the nearest drawn point within the hover tolerance,
+        /// the earlier one in drawing order on a tie. A hidden point (a grey dot with Hide Grey Dots on) cannot be hit,
+        /// so it shows no tooltip and takes no click.
+        /// </summary>
+        public DataPoint? PointAt(Point position) =>
+            (_pointGrid ??= new PointGrid(_dataPoints, HoverTolerance)).Nearest(position, HoverTolerance);
 
 
         private void ShowHoverEffectAndTooltip(DataPoint point, Point mousePos)
         {
-            // Reset all points to normal size (don't change fills - preserve selection styling)
-            foreach (var p in _dataPoints)
-                p.Diameter = 8;
-
-            // Enlarge hovered point (don't change fill - preserve selection styling)
-            point.Diameter = 10.4;
-            _pointLayer.InvalidateVisual();
+            // A ring around the point under the mouse, on the overlay: no point changes size or colour.
+            Canvas.SetLeft(_hoverRing, point.XScreen - HoverRingDiameter / 2);
+            Canvas.SetTop(_hoverRing, point.YScreen - HoverRingDiameter / 2);
+            _hoverRing.Visibility = Visibility.Visible;
 
             // A gene matrix has no peptide/precursor dimension: PeptideCount is a substitute for the detected-gene
             // count and TIC is a summed-intensity proxy, so label them honestly (and drop the redundant duplicate).
@@ -2010,10 +2024,7 @@ namespace SCPBrowser
 
         private void ClearHoverEffect()
         {
-            // Reset sizes only (don't change fills - preserve selection styling)
-            foreach (var point in _dataPoints)
-                point.Diameter = 10;
-            _pointLayer.InvalidateVisual();
+            _hoverRing.Visibility = Visibility.Collapsed;
         }
 
         private void PlotCanvas_MouseLeave(object sender, MouseEventArgs e)
@@ -2049,10 +2060,12 @@ namespace SCPBrowser
 
             var info = ExportInfoProvider?.Invoke() ?? new PlotExportInfo();
 
-            // The plot as drawn, at the export resolution, without a hover tooltip, its numbers written the same on
-            // every machine; the screen keeps its own number format.
+            // The plot as drawn, at the export resolution, without the hover tooltip and ring, its numbers written the
+            // same on every machine; the screen keeps its own number format.
             var previousVisibility = TooltipBorder.Visibility;
+            var previousRing = _hoverRing.Visibility;
             TooltipBorder.Visibility = Visibility.Collapsed;
+            _hoverRing.Visibility = Visibility.Collapsed;
             var plotBitmap = new RenderTargetBitmap(
                 width * ExportScale, height * ExportScale, 96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
             var exportedLabels = new List<string>();
@@ -2065,6 +2078,7 @@ namespace SCPBrowser
             {
                 restoreLabels();
                 TooltipBorder.Visibility = previousVisibility;
+                _hoverRing.Visibility = previousRing;
             }
             LastExportLabels = exportedLabels;
 

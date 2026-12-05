@@ -10,7 +10,7 @@ namespace SCPBrowser.Tests.Plot
     /// <summary>
     /// The points of the Explorer plot are one drawing, not one element each: the canvas holds the same elements
     /// whatever the number of points, the brushes are frozen and made once per colour, and every point looks as the
-    /// outlined shape it replaces did (opaque, faded, faded with another inside colour, hover sizes).
+    /// outlined shape it replaces did (opaque, faded, faded with another inside colour, other diameters).
     /// </summary>
     public class PointLayerTests
     {
@@ -131,7 +131,7 @@ namespace SCPBrowser.Tests.Plot
         public static IEnumerable<object[]> PointStates() => new[]
         {
             // Inside, outline, opacity, diameter: an included point, a grey dot, a grey dot with a module colour inside,
-            // the hover sizes.
+            // other diameters.
             new object[] { Color.FromRgb(70, 130, 180), Color.FromRgb(50, 50, 50), 1.0, 10.0 },
             new object[] { Color.FromRgb(210, 210, 210), Color.FromRgb(210, 210, 210), 0.5, 10.0 },
             new object[] { Color.FromRgb(68, 1, 84), Color.FromRgb(210, 210, 210), 0.5, 10.0 },

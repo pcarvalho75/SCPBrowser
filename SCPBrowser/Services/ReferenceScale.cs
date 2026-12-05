@@ -83,6 +83,37 @@ namespace SCPBrowser.Services
                 ? Math.Tanh(f.mean + Normal.InvCDF(0, 1, NotInReferenceShare) * f.sd)
                 : double.NaN;
 
+        /// <summary>
+        /// How many units of log-odds one unit of margin is worth between two classes, from their held-out margins. Each
+        /// class's held-out margins toward its own class are taken as normal with a common mean mu and standard deviation
+        /// sigma (pooled over the two classes); a margin m between them then has the log-likelihood ratio 2 mu m / sigma^2
+        /// (two normals of means +mu and -mu and a common sigma), and 2 mu / sigma^2 is returned. NaN when either class
+        /// has fewer than two held-out cells, or the pooled mean is not above zero or the spread is zero.
+        /// </summary>
+        public double LogOddsPerMargin(string a, string b)
+        {
+            if (a == null || b == null || !_margins.TryGetValue(a, out var ma) || !_margins.TryGetValue(b, out var mb)
+                || ma.Length < 2 || mb.Length < 2)
+                return double.NaN;
+            double meanA = ma.Average(), meanB = mb.Average();
+            double mean = (ma.Sum() + mb.Sum()) / (ma.Length + mb.Length);
+            double variance = (ma.Sum(v => (v - meanA) * (v - meanA)) + mb.Sum(v => (v - meanB) * (v - meanB)))
+                              / (ma.Length + mb.Length - 2);
+            return mean > 0 && variance > 0 ? 2 * mean / variance : double.NaN;
+        }
+
+        /// <summary>
+        /// The margin a prior of <paramref name="weightA"/> against <paramref name="weightB"/> is worth between classes a
+        /// and b: ln(weightA / weightB) divided by <see cref="LogOddsPerMargin"/>; positive favours a. NaN when there is
+        /// no such scale or a weight is not above zero.
+        /// </summary>
+        public double PriorShift(string a, string b, double weightA, double weightB)
+        {
+            if (!(weightA > 0) || !(weightB > 0)) return double.NaN;
+            double perMargin = LogOddsPerMargin(a, b);
+            return double.IsNaN(perMargin) ? double.NaN : Math.Log(weightA / weightB) / perMargin;
+        }
+
         /// <summary>True when the cell's correlation with the class it is called as is below that class's cut.</summary>
         public bool IsNotInReference(string cls, double correlation)
         {

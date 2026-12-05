@@ -42,9 +42,20 @@ namespace SCPBrowser
             AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
         }
 
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            // --perf [path]: one timing line per stage of the work (see PerfLog). A log that cannot be opened is
+            // reported and the app runs without it.
+            if (!Services.PerfLog.ConfigureFromArgs(e.Args, out string? perfError))
+                MessageBox.Show(perfError, "SCP Browser - Timing Log", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+            base.OnStartup(e);
+        }
+
         protected override void OnExit(ExitEventArgs e)
         {
             _isShuttingDown = true;
+            Services.PerfLog.Stop();
             base.OnExit(e);
         }
 

@@ -213,18 +213,25 @@ namespace SCPBrowser.Services
             await _filterLock.WaitAsync();
             try
             {
-                // Step 1: Filter by plates
-                _plateFilteredData = await FilterByPlatesAsync(parquetService, _selectedPlateIds);
+                // Timed from inside the lock, so a pass waiting for the previous one does not count that wait. HVP has
+                // its own line.
+                using (var perf = PerfLog.Stage("filter"))
+                {
+                    // Step 1: Filter by plates
+                    _plateFilteredData = await FilterByPlatesAsync(parquetService, _selectedPlateIds);
 
-                // Step 2: Filter by protein cutoff
-                _proteinCutoffFilteredData = FilterByProteinCutoff(_plateFilteredData, _proteinCutoff);
+                    // Step 2: Filter by protein cutoff
+                    _proteinCutoffFilteredData = FilterByProteinCutoff(_plateFilteredData, _proteinCutoff);
 
-                // Step 3: Filter by contaminant ratio cutoff
-                _filteredData = FilterByContaminantRatio(_proteinCutoffFilteredData);
+                    // Step 3: Filter by contaminant ratio cutoff
+                    _filteredData = FilterByContaminantRatio(_proteinCutoffFilteredData);
 
-                // Step 4: Remove contaminant proteins from both datasets
-                ExcludeContaminants(_proteinCutoffFilteredData);
-                ExcludeContaminants(_filteredData);
+                    // Step 4: Remove contaminant proteins from both datasets
+                    ExcludeContaminants(_proteinCutoffFilteredData);
+                    ExcludeContaminants(_filteredData);
+
+                    perf.Detail = $"runs in={_originalData.RawFileNames.Count} out={_filteredData?.RawFileNames.Count ?? 0}";
+                }
 
                 // Step 5: Compute HVP on filtered data
                 ComputeHvpResults();
@@ -276,6 +283,8 @@ namespace SCPBrowser.Services
                 return;
             }
 
+            using var perf = PerfLog.Stage("hvp",
+                $"runs={_filteredData.RawFileNames.Count} proteins={_filteredData.ProteinQuantMatrix.Count}");
             try
             {
                 var hvpService = new HighlyVariableProteinsService();

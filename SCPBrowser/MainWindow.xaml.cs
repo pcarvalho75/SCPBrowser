@@ -355,6 +355,8 @@ namespace SCPBrowser
                 PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
                 MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
                 await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
+                // The runs the project excludes leave every filter pass from the first one on.
+                await _dataFilterService.LoadStoredExclusionsAsync(_projectDatabaseService);
                 PlateFilterControl.Visibility = Visibility.Visible;
 
 
@@ -3279,6 +3281,7 @@ namespace SCPBrowser
                 if (_dataFilterService != null)
                 {
                     await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
+                    await _dataFilterService.LoadStoredExclusionsAsync(_projectDatabaseService);
                 }
 
                 // 2. Resolve the surviving parquet imports back to disk paths. Imports the database lists but

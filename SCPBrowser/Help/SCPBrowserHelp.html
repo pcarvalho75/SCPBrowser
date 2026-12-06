@@ -460,7 +460,7 @@ score.</p>
   <li><b>Profile:</b> the <b>decision margin</b>, how far the call is ahead of the runner-up (the difference of the
   two correlations, after any key-marker evidence). Hovering a cell shows the raw margin alongside the two
   correlations when both are available. See the measured example under <i>Why a cell got its label</i>.</li>
-  <li><b>Profile, with a reference built from your project's runs:</b> the confidence is read on the reference's own
+  <li><b>Profile, with a reference built from labelled parquet runs:</b> the confidence is read on the reference's own
   scale. Each reference cell is scored as a new cell would be, against the reference built without it (with no key
   markers or exclusions), and those held-out results are stored with the reference. Where the called class has held-out margins, a cell's margin is
   shown as its <b>margin percentile</b> among those margins, between 0 and 1, followed by the raw margin.
@@ -493,16 +493,14 @@ a known class and does not establish that the true type is absent.</p>
 slider, saved with the project and off by default, shows marked cells as <code>Unassigned</code> instead, counted under
 Unassigned in the legend and the pie; the called class stays in the hover and the export. Turn it on when the sample
 may hold cell types the reference does not.</p>
-<div class="note"><b>How often correct calls are marked</b>
-Measured on GroundTruth2, which has one plate and one date, so no true plate or day batch could be tested. With 9
-reference cells per class, cells like the reference's own were marked 10% of the time, the cutoff's nominal level
-(100 random splits). Cells shallower than the reference's were marked 53% of the time (24 of 45 against a reference of
-the deeper cells of their class), and 4% the other way. Against a reference of the 90 chip-prepared cells, 5 of the 6
-hand-prepared, almost certainly HeLa cells were marked. Every marked call had the right class.</div>
-<p>So build the reference from cells that span the depths of the cells to be classified. A reference made only of
-the deepest cells marks shallower cells of the same class: 53% on GroundTruth2, against 10% for a reference drawn
-across depths and 4% the other way round. Two depth corrections of the test itself were measured and did not remove
-this.</p>
+<div class="note"><b>How often the rule marks cells</b>
+GroundTruth2 has one plate and one date. With 9 reference cells per class, the rule marked 898 of 9,000 held-out
+predictions (10.0%) across 100 random half-splits. Using the 9 deepest cells from each class as the reference,
+it marked 24 of 45 shallower cells (53%). With the shallow half as the reference, it marked 2 of 45 deeper cells
+(4%). The flagged benchmark cells had correct best-class labels. Against a reference of 90 chip-prepared cells,
+the rule marked 5 of 6 hand-prepared cells. All six had HeLa as their best match. Their true class is unconfirmed.</div>
+<p>Check that the reference covers the measurement depths of the cells to be classified. The two depth adjustments
+tested on GroundTruth2 left a depth effect.</p>
 
 <h3>Confidence threshold: Undetermined</h3>
 <p>The slider on the Explorer shows cells whose confidence is below the threshold as <code>Undetermined</code> rather
@@ -512,10 +510,12 @@ names the scale it acts on:</p>
   <li><b>Min Confidence</b> (QScore, Standard and the marker panels): the share across classes for QScore
   and Standard, or the score relative to the best panel's own maximum for marker panels. The default is
   10%, saved for you and for the project.</li>
-  <li><b>Min margin percentile</b> (the Profile method, classified against a reference built from your runs): a
+  <li><b>Min margin percentile</b> (the Profile method, classified against a reference built from labelled parquet runs): a
   threshold of its own, saved with the project and off (0) by default. A class label changes to Undetermined when
-  its margin percentile is below the threshold. On GroundTruth2, a threshold of 0.1 marked 9 of 79 held-out cells
-  that had a class label and 1 of 90 cells scored against a reference they contributed to. The share threshold of
+  its margin percentile is below the threshold. In a GroundTruth2 test using the earlier Unassigned behavior,
+  equivalent to checking <b>Show cells unlike the reference as Unassigned</b>, a threshold of 0.1 marked 9 of 79
+  held-out cells that had a class label. The other 11 of the 90 held-out cells were Unassigned. It also marked 1 of 90
+  cells scored against a reference they contributed to. The share threshold of
   the other methods applies only to those methods. A Profile result with a raw margin (a reference imported as profiles, or a project
   classified before the scale existed) takes no threshold: when every label shown is such a result, the slider is off
   and reads Unavailable.</li>

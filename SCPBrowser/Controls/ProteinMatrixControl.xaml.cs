@@ -676,41 +676,50 @@ namespace SCPBrowser
         /// </summary>
         public async Task ApplyContaminantsAsync()
         {
-            // Start from the contaminants saved in the project, with the ticks made since (each tick updates the set at
-            // once): a ticked row adds its protein, an unticked row takes it out, and a saved contaminant with no row in
-            // the matrix (a protein of none of the runs shown) stays saved. Building the set from the rows alone lost
-            // every saved contaminant without a row.
+            // The set to apply starts from the contaminants saved in the project, with the ticks made since (each tick
+            // updates the set at once): a ticked row adds its protein, an unticked row takes it out, and a saved
+            // contaminant with no row in the matrix stays saved. Building the set from the rows alone lost every saved
+            // contaminant without a row.
+            var toApply = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
             if (_fullDataTable != null)
             {
                 foreach (DataRow row in _fullDataTable.Rows)
                 {
                     string proteinGroup = row["Protein Group"].ToString();
                     if (row["Contaminant"] is bool isContaminant && isContaminant)
-                        _contaminantIds.Add(proteinGroup);
+                        toApply.Add(proteinGroup);
                     else
-                        _contaminantIds.Remove(proteinGroup);
+                        toApply.Remove(proteinGroup);
                 }
             }
+
+            // Saved first. The matrix, the Explorer and the analyses take the set only once the project holds it: a save
+            // that fails (its write rolled back) leaves them, and the next opening of the project, on the set saved
+            // before, and the ticks stay in the grid to apply again.
+            if (!string.IsNullOrEmpty(_projectDbPath))
+            {
+                try
+                {
+                    await new ProjectDatabaseService(_projectDbPath).SaveContaminantsAsync(toApply);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        $"The contaminants could not be saved in the project:\n\n{ex.Message}\n\n" +
+                        "Nothing was applied: the contaminants saved before are still the ones in use.",
+                        "Apply Contaminants", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+            }
+
+            // In place: the set is read through ContaminantIds.
+            _contaminantIds.Clear();
+            _contaminantIds.UnionWith(toApply);
 
             // Propagate contaminant IDs to ProteomicsData so DataFilterService can exclude them
             if (_currentData != null)
             {
                 _currentData.ContaminantIds = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
-            }
-
-            // Persist to database
-            if (!string.IsNullOrEmpty(_projectDbPath))
-            {
-                try
-                {
-                    var dbService = new ProjectDatabaseService(_projectDbPath);
-                    await dbService.SaveContaminantsAsync(_contaminantIds);
-
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[ProteinMatrixControl save contaminants] {ex}");
-                }
             }
 
             SearchTextBox.Text = string.Empty;

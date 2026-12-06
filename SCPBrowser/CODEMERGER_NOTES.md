@@ -237,3 +237,6 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 
 - A path gated on a configuration list is dead if nothing fills that list (ColumnMapping.TargetProteinIdentifiers was only ever set empty); live contaminant ratios come from the matrix recomputation in MainWindow.
 - A faster LOESS neighbour search must emit equal-distance neighbours in their original input order, as the stable sort did, or highly variable protein fits and ranks change at the bit level.
+## Explorer Outcome Counts
+
+[2026-12-05] The Explorer's state lists how many cells are shown as Undetermined (below the confidence threshold) and as Unassigned (outside every class of the reference). Those two counts were first taken over every prediction the Explorer holds, while the header's "with cell type predictions" counts only the runs of the data it shows, so with runs filtered out the two outcomes could add up to more than the cells with a prediction. FIX: both counts walk the shown runs (PeptideCountPerFile keys), the header's set. LESSON: a count shown beside other counts takes the same set of runs. The legend and the pie count the selected points, the header and the state dump the shown runs, and the diagnostics export the whole project's predictions.

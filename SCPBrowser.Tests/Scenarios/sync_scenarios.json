@@ -1,5 +1,5 @@
 {
-  "about": "User switches on two copies of GroundTruth2, each followed by a state dump of every view and the checks that must hold on it. Project A has KRT1 flagged as a contaminant, so the contaminant cutoff has runs to remove; project B has its plate renamed and its own saved protein cutoff. Every switch changes at least one run or setting and has a check that it arrived: cutoffValue and upperCutoffValue (the Protein Groups spinner and histogram show the value), greyed, kept and notShown (a named run in the Explorer and Protein Groups), inSet (a named run in a view's run set), open (a view is open with data), view and colour (the Explorer's modes), plateNamed. The comparisons between views: included (runs shown and not greyed agree across the Explorer, Protein Groups, Protein Matrix and the open export panel), excludedByHand (the hand-excluded runs agree in every view that lists them), plates (every view names a run's plate, and the same way), cutoffs (spinners equal histogram), selection (no view keeps selected a run it does not show). A view or field a check needs that is missing from the dump is a failure of its own. redList is what fails today, kept as a ratchet: the run fails on a failure that is not on it, and on an entry that passes until the fix removes its line; it only shrinks, and is empty when every view agrees.",
+  "about": "User switches on two copies of GroundTruth2, each followed by a state dump of every view and the checks that must hold on it. Project A has KRT1 flagged as a contaminant, so the contaminant cutoff has runs to remove; project B has its plate renamed and its own saved protein cutoff. Every switch changes at least one run or setting and has a check that it arrived: cutoffValue and upperCutoffValue (the Protein Groups spinner and histogram show the value), greyed, kept and notShown (a named run in the Explorer and Protein Groups), inSet (a named run in a view's run set), open (a view is open with data), view and colour (the Explorer's modes), plateNamed. The comparisons between views: included (the runs Protein Groups and the Protein Matrix show and do not grey are the runs the filter pass kept, read from the filter service as the Cohort view, whatever the Explorer's legend or lasso selection greys; those of the open export panel are the Explorer's selection less its hand exclusions, and with nothing selected the export derives its runs itself and keeps no selection), excludedByHand (the hand-excluded runs agree in every view that lists them), plates (every view names a run's plate, and the same way), cutoffs (spinners equal histogram), selection (no view keeps selected a run it does not show). A view or field a check needs that is missing from the dump is a failure of its own. redList is what fails today, kept as a ratchet: the run fails on a failure that is not on it, and on an entry that passes until the fix removes its line; it only shrinks, and is empty when every view agrees.",
   "timeLimitMinutes": 10,
   "projects": { "plateName": "Second plate", "proteinCutoff": 2000, "contaminantsOfA": [ "KRT1" ] },
   "scenarios": [
@@ -88,21 +88,15 @@
     "exclude a run in the Explorer grid | included | Protein Matrix vs Explorer",
     "exclude a run in the histogram | included | Protein Groups vs Explorer",
     "exclude a run in the histogram | included | Protein Matrix vs Explorer",
-    "open A | included | Protein Groups vs Explorer",
-    "open A | included | Protein Matrix vs Explorer",
     "open the Project Browser and the export panel | included | Protein Groups vs Explorer",
     "open the Project Browser and the export panel | included | Protein Matrix vs Explorer",
-    "protein cutoff 1500 | included | Protein Groups vs Explorer",
     "protein cutoff 1500 | included | Protein Matrix vs Explorer",
     "restore the histogram run | included | Protein Groups vs Explorer",
     "restore the histogram run | included | Protein Matrix vs Explorer",
-    "switch to project B | included | Protein Groups vs Explorer",
-    "switch to project B | included | Protein Matrix vs Explorer",
     "tick the plate again | included | Protein Groups vs Explorer",
     "tick the plate again | included | Protein Matrix vs Explorer",
     "untick the plate | included | Protein Matrix vs Explorer",
     "untick the plate | selection | Explorer",
-    "upper protein cutoff 2600 | included | Protein Groups vs Explorer",
     "upper protein cutoff 2600 | included | Protein Matrix vs Explorer"
   ]
 }

@@ -177,12 +177,43 @@ public static class SyncChecks
         {
             case "included":
             {
+                // The Protein Groups and the Protein Matrix follow the project's filtered data, whatever the Explorer's
+                // legend or lasso greys: the runs the filter pass kept, as the dump's Cohort view reads them from the
+                // filter service (not the Explorer's own copies, which a refresh that did not run would leave stale).
+                // The export panel follows the Explorer's selection: its selected runs less those excluded by hand, as
+                // the Explorer hands them over; with none selected the Explorer hands over nothing and the export
+                // derives its runs itself, from the populations ticked, which the Explorer shows ungreyed.
                 var compared = Compared(withProjectBrowser: false);
                 var explorer = compared.FirstOrDefault(v => v.View == "Explorer");
                 if (explorer == null) break;
-                var reference = Included(explorer);
+                SortedSet<string>? filtered = null;
+                if (compared.Any(v => v.View is "Protein Groups" or "Protein Matrix") && Need("Cohort") is { } cohort)
+                    filtered = new SortedSet<string>(cohort.RunsShown, StringComparer.Ordinal);
                 foreach (var v in compared.Where(v => v != explorer))
                 {
+                    SortedSet<string>? reference = filtered;
+                    if (v.View == "Export")
+                    {
+                        if (!explorer.RunSets.TryGetValue("excludedByHand", out var byHand))
+                        {
+                            Fail("Explorer excludedByHand missing", "the dump has no such run set");
+                            continue;
+                        }
+                        var selection = new SortedSet<string>(explorer.RunsSelected.Except(byHand, StringComparer.Ordinal), StringComparer.Ordinal);
+                        bool exportTookSelection = v.RunsSelected.Count > 0;
+                        if (selection.Count > 0 && !exportTookSelection)
+                        {
+                            Fail($"{v.View} vs Explorer", $"the export derived its runs itself although the Explorer selects {selection.Count}");
+                            continue;
+                        }
+                        if (selection.Count == 0 && exportTookSelection)
+                        {
+                            Fail($"{v.View} vs Explorer", $"the export keeps a selection of {v.RunsSelected.Count} the Explorer no longer has");
+                            continue;
+                        }
+                        reference = selection.Count > 0 ? selection : Included(explorer);
+                    }
+                    if (reference == null) continue;
                     var other = Included(v);
                     if (!other.SetEquals(reference))
                         Fail($"{v.View} vs Explorer", $"{other.Count} runs against {reference.Count}: {Differ(other, reference)}");

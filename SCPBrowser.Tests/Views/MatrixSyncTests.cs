@@ -50,24 +50,18 @@ public class MatrixSyncTests
     private static Task Do(MainWindow window, string action, string? tab = null, double? value = null) =>
         ProjectWindow.RunActionAsync(window, new ScriptAction { Do = action, Tab = tab, Value = value });
 
-    /// <summary>Lets the syncs queued on the window's thread run.</summary>
-    private static async Task SettleAsync()
-    {
-        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        await Task.Delay(50);
-        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-    }
+    private static ProjectSession Session(MainWindow window) => ProjectWindow.Field<ProjectSession>(window, "_session");
+
+    /// <summary>Waits until a filter pass has changed the session's data since its version was <paramref name="before"/>.</summary>
+    private static Task DataChangedAsync(MainWindow window, long before) =>
+        ViewWait.UntilAsync(() => Session(window).DataVersion > before, "a filter pass to change the session's data");
 
     /// <summary>
     /// Waits until the matrix has caught up with its session: an open matrix syncs on the session's change, queued on its
     /// thread behind the work in hand, so a test reads it only once it no longer reports itself behind.
     /// </summary>
-    private static async Task CaughtUpAsync(ProteinMatrixControl matrix)
-    {
-        var waited = System.Diagnostics.Stopwatch.StartNew();
-        while (matrix.IsBehindSession && waited.ElapsedMilliseconds < 10000)
-            await Task.Delay(25);
-    }
+    private static Task CaughtUpAsync(ProteinMatrixControl matrix) =>
+        ViewWait.UntilAsync(() => !matrix.IsBehindSession, "the matrix to catch up with its session");
 
     private static string[] CsvRuns(string path) =>
         Sorted(File.ReadLines(path).First().Split(',').Where(c => c.StartsWith("run", StringComparison.Ordinal)));
@@ -92,13 +86,14 @@ public class MatrixSyncTests
 
                 // The cutoff is moved with the Explorer in front: the matrix, not shown, is not built again yet.
                 await Do(window, "showTab", tab: "Explorer");
+                long before = Session(window).DataVersion;
                 await Do(window, "setProteinCutoff", value: 100);
-                await SettleAsync();
+                await DataChangedAsync(window, before);
                 string[] whileHidden = MatrixRuns();
 
                 // Opening the matrix builds it from the session's data.
                 await Do(window, "showTab", tab: "Protein Matrix");
-                await SettleAsync();
+                await CaughtUpAsync(matrix);
                 await matrix.WhenBuilt;
                 matrix.WriteCsv(csv);
                 return (AtOpen: atOpen, WhileHidden: whileHidden, Shown: MatrixRuns(),
@@ -132,8 +127,9 @@ public class MatrixSyncTests
                 await ProjectWindow.OpenAsync(window, project);
                 var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
                 await Do(window, "showTab", tab: "Protein Matrix");
+                long before = Session(window).DataVersion;
                 await Do(window, "setProteinCutoff", value: 100);
-                await SettleAsync();
+                await DataChangedAsync(window, before);
                 await CaughtUpAsync(matrix);
                 await matrix.WhenBuilt;
                 return (Behind: matrix.IsBehindSession,
@@ -166,10 +162,11 @@ public class MatrixSyncTests
 
                 // The only plate is unticked with the Explorer in front, then the matrix is opened.
                 await Do(window, "showTab", tab: "Explorer");
+                long before = Session(window).DataVersion;
                 await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "untickPlate", Plate = "Plate 1" });
-                await SettleAsync();
+                await DataChangedAsync(window, before);
                 await Do(window, "showTab", tab: "Protein Matrix");
-                await SettleAsync();
+                await CaughtUpAsync(matrix);
                 await matrix.WhenBuilt;
 
                 // The export (never clicked here: with rows its handler opens a file dialog) has nothing to write.
@@ -210,8 +207,9 @@ public class MatrixSyncTests
                 var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
                 string describedAtOpen = matrix.DescribeState().Facts["behind"];
                 await Do(window, "showTab", tab: "Explorer");
+                long before = Session(window).DataVersion;
                 await Do(window, "setProteinCutoff", value: 100);
-                await SettleAsync();
+                await DataChangedAsync(window, before);
                 var state = matrix.DescribeState();
                 return (describedAtOpen, Behind: state.Facts["behind"], Shown: state.RunsShown.ToArray(),
                         StillBehind: matrix.IsBehindSession,
@@ -247,8 +245,9 @@ public class MatrixSyncTests
                 var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
                 await Do(window, "showTab", tab: "Protein Matrix");
                 ((TextBox)matrix.FindName("SearchTextBox")).Text = "P001";
+                long before = Session(window).DataVersion;
                 await Do(window, "setProteinCutoff", value: 100);
-                await SettleAsync();
+                await DataChangedAsync(window, before);
                 await CaughtUpAsync(matrix);
                 await matrix.WhenBuilt;
                 matrix.WriteCsv(csv);

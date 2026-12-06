@@ -112,7 +112,13 @@ public class ProjectSwitchViewsTests
                     await browser.ShowWithDatabaseAsync(ProjectWindow.Field<string>(window, "_projectReferenceDatabasePath"));
                 var edit = typeof(ProjectBrowser2).GetMethod("OmicBrowser_KeyMarkersChanged", Instance)!;
                 edit.Invoke(browser, [browser, new KeyMarkersChangedEventArgs { CellType = "A", Markers = new HashSet<string> { "SWITCHMARKER" } }]);
-                await Task.Delay(200);
+                // The edit is saved asynchronously: wait until the project open now holds it.
+                await ViewWait.UntilAsync(async () =>
+                {
+                    var saved = await new ProjectDatabaseService(projectB).LoadAllKeyMarkersAsync();
+                    SqlitePools.Release(projectB);
+                    return saved.TryGetValue("A", out var markers) && markers.Contains("SWITCHMARKER");
+                }, "the key marker to be saved in the project open now");
 
                 return (BrowserOpenAfterSwitch: browserOpenAfterSwitch, ViewerClosed: viewerClosed,
                         ViewerKept: typeof(MainWindow).GetField("_cellPlateViewerWindow", Instance)!.GetValue(window) != null,

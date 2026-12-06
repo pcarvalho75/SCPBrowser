@@ -52,14 +52,14 @@ namespace SCPBrowser.Services
         /// <summary>
         /// The method a stored classification row names, read as every reader reads it: a blank name is QScore (the
         /// default before Profile), a known name in any case or with surrounding spaces is that method, and any other
-        /// text (the marker tag) is kept as it is. Null for null (no rows). The classifier's check that stored rows were
+        /// text (the marker tag) is kept without its surrounding spaces. Null for null (no rows). The classifier's check that stored rows were
         /// made by the active method compares this, so a project is never classified again at open for how its method
         /// was spelled.
         /// </summary>
         public static string? StoredRowMethod(string? stored) =>
             stored == null ? null
             : string.IsNullOrWhiteSpace(stored) ? UnnamedStoredMethod
-            : ClassifierMethods.Normalize(stored, stored);
+            : ClassifierMethods.Normalize(stored, stored.Trim());
 
         /// <summary>Whether the project holds classifications, and the method the first of them names.</summary>
         private static async Task<(bool Any, string? Method)> StoredScorerMethodAsync(string projectPath)

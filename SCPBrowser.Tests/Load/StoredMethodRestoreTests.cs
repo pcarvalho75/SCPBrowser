@@ -96,4 +96,25 @@ public sealed class StoredMethodRestoreTests : IDisposable
         Assert.Equal(before.ToDictionary(row => row.Split('|')[0], row => row.Split('|')[1]), labels);
         Assert.Equal("Quantitative", await ProjectClassificationMethod.ResolveAsync(project));
     }
+
+    [Fact]
+    public async Task AMarkerProjectWhoseTagHasSpacesShowsItsMarkerLabelsAtOpen()
+    {
+        // A project classified by marker classes alone (no reference profile), its stored tag padded. Its labels are
+        // shown at open only when the tag is read as the marker tag.
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder, withReference: false);
+        var markerLabels = await LoadProject.StoreMarkerLabelsAsync(project);
+        Execute(project, "UPDATE raw_file_cell_type_classifications SET scorer_method = ' Marker '");
+        var before = StoredRows(project);
+        string log = Path.Combine(_folder, "perf.log");
+
+        PerfLog.Start(log);
+        var labels = await OpenAsync(project);
+        PerfLog.Stop();
+
+        // Read as marker labels: shown as stored, nothing classified or written.
+        Assert.DoesNotContain(File.ReadAllLines(log), line => line.Split('	') is [_, "classify runs", ..]);
+        Assert.Equal(before, StoredRows(project));
+        Assert.Equal(markerLabels, labels);
+    }
 }

@@ -49,9 +49,7 @@ namespace SCPBrowser.Tests.Plot.Views
             combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().Single(i => (string)i.Tag == "P11111");
             var result = typeof(ProteinCoverageControl).GetField("_currentResult", Private)!;
             typeof(ProteinCoverageControl).GetMethod("LoadCoverage", Private)!.Invoke(control, null);
-            for (int i = 0; i < 200 && result.GetValue(control) == null; i++)
-                await Task.Delay(25);
-            Assert.NotNull(result.GetValue(control));
+            await Eventually.UntilHereAsync(() => result.GetValue(control) != null, "the coverage to be computed");
             return control;
         }
 

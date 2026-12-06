@@ -469,7 +469,6 @@ namespace SCPBrowser
                     ProteinGroupColumn = "Protein.Group",
                     PeptideColumn = ColumnMapping.DefaultPeptideColumn,
                     TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn,
-                    TargetProteinIdentifiers = new List<string>()
                 };
 
                 if (mainWindow != null)

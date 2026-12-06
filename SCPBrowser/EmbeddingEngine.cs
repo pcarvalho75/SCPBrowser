@@ -294,6 +294,30 @@ namespace SCPBrowser
             return purity;
         }
 
+        /// <summary>
+        /// A cell-type label that names a class: not empty, not Undetermined (below the confidence threshold) and not
+        /// Unassigned (no class claims the cell). The guided embedding and the label purity read labels through this when
+        /// <see cref="DimensionReductionSettings.ClassifiedLabelsOnly"/> is on.
+        /// </summary>
+        public static bool IsClassifiedLabel(string label) =>
+            !string.IsNullOrEmpty(label)
+            && !string.Equals(label, ConfidenceThresholdView.Undetermined, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(label, CellTypePredictionResult.Unassigned, StringComparison.OrdinalIgnoreCase);
+
+        // The label a reader of cell types takes for a cell: every non-empty label, or with ClassifiedLabelsOnly only a
+        // classified one; null leaves the cell unlabelled.
+        private static string LabelForEmbedding(CellTypePredictionResult prediction, DimensionReductionSettings settings)
+        {
+            string label = prediction?.TopCellType;
+            if (string.IsNullOrEmpty(label))
+                return null;
+            return settings?.ClassifiedLabelsOnly == true && !IsClassifiedLabel(label) ? null : label;
+        }
+
+        /// <summary>The classes of the guided embedding's one-hot columns in the last UMAP, in column order; empty when unguided.</summary>
+        public IReadOnlyList<string> GuidedClasses => _guidedClasses ?? Array.Empty<string>();
+        private string[] _guidedClasses;
+
         public PcaResult PcaResult => _pcaResult;
         public List<string> PcaProteinNames => _pcaProteinNames;
         public float[][] UmapResult => _umapResult;
@@ -1057,6 +1081,7 @@ namespace SCPBrowser
                     // Guided embedding: append weighted one-hot cell type columns
                     List<string> cellTypeLabels = null;
                     string[] uniqueTypes = null;
+                    _guidedClasses = null;
                     if (settings.UseGuidedEmbedding &&
                         _currentOptions?.CellTypePredictions != null &&
                         _currentOptions.CellTypePredictions.Count > 0)
@@ -1067,7 +1092,7 @@ namespace SCPBrowser
                         {
                             string label = null;
                             if (_currentOptions.CellTypePredictions.TryGetValue(rawFiles[i], out var pred))
-                                label = pred.TopCellType;
+                                label = LabelForEmbedding(pred, settings);
                             cellTypeLabels.Add(label);
                         }
 
@@ -1080,6 +1105,7 @@ namespace SCPBrowser
                         if (uniqueTypes.Length >= 2)
                         {
                             nDimensions += uniqueTypes.Length;
+                            _guidedClasses = uniqueTypes;
 
                         }
                         else
@@ -1188,15 +1214,16 @@ namespace SCPBrowser
                             int availablePCs = _pcaResult.Scores.GetLength(1);
                             int nPcsToUse = Math.Min(nPcs, availablePCs);
 
-                            // Build label array
+                            // Build label array (the same reading of a label as the guided columns)
+                            var settings = _currentOptions?.DimRedSettings;
                             string[] labels = new string[nSamples];
                             int labeledCount = 0;
                             for (int i = 0; i < nSamples; i++)
                             {
                                 if (predictions.TryGetValue(rawFiles[i], out var pred)
-                                    && !string.IsNullOrEmpty(pred.TopCellType))
+                                    && LabelForEmbedding(pred, settings) is { } label)
                                 {
-                                    labels[i] = pred.TopCellType;
+                                    labels[i] = label;
                                     labeledCount++;
                                 }
                             }
@@ -1354,8 +1381,10 @@ namespace SCPBrowser
 
 
                 // The matrix is complete here (missing values were filled), so one eigen-decomposition of its Gram matrix
-                // gives the components NIPALS iterates towards; NIPALS stays for a matrix with gaps.
-                _pcaResult = GramPca.IsComplete(matrix)
+                // gives the components NIPALS iterates towards. Only with FastPca (new projects): a stored project keeps
+                // NIPALS, so its UMAP, which starts from these scores, stays exactly as it was. NIPALS also for a matrix
+                // with gaps.
+                _pcaResult = settings.FastPca && GramPca.IsComplete(matrix)
                     ? GramPca.Compute(matrix, maxComponents)
                     : NipalsAlgorithm.Compute(
                         matrix,

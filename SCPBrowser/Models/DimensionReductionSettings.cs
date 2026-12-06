@@ -71,6 +71,24 @@ namespace SCPBrowser.Models
         public bool CombatOnObservedValues { get; set; } = false;
 
         /// <summary>
+        /// Read only classified labels where the embedding reads cell-type labels, the guided embedding's class columns
+        /// and the label purity: a cell called Undetermined (below the confidence threshold) or Unassigned (no class
+        /// claims it) is left unlabelled there, not taken as a class of its own that pulls those cells together. Off
+        /// for a project saved without this key; new projects start with it on (<see cref="NewProjectDefaults"/>).
+        /// </summary>
+        public bool ClassifiedLabelsOnly { get; set; } = false;
+
+        /// <summary>
+        /// Compute the PCA from one eigen-decomposition of the smaller-side Gram matrix instead of NIPALS iterations: the
+        /// same components to rounding (about 1e-8 of a score where NIPALS converges), in a fraction of the time (100
+        /// times faster on 3,000 cells), but UMAP, which starts from these scores, can arrange a layout a little
+        /// differently from the one computed before. Off for a project saved without this key, so its figures stay
+        /// exactly as they were; new projects start with it on (<see cref="NewProjectDefaults"/>), and a user can turn
+        /// it on in a stored project.
+        /// </summary>
+        public bool FastPca { get; set; } = false;
+
+        /// <summary>
         /// Per-cell normalisation applied to the log2 matrix BEFORE batch correction and z-scoring.
         ///
         /// Single-cell proteomes differ in input amount, cell size and depth, so without this two cells that differ
@@ -163,14 +181,17 @@ namespace SCPBrowser.Models
 
         /// <summary>
         /// The settings a new project is created with: the factory defaults, with z-scores and batch correction on
-        /// measured values and a detection floor of 20%. Saved into the project when it is created, so a project made before them, which
-        /// has none of these keys, keeps the factory defaults.
+        /// measured values, a detection floor of 20% and only classified labels read by the embedding. Saved into the
+        /// project when it is created, so a project made before them, which has none of these keys, keeps the factory
+        /// defaults.
         /// </summary>
         public static DimensionReductionSettings NewProjectDefaults()
         {
             var s = CreateDefaults();
             s.ScaleOnObservedValues = true;
             s.CombatOnObservedValues = true;
+            s.ClassifiedLabelsOnly = true;
+            s.FastPca = true;
             s.MinDetectionRate = 0.2;
             return s;
         }
@@ -187,6 +208,8 @@ namespace SCPBrowser.Models
             s.ClipMaxValue = await ReadDoubleAsync(db, "ClipMaxValue", s.ClipMaxValue);
             s.ScaleOnObservedValues = await ReadBoolAsync(db, "ScaleOnObservedValues", s.ScaleOnObservedValues);
             s.CombatOnObservedValues = await ReadBoolAsync(db, "CombatOnObservedValues", s.CombatOnObservedValues);
+            s.ClassifiedLabelsOnly = await ReadBoolAsync(db, "ClassifiedLabelsOnly", s.ClassifiedLabelsOnly);
+            s.FastPca = await ReadBoolAsync(db, "FastPca", s.FastPca);
             s.NumPcaComponents = await ReadIntAsync(db, "NumPcaComponents", s.NumPcaComponents);
             s.NumPcsForUmap = await ReadIntAsync(db, "NumPcsForUmap", s.NumPcsForUmap);
             s.UmapNeighbors = await ReadIntAsync(db, "UmapNeighbors", s.UmapNeighbors);
@@ -228,6 +251,8 @@ namespace SCPBrowser.Models
             Set("ClipMaxValue", ClipMaxValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             Set("ScaleOnObservedValues", ScaleOnObservedValues.ToString());
             Set("CombatOnObservedValues", CombatOnObservedValues.ToString());
+            Set("ClassifiedLabelsOnly", ClassifiedLabelsOnly.ToString());
+            Set("FastPca", FastPca.ToString());
             Set("NumPcaComponents", NumPcaComponents.ToString());
             Set("NumPcsForUmap", NumPcsForUmap.ToString());
             Set("UmapNeighbors", UmapNeighbors.ToString());
@@ -262,6 +287,8 @@ namespace SCPBrowser.Models
                 || Math.Abs(ClipMaxValue - other.ClipMaxValue) > 1e-9
                 || ScaleOnObservedValues != other.ScaleOnObservedValues
                 || CombatOnObservedValues != other.CombatOnObservedValues
+                || ClassifiedLabelsOnly != other.ClassifiedLabelsOnly
+                || FastPca != other.FastPca
                 || NumPcaComponents != other.NumPcaComponents
                 || NumPcsForUmap != other.NumPcsForUmap
                 || UmapNeighbors != other.UmapNeighbors
@@ -293,6 +320,8 @@ namespace SCPBrowser.Models
                 ClipMaxValue = ClipMaxValue,
                 ScaleOnObservedValues = ScaleOnObservedValues,
                 CombatOnObservedValues = CombatOnObservedValues,
+                ClassifiedLabelsOnly = ClassifiedLabelsOnly,
+                FastPca = FastPca,
                 NumPcaComponents = NumPcaComponents,
                 NumPcsForUmap = NumPcsForUmap,
                 UmapNeighbors = UmapNeighbors,

@@ -656,6 +656,12 @@ namespace SCPBrowser
         /// Higher values indicate stronger classification confidence.
         /// </summary>
         public double Confidence { get; set; }
+
+        /// <summary>
+        /// The Profile method's raw decision margin: the call's lead over the other leading class after its key markers
+        /// (a difference of correlations). NaN for the other methods and for results stored before it was kept.
+        /// </summary>
+        public double DecisionMargin { get; set; } = double.NaN;
     }
 
     /// <summary>

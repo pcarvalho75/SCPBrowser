@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Threading;
@@ -144,33 +145,96 @@ public class ParallelParseTests(ITestOutputHelper output)
         Assert.True(loaded.Filtered > 0, "no row failed a q-value");
     }
 
+    // Only against a hang: the read below takes about a second, and a passing run waits on nothing for long.
+    private static readonly TimeSpan ReadCeiling = TimeSpan.FromMinutes(5);
+
     [Fact]
     public async Task TheUiThreadStaysFreeWhileAReportIsRead()
     {
-        // One large row group, so a reading that gathered its rows on the calling thread would hold it for the whole group.
+        // A window's thread starts the load while the read is held at its start (the service's test gate), on the thread
+        // the read runs on. Three things are checked, each by the order of events and none by how long anything takes, so
+        // load cannot fail them: the read runs on another thread; the window's thread has its task back while the read is
+        // still held, so the call did not make it wait for the read; and once the read is let go, it ends while the
+        // window's thread is blocked, so no part of it comes back to that thread.
         string path = Path.Combine(TestData.NewScratchFolder("parse-ui"), "big.parquet");
         long rows = await WriteReportAsync(path, 160, 2400, 1, 13);
 
-        var (longestGap, elapsed, runs) = await Sta.RunAsync(async () =>
+        var load = await LoadOnWindowThreadAsync(path);
+        output.WriteLine($"{rows:N0} rows; {load}");
+        Assert.False(load.ReadOnCallingThread, "the read ran on the thread that asked for it");
+        Assert.True(load.ReachedGate, "the read never started");
+        Assert.True(load.TaskBackWhileHeld, "the thread that asked for the read got its task back only once the read had run: the call held it for the read");
+        Assert.True(load.Ended, $"the read did not end in {ReadCeiling.TotalSeconds:0} s while the thread that asked for it was blocked: it needs that thread");
+        Assert.Equal(160, load.Runs);
+    }
+
+    private sealed record WindowThreadLoad(bool ReadOnCallingThread, bool ReachedGate, bool TaskBackWhileHeld, bool Ended, long Milliseconds, int Runs);
+
+    /// <summary>
+    /// Loads <paramref name="path"/> from a window thread of its own (single-threaded apartment, with the dispatcher's
+    /// synchronization context, as the main window's thread has). The read is held at the service's test gate until that
+    /// thread has its task back and has seen the read reach the gate; then the thread blocks until the read ends. Each
+    /// wait has <see cref="ReadCeiling"/>. The thread is not the shared test dispatcher, so a read that never ends holds
+    /// no other test.
+    /// </summary>
+    private static Task<WindowThreadLoad> LoadOnWindowThreadAsync(string path)
+    {
+        var service = new ParquetDataService();
+        var reached = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        int caller = 0;
+        bool onCaller = false, passedGate = false;
+        typeof(ParquetDataService).GetField("_beforeReadForTest", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, new Action(() =>
         {
-            var clock = Stopwatch.StartNew();
-            long last = 0, longest = 0;
-            var timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(10) };
-            timer.Tick += (_, _) =>
+            Volatile.Write(ref onCaller, Environment.CurrentManagedThreadId == Volatile.Read(ref caller));
+            reached.Set();
+            // On the calling thread the release could never come: that thread sets it only once the call has returned.
+            if (!Volatile.Read(ref onCaller))
+                release.Wait(ReadCeiling);
+            Volatile.Write(ref passedGate, true);
+        }));
+
+        var done = new TaskCompletionSource<WindowThreadLoad>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
             {
-                long now = clock.ElapsedMilliseconds;
-                longest = Math.Max(longest, now - last);
-                last = now;
-            };
-            timer.Start();
-            var data = await new ParquetDataService().LoadParquetFileAsync(path, Mapping);
-            timer.Stop();
-            longest = Math.Max(longest, clock.ElapsedMilliseconds - last);
-            return (longest, clock.ElapsedMilliseconds, data.RawFileNames.Count);
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+                Volatile.Write(ref caller, Environment.CurrentManagedThreadId);
+                var clock = Stopwatch.StartNew();
+                Task<ProteomicsData> reading;
+                bool reachedGate, taskBackWhileHeld;
+                try
+                {
+                    reading = service.LoadParquetFileAsync(path, Mapping);
+                    bool finishedAtReturn = reading.IsCompleted;
+                    reachedGate = reached.Wait(ReadCeiling);
+                    // Only this thread releases the gate, below, so a read already past it was let go by its own ceiling:
+                    // the call had held this thread until then.
+                    taskBackWhileHeld = reachedGate && !finishedAtReturn && !Volatile.Read(ref passedGate);
+                }
+                finally
+                {
+                    release.Set();
+                }
+                bool readOnCaller = Volatile.Read(ref onCaller);
+                bool ended = !readOnCaller && ((IAsyncResult)reading).AsyncWaitHandle.WaitOne(ReadCeiling);
+                done.SetResult(new WindowThreadLoad(readOnCaller, reachedGate, taskBackWhileHeld, ended, clock.ElapsedMilliseconds,
+                    ended ? reading.Result.RawFileNames.Count : 0));
+            }
+            catch (Exception ex)
+            {
+                done.TrySetException(ex);
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
         });
-        output.WriteLine($"{rows:N0} rows read in {elapsed} ms; the UI thread's longest wait for a turn: {longestGap} ms");
-        Assert.Equal(160, runs);
-        Assert.True(longestGap < 300, $"the UI thread waited {longestGap} ms for a turn while the report was read");
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        return done.Task;
     }
 
     /// <summary>

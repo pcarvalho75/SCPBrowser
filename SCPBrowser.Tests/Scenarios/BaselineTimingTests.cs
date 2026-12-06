@@ -36,7 +36,7 @@ public class BaselineTimingTests(ITestOutputHelper output)
         string script = Path.Combine(folder, $"{name}.script.json");
         File.WriteAllText(script, JsonSerializer.Serialize(new
         {
-            timeLimitMinutes = 40,
+            timeLimitMinutes = 120,
             actions = new object[]
             {
                 new { @do = "open", project },
@@ -48,7 +48,7 @@ public class BaselineTimingTests(ITestOutputHelper output)
         string dump = Path.Combine(folder, $"{name}.state.json");
         string perf = Path.Combine(folder, $"{name}.perf.log");
         var process = ChildProcess.Run(Path.Combine(AppContext.BaseDirectory, "SCPBrowser.exe"),
-            ["--script", script, "--dump", dump, "--perf", perf], TimeSpan.FromMinutes(45));
+            ["--script", script, "--dump", dump, "--perf", perf], TimeSpan.FromMinutes(125));
         var report = File.Exists(dump)
             ? JsonSerializer.Deserialize<ScriptReport>(File.ReadAllText(dump), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             : null;

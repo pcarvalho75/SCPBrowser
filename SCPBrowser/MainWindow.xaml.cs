@@ -2124,7 +2124,9 @@ namespace SCPBrowser
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-            var cellTypePredictions = ShownPredictions;
+            // The thresholds are read once: they make the labels handed to the panel, and its report states them.
+            var thresholds = PeptideTicTab.ConfidenceThresholds;
+            var cellTypePredictions = ConfidenceThresholdView.Apply(_session?.Predictions, thresholds);
             var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
             var plateIdToName = _dataFilterService?.PlateIdToName;
 
@@ -2161,6 +2163,7 @@ namespace SCPBrowser
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
                 MainControlTab.BackgroundRemoval);
             ExportPLPControl.Cohort = DescribeAnalysisCohort();   // what the panel's report states about its runs
+            ExportPLPControl.Thresholds = thresholds;              // and the thresholds that made its labels
             return true;
         }
 

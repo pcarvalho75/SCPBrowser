@@ -168,6 +168,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 
 ### Export and copied output
 
+- A report states the threshold that made the labels it exports, with its scale, taken from the same snapshot that made those labels (ExportPLPControl.Thresholds beside them); printing a saved setting names the wrong threshold once a method has one of its own.
 - Exports that pair predictions with measurements (diagnostics, gene presence) must read the dataset the cells were classified on, not the Explorer's filtered copy, or classified runs print 0 proteins and 0 genes.
 - Print a filter cutoff in report text with invariant exact formatting, never cut to two decimals: the filter compares the full slider value, so a header saying 0.50 hides that 0.504 kept a 0.503 run.
 - Take the runner-up from position 1 of the stored score order (score_rank), not as the first class unequal to the shown label: a threshold view relabels the call Undetermined but keeps the order.

@@ -120,6 +120,70 @@ namespace SCPBrowser.Tests.Plot
             // The old project's database got nothing from the slider that was waiting.
             Assert.Equal(thresholdBefore, await db.GetSettingAsync("ClassificationConfidenceThreshold"));
         }
+        [Fact]
+        public async Task SettingsOfTheProjectThatWent_ReadLate_DoNotOverwriteTheNextProjects()
+        {
+            var a = await NewProjectAsync("A");
+            var b = await NewProjectAsync("B");
+            await a.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(0.9));
+            await b.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(0.2));
+            var settingsA = DimensionReductionSettings.CreateDefaults();
+            settingsA.GuidedWeight = 0.9;
+            settingsA.UmapNeighbors = 7;
+            var settingsB = DimensionReductionSettings.CreateDefaults();
+            settingsB.GuidedWeight = 0.15;
+            settingsB.UmapNeighbors = 23;
+            var heldA = new TaskCompletionSource<DimensionReductionSettings>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var control = Sta.Run(() =>
+            {
+                var c = new PeptideTicControl();
+                // A's settings read is held back; B's returns at once.
+                typeof(PeptideTicControl).GetField("_loadEmbeddingSettings", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(c, new Func<ProjectDatabaseService, Task<DimensionReductionSettings>>(db => ReferenceEquals(db, a) ? heldA.Task : Task.FromResult(settingsB)));
+                c.SetDatabaseService(a);
+                // The user opens B before A's settings arrive.
+                c.ResetForNewProject();
+                c.SetDatabaseService(b);
+                return c;
+            });
+            Sta.WaitForIdle();
+            // A's read finishes late.
+            Sta.Run(() => heldA.SetResult(settingsA));
+            Sta.WaitForIdle();
+
+            var seen = Sta.Run(() => (
+                Guided: ((Slider)control.FindName("GuidedWeightSlider")).Value,
+                Neighbors: ((TextBox)control.FindName("UmapNeighborsTextBox")).Text,
+                Confidence: ((Slider)control.FindName("ConfidenceThresholdSlider")).Value,
+                Settings: typeof(PeptideTicControl).GetField("_dimRedSettings", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(control),
+                Project: control.ProjectPath));
+
+            Assert.Equal(0.15, seen.Guided, 9);
+            Assert.Equal("23", seen.Neighbors);
+            Assert.Equal(0.2, seen.Confidence, 9);
+            Assert.Same(settingsB, seen.Settings);
+            Assert.Equal(b.DatabasePath, seen.Project);
+        }
+
+        [Fact]
+        public void Reset_LeavesNoStoredLabels_ThatAThresholdCouldShowAgain()
+        {
+            var data = SyntheticProject.Create(12, 5, seed: 233);
+            int shownAfter = Sta.Run(() =>
+            {
+                var control = new PeptideTicControl();
+                control.SetCellTypePredictions(Predictions(data), new Dictionary<string, Color>(TypeColours));
+                control.ResetForNewProject();
+                // Anything that derives the shown labels again from the stored ones (a threshold applied, the runs left
+                // out changing) must find none from the old project.
+                typeof(PeptideTicControl).GetMethod("ApplyConfidenceThreshold", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(control, new object[] { 0.0 });
+                return control.GetCellTypePredictions()?.Count ?? 0;
+            });
+
+            Assert.Equal(0, shownAfter);
+        }
     }
 
     /// <summary>

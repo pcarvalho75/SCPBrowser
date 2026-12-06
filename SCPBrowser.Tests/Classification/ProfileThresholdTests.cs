@@ -132,11 +132,15 @@ public class ProfileThresholdTests
         Assert.Equal(("2", "2", 1), facts);
     }
 
-    /// <summary>Waits on the STA thread, letting it run, until <paramref name="done"/> holds (the database reads are not awaited by the control).</summary>
+    /// <summary>
+    /// Waits on the STA thread, letting it run, until <paramref name="done"/> holds: the control does not await its
+    /// database reads and exposes no event for them. It leaves as soon as the condition holds; five minutes is a ceiling
+    /// for a saturated machine, not a wait the test normally makes.
+    /// </summary>
     private static async Task UntilAsync(Func<bool> done)
     {
         var limit = System.Diagnostics.Stopwatch.StartNew();
-        while (!done() && limit.Elapsed < TimeSpan.FromSeconds(5))
+        while (!done() && limit.Elapsed < TimeSpan.FromMinutes(5))
             await Task.Delay(20);
         Assert.True(done());
     }

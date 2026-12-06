@@ -194,6 +194,38 @@ public class MarkerWiringTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Every return of the Profile pass records the declared markers, in one place: no gene detected, genes detected
+    /// but no class scored (every class excluded, or none sharing three genes), one class scored, and two or more. The
+    /// stored and reopened cases are the tests beside this one; here the classifier alone on each path.
+    /// </summary>
+    [Fact]
+    public void EveryReturnOfTheProfilePassRecordsTheDeclaredMarkers()
+    {
+        var markers = new Dictionary<string, HashSet<string>> { ["Alpha"] = new(["LO"]), ["Beta"] = new(["MK"]) };
+        var profile = new ProfileMethodClassifier(ToyReference());
+        var cell = Cell(mk: 5000, lo: 4000);
+
+        void NotApplied(CellTypePredictionResult result)
+        {
+            Assert.Equal(2, result.MarkerTerms!.Count);
+            Assert.All(result.MarkerTerms!, t => Assert.Equal(MarkerOutcome.NotAppliedNoRunnerUp, t.Outcome));
+            Assert.All(result.MarkerTerms!, t => Assert.Equal(0.0, t.Contribution));
+        }
+
+        NotApplied(profile.PredictCellType(null, markers, null, null));                                                // no gene detected
+        NotApplied(profile.PredictCellType(new Dictionary<string, double> { ["MK"] = 5000, ["LO"] = 4000 }, markers, null, null));   // under three shared genes
+        var none = profile.PredictCellType(cell, markers, new HashSet<string>(["Alpha", "Beta", "Gamma"]), null);   // every class excluded
+        Assert.Null(none.TopCellType);
+        NotApplied(none);
+        var one = profile.PredictCellType(cell, markers, new HashSet<string>(["Beta", "Gamma"]), null);             // one class scored
+        Assert.Equal("Alpha", one.TopCellType);
+        NotApplied(one);
+        var two = profile.PredictCellType(cell, markers, null, null);                                               // two or more
+        Assert.Equal(2, two.MarkerTerms!.Count);
+        Assert.DoesNotContain(two.MarkerTerms!, t => t.Outcome == MarkerOutcome.NotAppliedNoRunnerUp);
+    }
+
+    /// <summary>
     /// A cell that detects no gene (its run's values all zero) has no call and no class scored; its declared marker is
     /// still recorded, as not applied, with nothing contributed, stored with the result and read back after reopen. The
     /// cells beside it, two classes scored, keep their second-look lines the same way, so every return of the Profile

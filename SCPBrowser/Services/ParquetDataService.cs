@@ -237,6 +237,10 @@ namespace SCPBrowser.Services
         {
         }
 
+        // Lets a test hold a read at its start, on the thread the read runs on, to see which thread that is and whether
+        // the caller had its task back by then. Null in the application.
+        private Action? _beforeReadForTest;
+
         // ---- Identification confidence -------------------------------------------------------------------------
         // DIA-NN's q-values were previously ignored entirely, so every identification was accepted no matter how
         // poor. 1% FDR is the field convention and the level published single-cell proteomics numbers are quoted
@@ -650,6 +654,7 @@ namespace SCPBrowser.Services
 
         private async Task<ProteomicsData> ReadParquetFileAsync(string filePath, ColumnMapping mapping)
         {
+            _beforeReadForTest?.Invoke();
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Parquet file not found", filePath);
 

@@ -985,7 +985,9 @@ namespace SCPBrowser
                 if (proteins.Count == 0)
                 {
                     MessageBox.Show(
-                        selectedRuns != null && selectedRuns.Count > 0
+                        selectedRuns is { Count: 0 }
+                            ? "No run is selected in the Explorer, so there is nothing to map. Tick a class in its legend and try again."
+                            : selectedRuns != null
                             ? $"None of the {selectedRuns.Count} selected run(s) contributed any proteins, so there is " +
                               "nothing to map. Widen the Explorer selection or relax the filters and try again."
                             : "The current filters leave no proteins to map. Relax the protein-count cutoff or the " +
@@ -2122,7 +2124,9 @@ namespace SCPBrowser
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-            var cellTypePredictions = ShownPredictions;
+            // The thresholds are read once: they make the labels handed to the panel, and its report states them.
+            var thresholds = PeptideTicTab.ConfidenceThresholds;
+            var cellTypePredictions = ConfidenceThresholdView.Apply(_session?.Predictions, thresholds);
             var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
             var plateIdToName = _dataFilterService?.PlateIdToName;
 
@@ -2159,6 +2163,7 @@ namespace SCPBrowser
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
                 MainControlTab.BackgroundRemoval);
             ExportPLPControl.Cohort = DescribeAnalysisCohort();   // what the panel's report states about its runs
+            ExportPLPControl.Thresholds = thresholds;              // and the thresholds that made its labels
             return true;
         }
 
@@ -3322,10 +3327,10 @@ namespace SCPBrowser
 
         /// <summary>
         /// The project's labels as the Explorer shows them: the session's stored labels under the Explorer's confidence
-        /// threshold (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
+        /// thresholds (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
         /// </summary>
         private Dictionary<string, CellTypePredictionResult>? ShownPredictions =>
-            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
+            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholds);
 
         /// <summary>
         /// As <see cref="ShowPredictions"/>, with the cell types drawn in the colours saved with the project where the user

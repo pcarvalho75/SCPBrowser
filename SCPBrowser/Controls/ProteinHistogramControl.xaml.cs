@@ -97,7 +97,11 @@ namespace SCPBrowser.Controls
                 .Select(kv => kv.Key);
             state.RunSets["outsideProteinRange"] = Models.ViewState.Sorted(outside);
             state.RunSets["excludedByHand"] = Models.ViewState.Sorted(_excludedRuns);
-            state.RunsExcluded = Models.ViewState.Sorted(outside.Concat(_excludedRuns.Where(counts.ContainsKey)));
+            state.RunSets["contaminantRatio"] = Models.ViewState.Sorted(_contaminantExcludedRuns);
+            // Every run drawn grey: outside the protein range, excluded by hand, or over the contaminant-ratio cutoff.
+            state.RunsExcluded = Models.ViewState.Sorted(outside
+                .Concat(_excludedRuns.Where(counts.ContainsKey))
+                .Concat(_contaminantExcludedRuns.Where(counts.ContainsKey)));
             state.DataVersion = Models.ViewState.Fingerprint(_cachedData);
             state.ColourMapHash = Models.ViewState.ColourHash(_plateColorMap, _cachedPlateIdToName);
 

@@ -1049,6 +1049,7 @@ namespace SCPBrowser
             _confidenceSliderDebounce?.Cancel();
             _thresholds = ConfidenceThresholds.WithShare(Settings.Default.ClassificationConfidenceThreshold);
             _sliderOnPercentile = false;
+            ConfidenceThresholdSlider.IsEnabled = true;
             ConfidenceThresholdCaption.Text = ConfidenceThresholds.Caption(false);
             ConfidenceThresholdSlider.Value = _thresholds.Share;
             ConfidenceThresholdLabel.Text = ConfidenceThresholds.Format(_thresholds.Share, percentile: false);
@@ -1218,7 +1219,7 @@ namespace SCPBrowser
 
         private void CommitConfidenceThreshold()
         {
-            if (_cellTypePredictions == null || _cellTypePredictions.Count == 0)
+            if (!ConfidenceThresholdSlider.IsEnabled || _cellTypePredictions == null || _cellTypePredictions.Count == 0)
                 return;
 
             double threshold = ConfidenceThresholdSlider.Value;
@@ -1259,12 +1260,18 @@ namespace SCPBrowser
         private void ShowThresholdScale(Dictionary<string, CellTypePredictionResult>? predictions)
         {
             _sliderOnPercentile = ConfidenceThresholds.OnPercentileScale(predictions?.Values);
+            bool profileWithoutScale = !_sliderOnPercentile && predictions is { Count: > 0 }
+                && predictions.Values.All(r => r == null || !ClassifierMethods.ConfidenceThresholdApplies(r.ScorerMethod));
+            ConfidenceThresholdSlider.IsEnabled = !profileWithoutScale;
+            if (profileWithoutScale)
+                _confidenceSliderDebounce?.Cancel();
+
             double value = _sliderOnPercentile ? _thresholds.Percentile : _thresholds.Share;
-            ConfidenceThresholdCaption.Text = ConfidenceThresholds.Caption(_sliderOnPercentile);
+            ConfidenceThresholdCaption.Text = ConfidenceThresholds.Caption(_sliderOnPercentile || profileWithoutScale);
             _suppressSettingsSave = true;
             try { ConfidenceThresholdSlider.Value = value; }
             finally { _suppressSettingsSave = false; }
-            ConfidenceThresholdLabel.Text = ConfidenceThresholds.Format(value, _sliderOnPercentile);
+            ConfidenceThresholdLabel.Text = profileWithoutScale ? "Unavailable" : ConfidenceThresholds.Format(value, _sliderOnPercentile);
         }
 
         private void ApplyConfidenceThreshold(double threshold)

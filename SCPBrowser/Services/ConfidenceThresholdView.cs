@@ -40,9 +40,12 @@ namespace SCPBrowser.Services
             Dictionary<string, CellTypePredictionResult>? stored, double threshold) =>
             Apply(stored, ConfidenceThresholds.WithShare(threshold));
 
-        /// <summary>True when the threshold applies to the result, its confidence is below it and the cell is not Unassigned.</summary>
+        /// <summary>True when a result has a call to threshold and its confidence is below the applicable threshold.</summary>
         public static bool IsBelow(CellTypePredictionResult result, double threshold) =>
-            ClassifierMethods.ConfidenceThresholdAppliesTo(result) && result.Confidence < threshold && !string.Equals(result.TopCellType, CellTypePredictionResult.Unassigned, System.StringComparison.OrdinalIgnoreCase);
+            !string.IsNullOrEmpty(result?.TopCellType)
+            && !string.Equals(result.TopCellType, CellTypePredictionResult.Unassigned, System.StringComparison.OrdinalIgnoreCase)
+            && ClassifierMethods.ConfidenceThresholdAppliesTo(result)
+            && result.Confidence < threshold;
 
         /// <summary>A copy of <paramref name="result"/> with another top class and every other property kept.</summary>
         public static CellTypePredictionResult Relabelled(CellTypePredictionResult result, string topCellType) => new()

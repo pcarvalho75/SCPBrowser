@@ -402,8 +402,8 @@ labels.</div>
 
 <!-- ───────────────────────────── CLASSIFICATION ───────────────────────────── -->
 <h2 id="classification">Cell-type classification</h2>
-<p>SCPBrowser compares each cell with a reference: one profile per cell type, made of the median level of every gene
-in the cells of that type (see <a href="#reference">Reference profiles</a>). The reference is either built from
+<p>SCPBrowser compares each cell with a reference: one profile per cell type, made of the median level of each gene
+among the cells of that type that detect it (see <a href="#reference">Reference profiles</a>). The reference is either built from
 labelled runs of your own project or imported as profiles.</p>
 
 <h3>Three methods</h3>
@@ -416,9 +416,9 @@ method are never displayed as another's.</p>
   <tr><th>Method</th><th>How it scores a cell</th><th>Use when</th></tr>
   <tr><td><b>Profile</b></td>
       <td>The Spearman correlation of the cell with each class profile, over the genes the cell detects that the
-      profile holds. The class with the highest correlation is the call.</td>
-      <td>Generally. It is the most accurate of the three on the GroundTruth2 benchmark in every regime tested, and
-      its confidence has a meaning (see <i>Confidence</i>).</td></tr>
+      profile holds. The highest correlation leads the initial ranking. A key marker can change a close call.</td>
+      <td>Default. In the GroundTruth2 benchmark, the profile correlation matched or exceeded the accuracy of
+      QScore and Standard in the tested settings.</td></tr>
   <tr><td><b>QScore</b></td>
       <td>Four rank-based channels (the profile correlation, a signature rank, an AUROC and a detection
       likelihood), each standardised across the classes and pooled.</td>
@@ -429,104 +429,117 @@ method are never displayed as another's.</p>
       <td>Reproducing analyses made with it.</td></tr>
 </table>
 
-<p>Details of the Profile method: a class is scored only when the cell and the profile share at least 3 genes; a class
-that cannot be scored is listed last and never wins; equal correlations go to the first class name in alphabetical
-order, so the result does not depend on the order of anything in memory. Only ranks enter the correlation, so the
+<p>Details of the Profile method: a class needs at least 3 shared genes with variable abundances on both sides.
+Unscored classes are omitted from the result. The initial ranking breaks ties by ordinal class name. Only ranks enter the correlation, so the
 scale of the reference (log2 or linear) does not matter, and gene names match whatever their case.</p>
 
 <h3>What is kept</h3>
 <p>For every cell the project stores the call and, for every class the method scored, all its values: the
 correlation (and for QScore its other three channels, for Standard its specificity, enrichment p-value and coverage).
 A value a method does not compute is stored as empty, never as a zero that could pass for a measurement. Reopening the
-project restores every class, so the runner-up and the margin are there as they were when the cells were classified.
+project restores the scores that were stored with the result. New results keep the runner-up and margin where available.
 <span class="path">Export Classification Diagnostics</span> writes one row per cell with every class's score.</p>
 
 <h3>Confidence</h3>
 <ul>
   <li><b>Profile:</b> the <b>decision margin</b>, how far the call is ahead of the runner-up (the difference of the
-  two correlations, after any key-marker evidence). Hovering a cell shows the margin with both correlations, for
-  example <code>decision margin 0.013 (0.912 H1975 against 0.899 R67)</code>.</li>
+  two correlations, after any key-marker evidence). Hovering a cell shows the raw margin alongside the two
+  correlations when both are available. See the measured example under <i>Why a cell got its label</i>.</li>
   <li><b>Profile, with a reference built from your project's runs:</b> the confidence is read on the reference's own
   scale. Each reference cell is scored as a new cell would be, against the reference built without it, and those
-  held-out results are stored with the reference. A new cell's margin is shown as its <b>margin percentile</b> among
-  the margins the reference cells of its class reach, between 0 and 1, followed by the raw margin. A reference
-  imported as profiles has no such scale and shows the raw margin.</li>
+  held-out results are stored with the reference. Where the called class has held-out margins, a cell's margin is
+  shown as its <b>margin percentile</b> among those margins, between 0 and 1, followed by the raw margin.
+  A class without usable held-out margins, an older reference without a stored scale, or a reference imported as
+  profiles shows the raw margin alone.</li>
   <li><b>QScore and Standard:</b> a share across the classes; the shares sum to one.</li>
 </ul>
 
 <div class="warn"><b>A QScore or Standard share is relative, not a probability</b>
-Because those scores are forced to sum to one, these two methods cannot answer "none of these": a cell whose true type
-is absent from the reference still receives a high share for whichever listed class it least disagrees with. Read
-the share together with the margin to the runner-up. The Profile method with a reference built from your runs can
-answer it: see <i>Unassigned</i> below.</div>
+Because those scores are forced to sum to one, a cell whose true type is absent can still receive a high share
+for a listed class. The Profile method can mark a cell unlike its reference.
+See <i>Unlike the reference</i> below.</div>
 
-<h3>Not in the reference: Unassigned</h3>
-<p>With a reference built from your runs, a cell whose correlation with the class it resembles most is below every
-reference cell of that class is called <code>Unassigned</code>: it is probably of a type the reference does not hold.
-Precisely, the cell's correlation is ranked among the class's <i>n</i> held-out reference correlations,
-p = (1 + the number at or below it) / (n + 1), and the cell is Unassigned when p is at most the stated rate:
-1/(n + 1) for fewer than 99 reference cells in the class, 0.01 from 99 on. That rate is also how often a cell that does
-belong to the class is flagged by mistake. The hover of an Unassigned cell still names the class it resembles most and
-the runner-up, with its percentile. A reference imported as profiles gives no Unassigned.</p>
+<h3>Unlike the reference</h3>
+<p>When the called class has a reference scale, the program checks whether the cell looks like the reference's own
+cells of that class. It ranks the cell's correlation among the class's <i>n</i> usable held-out reference
+correlations, computes p = (1 + the number of held-out correlations at or below the cell's) / (n + 1), and marks the
+cell when p is at or below the cutoff. The cutoff is 1/(n + 1) for fewer than 99 held-out correlations, 0.01 from 99
+on. The cutoff is a nominal level for comparable cells of that class. Profile references without held-out
+correlations do not use this test.</p>
+<p>A marked cell keeps its called class and is marked <b>unlike the reference</b>. The hover adds "Unlike the
+reference: less like the reference's own <i>class</i> cells than any of them" with its rank (for example "rank 1 of
+10"); the diagnostics export writes yes in its UnlikeReference column, beside BestClass and MarginPercentile; the
+Explorer's header counts "N unlike the reference"; the legend and the pie count the cell under its class. The mark
+means the cell does not look like the reference's own cells of its called class, whatever the cause. It can occur for
+a known class and does not establish that the true type is absent.</p>
+<p>The project setting <b>Show cells unlike the reference as Unassigned</b>, beside the classification method selector
+in the Project Browser and off by default, shows marked cells as <code>Unassigned</code> instead, counted under
+Unassigned in the legend and the pie; the called class stays in the hover and the export. Turn it on when the sample
+may hold cell types the reference does not.</p>
+<div class="note"><b>How often correct calls are marked</b>
+Measured on GroundTruth2, which has one plate and one date, so no true plate or day batch could be tested. With 9
+reference cells per class, cells like the reference's own were marked 10% of the time, the cutoff's nominal level
+(100 random splits). Cells shallower than the reference's were marked 53% of the time (24 of 45 against a reference of
+the deeper cells of their class), and 4% the other way. Against a reference of the 90 chip-prepared cells, 5 of the 6
+hand-prepared, almost certainly HeLa cells were marked. Every marked call had the right class.</div>
 
 <h3>Confidence threshold: Undetermined</h3>
 <p>The slider on the Explorer shows cells whose confidence is below the threshold as <code>Undetermined</code> rather
 than discarding them; the stored calls are not changed, and lowering the threshold gives every label back. Its caption
 names the scale it acts on:</p>
 <ul>
-  <li><b>Min Confidence</b> (QScore, Standard and the marker panels): their share across the classes. The default is
+  <li><b>Min Confidence</b> (QScore, Standard and the marker panels): the share across classes for QScore
+  and Standard, or the score relative to the best panel's own maximum for marker panels. The default is
   10%, saved for you and for the project.</li>
   <li><b>Min margin percentile</b> (the Profile method, classified against a reference built from your runs): a
-  threshold of its own, saved with the project and off (0) by default. At a threshold t, a cell is Undetermined when
-  its margin ranks in the lowest share t of the margins its class's reference cells reach, so a threshold marks about
-  that share of the cells that resemble the reference: on GroundTruth2, 0.1 marked 9 of 79 cells scored by a reference
-  that did not hold them, and 1 of the 90 cells of the reference itself. The share threshold of the other methods never
-  acts on Profile results. A Profile result with a raw margin (a reference imported as profiles, or a project
+  threshold of its own, saved with the project and off (0) by default. A class label changes to Undetermined when
+  its margin percentile is below the threshold. On GroundTruth2, a threshold of 0.1 marked 9 of 79 held-out cells
+  that had a class label and 1 of 90 cells scored against a reference they contributed to. The share threshold of
+  the other methods applies only to those methods. A Profile result with a raw margin (a reference imported as profiles, or a project
   classified before the scale existed) takes no threshold: when every label shown is such a result, the slider is off
   and reads Unavailable.</li>
 </ul>
 <ul>
-  <li>Unassigned is an outcome, not a close call: raising either threshold never turns an Unassigned cell into
-  Undetermined.</li>
+  <li>A cell marked unlike the reference keeps its class, so the Profile threshold acts on it as on any other cell.
+  With <b>Show cells unlike the reference as Unassigned</b> on, an Unassigned cell is an outcome, not a close call:
+  raising either threshold never turns it into Undetermined.</li>
   <li>The legend and the pie give each outcome its own grey (Undetermined darker, Unassigned lighter), the diagnostics
   export writes the label shown, and the Explorer's header counts both as cells with a prediction.</li>
-  <li>A run with nothing to score (no class shares enough genes with it) has no label, in the session and after a
-  reopen.</li>
+  <li>A Profile run with no valid class score has no label, in the session and after reopening.</li>
 </ul>
 
 <h3>Adding domain knowledge</h3>
 <p>In the Project Browser you can declare <b>key markers</b> per cell type (each with a weight, Off, Normal or Strong,
 and optionally marked "expected low"), <b>exclude</b> cell types that cannot occur in your sample, set <b>prior
 weights</b> for expected frequencies, and turn the key markers off with "Apply key marker adjustments to scoring". All
-are optional, stored with the project and used by every classification of it, also when the reference browser has not
-been opened in the session.</p>
+are optional and stored with the project. Each method uses its applicable settings even when the reference browser
+has not been opened in the session.</p>
 <p>Under the marker count, each key marker is checked against the loaded reference: its level and detection in every
 class, and a red flag when the reference does not place it highest in the class you declared it for (lowest, for
 "expected low"), or does not hold it. For example, on the GroundTruth2 reference VIM for R67 reads "highest of 5",
 while VIM declared for H1975 reads "4th highest of 5, highest in R67".</p>
 <p>For QScore and Standard, key markers and priors act as multiplicative adjustments on the scores: they bias the
-result without overriding the data.</p>
+ranking and can change the call.</p>
 
 <h3>How a key marker enters the Profile decision</h3>
 <p>The Profile method first ranks the classes by their correlation with the cell. A declared key marker then counts
 only between the two classes that lead, the call and the runner-up. The difference of their two correlations is a sum
 of one small share per gene; a key marker has its own share counted again, as if it were 0.5% of the genes the cell
-shares with the leading profile (Normal) or 1% (Strong); Off counts nothing. A marker found at the level the reference
-expects of its class moves the decision toward that class; found at the other class's level, it moves it away.</p>
+shares with the leading profile (Normal) or 1% (Strong). Off contributes zero. The sign comes from the marker's
+contribution to the difference between the two rank correlations.</p>
 <p>A marker adds nothing, and the cell's explanation says why, when it belongs to neither of the two leading classes,
 when the reference does not hold it, when the reference does not place it higher in its class than in the other
 leading class (lower, for "expected low"), when the cell does not detect it, or when only one class could be scored for
 the cell.</p>
 <p>Together the markers can move the decision by at most a quarter of the distance between the two leading profiles
-(1 minus the correlation of the two profiles). A call whose profile margin is larger than that is clear, and no marker
-can reverse it. A closer call can be reversed by a marker the reference agrees with, right or wrong: a declaration the
+(1 minus their rank correlation over shared genes, or a distance of 1 if that correlation is unavailable).
+A call whose profile margin reaches that bound cannot be reversed by the marker adjustment. A closer call can be reversed by a marker the reference agrees with, right or wrong: a declaration the
 reference contradicts is set aside, but one it happens to agree with is not checked against anything else.</p>
 <div class="note"><b>When a key marker helps</b>
 On GroundTruth2 with one reference cell per class (200 draws), declaring VIM for R67 raised accuracy from 94.75% to
 95.09% (Normal) or 95.19% (Strong), and for the R67 and H1975 cells from 97.78% to 98.62% or 98.84%; VIM declared for
 HepG2 by mistake left it at 94.76%. With two reference cells per class the profile alone is already at 99.02% and the
-marker cost a little (98.99% or 98.94%). Declare a key marker when the reference is thin and you know the marker is
-reliable.</div>
+accuracy was 98.99% (Normal) or 98.94% (Strong) with the marker.</div>
 
 <h3>Priors and the Profile method</h3>
 <p>Priors do not apply to the Profile method yet; the method selector's tooltip says so, and a cell's explanation
@@ -542,11 +555,15 @@ and <span class="path">Export Classification Diagnostics</span> writes the same 
   <li><b>one line per declared key marker</b>: its contribution toward the call (positive for, negative against), or
   the reason it did not count;</li>
   <li><b>prior</b>: "not applied";</li>
-  <li><b>decision margin</b>: the sum of the lines above, which is the confidence shown on hover; the lines always add
-  up to it exactly.</li>
+  <li><b>decision margin</b>: the raw margin shown on hover. For a result stored with its complete evidence it is the
+  sum of the lines above, before rounding. When part of the evidence was not stored (for example a result saved
+  before marker lines were kept, whose markers had moved the margin), the last line starts with "incomplete:" and
+  says what is missing instead of giving a sum; classifying the run again shows the complete ledger. For results with
+  a held-out scale, confidence is the margin percentile.</li>
 </ul>
-<p>The explanation is stored with the result, so a reopened project shows the same lines. For example, an H1975 cell
-of GroundTruth2 with VIM declared Strong for R67 and "expected low" for HepG2 reads:</p>
+<p>New results preserve their evidence on reopening. Older results can lack marker details, and a cell with only
+one scored class has no runner-up to explain. This GroundTruth2 example shows the raw-margin hover for an H1975
+cell with VIM declared Strong for R67 and "expected low" for HepG2:</p>
 <pre><code>decision margin 0.048 (0.939 H1975 against 0.885 R67)
 Evidence for H1975:
    profile margin +0.0541 against R67
@@ -554,8 +571,8 @@ Evidence for H1975:
    VIM for R67, Strong, expected high: -0.0057
    prior: not applied
    decision margin +0.0484</code></pre>
-<p>On the profile H1975 leads R67 by 0.0541; the cell holds VIM toward R67's level, so the marker declared for R67
-takes 0.0057 off the lead, and the call stays H1975.</p>
+<p>The profile margin favors H1975 by 0.0541. The VIM contribution is -0.0057 toward H1975, and the call stays
+H1975.</p>
 
 <!-- ───────────────────────────── VALIDATION ───────────────────────────── -->
 <h2 id="validation">Validating the classifier</h2>
@@ -565,13 +582,14 @@ takes 0.0057 off the lead, and the call stays H1975.</p>
 conditions as ground truth. Every fold builds its reference in memory from cells that are not scored in it, so no
 cell is ever scored against a reference it contributed to.</p>
 <ul>
-  <li><b>Classifier:</b> Profile, QScore or Standard. The dialog opens on the method your project uses.</li>
+  <li><b>Classifier:</b> Profile, QScore or Standard. The dialog preselects the project's reference classifier.
+  Marker-panel assignments are a separate analysis.</li>
   <li><b>Cross-validation and leave-one-out:</b> repeated stratified k-fold, and leave-one-out with a Wilson 95%
   interval.</li>
-  <li><b>Leave one plate out:</b> when every condition has cells on two or more plates, each plate is left out of the
-  reference in turn and its cells are scored against the other plates only. It is printed under the leave-one-out
-  result, whose reference holds cells of the scored cell's own plate; a large gap between the two says the reference
-  learns the plate as well as the cell type. When a condition sits on one plate only, the report says so instead.</li>
+  <li><b>Leave one plate out:</b> when each evaluated cell has a plate and each condition spans at least two plates,
+  each plate is left out of the reference in turn. Its cells are scored against the other plates.
+  This result tests transfer to an unseen plate. It can differ from leave-one-out because of plate effects
+  or differences in the size and composition of the training reference.</li>
   <li><b>Learning curve, per-channel contribution and subset stability.</b> The per-channel figure is not drawn for
   the Profile method, which has one channel.</li>
 </ul>
@@ -731,7 +749,7 @@ omitted.</div>
 <p>To describe an analysis in a manuscript, or repeat it later:</p>
 <ol>
   <li>Export the analysis report — it records the parameters that produced the current figures.</li>
-  <li>Note the classifier method (QScore or Standard) and whether key markers, priors or exclusions were used.</li>
+  <li>Record the classifier method, its applicable confidence threshold, and any key markers, priors or exclusions.</li>
   <li>Note the reference profile's origin — proteomic or transcriptomic, and which dataset.</li>
   <li>Keep the UMAP seed if the embedding is shown; with the same seed and settings it reproduces exactly.</li>
   <li>Report the QC thresholds: minimum protein count, contaminant handling, and any excluded cells.</li>
@@ -745,7 +763,8 @@ omitted.</div>
 <table>
   <tr><th>Setting</th><th>Default</th><th>Effect</th></tr>
   <tr><td>Min. proteins per cell</td><td>800</td><td>QC gate; decides which cells enter every analysis and export. Applies to the open session immediately.</td></tr>
-  <tr><td>Classification confidence threshold</td><td>10%</td><td>Below this a cell is labelled <code>Undetermined</code>.</td></tr>
+  <tr><td>Classification confidence threshold</td><td>10%</td><td>Applies to QScore, Standard and marker-panel
+  scores. Profile uses the project's separate margin-percentile threshold, off by default.</td></tr>
   <tr><td>GO p-value cutoff</td><td>0.05</td><td>Significance threshold for enrichment.</td></tr>
   <tr><td>GO minimum overlap</td><td>2</td><td>Fewest sample genes a term needs to be tested.</td></tr>
 </table>

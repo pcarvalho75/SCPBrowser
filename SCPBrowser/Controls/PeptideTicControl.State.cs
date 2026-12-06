@@ -21,6 +21,22 @@ namespace SCPBrowser
             state.Facts["colourMode"] = colourMode;
             state.Facts["viewMode"] = (ViewModeComboBox?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? string.Empty;
             state.Facts["predictions"] = (_cellTypePredictions?.Count ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            int undetermined = 0;
+            int unassigned = 0;
+            if (_currentData != null && _cellTypePredictions != null)
+            {
+                foreach (string run in _currentData.PeptideCountPerFile.Keys)
+                {
+                    if (!_cellTypePredictions.TryGetValue(run, out var prediction))
+                        continue;
+                    if (prediction?.TopCellType == Services.ConfidenceThresholdView.Undetermined)
+                        undetermined++;
+                    else if (prediction?.TopCellType == CellTypePredictionResult.Unassigned)
+                        unassigned++;
+                }
+            }
+            state.Facts["undetermined"] = undetermined.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            state.Facts["unassigned"] = unassigned.ToString(System.Globalization.CultureInfo.InvariantCulture);
             state.Facts["project"] = ProjectPath ?? string.Empty;
             var counts = ExplorerCounts();
             state.Facts["files"] = counts.Files.ToString(System.Globalization.CultureInfo.InvariantCulture);

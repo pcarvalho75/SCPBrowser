@@ -63,7 +63,8 @@ namespace SCPBrowser.Services
             HashSet<string> includeConditions = null,
             Dictionary<string, HashSet<string>> keyMarkers = null,
             HashSet<string> excludedCellTypes = null,
-            Dictionary<string, double> priorWeights = null)
+            Dictionary<string, double> priorWeights = null,
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
         {
             var labelMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var kv in data.BiologicalConditionPerFile)
@@ -80,7 +81,7 @@ namespace SCPBrowser.Services
 
             var db = TranscriptomicDatabase.FromParsed(parsed);
 
-            IClassifier clf = ClassifierMethods.Create(method, db);
+            IClassifier clf = ClassifierMethods.WithMarkerOptions(ClassifierMethods.Create(method, db), markerOptions);
             bool profile = clf.MethodName == ClassifierMethods.Profile;
 
             var classes = db.CellTypeProfiles.Keys.OrderBy(c => c, StringComparer.Ordinal).ToList();
@@ -120,7 +121,7 @@ namespace SCPBrowser.Services
             // 5-fold pass classifies each cell against a reference built WITHOUT its fold — the honest error signal.
             try
             {
-                ComputeHeldOut(data, labelMap, method, keyMarkers, excludedCellTypes, priorWeights,
+                ComputeHeldOut(data, labelMap, method, keyMarkers, excludedCellTypes, priorWeights, markerOptions,
                     rows.ToDictionary(r => r.Run, r => r, StringComparer.OrdinalIgnoreCase));
             }
             catch { /* leave HeldOutCorrect at the Mode-B value */ }
@@ -155,6 +156,7 @@ namespace SCPBrowser.Services
         /// </summary>
         private static void ComputeHeldOut(ProteomicsData data, Dictionary<string, string> labelMap, string method,
             Dictionary<string, HashSet<string>> keyMarkers, HashSet<string> excluded, Dictionary<string, double> priors,
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions,
             Dictionary<string, CellRow> rowByRun)
         {
             // Build the fold assignment: LOOCV (each cell its own fold) when small; stratified 5-fold otherwise.
@@ -190,7 +192,7 @@ namespace SCPBrowser.Services
                 var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
                 if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
                 var db = TranscriptomicDatabase.FromParsed(parsed);
-                IClassifier clf = ClassifierMethods.Create(method, db);
+                IClassifier clf = ClassifierMethods.WithMarkerOptions(ClassifierMethods.Create(method, db), markerOptions);
 
                 foreach (var run in testRuns)
                 {

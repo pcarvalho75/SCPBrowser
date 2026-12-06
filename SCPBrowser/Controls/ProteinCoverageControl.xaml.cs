@@ -155,6 +155,7 @@ namespace SCPBrowser.Controls
             _loadedCellCount = null;
             _loadedAnnotation = string.Empty;
             _loadGeneration++;
+            _coverageService.ForgetIndexes();
             if (CoveragePanel != null) CoveragePanel.Visibility = Visibility.Collapsed;
             UpdateStaleNote();
 

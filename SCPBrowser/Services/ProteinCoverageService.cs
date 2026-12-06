@@ -1,8 +1,10 @@
 ﻿using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,8 +45,10 @@ namespace SCPBrowser.Services
     /// Computes protein sequence coverage from FASTA and parquet files. Nothing is stored in the project. The first
     /// protein reads the reports in full and keeps, in memory, every row the coverage reads, by protein group, and the
     /// offset of every FASTA header; later proteins are read from these two indexes, and the result is the one a full
-    /// read gives. An index is built again when its files change (size or write time), when other reports are asked
-    /// for, or when the q-value thresholds change.
+    /// read gives. An index is used only for the version of the file it was built from: a report is known by its size,
+    /// write time and parquet footer, and a FASTA sequence is read only where the header at its offset names the
+    /// accession, through the handle that checked it. An index is also built again when other reports are asked for,
+    /// when the q-value thresholds change, and after <see cref="ForgetIndexes"/>.
     /// </summary>
     public class ProteinCoverageService
     {
@@ -60,6 +64,7 @@ namespace SCPBrowser.Services
         private sealed class PeptideIndex
         {
             public string Key = string.Empty;
+            public int Generation;
             public readonly List<string> Runs = new();
             public readonly Dictionary<string, ProteinRows> ByProtein = new(StringComparer.Ordinal);
             public int RowCount;
@@ -70,6 +75,7 @@ namespace SCPBrowser.Services
         private sealed class FastaIndex
         {
             public string Key = string.Empty;
+            public int Generation;
             public Dictionary<string, long> HeaderOffsets = new(StringComparer.OrdinalIgnoreCase);
         }
 
@@ -77,6 +83,22 @@ namespace SCPBrowser.Services
         private readonly SemaphoreSlim _fastaGate = new(1, 1);
         private PeptideIndex? _peptideIndex;
         private FastaIndex? _fastaIndex;
+        private int _generation; // advanced by ForgetIndexes; an index of an earlier generation is not used
+
+        // Lets a test act between two reports of one index build, as another thread changing a threshold could. Unset in
+        // the app.
+        private Func<Task>? _afterReportRead = null;
+
+        /// <summary>
+        /// Drops both indexes: the next protein reads the reports and the FASTA in full. The coverage view calls it each
+        /// time it is given a project's files, so a reload never serves rows or offsets read before it.
+        /// </summary>
+        public void ForgetIndexes()
+        {
+            Interlocked.Increment(ref _generation);
+            _peptideIndex = null;
+            _fastaIndex = null;
+        }
 
         /// <summary>
         /// Reads the amino acid sequence for a given accession from a FASTA file: the lines after the first header that
@@ -94,17 +116,36 @@ namespace SCPBrowser.Services
             if (!File.Exists(fastaPath))
                 return (null, null, false);
 
-            var (index, built) = await FastaIndexAsync(fastaPath);
-            if (index == null)
-                return (await ScanFastaAsync(fastaPath, accession), null, built);
-            if (accession == null || !index.HeaderOffsets.TryGetValue(accession, out long offset))
-                return (null, null, built);
+            // While this handle is open the file can be read but not written or replaced, so the index checked or built
+            // below and the sequence read after it come from one version of the file.
+            using var stream = new FileStream(fastaPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+            bool built = false;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var (index, builtNow) = await FastaIndexAsync(fastaPath, stream, rebuild: attempt > 0);
+                built |= builtNow;
+                if (index == null)
+                {
+                    stream.Position = 0;
+                    return (await ScanFastaAsync(stream, accession), null, built);
+                }
 
-            using var stream = new FileStream(fastaPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            stream.Seek(offset, SeekOrigin.Begin);
-            using var reader = new StreamReader(stream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false);
-            await reader.ReadLineAsync(); // the header
-            return (await ReadSequenceLinesAsync(reader), offset, built);
+                // The header where the index points must name the accession. An index of another version of the file
+                // (replaced at the same size and write time, as a copy or a restore can do) points elsewhere or lacks the
+                // accession; it is then built again from this handle, once.
+                if (accession != null && index.HeaderOffsets.TryGetValue(accession, out long offset))
+                {
+                    stream.Seek(offset, SeekOrigin.Begin);
+                    using var reader = new StreamReader(stream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false,
+                        bufferSize: 1 << 16, leaveOpen: true);
+                    string? header = await reader.ReadLineAsync();
+                    if (header != null && header.StartsWith(">") && HeaderContainsAccession(header, accession))
+                        return (await ReadSequenceLinesAsync(reader), offset, built);
+                }
+                if (builtNow)
+                    break; // an index just built from this handle is current: the file has no such header
+            }
+            return (null, null, built);
         }
 
         /// <summary>The sequence lines after a header, up to the next header, each trimmed and joined.</summary>
@@ -125,9 +166,10 @@ namespace SCPBrowser.Services
         /// Reads the file from the top until the first header that names the accession. Used for a file whose byte order
         /// mark says it is not UTF-8, which the index does not read.
         /// </summary>
-        private async Task<string?> ScanFastaAsync(string fastaPath, string accession)
+        private static async Task<string?> ScanFastaAsync(Stream stream, string? accession)
         {
-            using var reader = new StreamReader(fastaPath);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1 << 16,
+                leaveOpen: true);
             string? line;
             while ((line = await reader.ReadLineAsync()) != null)
             {
@@ -137,20 +179,25 @@ namespace SCPBrowser.Services
             return null;
         }
 
-        /// <summary>The FASTA index of the file, built when the file is new or changed; null for a file not in UTF-8.</summary>
-        private async Task<(FastaIndex? Index, bool Built)> FastaIndexAsync(string fastaPath)
+        /// <summary>
+        /// The FASTA index of the file open on <paramref name="stream"/>: the one kept, unless the file's size or write
+        /// time changed, the indexes were forgotten, or <paramref name="rebuild"/> asks for a new one, which is read
+        /// from <paramref name="stream"/>. Null for a file not in UTF-8.
+        /// </summary>
+        private async Task<(FastaIndex? Index, bool Built)> FastaIndexAsync(string fastaPath, Stream stream, bool rebuild)
         {
             string key = FileKey(fastaPath);
+            int generation = Volatile.Read(ref _generation);
             await _fastaGate.WaitAsync();
             try
             {
-                if (_fastaIndex != null && _fastaIndex.Key == key)
+                if (!rebuild && _fastaIndex != null && _fastaIndex.Key == key && _fastaIndex.Generation == generation)
                     return (_fastaIndex, false);
                 _fastaIndex = null;
-                var offsets = await Task.Run(() => IndexFastaHeaders(fastaPath));
+                var offsets = await Task.Run(() => IndexFastaHeaders(stream));
                 if (offsets == null)
                     return (null, true);
-                _fastaIndex = new FastaIndex { Key = key, HeaderOffsets = offsets };
+                _fastaIndex = new FastaIndex { Key = key, Generation = generation, HeaderOffsets = offsets };
                 return (_fastaIndex, true);
             }
             finally
@@ -165,13 +212,13 @@ namespace SCPBrowser.Services
         /// named by several headers keeps the first. Lines end at CR, LF or CR LF, as a text reader reads them. Null when
         /// the byte order mark says the file is UTF-16 or UTF-32.
         /// </summary>
-        private static Dictionary<string, long>? IndexFastaHeaders(string fastaPath)
+        private static Dictionary<string, long>? IndexFastaHeaders(Stream stream)
         {
             var offsets = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            using var stream = new FileStream(fastaPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+            stream.Position = 0;
 
             var mark = new byte[4];
-            int markLength = stream.Read(mark, 0, 4);
+            int markLength = stream.ReadAtLeast(mark, 4, throwOnEndOfStream: false);
             if ((markLength >= 2 && ((mark[0] == 0xFE && mark[1] == 0xFF) || (mark[0] == 0xFF && mark[1] == 0xFE)))
                 || (markLength == 4 && mark[0] == 0 && mark[1] == 0 && mark[2] == 0xFE && mark[3] == 0xFF))
                 return null;
@@ -257,7 +304,7 @@ namespace SCPBrowser.Services
         /// Checks whether a FASTA header line contains the given accession.
         /// Handles UniProt format (sp|ACCESSION|...) and generic format (ACCESSION ...).
         /// </summary>
-        private static bool HeaderContainsAccession(string headerLine, string accession) =>
+        private static bool HeaderContainsAccession(string headerLine, string? accession) =>
             HeaderAccessions(headerLine).Any(a => string.Equals(a, accession, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>Identifies a file at its present size and write time.</summary>
@@ -267,6 +314,46 @@ namespace SCPBrowser.Services
             return file.Exists
                 ? string.Format(CultureInfo.InvariantCulture, "{0}:{1}:{2}", file.FullName, file.Length, file.LastWriteTimeUtc.Ticks)
                 : path + ":missing";
+        }
+
+        /// <summary>Identifies a report as it is now (see the overload taking the open stream).</summary>
+        private static string ReportKey(string path)
+        {
+            if (!File.Exists(path))
+                return FileKey(path);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return ReportKey(path, stream);
+        }
+
+        /// <summary>
+        /// Identifies the report open on <paramref name="stream"/>: its size, its write time and a hash of its parquet
+        /// footer (the file's metadata: row groups, column chunk offsets and sizes, statistics), which tells apart two
+        /// reports of one size written at one time. A file without a parquet footer is known by size and write time.
+        /// Leaves the stream at its start.
+        /// </summary>
+        private static string ReportKey(string path, Stream stream)
+        {
+            string key = FileKey(path);
+            try
+            {
+                if (stream.Length < 12)
+                    return key;
+                var tail = new byte[8];
+                stream.Seek(-8, SeekOrigin.End);
+                stream.ReadExactly(tail);
+                int footerLength = BinaryPrimitives.ReadInt32LittleEndian(tail);
+                if (tail[4] != (byte)'P' || tail[5] != (byte)'A' || tail[6] != (byte)'R' || tail[7] != (byte)'1'
+                    || footerLength <= 0 || footerLength > stream.Length - 12)
+                    return key;
+                var footer = new byte[footerLength];
+                stream.Seek(-8L - footerLength, SeekOrigin.End);
+                stream.ReadExactly(footer);
+                return key + ":" + Convert.ToHexString(SHA256.HashData(footer));
+            }
+            finally
+            {
+                stream.Position = 0;
+            }
         }
 
         /// <summary>Precursor-level q-value cutoff (Q.Value) of the rows read; the report reader's, unless told otherwise.</summary>
@@ -330,24 +417,33 @@ namespace SCPBrowser.Services
         /// <summary>The peptide index of these reports, built when it is missing or out of date.</summary>
         private async Task<(PeptideIndex Index, bool Built)> PeptideIndexAsync(List<string> parquetPaths)
         {
-            string key = string.Join("|", parquetPaths.Select(FileKey)) + string.Format(CultureInfo.InvariantCulture,
-                "|q={0:R}|pgq={1:R}", QValueThreshold, ProteinQValueThreshold);
+            // The thresholds are read once: the key and every report of a build use these values, whatever the
+            // properties are set to meanwhile.
+            double qValueThreshold = QValueThreshold, proteinQValueThreshold = ProteinQValueThreshold;
+            string thresholds = string.Format(CultureInfo.InvariantCulture, "|q={0:R}|pgq={1:R}", qValueThreshold, proteinQValueThreshold);
+            int generation = Volatile.Read(ref _generation);
             await _peptideGate.WaitAsync();
             try
             {
-                if (_peptideIndex != null && _peptideIndex.Key == key)
+                if (_peptideIndex != null && _peptideIndex.Generation == generation
+                    && _peptideIndex.Key == string.Join("|", parquetPaths.Select(ReportKey)) + thresholds)
                     return (_peptideIndex, false);
                 _peptideIndex = null; // the old index goes before the new one is read
 
-                var index = new PeptideIndex { Key = key };
+                // The key is made of what the build itself read: each report as it was while its rows were read.
+                var index = new PeptideIndex { Generation = generation };
+                var reportKeys = new List<string>();
                 var runIds = new Dictionary<string, int>(StringComparer.Ordinal);
                 foreach (var parquetPath in parquetPaths)
                 {
                     if (!File.Exists(parquetPath))
+                    {
+                        reportKeys.Add(FileKey(parquetPath));
                         continue;
+                    }
 
                     index.ReportCount++;
-                    await ReadRowsAsync(parquetPath, (run, proteinGroup, peptide, intensity) =>
+                    reportKeys.Add(await ReadRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, (run, proteinGroup, peptide, intensity) =>
                     {
                         if (!runIds.TryGetValue(run, out int runId))
                         {
@@ -365,9 +461,12 @@ namespace SCPBrowser.Services
                         }
                         protein.Rows.Add((peptideId, runId, intensity));
                         index.RowCount++;
-                    });
+                    }));
+                    if (_afterReportRead != null)
+                        await _afterReportRead();
                 }
 
+                index.Key = string.Join("|", reportKeys) + thresholds;
                 _peptideIndex = index;
                 return (index, true);
             }
@@ -379,13 +478,16 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// Calls <paramref name="onRow"/> with the run, protein group, peptide and precursor quantity of each row of the
-        /// report, in file order, that passes the report reader's q-value test and names a run, a protein group and a
-        /// peptide.
+        /// report, in file order, that passes the report reader's q-value test at the thresholds given and names a run, a
+        /// protein group and a peptide. Returns the report's key (<see cref="ReportKey(string, Stream)"/>) as read
+        /// through the same handle, which no one can write while the rows are read.
         /// </summary>
-        private async Task ReadRowsAsync(string parquetPath, Action<string, string, string, double> onRow)
+        private static async Task<string> ReadRowsAsync(string parquetPath, double qValueThreshold, double proteinQValueThreshold,
+            Action<string, string, string, double> onRow)
         {
             using (Stream fileStream = File.OpenRead(parquetPath))
             {
+                string key = ReportKey(parquetPath, fileStream);
                 await using (var parquetReader = await ParquetReader.CreateAsync(fileStream))
                 {
                     var dataFields = parquetReader.Schema.GetDataFields();
@@ -398,7 +500,7 @@ namespace SCPBrowser.Services
                     var pgQValueField = dataFields.FirstOrDefault(f => f.Name == "PG.Q.Value");
 
                     if (runField == null || proteinGroupField == null || strippedSeqField == null)
-                        return;
+                        return key;
 
                     var stringPool = new StringPool();   // one string per distinct text value in this file
                     for (int i = 0; i < parquetReader.RowGroupCount; i++)
@@ -413,11 +515,11 @@ namespace SCPBrowser.Services
                                 : null;
 
                             // The report reader's row test: identifications above its q-value thresholds are dropped.
-                            bool[]? qPass = qValueField != null && QValueThreshold > 0
-                                ? ParquetDataService.PassFlags(await ParquetColumnReader.ReadAsync(groupReader, qValueField, stringPool), QValueThreshold)
+                            bool[]? qPass = qValueField != null && qValueThreshold > 0
+                                ? ParquetDataService.PassFlags(await ParquetColumnReader.ReadAsync(groupReader, qValueField, stringPool), qValueThreshold)
                                 : null;
-                            bool[]? pgQPass = pgQValueField != null && ProteinQValueThreshold > 0
-                                ? ParquetDataService.PassFlags(await ParquetColumnReader.ReadAsync(groupReader, pgQValueField, stringPool), ProteinQValueThreshold)
+                            bool[]? pgQPass = pgQValueField != null && proteinQValueThreshold > 0
+                                ? ParquetDataService.PassFlags(await ParquetColumnReader.ReadAsync(groupReader, pgQValueField, stringPool), proteinQValueThreshold)
                                 : null;
 
                             for (int row = 0; row < runData.Length; row++)
@@ -445,6 +547,7 @@ namespace SCPBrowser.Services
                         }
                     }
                 }
+                return key;
             }
         }
 

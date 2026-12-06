@@ -814,11 +814,10 @@ namespace SCPBrowser
         /// Tells the selection after a redraw, deferred until the redraw's finally block has cleared
         /// _suppressSelectionEvents and WPF layout has settled, so every caller of UpdatePlot (RefreshChart, SizeChanged,
         /// etc.) gets one clean notice; it stands down when another redraw started since (gen). A redraw with points tells
-        /// the points selected. One that leaves none tells an empty selection when the last one told named runs, so a
-        /// listener that takes its selection from this event (the Explorer, and through it the export and BioTessera)
-        /// keeps no run that is no longer drawn. Checked again at each redraw, so a notice that stood down for a newer
-        /// redraw without points is told by that one. A draw skipped because the canvas has no size yet tells nothing:
-        /// nothing was drawn, and the redraw after the resize tells the selection.
+        /// the points selected. One that leaves none tells an empty selection when data was available to draw or the
+        /// last notice named runs. A completed draw can produce no points, for example when PCA has too few runs, and
+        /// listeners must then keep the empty selection instead of treating it as a view that has not drawn yet.
+        /// A draw skipped for lack of size tells nothing until the redraw after the resize.
         ///
         /// CODEMERGER NOTE: This deferred call is the ONLY place where SelectionChanged fires after UpdatePlot. Do not add
         /// another SelectionChanged trigger inside or after UpdatePlot; if you need to change what fires, modify this
@@ -826,7 +825,8 @@ namespace SCPBrowser
         /// </summary>
         private void TellSelectionAfterRedraw(int gen)
         {
-            if (_drawSkippedForSize || (_dataPoints.Count == 0 && !_toldRuns))
+            bool hasDataToDraw = _currentData != null && _currentData.PeptideCountPerFile.Count > 0;
+            if (_drawSkippedForSize || (!hasDataToDraw && !_toldRuns))
                 return;
             Dispatcher.BeginInvoke(new Action(() =>
             {

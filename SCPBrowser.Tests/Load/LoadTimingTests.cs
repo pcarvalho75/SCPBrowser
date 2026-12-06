@@ -49,8 +49,9 @@ public sealed class LoadTimingTests : IDisposable
             {
                 await LoadProject.OpenAsync(window, project);
                 var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
-                // A debounced filter pass left behind by a restore would start within this time.
-                await Task.Delay(1500);
+                // A debounced filter pass left behind by a restore would be running or pending: the window's own idle wait
+                // (the one every script action ends with) waits for pending debounces, passes and the drawing.
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "wait", Value = 0 });
                 await explorer.WhenChartIdleAsync();
 
                 DataFilterService filters = LoadProject.Filters(window);
@@ -136,7 +137,7 @@ public sealed class LoadTimingTests : IDisposable
             {
                 await LoadProject.OpenAsync(window, project);
                 var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
-                await Task.Delay(1500);
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "wait", Value = 0 });
                 await explorer.WhenChartIdleAsync();
                 view = (ProjectWindow.Field<ComboBox>(explorer, "ViewModeComboBox").SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
                 cohort = ProjectWindow.Field<ScatterPlotControl>(explorer, "ScatterPlot").EmbeddingCohortSize;

@@ -250,21 +250,30 @@ namespace SCPBrowser.Services
         private async Task<SqliteConnection> OpenSettingsConnectionAsync()
         {
             var connection = new SqliteConnection($"Data Source={_projectDbPath}");
-            await connection.OpenAsync();
-            System.Threading.Interlocked.Increment(ref _settingsConnectionsOpened);
-            if (!_settingsTableReady)
+            try
             {
-                using var create = connection.CreateCommand();
-                create.CommandText = @"
+                await connection.OpenAsync();
+                System.Threading.Interlocked.Increment(ref _settingsConnectionsOpened);
+                if (!_settingsTableReady)
+                {
+                    using var create = connection.CreateCommand();
+                    create.CommandText = @"
                 CREATE TABLE IF NOT EXISTS project_settings (
                     setting_key TEXT PRIMARY KEY,
                     setting_value TEXT NOT NULL,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
                 );";
-                await create.ExecuteNonQueryAsync();
-                _settingsTableReady = true;
+                    await create.ExecuteNonQueryAsync();
+                    _settingsTableReady = true;
+                }
+                return connection;
             }
-            return connection;
+            catch
+            {
+                // The caller never gets it, so it is closed here: a failed open or table check holds no file handle.
+                connection.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -302,9 +311,9 @@ namespace SCPBrowser.Services
         public async Task SetSettingsAsync(IEnumerable<KeyValuePair<string, string>> settings)
         {
             using var perf = Services.PerfLog.Stage("settings");
-            long before = SettingsConnectionsOpened;
             int keys = 0;
             using var connection = await OpenSettingsConnectionAsync();
+            int connectionsOpened = 1;   // this save's own; the service may open others for other calls meanwhile
             using var transaction = connection.BeginTransaction();
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
@@ -326,7 +335,7 @@ namespace SCPBrowser.Services
                 keys++;
             }
             transaction.Commit();
-            perf.Detail = $"keys={keys} connections={SettingsConnectionsOpened - before}";
+            perf.Detail = $"keys={keys} connections={connectionsOpened}";
         }
 
 

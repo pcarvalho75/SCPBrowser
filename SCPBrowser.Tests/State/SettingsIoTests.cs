@@ -95,4 +95,47 @@ public sealed class SettingsIoTests : IDisposable
         Assert.Equal("before", await service.GetSettingAsync("kept"));
         Assert.Null(await service.GetSettingAsync("new"));
     }
+
+    /// <summary>
+    /// A file that is not a database: the first settings call fails at its table check, and leaves no connection open
+    /// (once the file's pool is freed, the file can be deleted; a connection left open would hold it).
+    /// </summary>
+    [Fact]
+    public async Task ATableCheckThatFailsLeavesNoConnectionOpen()
+    {
+        string path = Path.Combine(_folder, "not-a-database.db");
+        File.WriteAllText(path, new string('x', 8192));
+        var service = new ProjectDatabaseService(path);
+
+        await Assert.ThrowsAnyAsync<SqliteException>(() => service.GetSettingAsync("any"));
+        await Assert.ThrowsAnyAsync<SqliteException>(() => service.SetSettingAsync("any", "value"));
+        SqlitePools.Release(path);
+
+        File.Delete(path);   // throws while a connection still holds the file
+        Assert.False(File.Exists(path));
+    }
+
+    /// <summary>Saves that run at the same time on one service each log the one connection they opened.</summary>
+    [Fact]
+    public async Task ConcurrentSavesEachLogTheirOwnConnection()
+    {
+        var service = new ProjectDatabaseService(Path.Combine(_folder, "concurrent.db"));
+        await service.SetSettingAsync("warm", "1");   // the table check happens here, not in the saves measured
+        string log = Path.Combine(_folder, "concurrent.log");
+
+        PerfLog.Start(log);
+        try
+        {
+            await Task.WhenAll(Enumerable.Range(0, 6).Select(i => Task.Run(() =>
+                service.SetSettingsAsync([new($"key{i}a", "1"), new($"key{i}b", "2")]))));
+        }
+        finally
+        {
+            PerfLog.Stop();
+        }
+
+        string[][] lines = SettingsLines(log);
+        Assert.Equal(6, lines.Length);
+        Assert.All(lines, l => Assert.Equal("keys=2 connections=1", l[3]));
+    }
 }

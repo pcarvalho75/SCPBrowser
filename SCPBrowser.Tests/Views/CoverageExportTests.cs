@@ -179,7 +179,7 @@ public class CoverageExportTests
         Assert.Equal(result.Drawn, result.After);
         Assert.Equal("P11111", result.Chosen);
         Assert.Equal("2 proteins available", result.Available);
-        Assert.Equal(Visibility.Collapsed, result.Stale);
+        Assert.Equal(Visibility.Visible, result.Stale);   // drawn for all three cells, one selected now: out of date
     }
 
     [Fact]

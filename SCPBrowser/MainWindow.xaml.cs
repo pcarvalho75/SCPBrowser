@@ -188,6 +188,7 @@ namespace SCPBrowser
 
             // Subscribe to Settings changes
             SettingsDialog.SettingsSaved += (s, args) => PeptideTicTab.ApplyConfidenceThresholdFromSettings();
+            PeptideTicTab.ConfidenceLabelsChanged += (_, _) => _session?.NotifyChanged(SessionChange.View);
 
             _goTermResolver = new GoTermResolver(9606); // Human default
             UpdateWindowTitle();
@@ -985,7 +986,9 @@ namespace SCPBrowser
                 if (proteins.Count == 0)
                 {
                     MessageBox.Show(
-                        selectedRuns != null && selectedRuns.Count > 0
+                        selectedRuns is { Count: 0 }
+                            ? "No run is selected in the Explorer, so there is nothing to map. Tick a class in its legend and try again."
+                            : selectedRuns != null
                             ? $"None of the {selectedRuns.Count} selected run(s) contributed any proteins, so there is " +
                               "nothing to map. Widen the Explorer selection or relax the filters and try again."
                             : "The current filters leave no proteins to map. Relax the protein-count cutoff or the " +
@@ -1704,25 +1707,18 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The classifier this project uses, resolved exactly as the manager and the confidence map do: the explicit
-        /// setting, else the method stored with the classifications, else Quantitative.
+        /// The classifier this project uses, resolved as the classifier resolves it (ProjectClassificationMethod); the
+        /// default method when no project is open or it cannot be read.
         /// </summary>
         private async Task<string> ProjectClassificationMethodAsync()
         {
-            string method = "Quantitative";
             try
             {
                 if (!string.IsNullOrEmpty(_projectReferenceDatabasePath))
-                {
-                    method = await new ProjectDatabaseService(_projectReferenceDatabasePath)
-                        .GetSettingAsync("classification_method", null);
-                    if (string.IsNullOrEmpty(method))
-                        method = await new CellTypeClassificationService(_projectReferenceDatabasePath)
-                            .GetStoredScorerMethodAsync() ?? "Quantitative";
-                }
+                    return await ProjectClassificationMethod.ResolveAsync(_projectReferenceDatabasePath);
             }
-            catch { method = "Quantitative"; }
-            return method;
+            catch { /* unreadable: the default below */ }
+            return ProjectClassificationMethod.Default;
         }
 
         /// <summary>
@@ -1770,17 +1766,8 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Scoring cells and running held-out validation…");
                 LoadingOverlay.Show();
 
-                // Resolve the method exactly as the classifier manager does: explicit setting → stored method →
-                // Quantitative, so the figure matches what the app actually classifies with.
-                string method = "Quantitative";
-                if (!string.IsNullOrEmpty(_projectReferenceDatabasePath))
-                {
-                    method = await new ProjectDatabaseService(_projectReferenceDatabasePath)
-                        .GetSettingAsync("classification_method", null);
-                    if (string.IsNullOrEmpty(method))
-                        method = await new CellTypeClassificationService(_projectReferenceDatabasePath)
-                            .GetStoredScorerMethodAsync() ?? "Quantitative";
-                }
+                // The method the classifier uses, so the figure matches what the app actually classifies with.
+                string method = await ProjectClassificationMethodAsync();
 
                 // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
                 // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
@@ -2080,7 +2067,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             // The report describes the data the analyses use now, so a panel never opened (or opened before a re-apply)
             // is brought up to date first.
-            try { await InitializeExportPanelAsync(); }
+            try { await ExportPLPControl.RebuildNowAsync(); }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[ExportAnalysisReport] {ex}"); }
             ExportPLPControl.ExportAnalysisReport();
         }
@@ -2092,13 +2079,12 @@ namespace SCPBrowser
                 if (!_hasOpenProject)
                     return;
 
-                if (!await InitializeExportPanelAsync())
+                if (!await ExportPLPControl.OpenAsync())
                 {
                     MessageBox.Show("No data loaded. Import omic data first.", "Export",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-                ExportPLPControl.Show();
             }
             catch (Exception ex)
             {
@@ -2109,20 +2095,22 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Hands the export panel the data the analyses use now and the negative controls that produced it. Run when the
-        /// panel opens, before the analysis report, and after a reload or re-apply while the panel is open. False when
-        /// there is no data.
+        /// What the export panel is built from: the data the analyses use now, the negative controls that produced it and
+        /// what goes with it. The panel reads it when it opens, before the analysis report, and when the session changes
+        /// while it is open (see ExportPLPControl.FollowSession). Null when there is no data.
         /// </summary>
-        private async Task<bool> InitializeExportPanelAsync()
+        private async Task<ExportPanelContent> ReadExportPanelContentAsync()
         {
             // Use filtered data (respects plate filter + protein cutoff)
             var data = _dataFilterService?.FilteredData;
             if (data == null)
-                return false;
+                return null;
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-            var cellTypePredictions = ShownPredictions;
+            // The thresholds are read once: they make the labels handed to the panel, and its report states them.
+            var thresholds = PeptideTicTab.ConfidenceThresholds;
+            var cellTypePredictions = ConfidenceThresholdView.Apply(_session?.Predictions, thresholds);
             var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
             var plateIdToName = _dataFilterService?.PlateIdToName;
 
@@ -2154,12 +2142,12 @@ namespace SCPBrowser
             try { kmeansLabels = _projectDatabaseService != null ? await _projectDatabaseService.LoadKMeansLabelsAsync() : null; }
             catch { kmeansLabels = null; }
 
-            ExportPLPControl.Initialize(data, excludedRuns, cellTypePredictions,
+            return new ExportPanelContent(data, excludedRuns, cellTypePredictions,
                 rawFileToPlateId, plateIdToName, fastaAnnotations,
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
-                MainControlTab.BackgroundRemoval);
-            ExportPLPControl.Cohort = DescribeAnalysisCohort();   // what the panel's report states about its runs
-            return true;
+                MainControlTab.BackgroundRemoval,
+                DescribeAnalysisCohort(),   // what the panel's report states about its runs
+                thresholds);                // and the thresholds that made its labels
         }
 
         /// <summary>
@@ -2776,6 +2764,10 @@ namespace SCPBrowser
                 // The Protein Matrix is filled after the restore: its condition headers take the Explorer's condition
                 // colours, which the restore has just put back, and it keeps them until it is filled again.
                 ProteinMatrixTab.FollowSession(_session, () => (ProteinMatrixData(), _dataFilterService.HvpResults));
+                // The views that hold a copy of the data follow the session too: rebuilt now if open, otherwise when shown.
+                ExportPLPControl.FollowSession(_session, ReadExportPanelContentAsync);
+                ProjectBrowserDialog.FollowSession(_session);
+                PeptideTicTab.ProteinCoveragePanel.FollowSession(_session);
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.
@@ -2787,17 +2779,14 @@ namespace SCPBrowser
                 await PeptideTicTab.WhenChartIdleAsync();
 
                 // Views that hold their own copy are rebuilt from the new data when they are on screen (after the
-                // negative controls were re-applied, for example): a BioTessera map, and the export panel, which would
-                // otherwise export the earlier data under a settings file describing the new removal.
+                // negative controls were re-applied, for example): a BioTessera map here; the export panel follows the
+                // session (above), so it never exports the earlier data under a settings file describing the new removal.
                 if (MainTabControl.SelectedIndex == 3)
                 {
                     _bioTesseraNeedsUpdate = false;
                     LoadingOverlay.SetProgress("Updating BioTessera...");
                     await UpdateBioTesseraTabAsync();
                 }
-                if (ExportPLPControl.Visibility == Visibility.Visible)
-                    await InitializeExportPanelAsync();
-
                 await UpdatePipelineStatusAsync();
             }
             catch (Exception ex)
@@ -3732,9 +3721,12 @@ namespace SCPBrowser
                 return null;
 
             // Persist the selected classifier method to the SAME database the manager reads it from, so its
-            // recompute below uses the chosen method.
+            // recompute below uses the chosen method. A reclassify that names none keeps the project's own.
+            method ??= await ProjectClassificationMethod.ResolveAsync(session.ReferenceDatabasePath);
+            if (!IsCurrent(session))
+                return null;
             await new ProjectDatabaseService(session.ReferenceDatabasePath)
-                .SetSettingAsync("classification_method", method ?? "Quantitative");
+                .SetSettingAsync(ProjectClassificationMethod.Setting, method);
             if (!IsCurrent(session))
                 return null;
 

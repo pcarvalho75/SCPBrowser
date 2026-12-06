@@ -987,6 +987,10 @@ namespace SCPBrowser
                     }
                 }
 
+                // The status line says at once that a change is pending; the grid's commit and redraw wait until the edit
+                // has ended.
+                UpdateContaminantStatusText();
+
                 // Defer visual refresh until after commit
                 Dispatcher.BeginInvoke(new Action(() =>
                 {

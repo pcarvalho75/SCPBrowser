@@ -12,6 +12,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using SCPBrowser.Services;
 
@@ -30,11 +31,23 @@ namespace SCPBrowser
         private readonly RadioButton _all, _removed, _kept;
         private readonly TextBlock _shown;
         private readonly string _run;
+        private readonly Func<bool>? _stillCurrent;
+        private readonly TextBlock _outOfDate;
+        private readonly Button _export;
 
-        public RunProteinsWindow(string run, List<RunProteinRow> rows, bool showRemoved, string scopeNote)
+        private const string OutOfDateText =
+            "Out of date: the negative-control settings, the data or the project changed since this list was made, so it " +
+            "is no longer what it says. Open it again from the plot.";
+
+        /// <param name="stillCurrent">
+        /// Whether what the list was made from (the data, the negative-control settings, the applied removal) is still in
+        /// force; when it is not, the window says it is out of date and exports nothing. Null: always current.
+        /// </param>
+        public RunProteinsWindow(string run, List<RunProteinRow> rows, bool showRemoved, string scopeNote, Func<bool>? stillCurrent = null)
         {
             _run = run;
             _rows = rows;
+            _stillCurrent = stillCurrent;
             Title = "Proteins of " + run;
             Width = 980;
             Height = 620;
@@ -59,12 +72,23 @@ namespace SCPBrowser
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 3, 0, 0)
             });
+            _outOfDate = new TextBlock
+            {
+                Text = OutOfDateText,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)),
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            header.Children.Add(_outOfDate);
             root.Children.Add(header);
 
             var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             DockPanel.SetDock(bar, Dock.Top);
             var export = new Button { Content = "Export CSV...", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 0, 0, 0) };
             export.Click += (s, e) => ExportCsv();
+            _export = export;
             DockPanel.SetDock(export, Dock.Right);
             bar.Children.Add(export);
             _filter = new TextBox { Width = 180, Padding = new Thickness(3, 1, 3, 1), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Filter by protein or gene" };
@@ -118,6 +142,33 @@ namespace SCPBrowser
 
             (showRemoved && removed > 0 ? _removed : removed > 0 ? _kept : _all).IsChecked = true;
             Refresh();
+
+            // The window stays open beside the Project Browser: it checks each second, and whenever it is activated,
+            // that what it lists is still in force, and says so at once when it is not.
+            var check = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+            check.Tick += (s, e) => CheckStillCurrent();
+            Loaded += (s, e) => check.Start();
+            Closed += (s, e) => check.Stop();
+            Activated += (s, e) => CheckStillCurrent();
+        }
+
+        /// <summary>True once what the list was made from is no longer in force (it stays so).</summary>
+        public bool IsOutOfDate { get; private set; }
+
+        /// <summary>
+        /// True while what the list was made from is still in force; otherwise marks the window out of date (a red line,
+        /// Export disabled) and returns false.
+        /// </summary>
+        public bool CheckStillCurrent()
+        {
+            if (IsOutOfDate)
+                return false;
+            if (_stillCurrent == null || _stillCurrent())
+                return true;
+            IsOutOfDate = true;
+            _outOfDate.Visibility = Visibility.Visible;
+            _export.IsEnabled = false;
+            return false;
         }
 
         private static DataGridTextColumn Column(string header, string path, double width, string? format = null) => new()
@@ -149,6 +200,11 @@ namespace SCPBrowser
 
         private void ExportCsv()
         {
+            if (!CheckStillCurrent())
+            {
+                MessageBox.Show(this, OutOfDateText, "Export", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             var dialog = new SaveFileDialog
             {
                 Filter = "CSV file|*.csv",
@@ -158,20 +214,34 @@ namespace SCPBrowser
                 return;
             try
             {
-                var inv = CultureInfo.InvariantCulture;
-                string Q(string s) => s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
-                string N(double? v) => v.HasValue ? v.Value.ToString("R", inv) : "";
-                var sb = new StringBuilder();
-                sb.AppendLine("run,protein,genes,removed,status,intensity,blank_level,run_to_blank,blank_detections,selected_blanks");
-                foreach (var r in _rows)
-                    sb.AppendLine(string.Join(",", Q(_run), Q(r.Protein), Q(r.Genes), r.Removed ? "yes" : "no", Q(r.Status),
-                        N(r.Intensity), N(r.BlankLevel), N(r.RunToBlank), r.BlankDetections.ToString(inv), r.SelectedBlanks.ToString(inv)));
-                File.WriteAllText(dialog.FileName, sb.ToString(), new UTF8Encoding(false));
+                // The source can change while the dialog is open: checked again before anything is written.
+                if (!WriteCsv(dialog.FileName))
+                    MessageBox.Show(this, OutOfDateText + " Nothing was written.", "Export", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, $"Could not write the file:\n\n{ex.Message}", "Export", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>
+        /// Writes every row of the list to a CSV file, if what the list was made from is still in force; writes nothing
+        /// and returns false otherwise.
+        /// </summary>
+        public bool WriteCsv(string path)
+        {
+            if (!CheckStillCurrent())
+                return false;
+            var inv = CultureInfo.InvariantCulture;
+            string Q(string s) => s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
+            string N(double? v) => v.HasValue ? v.Value.ToString("R", inv) : "";
+            var sb = new StringBuilder();
+            sb.AppendLine("run,protein,genes,removed,status,intensity,blank_level,run_to_blank,blank_detections,selected_blanks");
+            foreach (var r in _rows)
+                sb.AppendLine(string.Join(",", Q(_run), Q(r.Protein), Q(r.Genes), r.Removed ? "yes" : "no", Q(r.Status),
+                    N(r.Intensity), N(r.BlankLevel), N(r.RunToBlank), r.BlankDetections.ToString(inv), r.SelectedBlanks.ToString(inv)));
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+            return true;
         }
     }
 }

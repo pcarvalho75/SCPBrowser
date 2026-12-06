@@ -40,6 +40,33 @@ public class HistogramExclusionTests
         ((WpfPlot)histogram.FindName("ProteinChart")).Plot.GetPlottables().OfType<BarPlot>().Single().Bars.ToList();
 
     [Fact]
+    public void TheStateDumpListsExactlyTheRunsDrawnGreyForTheContaminantCutoff()
+    {
+        var data = TenRuns();
+        var plates = data.RawFileNames.ToDictionary(r => r, _ => 1);
+        // A 30% contaminant cutoff takes out the runs whose ratio is above it.
+        var overCutoff = data.RawFileNames.Where(r => data.TargetProteinRatioPerFile[r] > 0.30).ToList();
+
+        var result = Sta.Run(() => InvariantCulture(() =>
+        {
+            var histogram = new ProteinHistogramControl();
+            histogram.SetContaminantExclusions(overCutoff, 0.30);
+            histogram.UpdateChart(data, cutoff: 0, rawFileToPlateId: plates, plateIdToName: new Dictionary<int, string> { [1] = "Plate 1" });
+            var bars = Bars(histogram);
+            var grey = Enumerable.Range(0, bars.Count)
+                .Where(i => bars[i].FillColor == ProteinHistogramControl.CutoffExcludedGrey)
+                .Select(i => histogram.DescribeBar(i).Split('\n')[0])
+                .OrderBy(r => r, StringComparer.Ordinal).ToList();
+            return (Grey: grey, State: histogram.DescribeState("Protein Groups"));
+        }));
+
+        Assert.Equal(new[] { "r5", "r6", "r7", "r8", "r9" }, result.Grey);
+        Assert.Equal(result.Grey, result.State.RunsExcluded);
+        Assert.Equal(result.Grey, result.State.RunSets["contaminantRatio"]);
+        Assert.Equal(10, result.State.RunsShown.Count);
+    }
+
+    [Fact]
     public void ACutoffThatExcludesFiveRunsGreysFiveBarsAndTheTooltipSaysWhy()
     {
         var data = TenRuns();

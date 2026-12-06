@@ -511,8 +511,7 @@
                       VerticalAlignment="Stretch"
                       Background="#e2e8f0"/>
 
-        <TabControl Grid.Row="3" Margin="0,5,0,0" x:Name="BottomTabControl"
-                    SelectionChanged="BottomTabControl_SelectionChanged">
+        <TabControl Grid.Row="3" Margin="0,5,0,0" x:Name="BottomTabControl">
             <TabItem Header="Selected Points">
                 <local:SelectedPointsGridControl x:Name="SelectedPointsGridPanel"/>
             </TabItem>

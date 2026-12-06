@@ -37,6 +37,9 @@ namespace SCPBrowser
             }
             state.Facts["undetermined"] = undetermined.ToString(System.Globalization.CultureInfo.InvariantCulture);
             state.Facts["unassigned"] = unassigned.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            state.Facts["confidenceThreshold"] = Services.PersistedNumber.Write(_thresholds.Share);
+            state.Facts["percentileThreshold"] = Services.PersistedNumber.Write(_thresholds.Percentile);
+            state.Facts["thresholdScale"] = _sliderOnPercentile ? "percentile" : "share";
             state.Facts["project"] = ProjectPath ?? string.Empty;
             var counts = ExplorerCounts();
             state.Facts["files"] = counts.Files.ToString(System.Globalization.CultureInfo.InvariantCulture);

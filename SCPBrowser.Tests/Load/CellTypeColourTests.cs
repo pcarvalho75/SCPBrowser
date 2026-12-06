@@ -80,9 +80,8 @@ public sealed class CellTypeColourTests : IDisposable
                 ProjectWindow.Field<Dictionary<string, Color>>(explorer, "_cellTypeColorMap")["A"] = Chosen;
                 typeof(PeptideTicControl).GetMethod("SaveColorMapsAsync", Private)!.Invoke(explorer, null);
                 var db = new ProjectDatabaseService(project);
-                var limit = System.Diagnostics.Stopwatch.StartNew();
-                while (!((await db.GetSettingAsync("CellTypeColors")) ?? "").Contains("A=123456") && limit.Elapsed < TimeSpan.FromSeconds(10))
-                    await Task.Delay(20);
+                Assert.True(await LoadProject.UntilAsync(async () => ((await db.GetSettingAsync("CellTypeColors")) ?? "").Contains("A=123456")),
+                    "The chosen colour was not saved with the project.");
 
                 // Reclassify, as the reference browser's Reclassify button does.
                 MethodInfo reclassify = typeof(MainWindow).GetMethod("ReclassifyAllRunsAsync", Private)!;
@@ -173,7 +172,11 @@ public sealed class CellTypeColourTests : IDisposable
                 var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
                 tabs.SelectedItem = tabs.Items.OfType<System.Windows.Controls.TabItem>().Single(t => ReferenceEquals(t.Content, matrix));
                 window.UpdateLayout();
-                await Task.Delay(100);
+                // The matrix builds when its tab is shown: wait until it is in step with the session and has its columns.
+                var matrixData = typeof(ProteinMatrixControl).GetField("_currentData", Private)!;
+                var matrixGrid = ProjectWindow.Field<System.Windows.Controls.DataGrid>(matrix, "ProteinMatrixGrid");
+                Assert.True(await LoadProject.UntilAsync(() => !matrix.IsBehindSession && matrixData.GetValue(matrix) != null && matrixGrid.Columns.Count > 1),
+                    "The Protein Matrix was not built after its tab was shown.");
 
                 var conditions = ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").BiologicalConditionPerFile;
                 cond1Run = conditions.First(kv => kv.Value == "Cond1").Key;

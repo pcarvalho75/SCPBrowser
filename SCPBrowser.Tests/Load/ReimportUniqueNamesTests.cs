@@ -144,8 +144,7 @@ public sealed class ReimportUniqueNamesTests
                 messages.Add(new Message(caption, text));
                 return ReplaceTheFileAndTheImport(caption);
             };
-            for (int i = 0; i < 100 && d.SelectedPlate == null; i++)
-                await Task.Delay(20);
+            Assert.True(await LoadProject.UntilAsync(() => d.SelectedPlate != null), "The import dialog's plates did not load.");
             var pick = typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)!;
             await (Task)pick.Invoke(d, [file])!;
             return d;

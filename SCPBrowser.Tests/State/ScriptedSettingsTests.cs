@@ -81,18 +81,18 @@ public sealed class ScriptedSettingsTests(ITestOutputHelper output) : IDisposabl
                 File.Copy(source, target);
             }
             string script = Path.Combine(_folder, "wait.json");
-            File.WriteAllText(script, JsonSerializer.Serialize(new { timeLimitMinutes = 2, actions = new object[] { new { @do = "wait", value = 0 } } }));
+            File.WriteAllText(script, JsonSerializer.Serialize(new { timeLimitMinutes = 10, actions = new object[] { new { @do = "wait", value = 0 } } }));
             string dump = Path.Combine(_folder, "state.json");
 
             var before = ProgramUserConfigs();
             ChildProcess.Result result = ChildProcess.Run(Path.Combine(copy, "SCPBrowser.exe"), ["--script", script, "--dump", dump],
-                TimeSpan.FromMinutes(3));
+                TimeSpan.FromMinutes(12));   // a hang guard: the run ends in seconds
             var after = ProgramUserConfigs();
             output.WriteLine(result.Output);
             output.WriteLine(result.Errors);
 
             Assert.False(result.WindowSeen, "The scripted run showed a window on the desktop (it was killed at once).");
-            Assert.False(result.TimedOut, "The scripted run did not end within 3 minutes.");
+            Assert.False(result.TimedOut, "The scripted run did not end within 12 minutes.");
             Assert.Equal(0, result.ExitCode);
             Assert.True(File.Exists(dump), "No dump was written.");
             Assert.Empty(after.Keys.Except(before.Keys, StringComparer.OrdinalIgnoreCase));

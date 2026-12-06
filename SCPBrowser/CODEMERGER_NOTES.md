@@ -80,6 +80,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 
 ### Classification and labels
 
+- Resolve a project's classification method in one place (ProjectClassificationMethod): five copies of the setting, else stored method, else default chain had drifted (the selector served marker rows as a method), and a new default must reach only projects with no classifications, never stored ones the old default made.
 - Classify every loaded run (MainWindow.ClassificationData, after negative-control removal); plate, cutoff and exclusion filters decide only what is drawn, or reclassifying with a plate unticked loses that plate's labels.
 - Classification inputs (key markers, priors, exclusions, apply flag) come from the per-project store (ClassificationSettingsStore.CurrentAsync), not from a browser control that loads them only when it is opened.
 - Loading a project with a reference classifies it automatically, so after Clear classifications keep Cell Type selectable, move Color by to a valid mode, and say that reopening the project classifies again.

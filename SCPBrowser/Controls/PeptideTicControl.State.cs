@@ -21,6 +21,9 @@ namespace SCPBrowser
             state.Facts["colourMode"] = colourMode;
             state.Facts["viewMode"] = (ViewModeComboBox?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? string.Empty;
             state.Facts["predictions"] = (_cellTypePredictions?.Count ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // The method that made the labels shown (each name once, sorted), empty when there are none.
+            state.Facts["classificationMethod"] = string.Join(",", (_cellTypePredictions?.Values ?? Enumerable.Empty<CellTypePredictionResult>())
+                .Select(r => r.ScorerMethod).Where(m => !string.IsNullOrEmpty(m)).Distinct().OrderBy(m => m, StringComparer.Ordinal));
             state.Facts["project"] = ProjectPath ?? string.Empty;
             var counts = ExplorerCounts();
             state.Facts["files"] = counts.Files.ToString(System.Globalization.CultureInfo.InvariantCulture);

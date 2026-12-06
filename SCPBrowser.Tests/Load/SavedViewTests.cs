@@ -69,6 +69,12 @@ public sealed class SavedViewTests : IDisposable
     {
         string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
         var db = new ProjectDatabaseService(project);
+        // The wait after each open rests on this: a settings write runs to its end on the calling thread (the SQLite
+        // provider's asynchronous calls complete synchronously), so once the window thread is idle every write it
+        // started has landed. If that ever changes, this fails, and the wait has to change with it.
+        Task write = db.SetSettingAsync("SavedViewTestWrite", "1");
+        Assert.True(write.IsCompleted, "A settings write no longer completes on the calling thread.");
+        await write;
         if (savedView != null) await db.SetSettingAsync("ViewMode", savedView);
         if (savedColour != null) await db.SetSettingAsync("ColorMode", savedColour);
         SqlitePools.Release(project);
@@ -78,10 +84,12 @@ public sealed class SavedViewTests : IDisposable
 
         Assert.Equal((expectedView, expectedColour), (first.View, first.Colour));
         Assert.Equal((expectedView, expectedColour), (second.View, second.Colour));
+        // Opening writes neither: a saved key keeps its value, and a key never saved stays unsaved (a project with no
+        // saved colour mode is shown in Cell Type without that choice being written).
         foreach (var opened in new[] { first, second })
         {
-            if (savedView != null) Assert.Equal(savedView, opened.StoredView);
-            if (savedColour != null) Assert.Equal(savedColour, opened.StoredColour);
+            Assert.Equal(savedView, opened.StoredView);
+            Assert.Equal(savedColour, opened.StoredColour);
         }
     }
 }

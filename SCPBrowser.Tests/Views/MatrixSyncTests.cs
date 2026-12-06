@@ -99,6 +99,7 @@ public class MatrixSyncTests
                 // Opening the matrix builds it from the session's data.
                 await Do(window, "showTab", tab: "Protein Matrix");
                 await SettleAsync();
+                await matrix.WhenBuilt;
                 matrix.WriteCsv(csv);
                 return (AtOpen: atOpen, WhileHidden: whileHidden, Shown: MatrixRuns(),
                         Filtered: Sorted(ProjectWindow.Field<DataFilterService>(window, "_dataFilterService").FilteredData.RawFileNames),
@@ -134,6 +135,7 @@ public class MatrixSyncTests
                 await Do(window, "setProteinCutoff", value: 100);
                 await SettleAsync();
                 await CaughtUpAsync(matrix);
+                await matrix.WhenBuilt;
                 return (Behind: matrix.IsBehindSession,
                         Runs: Sorted(ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames));
             }
@@ -168,6 +170,7 @@ public class MatrixSyncTests
                 await SettleAsync();
                 await Do(window, "showTab", tab: "Protein Matrix");
                 await SettleAsync();
+                await matrix.WhenBuilt;
 
                 // The export (never clicked here: with rows its handler opens a file dialog) has nothing to write.
                 bool writerRefuses = false;
@@ -247,6 +250,7 @@ public class MatrixSyncTests
                 await Do(window, "setProteinCutoff", value: 100);
                 await SettleAsync();
                 await CaughtUpAsync(matrix);
+                await matrix.WhenBuilt;
                 matrix.WriteCsv(csv);
                 return (Rows: grid.Items.Cast<DataRowView>().Select(r => r["Protein Group"].ToString()!).ToArray(),
                         Runs: Sorted(ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames));

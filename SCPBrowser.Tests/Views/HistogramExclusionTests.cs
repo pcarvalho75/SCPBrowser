@@ -67,6 +67,35 @@ public class HistogramExclusionTests
     }
 
     [Fact]
+    public void TheStateDumpListsAsExcludedEveryRunNotDrawnInItsPlateColour()
+    {
+        // Each way a bar is left out: below the protein cutoff (r0, r1), excluded by hand (r2), over the contaminant
+        // cutoff (r5 to r8), above the upper cutoff (r9, also over the contaminant cutoff).
+        var data = TenRuns();
+        var plates = data.RawFileNames.ToDictionary(r => r, _ => 1);
+        var plateColour = System.Windows.Media.Color.FromRgb(147, 197, 253);
+
+        var result = Sta.Run(() => InvariantCulture(() =>
+        {
+            var histogram = new ProteinHistogramControl();
+            histogram.SetPlateColorMap(new Dictionary<int, System.Windows.Media.Color> { [1] = plateColour });
+            histogram.SetExcludedRuns(new HashSet<string> { "r2" });
+            histogram.SetContaminantExclusions(data.RawFileNames.Where(r => data.TargetProteinRatioPerFile[r] > 0.30), 0.30);
+            histogram.UpdateChart(data, cutoff: 1200, rawFileToPlateId: plates,
+                plateIdToName: new Dictionary<int, string> { [1] = "Plate 1" }, upperCutoff: 1800);
+            var bars = Bars(histogram);
+            var leftOut = Enumerable.Range(0, bars.Count)
+                .Where(i => bars[i].FillColor != new ScottPlot.Color(plateColour.R, plateColour.G, plateColour.B))
+                .Select(i => histogram.DescribeBar(i).Split('\n')[0])
+                .OrderBy(r => r, StringComparer.Ordinal).ToList();
+            return (LeftOut: leftOut, State: histogram.DescribeState("Protein Groups"));
+        }));
+
+        Assert.Equal(new[] { "r0", "r1", "r2", "r5", "r6", "r7", "r8", "r9" }, result.LeftOut);
+        Assert.Equal(result.LeftOut, result.State.RunsExcluded);
+    }
+
+    [Fact]
     public void ACutoffThatExcludesFiveRunsGreysFiveBarsAndTheTooltipSaysWhy()
     {
         var data = TenRuns();

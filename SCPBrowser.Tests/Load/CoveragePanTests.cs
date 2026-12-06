@@ -141,4 +141,34 @@ public sealed class CoveragePanTests
         Assert.True(match.Success, line);
         return (int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value));
     }
+
+    [Fact]
+    public async Task GivingTheViewItsFilesAgainDropsTheCoverageIndexes()
+    {
+        var (fasta, report, data) = await FixtureAsync();
+        object? afterLoad = null, afterReinitialize = "not read", afterNextLoad = null;
+
+        await Sta.RunAsync(async () =>
+        {
+            var control = new ProteinCoverageControl { FeatureSource = _ => Task.FromResult<List<ProteinFeature>>(null!) };
+            LayOut(control);
+            var service = typeof(ProteinCoverageControl).GetField("_coverageService", Private)!.GetValue(control)!;
+            var index = typeof(ProteinCoverageService).GetField("_peptideIndex", Private)!;
+
+            control.Initialize(fasta, new List<string> { report }, data, null, () => null!);
+            await LoadAsync(control, "PAN0A");
+            afterLoad = index.GetValue(service);
+
+            // A reload hands the view the same files again: what was read before it is not served after it.
+            control.Initialize(fasta, new List<string> { report }, data, null, () => null!);
+            afterReinitialize = index.GetValue(service);
+            await LoadAsync(control, "PAN0A");
+            afterNextLoad = index.GetValue(service);
+        });
+
+        Assert.NotNull(afterLoad);
+        Assert.Null(afterReinitialize);
+        Assert.NotNull(afterNextLoad);
+        Assert.NotSame(afterLoad, afterNextLoad);
+    }
 }

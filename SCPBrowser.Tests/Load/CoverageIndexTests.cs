@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
@@ -118,10 +119,8 @@ public sealed class CoverageIndexTests : IDisposable
         PerfLog.Start(log);
         var first = await service.ComputeCoverageAsync(fasta, [report], "IDX1", "ACC1", selectedRuns: null);
         var second = await service.ComputeCoverageAsync(fasta, [report], "IDX2", "ACC2", selectedRuns: null);
-        ProteinCoverageResult? third;
-        // With the report held open by another reader that shares nothing, any read of it would fail.
-        using (new FileStream(report, FileMode.Open, FileAccess.Read, FileShare.None))
-            third = await service.ComputeCoverageAsync(fasta, [report], "IDX3", "ACC3", selectedRuns: null);
+        // Each later protein reads only the report's footer, to know the report is the one indexed, not its rows.
+        var third = await service.ComputeCoverageAsync(fasta, [report], "IDX3", "ACC3", selectedRuns: null);
         PerfLog.Stop();
 
         Assert.NotNull(first);
@@ -215,5 +214,71 @@ public sealed class CoverageIndexTests : IDisposable
         Assert.Equal(["PEPBK"], afterReportChange!.MappedPeptides.Select(p => p.Sequence));
         Assert.Equal(5.0, afterReportChange.MappedPeptides.Single().SummedIntensity);
         Assert.Equal("PEPBK", afterFastaChange!.ProteinSequence);
+    }
+
+    [Fact]
+    public async Task AFastaReplacedAtTheSameSizeAndTimeIsReadAgain()
+    {
+        // Records of one length: the replacement moves A to where B was and puts C, a new accession, where A was.
+        string fasta = Path.Combine(_folder, "same-size.fasta");
+        File.WriteAllText(fasta, ">sp|ACCA|A\nAAAAKLLL\n>sp|ACCB|B\nCCCCKMMM\n");
+        var service = new ProteinCoverageService();
+        string? before = await service.GetProteinSequenceFromFastaAsync(fasta, "ACCA");
+        long length = new FileInfo(fasta).Length;
+        DateTime written = File.GetLastWriteTimeUtc(fasta);
+
+        // Replaced in place at the same size, the write time put back, as a copy or a restore can leave it.
+        File.WriteAllText(fasta, ">sp|ACCC|C\nEEEEKNNN\n>sp|ACCA|A\nAAAAKLLL\n");
+        File.SetLastWriteTimeUtc(fasta, written);
+
+        Assert.Equal("AAAAKLLL", before);
+        Assert.Equal(length, new FileInfo(fasta).Length);
+        Assert.Equal("AAAAKLLL", await service.GetProteinSequenceFromFastaAsync(fasta, "ACCA")); // its header moved
+        Assert.Equal("EEEEKNNN", await service.GetProteinSequenceFromFastaAsync(fasta, "ACCC")); // not in the first file
+        Assert.Null(await service.GetProteinSequenceFromFastaAsync(fasta, "ACCB"));               // no longer in the file
+    }
+
+    [Fact]
+    public async Task AReportReplacedAtTheSameSizeAndTimeIsReadAgain()
+    {
+        string fasta = WriteFasta();
+        string report = await WriteReportAsync("same-size.parquet", [new("r1", "IDX1", "PEPAK", 100), new("r2", "IDX1", "PEPBK", 300)]);
+        var service = new ProteinCoverageService();
+        var before = await service.ComputeCoverageAsync(fasta, [report], "IDX1", "ACC1", null);
+        long length = new FileInfo(report).Length;
+        DateTime written = File.GetLastWriteTimeUtc(report);
+
+        // Another report of the same size: one intensity differs. The write time is put back.
+        await WriteReportAsync("same-size.parquet", [new("r1", "IDX1", "PEPAK", 200), new("r2", "IDX1", "PEPBK", 300)]);
+        File.SetLastWriteTimeUtc(report, written);
+        var after = await service.ComputeCoverageAsync(fasta, [report], "IDX1", "ACC1", null);
+
+        Assert.Equal(length, new FileInfo(report).Length);
+        Assert.Equal(100.0, before!.MappedPeptides.Single(p => p.Sequence == "PEPAK").SummedIntensity);
+        Assert.Equal(200.0, after!.MappedPeptides.Single(p => p.Sequence == "PEPAK").SummedIntensity);
+    }
+
+    [Fact]
+    public async Task AThresholdChangedWhileTheIndexIsBuiltIsNotMixedIn()
+    {
+        string fasta = WriteFasta();
+        string a = await WriteReportAsync("a.parquet", [new("r1", "IDX1", "PEPAK", 1)]);
+        // PEPCK passes a q-value threshold of 0.1, not one of 0.01.
+        string b = await WriteReportAsync("b.parquet", [new("r2", "IDX1", "PEPBK", 2), new("r2", "IDX1", "PEPCK", 3, QValue: 0.05f)]);
+        var service = new ProteinCoverageService();
+        var hook = typeof(ProteinCoverageService).GetField("_afterReportRead", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        // The threshold is changed to 0.1 between the two reports of the build started at 0.01, then put back.
+        hook.SetValue(service, (Func<Task>)(() => { service.QValueThreshold = 0.1; return Task.CompletedTask; }));
+        var during = await service.ComputeCoverageAsync(fasta, [a, b], "IDX1", "ACC1", null);
+        hook.SetValue(service, null);
+        service.QValueThreshold = 0.01;
+        var back = await service.ComputeCoverageAsync(fasta, [a, b], "IDX1", "ACC1", null);
+        service.QValueThreshold = 0.1;
+        var looser = await service.ComputeCoverageAsync(fasta, [a, b], "IDX1", "ACC1", null);
+
+        Assert.Equal(["PEPAK", "PEPBK"], during!.MappedPeptides.Select(p => p.Sequence));
+        Assert.Equal(["PEPAK", "PEPBK"], back!.MappedPeptides.Select(p => p.Sequence));
+        Assert.Equal(["PEPAK", "PEPBK", "PEPCK"], looser!.MappedPeptides.Select(p => p.Sequence));
     }
 }

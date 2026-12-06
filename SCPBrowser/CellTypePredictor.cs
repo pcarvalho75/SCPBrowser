@@ -682,6 +682,24 @@ namespace SCPBrowser
         /// when there is no such scale (a reference given as profiles, another method, or a result stored before).
         /// </summary>
         public double MarginPercentile { get; set; } = double.NaN;
+
+        /// <summary>
+        /// Set on a shown copy only (<see cref="Services.ConfidenceThresholdView.Marked"/>): the cell is unlike its
+        /// reference's own cells and is shown with its best class instead of Unassigned. Never stored: the stored result
+        /// keeps the Unassigned label and the best class first in its scores.
+        /// </summary>
+        public bool NotInReference { get; set; }
+
+        /// <summary>
+        /// The rank of the cell's correlation with its best class among that class's reference cells: 1 plus the number of
+        /// held-out correlations at or below it (<see cref="UnlikeReferenceOf"/> is their number plus 1). Set by the
+        /// classification manager from the reference's own scale when it classifies or reloads a Profile result; 0 when
+        /// not known. Never stored.
+        /// </summary>
+        public int UnlikeReferenceRank { get; set; }
+
+        /// <summary>The number the rank is out of: the best class's held-out correlations plus 1; 0 when not known.</summary>
+        public int UnlikeReferenceOf { get; set; }
     }
 
     /// <summary>

@@ -153,9 +153,8 @@ namespace SCPBrowser
                 case "openexportpanel":
                     // Utils > Export to PatternLab (PLP).
                     NeedProject();
-                    if (!await InitializeExportPanelAsync())
+                    if (!await ExportPLPControl.OpenAsync())
                         throw new ScriptException("The export panel has no data.");
-                    ExportPLPControl.Show();
                     break;
 
                 case "wait":
@@ -242,6 +241,8 @@ namespace SCPBrowser
             if (_proteinCutoffDebounceTimer.IsEnabled || _maxProteinCutoffDebounceTimer.IsEnabled) busy.Add("protein cutoff");
             if (LoadingOverlay.Visibility == Visibility.Visible) busy.Add("wait screen");
             if (Volatile.Read(ref _exclusionChangesRunning) > 0) busy.Add("exclusion change");
+            if (ExportPLPControl.IsRebuilding) busy.Add("export panel update");
+            if (ProjectBrowserDialog.IsReloading) busy.Add("Project Browser reload");
             return busy;
         }
 
@@ -277,10 +278,9 @@ namespace SCPBrowser
 
             yield return ("Export", async () =>
             {
-                if (!_hasOpenProject || !await InitializeExportPanelAsync())
-                    return null;
                 ProjectBrowserDialog.Visibility = Visibility.Collapsed;
-                ExportPLPControl.Show();
+                if (!_hasOpenProject || !await ExportPLPControl.OpenAsync())
+                    return null;
                 await WaitUntilIdleAsync();
                 return Content as FrameworkElement;
             });

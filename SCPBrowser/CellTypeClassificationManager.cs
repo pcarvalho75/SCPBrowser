@@ -159,6 +159,29 @@ namespace SCPBrowser
                 if (scale.IsNotInReference(call, result.TopScore.SpearmanCorrelation))
                     result.TopCellType = CellTypePredictionResult.Unassigned;
             }
+            RankAgainstReference(predictions, scale);
+        }
+
+        /// <summary>
+        /// Sets on each Profile result the rank of its correlation with its best class among that class's reference cells
+        /// (<see cref="CellTypePredictionResult.UnlikeReferenceRank"/> of <see cref="CellTypePredictionResult.UnlikeReferenceOf"/>),
+        /// from the reference's own scale: what the hover says of a cell unlike the reference. Changes no label and no
+        /// stored value; without a scale nothing is set.
+        /// </summary>
+        public static void RankAgainstReference(IDictionary<string, CellTypePredictionResult> predictions, ReferenceScale scale)
+        {
+            if (scale == null || predictions == null) return;
+            foreach (var result in predictions.Values)
+            {
+                if (result == null || !string.Equals(result.ScorerMethod, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var (best, score) = ClassifierMethods.BestClass(result);
+                int n = best == null || score == null ? 0 : scale.HeldOutCorrelations(best);
+                double p = n == 0 ? double.NaN : scale.NotInReferenceP(best, score.SpearmanCorrelation);
+                if (double.IsNaN(p)) continue;
+                result.UnlikeReferenceOf = n + 1;
+                result.UnlikeReferenceRank = (int)Math.Round(p * (n + 1));
+            }
         }
 
         /// <summary>
@@ -199,9 +222,9 @@ namespace SCPBrowser
 
             // 0. Resolve the active classification method from the project. An explicit setting always wins; with no
             //    setting, a project that ALREADY has classifications keeps the method that produced them (opening it
-            //    never silently re-runs the classifier) while a project with none defaults to the new Quantitative
-            //    method. Each read is guarded independently so a transient failure of one doesn't lose the other, and
-            //    a confirmed-empty project still gets the intended Quantitative default rather than falling to Standard.
+            //    never silently re-runs the classifier) while a project with none uses the default, Profile
+            //    (ProjectClassificationMethod). Each read is guarded independently so a transient failure of one doesn't
+            //    lose the other.
             string setting = null;
             try { setting = await new Services.ProjectDatabaseService(projectDatabasePath).GetSettingAsync("classification_method", null); }
             catch { /* setting unreadable — try the stored method below */ }
@@ -212,19 +235,13 @@ namespace SCPBrowser
             }
             else
             {
-                string stored = null; bool storedKnown = false;
-                try { stored = await new CellTypeClassificationService(projectDatabasePath).GetStoredScorerMethodAsync(); storedKnown = true; }
-                catch { /* stored method unreadable — leave the current method unchanged (conservative) */ }
+                // The method of the stored classifications (marker assignments do not count: no profile method made
+                // them), QScore for rows that name none, else the default.
+                string resolved = null;
+                try { resolved = await Services.ProjectClassificationMethod.FromStoredAsync(projectDatabasePath); }
+                catch { /* stored method unreadable: leave the current method unchanged (conservative) */ }
 
-                // Marker-based assignments are NOT a profile-classifier result: they are produced by
-                // MarkerClassificationService from user-defined gene panels and carry none of the metrics this
-                // classifier computes. Adopting that tag here would make methodMatches true below and serve the
-                // marker rows as CellTypePredictor output (and export fabricated metric columns for them), so it
-                // is treated as "no profile method stored" and the intended default applies instead.
-                bool storedIsProfileMethod = !string.Equals(stored, Services.MarkerClassificationService.MarkerScorerMethod,
-                                                            StringComparison.OrdinalIgnoreCase);
-
-                if (storedKnown) SetClassificationMethod(storedIsProfileMethod ? (stored ?? "Quantitative") : "Quantitative");
+                if (resolved != null) SetClassificationMethod(resolved);
             }
 
             // 1. Check if already in memory cache — but ONLY if it was computed for THIS import and the active method.
@@ -260,6 +277,8 @@ namespace SCPBrowser
 
                 if (methodMatches && existingPredictions.Count > 0 && existingPredictions.Count == proteomicsData.TotalRawFiles)
                 {
+                    // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
+                    RankAgainstReference(existingPredictions, ReferenceScaleOf(_database));
 
                     _cachedPredictions = existingPredictions;
                     _cachedImportId = importId;
@@ -763,6 +782,7 @@ namespace SCPBrowser
                 "Method",
                 "DecisionMargin",
                 "MarginPercentile",
+                "UnlikeReference",
                 "BestClass",
                 "RunnerUp",
                 "RunnerUpScore",
@@ -837,6 +857,8 @@ namespace SCPBrowser
                     // The margin's percentile on the reference's own scale (blank without one), and the class the cell
                     // resembles most, which an outcome label (Unassigned, Undetermined) does not name.
                     double.IsNaN(result.MarginPercentile) ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),
+                    // "yes" when the not-in-reference rank flags the cell, whether it is shown marked or as Unassigned.
+                    ConfidenceThresholdView.IsMarked(result) ? "yes" : "",
                     ClassifierMethods.BestClass(result).Class ?? "",
                     ClassifierMethods.RunnerUp(result).Class ?? "",
                     ClassifierMethods.RunnerUp(result).Score?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",

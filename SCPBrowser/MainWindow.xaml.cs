@@ -2769,7 +2769,7 @@ namespace SCPBrowser
 
                 // The Protein Matrix is filled after the restore: its condition headers take the Explorer's condition
                 // colours, which the restore has just put back, and it keeps them until it is filled again.
-                ProteinMatrixTab.UpdateMatrix(ProteinMatrixData(), _dataFilterService.HvpResults);
+                ProteinMatrixTab.FollowSession(_session, () => (ProteinMatrixData(), _dataFilterService.HvpResults));
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.

@@ -8,6 +8,24 @@ using SCPBrowser.Tests.State;
 namespace SCPBrowser.Tests.Load;
 
 /// <summary>
+/// A test on the projects the last release wrote (a QScore project and a marker project, written by that release's own
+/// code into <see cref="Folder"/> of the data folder). It is skipped, with the reason, when the data folder or those
+/// projects are absent: they are delivered apart from the code, and a run without them must not fail.
+/// </summary>
+public sealed class ReleaseProjectsFactAttribute : FactAttribute
+{
+    public const string Folder = "release-1.0.0.22-projects";
+
+    public ReleaseProjectsFactAttribute()
+    {
+        if (TestData.SkipReason is string reason)
+            Skip = reason;
+        else if (!File.Exists(TestData.PathOf(Folder, "profile", "project.db")) || !File.Exists(TestData.PathOf(Folder, "markers", "project.db")))
+            Skip = $"Skipped: the projects written by the last release are not in the data folder ({Folder}).";
+    }
+}
+
+/// <summary>
 /// A new project classifies with the Profile method; a stored project keeps the method it has, and one that holds
 /// classifications but no method setting keeps QScore, the method that made them. The selector, the stored rows and
 /// the state dump agree on the method.
@@ -130,14 +148,14 @@ public sealed class ClassificationMethodDefaultTests : IDisposable
         Assert.Null(Setting(project));                                          // opening writes no method
     }
 
-    [DataFact]
+    [ReleaseProjectsFact]
     public async Task ProjectsWrittenByTheLastReleaseKeepTheirMethodAndLabels()
     {
         // Projects the last release wrote: one classified with QScore against a reference, one by marker classes.
         var methods = new Dictionary<string, string>();
         foreach (string name in new[] { "profile", "markers" })
         {
-            string source = Path.GetDirectoryName(TestData.RequireFile("z8-old-projects", name, "project.db"))!;
+            string source = TestData.PathOf(ReleaseProjectsFactAttribute.Folder, name);
             string copy = Path.Combine(_folder, name);
             foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
             {
@@ -161,6 +179,26 @@ public sealed class ClassificationMethodDefaultTests : IDisposable
         // them, so a profile classification it is given later uses the default.
         Assert.Equal("Quantitative/Quantitative/Quantitative", methods["profile"]);
         Assert.Equal("Marker/Profile/Profile", methods["markers"]);
+    }
+
+    [Fact]
+    public async Task AProjectWithMarkerLabelsAndNoMethodSettingKeepsItsLabels()
+    {
+        // Marker labels stored and no method setting, as the last release left a marker-classified project.
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder, withReference: false);
+        var labels = await LoadProject.StoreMarkerLabelsAsync(project);
+        Execute(project, "DELETE FROM project_settings WHERE setting_key = 'classification_method'");
+        var before = Stored(project);
+
+        var seen = await OpenAndLookAsync(project);
+
+        Assert.Equal(labels, before.ToDictionary(kv => kv.Key, kv => kv.Value.Label));
+        Assert.Equal(before, Stored(project));
+        Assert.Equal(labels, seen.Labels);
+        Assert.Equal("Marker", seen.ExplorerMethod);
+        // No profile method made these labels: a profile classification given later uses the default.
+        Assert.Equal("Profile", seen.SelectorMethod);
+        Assert.Null(Setting(project));
     }
 
     [Fact]

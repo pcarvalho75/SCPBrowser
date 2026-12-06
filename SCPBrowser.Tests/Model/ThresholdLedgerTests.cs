@@ -18,17 +18,20 @@ namespace SCPBrowser.Tests.Model;
 public class ThresholdLedgerTests(ITestOutputHelper output)
 {
     /// <summary>
-    /// A project whose reference is built from its labelled runs with its own scale, as the import from labelled runs
-    /// builds it, and a key marker declared Strong. The cells are classified by the Profile method, stored and reopened,
-    /// then shown under a threshold above every margin percentile. Every moved cell keeps its stored decision margin and
-    /// marker lines. Its ledger is complete and equals the stored result's, in the export row and in the hover, under
-    /// the Undetermined label. Threshold 0 moves nothing.
+    /// A project whose reference is built, with its own scale as the import from labelled runs builds it, from half of
+    /// its cells, and a key marker declared Strong. Every cell is classified by the Profile method, stored and reopened,
+    /// then shown at a threshold the Explorer's slider can set (0.75; its maximum is 1). The cells held out of the
+    /// reference reach their percentiles by themselves, and one with a counted marker falls below it. Every moved cell
+    /// keeps its stored percentile, decision margin and marker lines. Its ledger is complete and equals the stored
+    /// result's, in the export row and in the hover, under the Undetermined label. Threshold 0 moves nothing.
     /// </summary>
     [Fact]
     public async Task ACellTheThresholdMovesToUndeterminedKeepsItsMarginItsMarkerLinesAndACompleteLedger()
     {
-        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 6, genes: 100, seed: 131);
-        var labels = data.BiologicalConditionPerFile.ToDictionary(kv => kv.Key, kv => kv.Value);
+        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 8, genes: 100, seed: 131);
+        // The reference and its scale from cells 0 to 3 of each class; cells 4 to 7 are scored without being in it.
+        var labels = data.BiologicalConditionPerFile.Where(kv => int.Parse(kv.Key[^2..]) < 4).ToDictionary(kv => kv.Key, kv => kv.Value);
+        var heldOut = data.RawFileNames.Where(run => !labels.ContainsKey(run)).ToHashSet();
         var parsed = new ReferenceDataService().BuildProteomicReferenceWithScale(data, labels);
         Assert.NotEmpty(parsed.HeldOutCells!);
         string path = Path.Combine(TestData.NewScratchFolder("project"), "project.db");
@@ -57,10 +60,15 @@ public class ThresholdLedgerTests(ITestOutputHelper output)
         Assert.Same(stored[data.RawFileNames[0]], ConfidenceThresholdView.Apply(stored, 0.0)![data.RawFileNames[0]]);
         Assert.DoesNotContain(ConfidenceThresholdView.Apply(stored, 0.0)!.Values, r => r.TopCellType == ConfidenceThresholdView.Undetermined);
 
-        var shown = ConfidenceThresholdView.Apply(stored, 1.01)!;
+        // The threshold as the Explorer applies it on this master. When the Profile method's own threshold is merged
+        // (M20), this call becomes Apply(stored, new ConfidenceThresholds(Share: 0.0, Percentile: threshold)).
+        const double threshold = 0.75;
+        var shown = ConfidenceThresholdView.Apply(stored, threshold)!;
         var moved = shown.Where(kv => kv.Value.TopCellType == ConfidenceThresholdView.Undetermined).Select(kv => kv.Key).ToList();
         Assert.NotEmpty(moved);
-        Assert.Contains(moved, run => stored[run].MarkerTerms!.Any(t => t.Outcome == MarkerOutcome.Counted && t.Contribution != 0.0));
+        static bool Counted(CellTypePredictionResult r) => r.MarkerTerms?.Any(t => t.Outcome == MarkerOutcome.Counted && t.Contribution != 0.0) == true;
+        string hoverRun = moved.Where(run => heldOut.Contains(run) && Counted(stored[run])).OrderBy(run => run, StringComparer.Ordinal).First();
+        Assert.True(stored[hoverRun].MarginPercentile < threshold);
 
         string export = Path.Combine(folder, "diagnostics.tsv");
         await Task.Run(async () =>
@@ -83,6 +91,7 @@ public class ThresholdLedgerTests(ITestOutputHelper output)
             Assert.NotSame(before, after);
             Assert.False(double.IsNaN(before.DecisionMargin));
             Assert.Equal(before.DecisionMargin, after.DecisionMargin);
+            Assert.Equal(before.MarginPercentile, after.MarginPercentile);
             Assert.Equal(before.MarkerTerms!, after.MarkerTerms!);
             var ledger = EvidenceLedger.For(after)!;
             Assert.True(ledger.IsComplete, run + ": " + ledger.OneLine());
@@ -98,8 +107,8 @@ public class ThresholdLedgerTests(ITestOutputHelper output)
             Assert.Contains("; decision margin +", row[ledgerColumn]);
         }
 
-        // The hover over one moved cell with a counted marker: the label, the raw margin and the complete ledger.
-        string hoverRun = moved.First(run => stored[run].MarkerTerms!.Any(t => t.Outcome == MarkerOutcome.Counted && t.Contribution != 0.0));
+        // The hover over a held-out moved cell with a counted marker: the label, the percentile, the raw margin and the
+        // complete ledger.
         var hovered = shown[hoverRun];
         var plotData = SCPBrowser.Tests.Plot.SyntheticProject.Create(10, 10, seed: 223);
         string text = Sta.Run(() =>
@@ -120,10 +129,11 @@ public class ThresholdLedgerTests(ITestOutputHelper output)
         });
         output.WriteLine(text);
         Assert.Contains("Cell Type: Undetermined", text);
+        Assert.Contains("margin percentile " + hovered.MarginPercentile.ToString("F3", CultureInfo.InvariantCulture), text);
         Assert.Contains("decision margin " + hovered.DecisionMargin.ToString("F3", CultureInfo.InvariantCulture) + " (", text);
         Assert.Contains(EvidenceLedger.Describe(stored[hoverRun]), text);
         Assert.Contains("\n   decision margin +", text);
         Assert.DoesNotContain("incomplete", text);
-        output.WriteLine($"{moved.Count} of {stored.Count} cells moved to Undetermined at 1.01");
+        output.WriteLine($"{moved.Count} of {stored.Count} cells moved to Undetermined at {threshold}; hovered {hoverRun} at percentile {hovered.MarginPercentile}");
     }
 }

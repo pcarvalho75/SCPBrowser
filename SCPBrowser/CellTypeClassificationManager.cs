@@ -550,8 +550,10 @@ namespace SCPBrowser
             for (int i = 0; i < cellTypes.Count; i++)
                 colorMap[cellTypes[i]] = palette[i];
 
-            // Add Undetermined as grey
-            colorMap["Undetermined"] = System.Windows.Media.Color.FromRgb(180, 180, 180);
+            // The two outcomes, in the greys the marker classes use: a call below the confidence threshold (Undetermined)
+            // and a cell outside every class of the reference (Unassigned), lighter.
+            colorMap[Services.ConfidenceThresholdView.Undetermined] = System.Windows.Media.Color.FromRgb(180, 180, 180);
+            colorMap[CellTypePredictionResult.Unassigned] = System.Windows.Media.Color.FromRgb(0xc8, 0xc8, 0xc8);
 
             return colorMap;
         }

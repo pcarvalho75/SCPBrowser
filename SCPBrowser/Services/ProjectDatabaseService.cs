@@ -238,28 +238,58 @@ namespace SCPBrowser.Services
             }
         }
 
+        // Whether this service has made sure of the settings table; settings calls then skip the CREATE.
+        private bool _settingsTableReady;
+
+        private long _settingsConnectionsOpened;
+
+        /// <summary>Connections the settings calls of this service have opened.</summary>
+        public long SettingsConnectionsOpened => System.Threading.Interlocked.Read(ref _settingsConnectionsOpened);
+
+        /// <summary>
+        /// One connection to the project for a settings call; on this service's first call it also makes sure the settings
+        /// table exists, in the same connection.
+        /// </summary>
+        private async Task<SqliteConnection> OpenSettingsConnectionAsync()
+        {
+            var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            try
+            {
+                await connection.OpenAsync();
+                System.Threading.Interlocked.Increment(ref _settingsConnectionsOpened);
+                if (!_settingsTableReady)
+                {
+                    using var create = connection.CreateCommand();
+                    create.CommandText = @"
+                CREATE TABLE IF NOT EXISTS project_settings (
+                    setting_key TEXT PRIMARY KEY,
+                    setting_value TEXT NOT NULL,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );";
+                    await create.ExecuteNonQueryAsync();
+                    _settingsTableReady = true;
+                }
+                return connection;
+            }
+            catch
+            {
+                // The caller never gets it, so it is closed here: a failed open or table check holds no file handle.
+                connection.Dispose();
+                throw;
+            }
+        }
+
         /// <summary>
         /// Gets a project setting value
         /// </summary>
         public async Task<string> GetSettingAsync(string key, string defaultValue = null)
         {
-            await EnsureProjectSettingsTableExistsAsync();
-
-            var connectionString = $"Data Source={_projectDbPath}";
-
-            using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync();
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = "SELECT setting_value FROM project_settings WHERE setting_key = @key";
-                    command.Parameters.AddWithValue("@key", key);
-
-                    var result = await command.ExecuteScalarAsync();
-                    return result?.ToString() ?? defaultValue;
-                }
-            }
+            using var connection = await OpenSettingsConnectionAsync();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT setting_value FROM project_settings WHERE setting_key = @key";
+            command.Parameters.AddWithValue("@key", key);
+            var result = await command.ExecuteScalarAsync();
+            return result?.ToString() ?? defaultValue;
         }
 
         public async Task<BioTesseraSettings?> LoadBioTesseraSettingsAsync()
@@ -274,31 +304,41 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Sets a project setting value
         /// </summary>
-        public async Task SetSettingAsync(string key, string value)
+        public Task SetSettingAsync(string key, string value) =>
+            SetSettingsAsync(new[] { new KeyValuePair<string, string>(key, value) });
+
+        /// <summary>
+        /// Writes several project settings through one connection in one transaction: all of them are saved, or none.
+        /// Writes a "settings" line to the timing log with the keys written and the connections the save opened.
+        /// </summary>
+        public async Task SetSettingsAsync(IEnumerable<KeyValuePair<string, string>> settings)
         {
-            await EnsureProjectSettingsTableExistsAsync();
-
-            var connectionString = $"Data Source={_projectDbPath}";
-
-            using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync();
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = @"
+            using var perf = Services.PerfLog.Stage("settings");
+            int keys = 0;
+            using var connection = await OpenSettingsConnectionAsync();
+            int connectionsOpened = 1;   // this save's own; the service may open others for other calls meanwhile
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = @"
                 INSERT INTO project_settings (setting_key, setting_value, updated_at)
                 VALUES (@key, @value, @timestamp)
                 ON CONFLICT(setting_key) DO UPDATE SET 
                     setting_value = @value,
                     updated_at = @timestamp
             ";
-                    command.Parameters.AddWithValue("@key", key);
-                    command.Parameters.AddWithValue("@value", value);
-                    command.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
-                    await command.ExecuteNonQueryAsync();
-                }
+            var key = command.Parameters.Add("@key", SqliteType.Text);
+            var value = command.Parameters.Add("@value", SqliteType.Text);
+            command.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
+            foreach (var (name, text) in settings)
+            {
+                key.Value = name;
+                value.Value = (object)text ?? DBNull.Value;
+                await command.ExecuteNonQueryAsync();
+                keys++;
             }
+            transaction.Commit();
+            perf.Detail = $"keys={keys} connections={connectionsOpened}";
         }
 
 

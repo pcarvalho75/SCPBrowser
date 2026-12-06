@@ -24,6 +24,22 @@ namespace SCPBrowser
             // The method that made the labels shown (each name once, sorted), empty when there are none.
             state.Facts["classificationMethod"] = string.Join(",", (_cellTypePredictions?.Values ?? Enumerable.Empty<CellTypePredictionResult>())
                 .Select(r => r.ScorerMethod).Where(m => !string.IsNullOrEmpty(m)).Distinct().OrderBy(m => m, StringComparer.Ordinal));
+            int undetermined = 0;
+            int unassigned = 0;
+            if (_currentData != null && _cellTypePredictions != null)
+            {
+                foreach (string run in _currentData.PeptideCountPerFile.Keys)
+                {
+                    if (!_cellTypePredictions.TryGetValue(run, out var prediction))
+                        continue;
+                    if (prediction?.TopCellType == Services.ConfidenceThresholdView.Undetermined)
+                        undetermined++;
+                    else if (prediction?.TopCellType == CellTypePredictionResult.Unassigned)
+                        unassigned++;
+                }
+            }
+            state.Facts["undetermined"] = undetermined.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            state.Facts["unassigned"] = unassigned.ToString(System.Globalization.CultureInfo.InvariantCulture);
             state.Facts["project"] = ProjectPath ?? string.Empty;
             var counts = ExplorerCounts();
             state.Facts["files"] = counts.Files.ToString(System.Globalization.CultureInfo.InvariantCulture);

@@ -28,19 +28,19 @@ public sealed class CoverageIndexTests : IDisposable
     /// </summary>
     private static readonly List<ReportRow> Rows =
     [
-        new("r1", "P1", "PEPAK", 0.1), new("r2", "P2", "PEPXK", 1e16), new("r1", "P1", "PEPAK", 0.2),
-        new("r2", "P1", "PEPBK", 0.7), new("r3", "P1", "PEPAK", 1e16), new("r1", "P3", "PEPZK", 3.3),
-        new("r2", "P1", "PEPAK", 0.3), new("r4", "P1", "PEPBK", 2.5, QValue: 0.5f), new("r3", "P2", "PEPYK", 0.1),
-        new("r3", "P1", "PEPAK", -1e16), new("r4", "P1", "PEPAK", 0.4), new("r4", "P2", "PEPXK", 1),
-        new("r2", "P1", "PEPCK", 9, ProteinQValue: 0.5f), new("r4", "P3", "PEPZK", 0.6), new("r1", "P1", "PEPBK", 0.15),
+        new("r1", "IDX1", "PEPAK", 0.1), new("r2", "IDX2", "PEPXK", 1e16), new("r1", "IDX1", "PEPAK", 0.2),
+        new("r2", "IDX1", "PEPBK", 0.7), new("r3", "IDX1", "PEPAK", 1e16), new("r1", "IDX3", "PEPZK", 3.3),
+        new("r2", "IDX1", "PEPAK", 0.3), new("r4", "IDX1", "PEPBK", 2.5, QValue: 0.5f), new("r3", "IDX2", "PEPYK", 0.1),
+        new("r3", "IDX1", "PEPAK", -1e16), new("r4", "IDX1", "PEPAK", 0.4), new("r4", "IDX2", "PEPXK", 1),
+        new("r2", "IDX1", "PEPCK", 9, ProteinQValue: 0.5f), new("r4", "IDX3", "PEPZK", 0.6), new("r1", "IDX1", "PEPBK", 0.15),
     ];
 
     /// <summary>Accessions and the FASTA's sequences: the sequence each one's protein group maps its peptides on.</summary>
     private static readonly (string Group, string Accession, string Sequence)[] Proteins =
     [
-        ("P1", "ACC1", "MSPEPAKLLPEPBKGGPEPCKW"),
-        ("P2", "ACC2", "AAPEPXKAAPEPYK"),
-        ("P3", "ACC3", "MMPEPZKPEPZK"),
+        ("IDX1", "ACC1", "MSPEPAKLLPEPBKGGPEPCKW"),
+        ("IDX2", "ACC2", "AAPEPXKAAPEPYK"),
+        ("IDX3", "ACC3", "MMPEPZKPEPZK"),
     ];
 
     /// <summary>
@@ -72,10 +72,13 @@ public sealed class CoverageIndexTests : IDisposable
     /// <summary>The byte offset of a header in the FASTA file, after the byte order mark.</summary>
     private static long OffsetOf(string header) => 3 + Encoding.UTF8.GetByteCount(FastaText[..FastaText.IndexOf(header, StringComparison.Ordinal)]);
 
-    /// <summary>The details of the timing log's "coverage" lines, in order.</summary>
+    /// <summary>
+    /// The details of the timing log's "coverage" lines of these tests' protein groups, in order. The log is
+    /// process-wide, and coverage drawn by other tests meanwhile writes lines of its own proteins.
+    /// </summary>
     private static List<string> CoverageLines(string log) => File.ReadAllLines(log)
         .Select(line => line.Split('\t'))
-        .Where(fields => fields.Length >= 4 && fields[1] == "coverage")
+        .Where(fields => fields.Length >= 4 && fields[1] == "coverage" && fields[3].StartsWith("IDX", StringComparison.Ordinal))
         .Select(fields => fields[3]).ToList();
 
     /// <summary>
@@ -113,12 +116,12 @@ public sealed class CoverageIndexTests : IDisposable
         var service = new ProteinCoverageService();
 
         PerfLog.Start(log);
-        var first = await service.ComputeCoverageAsync(fasta, [report], "P1", "ACC1", selectedRuns: null);
-        var second = await service.ComputeCoverageAsync(fasta, [report], "P2", "ACC2", selectedRuns: null);
+        var first = await service.ComputeCoverageAsync(fasta, [report], "IDX1", "ACC1", selectedRuns: null);
+        var second = await service.ComputeCoverageAsync(fasta, [report], "IDX2", "ACC2", selectedRuns: null);
         ProteinCoverageResult? third;
         // With the report held open by another reader that shares nothing, any read of it would fail.
         using (new FileStream(report, FileMode.Open, FileAccess.Read, FileShare.None))
-            third = await service.ComputeCoverageAsync(fasta, [report], "P3", "ACC3", selectedRuns: null);
+            third = await service.ComputeCoverageAsync(fasta, [report], "IDX3", "ACC3", selectedRuns: null);
         PerfLog.Stop();
 
         Assert.NotNull(first);
@@ -191,15 +194,15 @@ public sealed class CoverageIndexTests : IDisposable
         var service = new ProteinCoverageService();
 
         PerfLog.Start(log);
-        await service.ComputeCoverageAsync(fasta, [report], "P1", "ACC1", null);
+        await service.ComputeCoverageAsync(fasta, [report], "IDX1", "ACC1", null);
         // The report is replaced by one where P1 has a single row.
-        await WriteReportAsync("report.parquet", [new("r1", "P1", "PEPBK", 5)]);
+        await WriteReportAsync("report.parquet", [new("r1", "IDX1", "PEPBK", 5)]);
         File.SetLastWriteTimeUtc(report, File.GetLastWriteTimeUtc(report).AddMinutes(1));
-        var afterReportChange = await service.ComputeCoverageAsync(fasta, [report], "P1", "ACC1", null);
+        var afterReportChange = await service.ComputeCoverageAsync(fasta, [report], "IDX1", "ACC1", null);
         service.QValueThreshold = 0.001;
-        await service.ComputeCoverageAsync(fasta, [report], "P1", "ACC1", null);
+        await service.ComputeCoverageAsync(fasta, [report], "IDX1", "ACC1", null);
         File.AppendAllText(fasta, "\n>sp|ACC5|NEW\nPEPBK\n");
-        var afterFastaChange = await service.ComputeCoverageAsync(fasta, [report], "P1", "ACC5", null);
+        var afterFastaChange = await service.ComputeCoverageAsync(fasta, [report], "IDX1", "ACC5", null);
         PerfLog.Stop();
 
         var lines = CoverageLines(log);

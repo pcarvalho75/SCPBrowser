@@ -17,6 +17,10 @@ public sealed class FilterPassOverlapTests : IDisposable
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private readonly string _folder = TestData.NewScratchFolder("filteroverlap");
 
+    // How long a hook or a wait below holds before it gives up: these steps take milliseconds, and the limit only ends a
+    // hang, so a saturated machine cannot reach it.
+    private static readonly TimeSpan HangLimit = TimeSpan.FromMinutes(5);
+
     public void Dispose()
     {
         try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -74,12 +78,12 @@ public sealed class FilterPassOverlapTests : IDisposable
         var data = SCPBrowser.Tests.Plot.SyntheticProject.Create(60, 80, seed: 82);
         using var started = new ManualResetEventSlim();
         using var proceed = new ManualResetEventSlim();
-        var filter = Service(data, () => { started.Set(); proceed.Wait(TimeSpan.FromSeconds(10)); });
+        var filter = Service(data, () => { started.Set(); proceed.Wait(HangLimit); });
         int published = 0;
         filter.FilteredDataChanged += (_, _) => published++;
 
         var first = filter.ApplyFiltersAsync(null);
-        Assert.True(started.Wait(TimeSpan.FromSeconds(10)), "the first pass never started its stages");
+        Assert.True(started.Wait(HangLimit), "the first pass never started its stages");
         var second = filter.ApplyFiltersAsync(null);   // waits for the first
         filter.Clear();                                 // what closing the project does
         proceed.Set();
@@ -144,7 +148,7 @@ public sealed class FilterPassOverlapTests : IDisposable
                 typeof(DataFilterService).GetField("_beforeStagesForTest", Private)!.SetValue(session.Filters, new Action(() =>
                 {
                     int pass = Interlocked.Increment(ref passes);
-                    (pass == 1 ? releaseLower : releaseUpper).Wait(TimeSpan.FromSeconds(10));
+                    (pass == 1 ? releaseLower : releaseUpper).Wait(HangLimit);
                 }));
                 typeof(MainWindow).GetField("_session", Private)!.SetValue(window, session);
                 typeof(MainWindow).GetField("_hasOpenProject", Private)!.SetValue(window, true);
@@ -153,7 +157,7 @@ public sealed class FilterPassOverlapTests : IDisposable
                 async Task<bool> UntilAsync(Func<bool> condition)
                 {
                     var clock = System.Diagnostics.Stopwatch.StartNew();
-                    while (!condition() && clock.Elapsed < TimeSpan.FromSeconds(10))
+                    while (!condition() && clock.Elapsed < HangLimit)
                         await Task.Delay(10);
                     return condition();
                 }

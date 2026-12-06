@@ -29,35 +29,28 @@ public sealed class ScriptSafetyTests : IDisposable
     [Fact]
     public void UnattendedMessagesAreRecordedAndAnsweredWithTheDefaultButton()
     {
-        bool saved = AppMessageBox.Unattended;
+        // The test process records every message from its start (UnattendedMessages); nothing here turns that off.
+        Assert.True(AppMessageBox.Unattended);
+        AppMessageBox.ClearRecorded();
+        var seen = new List<AppMessage>();
+        void OnRecorded(AppMessage m) => seen.Add(m);
+        AppMessageBox.Recorded += OnRecorded;
         try
         {
-            AppMessageBox.Unattended = true;
-            AppMessageBox.ClearRecorded();
-            var seen = new List<AppMessage>();
-            void OnRecorded(AppMessage m) => seen.Add(m);
-            AppMessageBox.Recorded += OnRecorded;
-            try
-            {
-                Assert.Equal(MessageBoxResult.OK, AppMessageBox.Show("plain"));
-                Assert.Equal(MessageBoxResult.Yes, AppMessageBox.Show("go on?", "Q", MessageBoxButton.YesNo, MessageBoxImage.Question));
-                Assert.Equal(MessageBoxResult.No, AppMessageBox.Show("close anyway?", "Q", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No));
-                Assert.Equal(MessageBoxResult.OK, AppMessageBox.Show("failed", "Error", MessageBoxButton.OKCancel, MessageBoxImage.Error));
-            }
-            finally
-            {
-                AppMessageBox.Recorded -= OnRecorded;
-            }
-
-            Assert.Equal(4, seen.Count);
-            Assert.Equal(["plain", "go on?", "close anyway?", "failed"], AppMessageBox.RecordedMessages.Select(m => m.Text).ToArray());
-            Assert.Equal([false, false, true, true], seen.Select(m => m.IsProblem).ToArray());
-            Assert.Equal(0, ProjectWindow.VisibleWindowsOfThisProcess());
+            Assert.Equal(MessageBoxResult.OK, AppMessageBox.Show("plain"));
+            Assert.Equal(MessageBoxResult.Yes, AppMessageBox.Show("go on?", "Q", MessageBoxButton.YesNo, MessageBoxImage.Question));
+            Assert.Equal(MessageBoxResult.No, AppMessageBox.Show("close anyway?", "Q", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No));
+            Assert.Equal(MessageBoxResult.OK, AppMessageBox.Show("failed", "Error", MessageBoxButton.OKCancel, MessageBoxImage.Error));
         }
         finally
         {
-            AppMessageBox.Unattended = saved;
+            AppMessageBox.Recorded -= OnRecorded;
         }
+
+        Assert.Equal(4, seen.Count);
+        Assert.Equal(["plain", "go on?", "close anyway?", "failed"], AppMessageBox.RecordedMessages.Select(m => m.Text).ToArray());
+        Assert.Equal([false, false, true, true], seen.Select(m => m.IsProblem).ToArray());
+        Assert.Equal(0, ProjectWindow.VisibleWindowsOfThisProcess());
     }
 
     [Fact]
@@ -206,7 +199,7 @@ public sealed class ScriptSafetyTests : IDisposable
         Task<int> run = ScriptRunner.RunAsync(host, script, dump, endProcess: code => ended.TrySetResult(code),
             timeLimit: TimeSpan.FromSeconds(2));
 
-        Task first = await Task.WhenAny(ended.Task, Task.Delay(TimeSpan.FromSeconds(30)));
+        Task first = await Task.WhenAny(ended.Task, Task.Delay(TimeSpan.FromMinutes(5)));   // ends a hang only
         release.TrySetResult();   // let the stand-in finish either way, so nothing is left running
         Assert.True(first == ended.Task, "The time limit did not end the run.");
         Assert.Equal(ScriptRunner.ExitTimeLimit, ended.Task.Result);
@@ -293,19 +286,22 @@ public sealed class ScriptSafetyTests : IDisposable
     public void AChildThatDoesNotEndIsKilledAtTheTimeout()
     {
         string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        // The child would run five minutes; ended at the limit, the call returns long before that even on a loaded
-        // machine, where starting, killing and draining it can take a minute or more.
-        var result = ChildProcess.Run(cmd, ["/c", "ping -n 300 127.0.0.1 >nul"], TimeSpan.FromSeconds(2));
+        // The child would run an hour; ended at the limit, the call returns long before that. The ceiling only has to
+        // tell a kill from a child that ran its course, so no load can reach it (starting, killing and draining a child
+        // on a saturated machine has taken more than a minute).
+        var result = ChildProcess.Run(cmd, ["/c", "ping -n 3600 127.0.0.1 >nul"], TimeSpan.FromSeconds(2));
         Assert.True(result.TimedOut);
         Assert.False(result.WindowSeen);
-        Assert.True(result.Elapsed < TimeSpan.FromSeconds(150), $"took {result.Elapsed}");
+        Assert.True(result.Elapsed < TimeSpan.FromMinutes(10), $"took {result.Elapsed}");
     }
 
     [Fact]
     public void AChildWritingMuchToBothStreamsIsDrainedAndEnds()
     {
         string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        var result = ChildProcess.Run(cmd, ["/c", "for /l %i in (1,1,3000) do @(echo out %i & echo err %i 1>&2)"], TimeSpan.FromSeconds(60));
+        // The limit only ends a child that hangs on a full pipe; a healthy one ends in seconds, but on a saturated
+        // machine it has taken more than a minute, so the limit is far above that.
+        var result = ChildProcess.Run(cmd, ["/c", "for /l %i in (1,1,3000) do @(echo out %i & echo err %i 1>&2)"], TimeSpan.FromMinutes(10));
         Assert.False(result.TimedOut);
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("out 3000", result.Output);

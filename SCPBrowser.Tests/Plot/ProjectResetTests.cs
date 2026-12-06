@@ -210,6 +210,17 @@ namespace SCPBrowser.Tests.Plot
             return path;
         }
 
+        /// <summary>
+        /// Waits on the STA thread until the settings load of the handle LeaveTraces gave the Explorer has landed.
+        /// SetDatabaseService is not awaited by its caller; a new handle first clears the cluster labels, and they are
+        /// the last thing the load writes.
+        /// </summary>
+        private static Task SettingsLoadedAsync(PeptideTicControl explorer)
+        {
+            var labels = typeof(PeptideTicControl).GetField("_persistedClusterLabels", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            return Eventually.UntilHereAsync(() => labels.GetValue(explorer) != null, "the Explorer's settings load to land");
+        }
+
         /// <summary>What the previous project left in the Explorer: predictions and its database handle.</summary>
         private static void LeaveTraces(PeptideTicControl explorer, string projectPath)
         {
@@ -236,12 +247,12 @@ namespace SCPBrowser.Tests.Plot
 
                     await ProjectWindow.OpenAsync(window, a);
                     LeaveTraces(explorer, a);
-                    await Task.Delay(50); // the handle's settings load is not awaited by its caller
+                    await SettingsLoadedAsync(explorer);
                     await ProjectWindow.OpenAsync(window, b);
                     afterSwitch = (explorer.GetCellTypePredictions()?.Count ?? 0, explorer.ProjectPath);
 
                     LeaveTraces(explorer, b);
-                    await Task.Delay(50);
+                    await SettingsLoadedAsync(explorer);
                     typeof(MainWindow).GetMethod("CloseProject", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                         .Invoke(window, null);
                     afterClose = (explorer.GetCellTypePredictions()?.Count ?? 0, explorer.ProjectPath);

@@ -58,9 +58,7 @@ public class ProjectSwitchViewsTests
                 var after = window.DescribeViews().ToDictionary(v => v.View, v => v.RunsShown.Count);
 
                 // Apply Contaminants on the matrix now: nothing of A may be written into A's file.
-                typeof(ProteinMatrixControl).GetMethod("ApplyContaminantsButton_Click", Instance)!
-                    .Invoke(matrix, [matrix, new RoutedEventArgs()]);
-                await Task.Delay(200);
+                await matrix.ApplyContaminantsAsync();
                 return (Before: before, After: after, HashBefore: hashA, HashAfter: Hash(projectA),
                         ExportOpen: export.Visibility == Visibility.Visible, Errors: window.ProjectResetErrors);
             }

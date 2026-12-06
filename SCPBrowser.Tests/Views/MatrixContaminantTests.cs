@@ -1,6 +1,5 @@
 using System.Data;
 using System.Reflection;
-using System.Windows;
 using System.Windows.Controls;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
@@ -57,11 +56,7 @@ public class MatrixContaminantTests
 
                 // The user ticks one more protein in the grid and presses Apply Contaminants.
                 Row(grid, Ticked).Row["Contaminant"] = true;
-                typeof(ProteinMatrixControl).GetMethod("ApplyContaminantsButton_Click", Instance)!
-                    .Invoke(matrix, [matrix, new RoutedEventArgs()]);
-                for (int i = 0; i < 50 && matrix.ContaminantIds.Count < 2; i++)
-                    await Task.Delay(20);
-                await Task.Delay(200);
+                await matrix.ApplyContaminantsAsync();
                 return (savedRowKept, savedRowTicked);
             }
             finally
@@ -100,9 +95,7 @@ public class MatrixContaminantTests
                 var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
                 var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
                 Row(grid, Ticked).Row["Contaminant"] = true;
-                typeof(ProteinMatrixControl).GetMethod("ApplyContaminantsButton_Click", Instance)!
-                    .Invoke(matrix, [matrix, new RoutedEventArgs()]);
-                await Task.Delay(300);
+                await matrix.ApplyContaminantsAsync();
             }
             finally
             {

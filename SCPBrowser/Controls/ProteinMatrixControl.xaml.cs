@@ -668,7 +668,13 @@ namespace SCPBrowser
             UpdateContaminantStatusText();
         }
 
-        private async void ApplyContaminantsButton_Click(object sender, RoutedEventArgs e)
+        private async void ApplyContaminantsButton_Click(object sender, RoutedEventArgs e) => await ApplyContaminantsAsync();
+
+        /// <summary>
+        /// Applies the contaminants marked in the matrix (Apply Contaminants): saves them in the project, takes them out
+        /// of the data and raises <see cref="ContaminantsUpdated"/>.
+        /// </summary>
+        public async Task ApplyContaminantsAsync()
         {
             // Start from the contaminants saved in the project, with the ticks made since (each tick updates the set at
             // once): a ticked row adds its protein, an unticked row takes it out, and a saved contaminant with no row in

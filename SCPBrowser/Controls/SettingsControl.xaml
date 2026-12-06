@@ -98,7 +98,8 @@
                                            FormatString="P0"
                                            VerticalAlignment="Center"/>
                         <TextBlock Grid.Column="2" 
-                                   Text="Cells below this score are marked Undetermined (default 50%)"
+                                   Text="QScore, Standard and marker labels below this confidence are marked Undetermined (default 10%). Profile labels have their own margin-percentile threshold, on the Explorer's slider (off by default)."
+                                   TextWrapping="Wrap"
                                    Style="{StaticResource HelpText}"
                                    VerticalAlignment="Center"
                                    Margin="15,0,0,0"/>

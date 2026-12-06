@@ -15,25 +15,37 @@ namespace SCPBrowser.Services
         public const string Undetermined = "Undetermined";
 
         /// <summary>
-        /// The labels shown for <paramref name="stored"/> at <paramref name="threshold"/>: a new dictionary over the same
-        /// runs, holding the stored result itself where it keeps its class and a copy labelled
-        /// <see cref="Undetermined"/> where it falls below the threshold. Null for null.
+        /// The labels shown for <paramref name="stored"/> under <paramref name="thresholds"/>: a new dictionary over the
+        /// same runs, holding the stored result itself where it keeps its class and a copy labelled
+        /// <see cref="Undetermined"/> where it falls below the threshold that acts on it
+        /// (<see cref="ConfidenceThresholds.For"/>). Null for null.
         /// </summary>
         public static Dictionary<string, CellTypePredictionResult>? Apply(
-            Dictionary<string, CellTypePredictionResult>? stored, double threshold)
+            Dictionary<string, CellTypePredictionResult>? stored, ConfidenceThresholds thresholds)
         {
             if (stored == null)
                 return null;
 
             var shown = new Dictionary<string, CellTypePredictionResult>(stored.Count, stored.Comparer);
             foreach (var (run, result) in stored)
-                shown[run] = result != null && IsBelow(result, threshold) ? Relabelled(result, Undetermined) : result!;
+                shown[run] = result != null && IsBelow(result, thresholds.For(result)) ? Relabelled(result, Undetermined) : result!;
             return shown;
         }
 
-        /// <summary>True when the threshold applies to the result, its confidence is below it and the cell is not Unassigned.</summary>
+        /// <summary>
+        /// The labels shown at the share threshold <paramref name="threshold"/>, with the margin-percentile threshold of
+        /// Profile results at its default (off): see <see cref="Apply(Dictionary{string, CellTypePredictionResult}?, ConfidenceThresholds)"/>.
+        /// </summary>
+        public static Dictionary<string, CellTypePredictionResult>? Apply(
+            Dictionary<string, CellTypePredictionResult>? stored, double threshold) =>
+            Apply(stored, ConfidenceThresholds.WithShare(threshold));
+
+        /// <summary>True when a result has a call to threshold and its confidence is below the applicable threshold.</summary>
         public static bool IsBelow(CellTypePredictionResult result, double threshold) =>
-            ClassifierMethods.ConfidenceThresholdAppliesTo(result) && result.Confidence < threshold && !string.Equals(result.TopCellType, CellTypePredictionResult.Unassigned, System.StringComparison.OrdinalIgnoreCase);
+            !string.IsNullOrEmpty(result?.TopCellType)
+            && !string.Equals(result.TopCellType, CellTypePredictionResult.Unassigned, System.StringComparison.OrdinalIgnoreCase)
+            && ClassifierMethods.ConfidenceThresholdAppliesTo(result)
+            && result.Confidence < threshold;
 
         /// <summary>A copy of <paramref name="result"/> with another top class and every other property kept.</summary>
         public static CellTypePredictionResult Relabelled(CellTypePredictionResult result, string topCellType) => new()

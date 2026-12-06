@@ -31,9 +31,9 @@ namespace SCPBrowser.Services
             return shown;
         }
 
-        /// <summary>True when the threshold applies to the result's method and its confidence is below it.</summary>
+        /// <summary>True when the threshold applies to the result, its confidence is below it and the cell is not Unassigned.</summary>
         public static bool IsBelow(CellTypePredictionResult result, double threshold) =>
-            ClassifierMethods.ConfidenceThresholdApplies(result.ScorerMethod) && result.Confidence < threshold;
+            ClassifierMethods.ConfidenceThresholdAppliesTo(result) && result.Confidence < threshold && !string.Equals(result.TopCellType, CellTypePredictionResult.Unassigned, System.StringComparison.OrdinalIgnoreCase);
 
         /// <summary>A copy of <paramref name="result"/> with another top class and every other property kept.</summary>
         public static CellTypePredictionResult Relabelled(CellTypePredictionResult result, string topCellType) => new()

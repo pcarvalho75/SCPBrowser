@@ -38,6 +38,9 @@ public class ReimportTests
         string hash = new ParquetDataService().CalculateFileHash(report);
         await SyntheticReport.StoreImportAsync(project, "report.parquet", plate,
             new Dictionary<string, int> { ["r1"] = plate, ["r2"] = plate }, hash);
+        // What opening the project does to its schema: on a project without duplicate run names, as nearly every one
+        // is, it adds the unique index on run names, which a re-import whose runs keep their names must get past.
+        await new ProjectDatabaseService(project).EnsureCellenOneTablesExistAsync();
         int importId = (await new ParquetDataService(project).GetRawFilesAsync()).Select(rf => rf.ImportId).Distinct().Single();
         SqlitePools.Release(project);
         return new Project(folder, project, report, plate, importId);

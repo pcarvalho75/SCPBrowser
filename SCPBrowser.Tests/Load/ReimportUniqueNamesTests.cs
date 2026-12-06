@@ -125,6 +125,7 @@ public sealed class ReimportUniqueNamesTests
         "File Already Exists" => MessageBoxResult.No,
         "Replace Existing File" => MessageBoxResult.Yes,
         "File Already Imported" => MessageBoxResult.Yes,
+        "File Not in Imports Folder" => MessageBoxResult.Yes, // copy it there on Import
         _ => MessageBoxResult.OK,
     };
 
@@ -301,5 +302,43 @@ public sealed class ReimportUniqueNamesTests
         Assert.Equal((0L, 0L, 3L, 0L), DependentRows(p.Path));
         Assert.Equal(newerBytes, await File.ReadAllBytesAsync(p.Report));
         Assert.Equal(new[] { "report.parquet" }, Directory.GetFiles(Path.GetDirectoryName(p.Report)!).Select(Path.GetFileName));
+    }
+
+    /// <summary>A report outside the project, under a name no import has, with runs of its own.</summary>
+    private static async Task<string> NewReportAsync(params string[] runs)
+    {
+        string external = Path.Combine(TestData.NewScratchFolder("reimportunique-added"), "added.parquet");
+        await SyntheticReport.WriteAsync(external, runs.Select((run, i) => new ReportRow(run, "P1", "PEPTIDEA", 10 + i)).ToList());
+        return external;
+    }
+
+    [Fact]
+    public async Task AWindowWhoseNewFileNameWasImportedMeanwhileWritesNothing()
+    {
+        var p = await ProjectAsync();
+        string firstFile = await NewReportAsync("t1", "t2"), secondFile = await NewReportAsync("u1", "u2");
+        byte[] firstBytes = await File.ReadAllBytesAsync(firstFile);
+        string target = Path.Combine(Path.GetDirectoryName(p.Report)!, "added.parquet");
+
+        // Two windows pick different reports both named added.parquet, which no import names yet.
+        var (first, _) = await PickAsync(p, firstFile);
+        var (second, secondMessages) = await PickAsync(p, secondFile);
+        bool firstWritten = await WriteAsync(first, p.Path);
+        int messagesBeforeWrite = secondMessages.Count;
+        bool secondWritten = await WriteAsync(second, p.Path);
+        Sta.Run(() => { first.Close(); second.Close(); });
+
+        Assert.True(firstWritten);
+        Assert.False(secondWritten);
+        var error = Assert.Single(secondMessages.Skip(messagesBeforeWrite));
+        Assert.Equal("Import Error", error.Caption);
+        Assert.Contains("Another import in the project names the file 'added.parquet'", error.Text);
+        Assert.Contains("Pick the file again", error.Text);
+        var after = Stored(p.Path);
+        Assert.Equal(2, after.Imports);
+        Assert.Equal(new[] { "r1", "r2", "t1", "t2" }, after.Runs.Select(r => r.Run));
+        Assert.Equal(firstBytes, await File.ReadAllBytesAsync(target));
+        Assert.Equal(new[] { "added.parquet", "report.parquet" },
+            Directory.GetFiles(Path.GetDirectoryName(p.Report)!).Select(Path.GetFileName).Order());
     }
 }

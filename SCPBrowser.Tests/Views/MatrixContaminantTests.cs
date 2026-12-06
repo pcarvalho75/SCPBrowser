@@ -1,7 +1,10 @@
 using System.Data;
 using System.Reflection;
 using System.Windows.Controls;
+using Microsoft.Data.Sqlite;
+using SCPBrowser.Models;
 using SCPBrowser.Services;
+using SCPBrowser.Tests.Classification;
 using SCPBrowser.Tests.Infrastructure;
 using SCPBrowser.Tests.Load;
 using SCPBrowser.Tests.State;
@@ -107,5 +110,155 @@ public class MatrixContaminantTests
         SqlitePools.Release(project);
         Assert.Equal(new[] { LoadProject.Contaminant, Ticked, absent }.OrderBy(p => p, StringComparer.Ordinal),
             after.OrderBy(p => p, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Eight runs, r0 to r3 on Plate 1 and r4 to r7 on Plate 2, thirty proteins in every run, and the contaminant PX,
+    /// saved as one, only in the Plate 2 runs, where it dominates (their contaminant ratio is above 0.9).
+    /// </summary>
+    private static async Task<string> ProjectWithAContaminantOnlyOnPlate2Async(string folder, string? contaminantCutoff)
+    {
+        string project = Path.Combine(folder, "project.db");
+        var db = new ProjectDatabaseService(project);
+        await db.CreateProjectAsync("contaminant on one plate", "");
+        await db.SetSettingAsync("ProteinCutoff", "0");
+        if (contaminantCutoff != null)
+            await db.SetSettingAsync("ContaminantRatioCutoff", contaminantCutoff);
+        var plates = new PlateService(project);
+        int plate1 = await plates.CreatePlateAsync(new PlateInfo { PlateName = "Plate 1" });
+        int plate2 = await plates.CreatePlateAsync(new PlateInfo { PlateName = "Plate 2" });
+        var rows = new List<ReportRow>();
+        for (int r = 0; r < 8; r++)
+        {
+            for (int g = 0; g < 30; g++)
+                rows.Add(new ReportRow($"r{r}", $"P{g:D4}", $"PEPTIDE{g:D4}K", 1000.0 * (30 - g) + r, Genes: TestProjects.Gene(g)));
+            if (r >= 4)
+                rows.Add(new ReportRow($"r{r}", "PX", "PEPTIDEXK", 1e7 + r, Genes: "GENEX"));
+        }
+        string imports = Path.Combine(folder, "imports");
+        Directory.CreateDirectory(imports);
+        await SyntheticReport.WriteAsync(Path.Combine(imports, "report.parquet"), rows);
+        await SyntheticReport.StoreImportAsync(project, "report.parquet", plate1,
+            Enumerable.Range(0, 8).ToDictionary(r => $"r{r}", r => r < 4 ? plate1 : plate2));
+        await db.EnsureProteinContaminantsTableExistsAsync();
+        await db.SaveContaminantsAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PX" });
+        SqlitePools.Release(project);
+        return project;
+    }
+
+    [Theory]
+    [InlineData("plate unticked")]
+    [InlineData("contaminant cutoff")]
+    public async Task AContaminantThatNoKeptRunDetectsKeepsItsRowAndCanBeUnmarked(string howItsRunsGo)
+    {
+        string project = await ProjectWithAContaminantOnlyOnPlate2Async(TestData.NewScratchFolder("matrixcontaminants"),
+            howItsRunsGo == "contaminant cutoff" ? "0.3" : null);
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+                var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
+                if (howItsRunsGo == "plate unticked")
+                {
+                    await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Explorer" });
+                    await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "untickPlate", Plate = "Plate 2" });
+                }
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Protein Matrix" });
+                await Task.Delay(100);
+
+                var runs = ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames.OrderBy(r => r).ToArray();
+                var px = grid.Items.Cast<DataRowView>().SingleOrDefault(r => r["Protein Group"].ToString() == "PX");
+                bool ticked = px != null && (bool)px["Contaminant"];
+                bool emptyCells = px != null && runs.All(run => px[run] == DBNull.Value);
+
+                // The user unticks it and applies: it is no longer a contaminant of the project.
+                if (px != null)
+                {
+                    px.Row["Contaminant"] = false;
+                    await matrix.ApplyContaminantsAsync();
+                }
+                return (runs, HasRow: px != null, ticked, emptyCells);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        var saved = await new ProjectDatabaseService(project).LoadContaminantsAsync();
+        SqlitePools.Release(project);
+        Assert.Equal(new[] { "r0", "r1", "r2", "r3" }, result.runs);
+        Assert.True(result.HasRow, "the contaminant's row is gone");
+        Assert.True(result.ticked);
+        Assert.True(result.emptyCells);
+        Assert.Empty(saved);
+    }
+
+    private static async Task ExecuteAsync(string project, string sql)
+    {
+        await using (var connection = new SqliteConnection($"Data Source={project}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync();
+        }
+        SqlitePools.Release(project);
+    }
+
+    [Fact]
+    public async Task WhenTheSaveFailsNothingIsAppliedAndTheUserIsTold()
+    {
+        string project = await LoadProject.CreateTwoPlateProjectAsync(TestData.NewScratchFolder("matrixcontaminants"), contaminatedRuns: true);
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+                var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
+                int updates = 0;
+                matrix.ContaminantsUpdated += (_, _) => updates++;
+                Row(grid, Ticked).Row["Contaminant"] = true;
+
+                // The database refuses the new rows, as a full disk would: the save's transaction rolls back.
+                await ExecuteAsync(project, "CREATE TRIGGER refuse_contaminants BEFORE INSERT ON protein_contaminants BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
+                int messagesBefore = AppMessageBox.RecordedMessages.Count;
+                await matrix.ApplyContaminantsAsync();
+                var messages = AppMessageBox.RecordedMessages.Skip(messagesBefore).ToList();
+                var inUse = matrix.ContaminantIds.OrderBy(p => p).ToArray();
+                int updatesAfterFailure = updates;
+                bool tickKept = (bool)Row(grid, Ticked)["Contaminant"];
+
+                // Once the database takes writes again, the same ticks apply.
+                await ExecuteAsync(project, "DROP TRIGGER refuse_contaminants;");
+                await matrix.ApplyContaminantsAsync();
+                return (messages, inUse, updatesAfterFailure, tickKept, UpdatesAfterRetry: updates,
+                        InUseAfterRetry: matrix.ContaminantIds.OrderBy(p => p).ToArray());
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        var saved = await new ProjectDatabaseService(project).LoadContaminantsAsync();
+        SqlitePools.Release(project);
+        var message = Assert.Single(result.messages);
+        Assert.Equal("Apply Contaminants", message.Caption);
+        Assert.Contains("disk full", message.Text);
+        Assert.Contains("Nothing was applied", message.Text);
+        Assert.Equal(new[] { LoadProject.Contaminant }, result.inUse);
+        Assert.Equal(0, result.updatesAfterFailure);
+        Assert.True(result.tickKept);
+        Assert.Equal(1, result.UpdatesAfterRetry);
+        Assert.Equal(new[] { LoadProject.Contaminant, Ticked }, result.InUseAfterRetry);
+        Assert.Equal(new[] { LoadProject.Contaminant, Ticked }, saved.OrderBy(p => p));
     }
 }

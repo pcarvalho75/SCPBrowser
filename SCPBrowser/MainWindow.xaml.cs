@@ -2881,8 +2881,9 @@ namespace SCPBrowser
 
         /// <summary>
         /// What the Protein Matrix shows after a load: the runs the filter pass keeps, with every protein row the loaded
-        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps them, because it is
-        /// where a contaminant is unmarked.
+        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps every contaminant of
+        /// the loaded data, because it is where a contaminant is unmarked: also one that no kept run detects (its runs
+        /// filtered out by a plate, a cutoff or the contaminant cutoff itself), with empty cells.
         /// </summary>
         private ProteomicsData ProteinMatrixData()
         {
@@ -2895,9 +2896,7 @@ namespace SCPBrowser
             {
                 if (rows.ContainsKey(protein) || !loaded.ProteinQuantMatrix.TryGetValue(protein, out var perRun))
                     continue;
-                var kept = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
-                if (kept.Count > 0)
-                    rows[protein] = kept;
+                rows[protein] = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
             }
 
             return new ProteomicsData

@@ -670,6 +670,13 @@ namespace SCPBrowser
         public double DecisionMargin { get; set; } = double.NaN;
 
         /// <summary>
+        /// The Profile method's line for each key marker of the pass: its outcome, where it sits in the cell and the two
+        /// leading profiles, its share of the margin and its contribution to the decision. Null for the other methods
+        /// and when no key marker was given.
+        /// </summary>
+        public IReadOnlyList<Services.MarkerTerm> MarkerTerms { get; set; }
+
+        /// <summary>
         /// The Profile call's decision margin as a percentile (0 to 1) of the margins the call's own reference cells
         /// reach, when the reference was built from the project's runs; the confidence then holds the same value. NaN
         /// when there is no such scale (a reference given as profiles, another method, or a result stored before).

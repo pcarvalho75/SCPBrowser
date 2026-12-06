@@ -156,7 +156,7 @@ public sealed class PerfLogTests : IDisposable
         string[] filterLine = Assert.Single(fields, f => f[1] == "filter");
         string[] hvpLine = Assert.Single(fields, f => f[1] == "hvp");
         int runs = GroundTruth2.Data.RawFileNames.Count;
-        Assert.Equal($"runs in={runs} out={filter.FilteredData.RawFileNames.Count}", filterLine[3]);
+        Assert.Matches($"^runs in={runs} out={filter.FilteredData.RawFileNames.Count} allocated=[0-9]+ MB$", filterLine[3]);
         Assert.StartsWith($"runs={filter.FilteredData.RawFileNames.Count} proteins=", hvpLine[3]);
     }
 }

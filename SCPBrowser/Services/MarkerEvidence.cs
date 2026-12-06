@@ -46,7 +46,13 @@ namespace SCPBrowser.Services
         /// The cell does not detect the gene. The profile margin is computed over the genes the cell detects, so an
         /// undetected gene has no share of it and the marker adds nothing.
         /// </summary>
-        NotDetected
+        NotDetected,
+        /// <summary>
+        /// Fewer than two classes could be scored for the cell (the others excluded or sharing too few genes with it,
+        /// or no gene detected at all), so there is no runner-up and no second look: the marker was declared and not
+        /// applied, and adds nothing.
+        /// </summary>
+        NotAppliedNoRunnerUp
     }
 
     /// <summary>

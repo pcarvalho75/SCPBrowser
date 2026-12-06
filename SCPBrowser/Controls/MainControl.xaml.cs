@@ -609,7 +609,8 @@ namespace SCPBrowser
             Dictionary<string, HashSet<string>> keyMarkers = null,
             bool forceRecompute = false,
             HashSet<string> excludedCellTypes = null,
-            Dictionary<string, double> priorWeights = null)
+            Dictionary<string, double> priorWeights = null,
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
         {
             // Stored predictions served without a recompute also write a line; the detail says whether one was asked for.
             Dictionary<string, CellTypePredictionResult> predictions;
@@ -624,7 +625,8 @@ namespace SCPBrowser
                     keyMarkers,
                     forceRecompute,
                     excludedCellTypes,
-                    priorWeights);
+                    priorWeights,
+                    markerOptions);
                 perf.Detail += $" labelled={predictions?.Count ?? 0}";
             }
 

@@ -25,3 +25,12 @@ Review 2 fixes applied:
 - Coverage tab refresh only when visible + on tab switch
 
 Build: 0 errors
+
+## Lessons from fixes
+
+One line per lesson: a fault a fix once had to correct, stated as the rule that keeps it from coming back. The names are the code where it applied.
+
+### NipalsAlgorithm
+
+- NipalsAlgorithm marks a component not converged on a failed initialization, the iteration cap, degenerate loadings or a deflation that raises the residual; components never extracted (residual exhausted) keep Converged true with Iterations 0, so detect an early stop through Iterations.
+- ComponentConverged only means the change between iterations fell below the tolerance: late components can still be far from eigenvectors (an eigen residual of 1e-3 at the 30th component of a real project), so compare another PCA method with NIPALS only where NIPALS's own eigen residual is small.

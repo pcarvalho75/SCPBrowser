@@ -1143,10 +1143,10 @@ namespace SCPBrowser
                 catch { fileRestored = false; }
 
                 string outcome;
-                if (fileRestored && ex is ReplacedImportGoneException)
+                if (fileRestored && ex is ImportPickOutdatedException)
                 {
-                    // The replacement the user confirmed no longer stands. The pick is withdrawn, so that the next one
-                    // is checked against what the project holds now.
+                    // What the user confirmed at the pick no longer stands. The pick is withdrawn, so that the next
+                    // one is checked against what the project holds now.
                     outcome = "Nothing was imported and the project is unchanged. Pick the file again to see what the " +
                               "project now holds.";
                     _selectedParquetPath = null;

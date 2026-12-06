@@ -216,21 +216,13 @@ namespace SCPBrowser.Services
     }
 
     /// <summary>
-    /// An import was to replace another, and that import is no longer in the project when the write begins: it was
-    /// replaced or removed after the user confirmed replacing it (by another window on the same project). Nothing is
-    /// written.
+    /// The project no longer matches what the user saw when the file was picked: the import it was to replace is gone,
+    /// or another import names the file it is written under (another window on the same project replaced, removed or
+    /// imported meanwhile). Nothing is written.
     /// </summary>
-    public sealed class ReplacedImportGoneException : InvalidOperationException
+    public sealed class ImportPickOutdatedException : InvalidOperationException
     {
-        public ReplacedImportGoneException(int importId)
-            : base("The import this file was to replace is no longer in the project: it was replaced or removed, " +
-                   "in another window, after this file was picked.")
-        {
-            ImportId = importId;
-        }
-
-        /// <summary>The id of the import that was to be replaced.</summary>
-        public int ImportId { get; }
+        public ImportPickOutdatedException(string message) : base(message) { }
     }
 
     public class ParquetDataService : DatabaseServiceBase
@@ -939,10 +931,10 @@ namespace SCPBrowser.Services
         /// which keep their names do not clash with its runs (run names are unique in nearly every project); then the
         /// import record, its runs and their protein quantities, read from <paramref name="parquetPath"/>, are written,
         /// and <paramref name="beforeCommit"/> runs last (the importer puts the new file in place there). If any of it
-        /// fails, nothing is committed and the project keeps the replaced import as it was. The replaced import must
-        /// still be in the project when the transaction begins; if another window replaced or removed it since the user
-        /// confirmed, nothing is written and <see cref="ReplacedImportGoneException"/> is thrown before
-        /// <paramref name="beforeCommit"/> could run. Returns the new import's id.
+        /// fails, nothing is committed and the project keeps the replaced import as it was. When the transaction begins,
+        /// the replaced import must still be in the project and no other import may name the new import's file; else
+        /// nothing is written and <see cref="ImportPickOutdatedException"/> is thrown before <paramref name="beforeCommit"/>
+        /// could put the file in place. Returns the new import's id.
         /// </summary>
         public async Task<int> WriteImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles, string parquetPath,
             int? replacedImportId, Func<Task> beforeCommit = null, IProgress<string> progress = null)
@@ -956,12 +948,21 @@ namespace SCPBrowser.Services
                 {
                     try
                     {
+                        // What the user confirmed at the pick must still hold: another window may have replaced or
+                        // removed the import to replace, or imported a file of this name, since. The transaction holds
+                        // the write lock from its start, so what is checked here is what the rest of the write sees.
+                        // Import ids are never reused (AUTOINCREMENT): an id that is gone stays gone.
+                        if (replacedImportId.HasValue && !await ImportExistsAsync(connection, transaction, replacedImportId.Value))
+                            throw new ImportPickOutdatedException(
+                                "The import this file was to replace is no longer in the project: it was replaced or " +
+                                "removed, in another window, after this file was picked.");
+                        if (await AnotherImportNamesFileAsync(connection, transaction, importInfo.FileName, replacedImportId))
+                            throw new ImportPickOutdatedException(
+                                $"Another import in the project names the file '{importInfo.FileName}' (another window " +
+                                "may have imported it after this file was picked).");
+
                         if (replacedImportId.HasValue)
                         {
-                            // The transaction holds the write lock from its start, so the import checked here is the
-                            // one deleted below. Import ids are never reused (AUTOINCREMENT): an id that is gone stays gone.
-                            if (!await ImportExistsAsync(connection, transaction, replacedImportId.Value))
-                                throw new ReplacedImportGoneException(replacedImportId.Value);
                             progress?.Report("Removing the earlier import...");
                             await DeleteImportRowsAsync(connection, transaction, replacedImportId.Value);
                         }
@@ -1207,6 +1208,19 @@ namespace SCPBrowser.Services
             command.Transaction = transaction;
             command.CommandText = "SELECT 1 FROM parquet_imports WHERE import_id = @importId";
             command.Parameters.AddWithValue("@importId", importId);
+            return await command.ExecuteScalarAsync() != null;
+        }
+
+        /// <summary>Whether an import other than <paramref name="replacedImportId"/> is registered under the file name.</summary>
+        private static async Task<bool> AnotherImportNamesFileAsync(SqliteConnection connection, SqliteTransaction transaction,
+            string fileName, int? replacedImportId)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT 1 FROM parquet_imports WHERE file_name = @fileName " +
+                                  "AND (@replaced IS NULL OR import_id <> @replaced) LIMIT 1";
+            command.Parameters.AddWithValue("@fileName", fileName);
+            command.Parameters.AddWithValue("@replaced", replacedImportId.HasValue ? replacedImportId.Value : DBNull.Value);
             return await command.ExecuteScalarAsync() != null;
         }
 

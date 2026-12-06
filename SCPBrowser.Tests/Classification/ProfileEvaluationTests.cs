@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Windows;
 using System.Windows.Controls;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
@@ -47,12 +45,8 @@ public class ProfileEvaluationTests(ITestOutputHelper output)
             ((TextBox)dialog.FindName("FoldsBox")).Text = "3";
             ((TextBox)dialog.FindName("RepeatsBox")).Text = "1";
             ((CheckBox)dialog.FindName("StabilityCheck")).IsChecked = false;
-            typeof(ClassifierEvaluationDialog).GetMethod("Run_Click", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(dialog, [dialog, new RoutedEventArgs()]);
-            var status = (TextBlock)dialog.FindName("StatusText");
-            var limit = System.Diagnostics.Stopwatch.StartNew();
-            while (status.Text != "Done." && status.Text != "Failed." && limit.Elapsed < TimeSpan.FromSeconds(60))
-                await Task.Delay(20);
+            // The Run button's work once its checks have passed; the checks themselves ask with message boxes.
+            await dialog.RunBenchmarkAsync();
             string result = ((TextBox)dialog.FindName("ResultsBox")).Text;
             dialog.Close();
             return result;

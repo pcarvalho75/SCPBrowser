@@ -2082,7 +2082,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             // The report describes the data the analyses use now, so a panel never opened (or opened before a re-apply)
             // is brought up to date first.
-            try { await InitializeExportPanelAsync(); }
+            try { await ExportPLPControl.RebuildNowAsync(); }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[ExportAnalysisReport] {ex}"); }
             ExportPLPControl.ExportAnalysisReport();
         }
@@ -2094,13 +2094,12 @@ namespace SCPBrowser
                 if (!_hasOpenProject)
                     return;
 
-                if (!await InitializeExportPanelAsync())
+                if (!await ExportPLPControl.OpenAsync())
                 {
                     MessageBox.Show("No data loaded. Import omic data first.", "Export",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-                ExportPLPControl.Show();
             }
             catch (Exception ex)
             {
@@ -2111,16 +2110,16 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Hands the export panel the data the analyses use now and the negative controls that produced it. Run when the
-        /// panel opens, before the analysis report, and after a reload or re-apply while the panel is open. False when
-        /// there is no data.
+        /// What the export panel is built from: the data the analyses use now, the negative controls that produced it and
+        /// what goes with it. The panel reads it when it opens, before the analysis report, and when the session changes
+        /// while it is open (see ExportPLPControl.FollowSession). Null when there is no data.
         /// </summary>
-        private async Task<bool> InitializeExportPanelAsync()
+        private async Task<ExportPanelContent> ReadExportPanelContentAsync()
         {
             // Use filtered data (respects plate filter + protein cutoff)
             var data = _dataFilterService?.FilteredData;
             if (data == null)
-                return false;
+                return null;
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
@@ -2158,13 +2157,12 @@ namespace SCPBrowser
             try { kmeansLabels = _projectDatabaseService != null ? await _projectDatabaseService.LoadKMeansLabelsAsync() : null; }
             catch { kmeansLabels = null; }
 
-            ExportPLPControl.Initialize(data, excludedRuns, cellTypePredictions,
+            return new ExportPanelContent(data, excludedRuns, cellTypePredictions,
                 rawFileToPlateId, plateIdToName, fastaAnnotations,
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
-                MainControlTab.BackgroundRemoval);
-            ExportPLPControl.Cohort = DescribeAnalysisCohort();   // what the panel's report states about its runs
-            ExportPLPControl.Thresholds = thresholds;              // and the thresholds that made its labels
-            return true;
+                MainControlTab.BackgroundRemoval,
+                DescribeAnalysisCohort(),   // what the panel's report states about its runs
+                thresholds);                // and the thresholds that made its labels
         }
 
         /// <summary>
@@ -2781,6 +2779,10 @@ namespace SCPBrowser
                 // The Protein Matrix is filled after the restore: its condition headers take the Explorer's condition
                 // colours, which the restore has just put back, and it keeps them until it is filled again.
                 ProteinMatrixTab.FollowSession(_session, () => (ProteinMatrixData(), _dataFilterService.HvpResults));
+                // The views that hold a copy of the data follow the session too: rebuilt now if open, otherwise when shown.
+                ExportPLPControl.FollowSession(_session, ReadExportPanelContentAsync);
+                ProjectBrowserDialog.FollowSession(_session);
+                PeptideTicTab.ProteinCoveragePanel.FollowSession(_session);
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.
@@ -2792,17 +2794,14 @@ namespace SCPBrowser
                 await PeptideTicTab.WhenChartIdleAsync();
 
                 // Views that hold their own copy are rebuilt from the new data when they are on screen (after the
-                // negative controls were re-applied, for example): a BioTessera map, and the export panel, which would
-                // otherwise export the earlier data under a settings file describing the new removal.
+                // negative controls were re-applied, for example): a BioTessera map here; the export panel follows the
+                // session (above), so it never exports the earlier data under a settings file describing the new removal.
                 if (MainTabControl.SelectedIndex == 3)
                 {
                     _bioTesseraNeedsUpdate = false;
                     LoadingOverlay.SetProgress("Updating BioTessera...");
                     await UpdateBioTesseraTabAsync();
                 }
-                if (ExportPLPControl.Visibility == Visibility.Visible)
-                    await InitializeExportPanelAsync();
-
                 await UpdatePipelineStatusAsync();
             }
             catch (Exception ex)

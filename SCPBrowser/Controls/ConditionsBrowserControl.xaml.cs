@@ -415,6 +415,26 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Reads the runs, their conditions and the runs excluded by hand again (after a filter pass), keeping the selected
+        /// condition and tab and the negative-control changes not applied yet, which then act on the runs as they are now.
+        /// </summary>
+        public async Task ReloadRunsKeepingSelectionAsync()
+        {
+            if (string.IsNullOrEmpty(_databasePath))
+                return;
+            string? selected = (ConditionsListBox.SelectedItem as ConditionListItem)?.Name;
+            var tab = DetailTabs.SelectedItem;
+            await PopulateConditionsListAsync();
+            if (selected != null)
+            {
+                SelectCondition(selected);
+                DetailTabs.SelectedItem = tab;
+            }
+            else
+                ResetDetailsPane();
+        }
+
+        /// <summary>
         /// Reloads the conditions and the saved negative-control settings, keeping the selected condition and tab.
         /// Called after the host applied new negative controls.
         /// </summary>

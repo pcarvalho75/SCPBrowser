@@ -215,6 +215,24 @@ namespace SCPBrowser.Services
         public int DeletedOrphanImports { get; set; }
     }
 
+    /// <summary>
+    /// An import was to replace another, and that import is no longer in the project when the write begins: it was
+    /// replaced or removed after the user confirmed replacing it (by another window on the same project). Nothing is
+    /// written.
+    /// </summary>
+    public sealed class ReplacedImportGoneException : InvalidOperationException
+    {
+        public ReplacedImportGoneException(int importId)
+            : base("The import this file was to replace is no longer in the project: it was replaced or removed, " +
+                   "in another window, after this file was picked.")
+        {
+            ImportId = importId;
+        }
+
+        /// <summary>The id of the import that was to be replaced.</summary>
+        public int ImportId { get; }
+    }
+
     public class ParquetDataService : DatabaseServiceBase
     {
         // Constructor for database operations
@@ -921,7 +939,10 @@ namespace SCPBrowser.Services
         /// which keep their names do not clash with its runs (run names are unique in nearly every project); then the
         /// import record, its runs and their protein quantities, read from <paramref name="parquetPath"/>, are written,
         /// and <paramref name="beforeCommit"/> runs last (the importer puts the new file in place there). If any of it
-        /// fails, nothing is committed and the project keeps the replaced import as it was. Returns the new import's id.
+        /// fails, nothing is committed and the project keeps the replaced import as it was. The replaced import must
+        /// still be in the project when the transaction begins; if another window replaced or removed it since the user
+        /// confirmed, nothing is written and <see cref="ReplacedImportGoneException"/> is thrown before
+        /// <paramref name="beforeCommit"/> could run. Returns the new import's id.
         /// </summary>
         public async Task<int> WriteImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles, string parquetPath,
             int? replacedImportId, Func<Task> beforeCommit = null, IProgress<string> progress = null)
@@ -937,6 +958,10 @@ namespace SCPBrowser.Services
                     {
                         if (replacedImportId.HasValue)
                         {
+                            // The transaction holds the write lock from its start, so the import checked here is the
+                            // one deleted below. Import ids are never reused (AUTOINCREMENT): an id that is gone stays gone.
+                            if (!await ImportExistsAsync(connection, transaction, replacedImportId.Value))
+                                throw new ReplacedImportGoneException(replacedImportId.Value);
                             progress?.Report("Removing the earlier import...");
                             await DeleteImportRowsAsync(connection, transaction, replacedImportId.Value);
                         }
@@ -1174,6 +1199,15 @@ namespace SCPBrowser.Services
                     }
                 }
             });
+        }
+
+        private static async Task<bool> ImportExistsAsync(SqliteConnection connection, SqliteTransaction transaction, int importId)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT 1 FROM parquet_imports WHERE import_id = @importId";
+            command.Parameters.AddWithValue("@importId", importId);
+            return await command.ExecuteScalarAsync() != null;
         }
 
         /// <summary>

@@ -1143,7 +1143,19 @@ namespace SCPBrowser
                 catch { fileRestored = false; }
 
                 string outcome;
-                if (fileRestored)
+                if (fileRestored && ex is ReplacedImportGoneException)
+                {
+                    // The replacement the user confirmed no longer stands. The pick is withdrawn, so that the next one
+                    // is checked against what the project holds now.
+                    outcome = "Nothing was imported and the project is unchanged. Pick the file again to see what the " +
+                              "project now holds.";
+                    _selectedParquetPath = null;
+                    FilePathTextBox.Text = string.Empty;
+                    _replacedImportId = null;
+                    _replacedImportName = null;
+                    _replacedRunNames.Clear();
+                }
+                else if (fileRestored)
                 {
                     outcome = !writeStarted && staged == null && !swapped
                         ? "Nothing was written to the project."

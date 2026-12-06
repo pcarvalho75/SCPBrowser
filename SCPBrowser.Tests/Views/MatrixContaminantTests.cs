@@ -1,5 +1,6 @@
 using System.Data;
 using System.Reflection;
+using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Models;
@@ -260,5 +261,144 @@ public class MatrixContaminantTests
         Assert.Equal(1, result.UpdatesAfterRetry);
         Assert.Equal(new[] { LoadProject.Contaminant, Ticked }, result.InUseAfterRetry);
         Assert.Equal(new[] { LoadProject.Contaminant, Ticked }, saved.OrderBy(p => p));
+    }
+
+    /// <summary>Opens the matrix tab and lays the matrix out, as on screen, so its grid has its columns.</summary>
+    private static async Task ShowMatrixAsync(MainWindow window, ProteinMatrixControl matrix)
+    {
+        await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Protein Matrix" });
+        matrix.Measure(new Size(1400, 800));
+        matrix.Arrange(new Rect(0, 0, 1400, 800));
+        matrix.UpdateLayout();
+    }
+
+    /// <summary>Ticks <see cref="Ticked"/> through one of the ways the matrix offers, as the user does it.</summary>
+    private static void TickThrough(string path, ProteinMatrixControl matrix, DataGrid grid)
+    {
+        var row = Row(grid, Ticked);
+        var tickColumn = grid.Columns.FirstOrDefault(c => c.Header as string == "\u2623")
+            ?? throw new InvalidOperationException("The matrix has no contaminant column.");
+        switch (path)
+        {
+            case "checkbox":
+                // The grid's own edit: the checkbox committed in the contaminant column.
+                var edit = new DataGridCellEditEndingEventArgs(tickColumn, new DataGridRow { Item = row },
+                    new CheckBox { IsChecked = true }, DataGridEditAction.Commit);
+                typeof(ProteinMatrixControl).GetMethod("ProteinMatrixGrid_CellEditEnding", Instance)!.Invoke(matrix, [grid, edit]);
+                break;
+            case "context menu":
+                grid.SelectedCells.Add(new DataGridCellInfo(row, tickColumn));
+                typeof(ProteinMatrixControl).GetMethod("MarkAsContaminant_Click", Instance)!
+                    .Invoke(matrix, [matrix.FindName("MarkContaminantMenuItem"), new RoutedEventArgs()]);
+                grid.SelectedCells.Clear();
+                break;
+            case "select all visible":
+                var search = (TextBox)matrix.FindName("SearchTextBox");
+                search.Text = Ticked;
+                typeof(ProteinMatrixControl).GetMethod("SelectAllVisibleButton_Click", Instance)!
+                    .Invoke(matrix, [matrix, new RoutedEventArgs()]);
+                search.Text = string.Empty;
+                break;
+            case "list":
+                // What the bundled list and a list file both call, once their accessions are read; its confirmation
+                // goes to the message service.
+                typeof(ProteinMatrixControl).GetMethod("MarkContaminantsByAccession", Instance)!
+                    .Invoke(matrix, [new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Ticked }, "test list"]);
+                break;
+        }
+    }
+
+    [Theory]
+    [InlineData("checkbox")]
+    [InlineData("context menu")]
+    [InlineData("select all visible")]
+    [InlineData("list")]
+    public async Task ATickIsADraftUntilItIsSavedAndAFailedSaveKeepsItForTheNextApply(string path)
+    {
+        string project = await LoadProject.CreateTwoPlateProjectAsync(TestData.NewScratchFolder("matrixcontaminants"), contaminatedRuns: true);
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+                var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
+                var status = (TextBlock)matrix.FindName("StatusText");
+                await ShowMatrixAsync(window, matrix);
+                int updates = 0;
+                matrix.ContaminantsUpdated += (_, _) => updates++;
+
+                TickThrough(path, matrix, grid);
+                await Task.Delay(100);
+                var inUseAfterTick = matrix.ContaminantIds.OrderBy(p => p).ToArray();
+                string statusAfterTick = status.Text;
+
+                await ExecuteAsync(project, "CREATE TRIGGER refuse_contaminants BEFORE INSERT ON protein_contaminants BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
+                await matrix.ApplyContaminantsAsync();
+                var inUseAfterFailure = matrix.ContaminantIds.OrderBy(p => p).ToArray();
+                bool tickKept = (bool)Row(grid, Ticked)["Contaminant"];
+                string statusAfterFailure = status.Text;
+                int updatesAfterFailure = updates;
+
+                await ExecuteAsync(project, "DROP TRIGGER refuse_contaminants;");
+                await matrix.ApplyContaminantsAsync();
+                return (inUseAfterTick, statusAfterTick, inUseAfterFailure, tickKept, statusAfterFailure, updatesAfterFailure,
+                        InUseAfterRetry: matrix.ContaminantIds.OrderBy(p => p).ToArray(), StatusAfterRetry: status.Text,
+                        UpdatesAfterRetry: updates);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        var saved = await new ProjectDatabaseService(project).LoadContaminantsAsync();
+        SqlitePools.Release(project);
+
+        // A tick changes only the draft: the set the analyses use is still the saved one, and the change shows as pending.
+        Assert.Equal(new[] { LoadProject.Contaminant }, result.inUseAfterTick);
+        Assert.Contains("1 contaminant change not applied", result.statusAfterTick);
+        // The save fails: nothing in use changes, nobody is told of new contaminants, the tick stays as a pending change.
+        Assert.Equal(new[] { LoadProject.Contaminant }, result.inUseAfterFailure);
+        Assert.Equal(0, result.updatesAfterFailure);
+        Assert.True(result.tickKept);
+        Assert.Contains("1 contaminant change not applied", result.statusAfterFailure);
+        // Applied again once the database takes writes.
+        Assert.Equal(new[] { LoadProject.Contaminant, Ticked }, result.InUseAfterRetry);
+        Assert.Equal(1, result.UpdatesAfterRetry);
+        Assert.DoesNotContain("not applied", result.StatusAfterRetry);
+        Assert.Equal(new[] { LoadProject.Contaminant, Ticked }, saved.OrderBy(p => p));
+    }
+
+    [Fact]
+    public async Task ATickNotAppliedStaysThroughAFastaImportAndIsNotInUse()
+    {
+        string folder = TestData.NewScratchFolder("matrixcontaminants");
+        string project = await LoadProject.CreateTwoPlateProjectAsync(folder, contaminatedRuns: true);
+        string fasta = Fasta(folder);
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+                var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
+                await ShowMatrixAsync(window, matrix);
+                TickThrough("checkbox", matrix, grid);
+                await (Task)typeof(MainWindow).GetMethod("ImportFastaFileAsync", Instance)!.Invoke(window, [fasta])!;
+                return (Ticked: (bool)Row(grid, Ticked)["Contaminant"], InUse: matrix.ContaminantIds.OrderBy(p => p).ToArray());
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Assert.True(result.Ticked);
+        Assert.Equal(new[] { LoadProject.Contaminant }, result.InUse);
     }
 }

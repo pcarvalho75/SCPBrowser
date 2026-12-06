@@ -214,6 +214,16 @@ namespace SCPBrowser.Services
         public int DeletedOrphanImports { get; set; }
     }
 
+    /// <summary>
+    /// The project no longer matches what the user saw when the file was picked: the import it was to replace is gone,
+    /// or another import names the file it is written under (another window on the same project replaced, removed or
+    /// imported meanwhile). Nothing is written.
+    /// </summary>
+    public sealed class ImportPickOutdatedException : InvalidOperationException
+    {
+        public ImportPickOutdatedException(string message) : base(message) { }
+    }
+
     public class ParquetDataService : DatabaseServiceBase
     {
         // Constructor for database operations
@@ -790,23 +800,30 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<int> InsertParquetImportAsync(ParquetImportInfo importInfo)
         {
-            return await ExecuteScalarAsync<int>(@"
-                INSERT INTO parquet_imports 
+            return await WithConnectionAsync(connection => InsertParquetImportRowAsync(connection, null, importInfo));
+        }
+
+        /// <summary>Inserts an import record on <paramref name="connection"/>, in <paramref name="transaction"/> if one is open.</summary>
+        private static async Task<int> InsertParquetImportRowAsync(SqliteConnection connection, SqliteTransaction transaction,
+            ParquetImportInfo importInfo)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = @"
+                INSERT INTO parquet_imports
                 (plate_id, file_name, file_hash, import_timestamp, row_count, protein_count, cell_count, column_mapping)
-                VALUES 
+                VALUES
                 (@plateId, @fileName, @fileHash, @timestamp, @rowCount, @proteinCount, @cellCount, @mapping);
-                SELECT last_insert_rowid();",
-                cmd =>
-                {
-                    cmd.Parameters.AddWithValue("@plateId", importInfo.PlateId);
-                    cmd.Parameters.AddWithValue("@fileName", importInfo.FileName);
-                    cmd.Parameters.AddWithValue("@fileHash", importInfo.FileHash);
-                    cmd.Parameters.AddWithValue("@timestamp", importInfo.ImportTimestamp.ToString("o"));
-                    cmd.Parameters.AddWithValue("@rowCount", importInfo.RowCount);
-                    cmd.Parameters.AddWithValue("@proteinCount", importInfo.ProteinCount);
-                    cmd.Parameters.AddWithValue("@cellCount", importInfo.CellCount);
-                    cmd.Parameters.AddWithValue("@mapping", importInfo.ColumnMappingJson);
-                });
+                SELECT last_insert_rowid();";
+            command.Parameters.AddWithValue("@plateId", importInfo.PlateId);
+            command.Parameters.AddWithValue("@fileName", importInfo.FileName);
+            command.Parameters.AddWithValue("@fileHash", importInfo.FileHash);
+            command.Parameters.AddWithValue("@timestamp", importInfo.ImportTimestamp.ToString("o"));
+            command.Parameters.AddWithValue("@rowCount", importInfo.RowCount);
+            command.Parameters.AddWithValue("@proteinCount", importInfo.ProteinCount);
+            command.Parameters.AddWithValue("@cellCount", importInfo.CellCount);
+            command.Parameters.AddWithValue("@mapping", importInfo.ColumnMappingJson);
+            return Convert.ToInt32(await command.ExecuteScalarAsync());
         }
 
         /// <summary>
@@ -815,40 +832,15 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<List<RawFileInfo>> InsertRawFilesAsync(int importId, List<RawFileInfo> rawFiles)
         {
-            var insertedFiles = new List<RawFileInfo>();
-
-            await WithConnectionAsync(async connection =>
+            return await WithConnectionAsync(async connection =>
             {
                 using (var transaction = connection.BeginTransaction())
                 {
                     try
                     {
-                        foreach (var rawFile in rawFiles)
-                        {
-                            using (var command = connection.CreateCommand())
-                            {
-                                command.CommandText = @"
-                                    INSERT INTO raw_files 
-                                    (import_id, raw_file_name, biological_condition, plate_id, protein_count, peptide_count, total_ion_current)
-                                    VALUES 
-                                    (@importId, @rawFileName, @condition, @plateId, @proteinCount, @peptideCount, @tic);
-                                    SELECT last_insert_rowid();";
-
-                                command.Parameters.AddWithValue("@importId", importId);
-                                command.Parameters.AddWithValue("@rawFileName", rawFile.RawFileName);
-                                command.Parameters.AddWithValue("@condition", rawFile.BiologicalCondition ?? (object)DBNull.Value);
-                                command.Parameters.AddWithValue("@plateId", rawFile.PlateId.HasValue ? rawFile.PlateId.Value : DBNull.Value);
-                                command.Parameters.AddWithValue("@proteinCount", rawFile.ProteinCount);
-                                command.Parameters.AddWithValue("@peptideCount", rawFile.PeptideCount);
-                                command.Parameters.AddWithValue("@tic", rawFile.TotalIonCurrent);
-
-                                var result = await command.ExecuteScalarAsync();
-                                rawFile.RawFileId = result != null && int.TryParse(result.ToString(), out int parsedId) ? parsedId : 0;
-                                insertedFiles.Add(rawFile);
-                            }
-                        }
-
+                        var insertedFiles = await InsertRawFileRowsAsync(connection, transaction, importId, rawFiles);
                         await transaction.CommitAsync();
+                        return insertedFiles;
                     }
                     catch
                     {
@@ -857,8 +849,105 @@ namespace SCPBrowser.Services
                     }
                 }
             });
+        }
 
+        /// <summary>Inserts the runs of an import on <paramref name="connection"/>, in <paramref name="transaction"/>.</summary>
+        private static async Task<List<RawFileInfo>> InsertRawFileRowsAsync(SqliteConnection connection, SqliteTransaction transaction,
+            int importId, List<RawFileInfo> rawFiles)
+        {
+            var insertedFiles = new List<RawFileInfo>();
+            foreach (var rawFile in rawFiles)
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = @"
+                        INSERT INTO raw_files
+                        (import_id, raw_file_name, biological_condition, plate_id, protein_count, peptide_count, total_ion_current)
+                        VALUES
+                        (@importId, @rawFileName, @condition, @plateId, @proteinCount, @peptideCount, @tic);
+                        SELECT last_insert_rowid();";
+
+                    command.Parameters.AddWithValue("@importId", importId);
+                    command.Parameters.AddWithValue("@rawFileName", rawFile.RawFileName);
+                    command.Parameters.AddWithValue("@condition", rawFile.BiologicalCondition ?? (object)DBNull.Value);
+                    command.Parameters.AddWithValue("@plateId", rawFile.PlateId.HasValue ? rawFile.PlateId.Value : DBNull.Value);
+                    command.Parameters.AddWithValue("@proteinCount", rawFile.ProteinCount);
+                    command.Parameters.AddWithValue("@peptideCount", rawFile.PeptideCount);
+                    command.Parameters.AddWithValue("@tic", rawFile.TotalIonCurrent);
+
+                    var result = await command.ExecuteScalarAsync();
+                    rawFile.RawFileId = result != null && int.TryParse(result.ToString(), out int parsedId) ? parsedId : 0;
+                    insertedFiles.Add(rawFile);
+                }
+            }
             return insertedFiles;
+        }
+
+        /// <summary>
+        /// Writes a DIA-NN report's import in one transaction. The import it replaces, if any, goes first, so that runs
+        /// which keep their names do not clash with its runs (run names are unique in nearly every project); then the
+        /// import record, its runs and their protein quantities, read from <paramref name="parquetPath"/>, are written,
+        /// and <paramref name="beforeCommit"/> runs last (the importer puts the new file in place there). If any of it
+        /// fails, nothing is committed and the project keeps the replaced import as it was. When the transaction begins,
+        /// the replaced import must still be in the project and no other import may name the new import's file; else
+        /// nothing is written and <see cref="ImportPickOutdatedException"/> is thrown before <paramref name="beforeCommit"/>
+        /// could put the file in place. Returns the new import's id.
+        /// </summary>
+        public async Task<int> WriteImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles, string parquetPath,
+            int? replacedImportId, Func<Task> beforeCommit = null, IProgress<string> progress = null)
+        {
+            progress?.Report("Loading parquet file...");
+            var data = await LoadParquetFileAsync(parquetPath, ReportColumnMapping());
+
+            return await WithConnectionAsync(async connection =>
+            {
+                using (var transaction = connection.BeginTransaction())
+                {
+                    try
+                    {
+                        // What the user confirmed at the pick must still hold: another window may have replaced or
+                        // removed the import to replace, or imported a file of this name, since. The transaction holds
+                        // the write lock from its start, so what is checked here is what the rest of the write sees.
+                        // Import ids are never reused (AUTOINCREMENT): an id that is gone stays gone.
+                        if (replacedImportId.HasValue && !await ImportExistsAsync(connection, transaction, replacedImportId.Value))
+                            throw new ImportPickOutdatedException(
+                                "The import this file was to replace is no longer in the project: it was replaced or " +
+                                "removed, in another window, after this file was picked.");
+                        if (await AnotherImportNamesFileAsync(connection, transaction, importInfo.FileName, replacedImportId))
+                            throw new ImportPickOutdatedException(
+                                $"Another import in the project names the file '{importInfo.FileName}' (another window " +
+                                "may have imported it after this file was picked).");
+
+                        if (replacedImportId.HasValue)
+                        {
+                            progress?.Report("Removing the earlier import...");
+                            await DeleteImportRowsAsync(connection, transaction, replacedImportId.Value);
+                        }
+
+                        progress?.Report("Creating import record...");
+                        int importId = await InsertParquetImportRowAsync(connection, transaction, importInfo);
+
+                        progress?.Report("Saving raw file information...");
+                        var insertedRawFiles = await InsertRawFileRowsAsync(connection, transaction, importId, rawFiles);
+
+                        var proteinStats = ProteinQuantRows(data, insertedRawFiles);
+                        progress?.Report($"Storing {proteinStats.Count} protein quantification records...");
+                        await InsertProteinQuantRowsAsync(connection, transaction, proteinStats);
+
+                        if (beforeCommit != null)
+                            await beforeCommit();
+                        await transaction.CommitAsync();
+                        return importId;
+                    }
+                    catch
+                    {
+                        // Closing the connection rolls back whatever a failed rollback leaves; the first error is the one to report.
+                        try { await transaction.RollbackAsync(); } catch { }
+                        throw;
+                    }
+                }
+            });
         }
 
         /// <summary>
@@ -1058,51 +1147,7 @@ namespace SCPBrowser.Services
                             }
                         }
 
-                        // Clean child rows that reference raw_files of this import first. A reference left behind
-                        // either fails the delete (where its table declares a foreign key, which these connections
-                        // enforce) or stays pointing at a run that is gone.
-                        const string doomedRawFilesSubquery =
-                            "SELECT raw_file_id FROM raw_files WHERE import_id = @importId";
-
-                        using (var command = connection.CreateCommand())
-                        {
-                            command.CommandText = $"DELETE FROM protein_quant_summary WHERE raw_file_id IN ({doomedRawFilesSubquery})";
-                            command.Parameters.AddWithValue("@importId", importId);
-                            await command.ExecuteNonQueryAsync();
-                        }
-
-                        using (var command = connection.CreateCommand())
-                        {
-                            command.CommandText = $"DELETE FROM raw_file_cell_type_classifications WHERE raw_file_id IN ({doomedRawFilesSubquery})";
-                            command.Parameters.AddWithValue("@importId", importId);
-                            await command.ExecuteNonQueryAsync();
-                        }
-
-                        using (var command = connection.CreateCommand())
-                        {
-                            command.CommandText = $"DELETE FROM excluded_runs WHERE raw_file_id IN ({doomedRawFilesSubquery})";
-                            command.Parameters.AddWithValue("@importId", importId);
-                            await command.ExecuteNonQueryAsync();
-                        }
-
-                        await ClearRunReferencesAsync(connection, transaction, doomedRawFilesSubquery,
-                            cmd => cmd.Parameters.AddWithValue("@importId", importId));
-
-                        using (var command = connection.CreateCommand())
-                        {
-                            command.CommandText = "DELETE FROM raw_files WHERE import_id = @importId";
-                            command.Parameters.AddWithValue("@importId", importId);
-                            await command.ExecuteNonQueryAsync();
-                        }
-
-                        await SweepDanglingRunReferencesAsync(connection, transaction);
-
-                        using (var command = connection.CreateCommand())
-                        {
-                            command.CommandText = "DELETE FROM parquet_imports WHERE import_id = @importId";
-                            command.Parameters.AddWithValue("@importId", importId);
-                            await command.ExecuteNonQueryAsync();
-                        }
+                        await DeleteImportRowsAsync(connection, transaction, importId);
 
                         await transaction.CommitAsync();
                     }
@@ -1113,6 +1158,81 @@ namespace SCPBrowser.Services
                     }
                 }
             });
+        }
+
+        private static async Task<bool> ImportExistsAsync(SqliteConnection connection, SqliteTransaction transaction, int importId)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT 1 FROM parquet_imports WHERE import_id = @importId";
+            command.Parameters.AddWithValue("@importId", importId);
+            return await command.ExecuteScalarAsync() != null;
+        }
+
+        /// <summary>Whether an import other than <paramref name="replacedImportId"/> is registered under the file name.</summary>
+        private static async Task<bool> AnotherImportNamesFileAsync(SqliteConnection connection, SqliteTransaction transaction,
+            string fileName, int? replacedImportId)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT 1 FROM parquet_imports WHERE file_name = @fileName " +
+                                  "AND (@replaced IS NULL OR import_id <> @replaced) LIMIT 1";
+            command.Parameters.AddWithValue("@fileName", fileName);
+            command.Parameters.AddWithValue("@replaced", replacedImportId.HasValue ? replacedImportId.Value : DBNull.Value);
+            return await command.ExecuteScalarAsync() != null;
+        }
+
+        /// <summary>
+        /// Deletes an import's record, its runs and the rows that reference them, on <paramref name="connection"/> in its
+        /// open <paramref name="transaction"/>.
+        /// </summary>
+        private static async Task DeleteImportRowsAsync(SqliteConnection connection, SqliteTransaction transaction, int importId)
+        {
+            // Clean child rows that reference raw_files of this import first. A reference left behind
+            // either fails the delete (where its table declares a foreign key, which these connections
+            // enforce) or stays pointing at a run that is gone.
+            const string doomedRawFilesSubquery =
+                "SELECT raw_file_id FROM raw_files WHERE import_id = @importId";
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = $"DELETE FROM protein_quant_summary WHERE raw_file_id IN ({doomedRawFilesSubquery})";
+                command.Parameters.AddWithValue("@importId", importId);
+                await command.ExecuteNonQueryAsync();
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = $"DELETE FROM raw_file_cell_type_classifications WHERE raw_file_id IN ({doomedRawFilesSubquery})";
+                command.Parameters.AddWithValue("@importId", importId);
+                await command.ExecuteNonQueryAsync();
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = $"DELETE FROM excluded_runs WHERE raw_file_id IN ({doomedRawFilesSubquery})";
+                command.Parameters.AddWithValue("@importId", importId);
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await ClearRunReferencesAsync(connection, transaction, doomedRawFilesSubquery,
+                cmd => cmd.Parameters.AddWithValue("@importId", importId));
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "DELETE FROM raw_files WHERE import_id = @importId";
+                command.Parameters.AddWithValue("@importId", importId);
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await SweepDanglingRunReferencesAsync(connection, transaction);
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "DELETE FROM parquet_imports WHERE import_id = @importId";
+                command.Parameters.AddWithValue("@importId", importId);
+                await command.ExecuteNonQueryAsync();
+            }
         }
 
         /// <summary>
@@ -1139,30 +1259,21 @@ namespace SCPBrowser.Services
                 "SELECT file_name FROM parquet_imports ORDER BY import_timestamp DESC LIMIT 1");
         }
 
-        /// <summary>
-        /// Extracts protein quantification data from parquet and stores summary statistics
-        /// </summary>
-        public async Task ExtractAndStoreProteinQuantAsync(
-            string parquetPath,
-            int importId,
-            List<RawFileInfo> rawFiles,
-            IProgress<string> progress = null)
+        /// <summary>The columns of a DIA-NN report that an import reads.</summary>
+        private static ColumnMapping ReportColumnMapping() => new ColumnMapping
         {
-            progress?.Report("Loading parquet file...");
+            RawFileColumn = "Run",
+            ProteinGroupColumn = "Protein.Group",
+            PeptideColumn = ColumnMapping.DefaultPeptideColumn,
+            TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
+        };
 
-            // Load parquet data
-            var mapping = new ColumnMapping
-            {
-                RawFileColumn = "Run",
-                ProteinGroupColumn = "Protein.Group",
-                PeptideColumn = ColumnMapping.DefaultPeptideColumn,
-                TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
-            };
-
-            var data = await LoadParquetFileAsync(parquetPath, mapping);
-
-            progress?.Report($"Processing {data.ProteinQuantMatrix.Count} proteins across {data.RawFileNames.Count} files...");
-
+        /// <summary>
+        /// The protein quantification summary rows of a loaded report for the stored runs <paramref name="rawFiles"/>:
+        /// one row per protein and run with a positive summed intensity.
+        /// </summary>
+        private static List<ProteinQuantSummary> ProteinQuantRows(ProteomicsData data, List<RawFileInfo> rawFiles)
+        {
             // Create lookup: RawFileName -> raw_file_id
             var rawFileIdMap = rawFiles.ToDictionary(rf => rf.RawFileName, rf => rf.RawFileId);
 
@@ -1200,17 +1311,12 @@ namespace SCPBrowser.Services
                 }
             }
 
-            progress?.Report($"Storing {proteinStats.Count} protein quantification records...");
-
-            // Bulk insert protein statistics
-            await BulkInsertProteinQuantAsync(proteinStats);
-
-            progress?.Report("Protein quantification complete!");
+            return proteinStats;
         }
 
         /// <summary>
         /// Stores protein_quant_summary rows straight from an already-parsed ProteomicsData (no re-parse). Used by the
-        /// Excel gene-matrix importer, where the matrix is keyed by gene symbol. Mirrors ExtractAndStoreProteinQuantAsync.
+        /// Excel gene-matrix importer, where the matrix is keyed by gene symbol. Mirrors ProteinQuantRows.
         /// </summary>
         public async Task StoreProteinQuantMatrixAsync(
             ProteomicsData data,
@@ -1281,34 +1387,7 @@ namespace SCPBrowser.Services
                 {
                     try
                     {
-                        using (var command = connection.CreateCommand())
-                        {
-                            command.CommandText = @"
-                                INSERT INTO protein_quant_summary
-                                (protein_id, raw_file_id, median_intensity, mean_intensity, detection_count)
-                                VALUES
-                                (@proteinId, @rawFileId, @median, @mean, @count)";
-
-                            var proteinIdParam = command.Parameters.Add("@proteinId", SqliteType.Integer);
-                            var rawFileIdParam = command.Parameters.Add("@rawFileId", SqliteType.Integer);
-                            var medianParam = command.Parameters.Add("@median", SqliteType.Real);
-                            var meanParam = command.Parameters.Add("@mean", SqliteType.Real);
-                            var countParam = command.Parameters.Add("@count", SqliteType.Integer);
-
-                            command.Prepare();
-
-                            foreach (var stat in proteinStats)
-                            {
-                                proteinIdParam.Value = stat.ProteinId;
-                                rawFileIdParam.Value = stat.RawFileId;
-                                medianParam.Value = stat.MedianIntensity;
-                                meanParam.Value = stat.MeanIntensity;
-                                countParam.Value = stat.DetectionCount;
-
-                                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-                            }
-                        }
-
+                        await InsertProteinQuantRowsAsync(connection, transaction, proteinStats).ConfigureAwait(false);
                         await transaction.CommitAsync().ConfigureAwait(false);
                     }
                     catch
@@ -1318,6 +1397,43 @@ namespace SCPBrowser.Services
                     }
                 }
             });
+        }
+
+        /// <summary>Inserts protein quantification summary rows on <paramref name="connection"/>, in <paramref name="transaction"/>.</summary>
+        private static async Task InsertProteinQuantRowsAsync(SqliteConnection connection, SqliteTransaction transaction,
+            List<ProteinQuantSummary> proteinStats)
+        {
+            if (proteinStats.Count == 0)
+                return;
+
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = @"
+                    INSERT INTO protein_quant_summary
+                    (protein_id, raw_file_id, median_intensity, mean_intensity, detection_count)
+                    VALUES
+                    (@proteinId, @rawFileId, @median, @mean, @count)";
+
+                var proteinIdParam = command.Parameters.Add("@proteinId", SqliteType.Integer);
+                var rawFileIdParam = command.Parameters.Add("@rawFileId", SqliteType.Integer);
+                var medianParam = command.Parameters.Add("@median", SqliteType.Real);
+                var meanParam = command.Parameters.Add("@mean", SqliteType.Real);
+                var countParam = command.Parameters.Add("@count", SqliteType.Integer);
+
+                command.Prepare();
+
+                foreach (var stat in proteinStats)
+                {
+                    proteinIdParam.Value = stat.ProteinId;
+                    rawFileIdParam.Value = stat.RawFileId;
+                    medianParam.Value = stat.MedianIntensity;
+                    meanParam.Value = stat.MeanIntensity;
+                    countParam.Value = stat.DetectionCount;
+
+                    await command.ExecuteNonQueryAsync();
+                }
+            }
         }
 
         /// <summary>
@@ -1625,9 +1741,10 @@ namespace SCPBrowser.Services
         /// Inside a delete's transaction, before the doomed raw_files rows go: the cellenONE cells linked to them lose
         /// their link (they stay, unlinked, as the reconcile dialog leaves a cell it unlinks), and the saved k-means
         /// labels of those runs are removed. A label stays only when an older run of the same name stays: the label was
-        /// fitted on that run, as when a failed re-import takes its own new rows away again. A successful re-import
-        /// deletes the older run after writing its replacement under the same name, and the replacement must not keep a
-        /// label fitted on other data. Either table may be absent from an older project; it is then skipped.
+        /// fitted on that run, as when a newer import of the same run names is taken away again (two runs of one name
+        /// stand side by side only in an older project without unique run names). A re-import removes the runs it
+        /// replaces before it writes theirs under the same names, so their labels go with them and the replacement does
+        /// not keep a label fitted on other data. Either table may be absent from an older project; it is then skipped.
         /// <paramref name="doomedRawFilesSubquery"/> selects the raw_file_id of the doomed runs, with its parameters set
         /// by <paramref name="setParameters"/>.
         /// </summary>

@@ -40,8 +40,9 @@ namespace SCPBrowser
         // Distinct protein groups in the previewed file, for the import record (every run of the file is imported).
         private int _previewProteinGroups;
 
-        // The earlier import of the picked file that the user chose to replace, and its runs. Import removes it only
-        // after the new import is completely written; picking a file and closing the dialog never touches it.
+        // The earlier import of the picked file that the user chose to replace, and its runs. Import removes it in the
+        // transaction that writes the new import, so it goes only when the new import is completely written; picking a
+        // file and closing the dialog never touches it.
         private int? _replacedImportId;
         private string _replacedImportName;
         private readonly HashSet<string> _replacedRunNames = new HashSet<string>(StringComparer.Ordinal);
@@ -982,10 +983,11 @@ namespace SCPBrowser
 
         /// <summary>
         /// Checks the picked file against the project once more and writes the import: the file into imports/, the
-        /// import record, its runs and their protein quantities. An import being replaced, and its file, stay in place
-        /// until the new import is complete: the new file is copied in beside the old one, the new rows are written,
-        /// and only then are the files swapped and the old import removed. A failure at any point undoes what was
-        /// done, so the project ends either with the new import or exactly as it was. Returns false when a check
+        /// import record, its runs and their protein quantities. An import being replaced, and its file, are removed
+        /// only together with the new import's write: the new file is copied in beside the old one, then one
+        /// transaction removes the old import's rows and writes the new ones, and the files are swapped just before it
+        /// commits. A failure at any point rolls the rows back and puts the files back, so the project ends either
+        /// with the new import or exactly as it was. Returns false when a check
         /// refused the import or the write failed (the user has been told which, and what the project holds).
         /// </summary>
         private async System.Threading.Tasks.Task<bool> WriteImportAsync()
@@ -998,7 +1000,7 @@ namespace SCPBrowser
             string target = _importTargetPath ?? source;
             string fileName = Path.GetFileName(target);
 
-            int? committedImportId = null;
+            bool writeStarted = false; // the import's rows are being written (rolled back as one if the write fails)
             string staged = null;    // the new file, beside the one it replaces until the swap
             string setAside = null;  // the replaced file, kept until the old import is gone
             bool swapped = false;
@@ -1064,9 +1066,7 @@ namespace SCPBrowser
                     readFrom = staged;
                 }
 
-                // STEP 1: Insert parquet import record
-                this.Title = "Importing... Creating import record";
-
+                // The import record: STEP 1 of the write below.
                 var importInfo = new ParquetImportInfo
                 {
                     PlateId = SelectedPlate.PlateId,
@@ -1081,19 +1081,6 @@ namespace SCPBrowser
                     ColumnMappingJson = mappingJson
                 };
 
-                int importId = await _parquetService.InsertParquetImportAsync(importInfo);
-                committedImportId = importId; // durable from here on - must be undone if a later step fails
-
-                // STEP 2: Insert raw file records
-                this.Title = "Importing... Saving raw file information";
-
-                // plate_id is whatever the grid holds per run - see the Plate column. Stamping every
-                // row with the dialog's plate would collapse a multi-plate study into one batch.
-                var insertedRawFiles = await _parquetService.InsertRawFilesAsync(importId, RawFiles.ToList());
-
-                // STEP 3: Extract and store protein quantification data
-                this.Title = "Importing... Processing protein quantification";
-
                 var progress = new Progress<string>(message =>
                 {
                     this.Dispatcher.Invoke(() =>
@@ -1102,30 +1089,32 @@ namespace SCPBrowser
                     });
                 });
 
-                await _parquetService.ExtractAndStoreProteinQuantAsync(
-                    readFrom,
-                    importId,
-                    insertedRawFiles,
-                    progress);
-
-                // STEP 4: the new import is complete. The new file takes the name, then the import it replaces goes.
-                if (staged != null)
-                {
-                    if (File.Exists(target))
+                // STEPS 1 to 4 in one transaction. The import this one replaces goes first, so that runs which keep
+                // their names do not clash with its runs (run names are unique in nearly every project); then the
+                // import record, the runs and their protein quantities are written, and the new file takes the name
+                // just before the commit. A failure anywhere rolls all the rows back, the replaced import's included,
+                // and the files are put back below.
+                // plate_id is whatever the grid holds per run - see the Plate column. Stamping every
+                // row with the dialog's plate would collapse a multi-plate study into one batch.
+                this.Title = "Importing... Saving the import";
+                writeStarted = true;
+                await _parquetService.WriteImportAsync(importInfo, RawFiles.ToList(), readFrom, _replacedImportId,
+                    beforeCommit: () =>
                     {
-                        setAside = FreeSiblingPath(target, ".replaced");
-                        File.Move(target, setAside);
-                    }
-                    File.Move(staged, target);
-                    staged = null;
-                    swapped = true;
-                }
-
-                if (_replacedImportId.HasValue)
-                {
-                    this.Title = "Importing... Removing the earlier import";
-                    await _parquetService.DeleteParquetImportByIdAsync(_replacedImportId.Value);
-                }
+                        if (staged != null)
+                        {
+                            if (File.Exists(target))
+                            {
+                                setAside = FreeSiblingPath(target, ".replaced");
+                                File.Move(target, setAside);
+                            }
+                            File.Move(staged, target);
+                            staged = null;
+                            swapped = true;
+                        }
+                        return System.Threading.Tasks.Task.CompletedTask;
+                    },
+                    progress);
 
                 if (setAside != null)
                 {
@@ -1140,18 +1129,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                // Undo in reverse order: the new rows (their cascade takes the raw files and quantities), then the files.
-                bool rowsUndone = !committedImportId.HasValue;
-                try
-                {
-                    if (committedImportId.HasValue)
-                    {
-                        await _parquetService.DeleteParquetImportByIdAsync(committedImportId.Value);
-                        rowsUndone = true;
-                    }
-                }
-                catch { /* reported below */ }
-
+                // The rows were written in one transaction, which the failure rolled back; the files are put back here.
                 bool fileRestored = true;
                 try
                 {
@@ -1165,9 +1143,21 @@ namespace SCPBrowser
                 catch { fileRestored = false; }
 
                 string outcome;
-                if (rowsUndone && fileRestored)
+                if (fileRestored && ex is ImportPickOutdatedException)
                 {
-                    outcome = !committedImportId.HasValue && staged == null && !swapped
+                    // What the user confirmed at the pick no longer stands. The pick is withdrawn, so that the next
+                    // one is checked against what the project holds now.
+                    outcome = "Nothing was imported and the project is unchanged. Pick the file again to see what the " +
+                              "project now holds.";
+                    _selectedParquetPath = null;
+                    FilePathTextBox.Text = string.Empty;
+                    _replacedImportId = null;
+                    _replacedImportName = null;
+                    _replacedRunNames.Clear();
+                }
+                else if (fileRestored)
+                {
+                    outcome = !writeStarted && staged == null && !swapped
                         ? "Nothing was written to the project."
                         : "What was written has been undone - the project is unchanged.";
                     if (_replacedImportName != null)
@@ -1175,14 +1165,12 @@ namespace SCPBrowser
                 }
                 else
                 {
-                    // Importing again on top of a half-written import would insert the same runs a
-                    // second time, so keep the dialog blocked rather than re-arming it.
+                    // The imports folder no longer matches the project's import records, so keep the dialog
+                    // blocked rather than re-arming it.
                     _selectedParquetPath = null;
                     _blockedReason = "A failed import could not be undone automatically. Close this " +
-                                     "dialog and remove the partial import before importing again.";
-                    outcome = !rowsUndone
-                        ? "The partially written import could NOT be removed automatically. Close this dialog and delete that import before trying again."
-                        : $"The file in the imports folder could NOT be put back automatically; the earlier file was kept as '{Path.GetFileName(setAside ?? target)}'.";
+                                     "dialog and check the project's imports folder before importing again.";
+                    outcome = $"The file in the imports folder could NOT be put back automatically; the earlier file was kept as '{Path.GetFileName(setAside ?? target)}'.";
                 }
 
                 ShowMessage(

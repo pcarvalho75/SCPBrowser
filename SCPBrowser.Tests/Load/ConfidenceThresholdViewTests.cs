@@ -11,6 +11,7 @@ namespace SCPBrowser.Tests.Load;
 /// The confidence threshold is a view of the stored labels: cells under it are shown as Undetermined, the stored
 /// results are never relabelled, and a lower threshold shows every cell with its classified type again.
 /// </summary>
+[Collection(RunsAloneCollection.Name)] // it writes user settings; they are put back after it
 public sealed class ConfidenceThresholdViewTests
 {
     /// <summary>

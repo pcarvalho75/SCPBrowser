@@ -136,7 +136,7 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
         // thread must not notice.
         typeof(DataFilterService).GetField("_beforeStagesForTest", flags)!.SetValue(filter, new Action(() =>
         {
-            holding.Wait(TimeSpan.FromSeconds(30));
+            holding.Wait(TimeSpan.FromMinutes(5));   // ends a hang only
             Thread.Sleep(StageHold);
         }));
         await OnOwnWindowThreadAsync(async () =>

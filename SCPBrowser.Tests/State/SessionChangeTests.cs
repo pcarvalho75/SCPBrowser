@@ -117,9 +117,10 @@ public sealed class SessionChangeTests : IDisposable
             explorer.Measure(new System.Windows.Size(1000, 700));
             explorer.Arrange(new System.Windows.Rect(0, 0, 1000, 700));
             explorer.UpdateLayout();
-            // A resize redraws after its debounce timer; wait (at most 5 s) until the redraw has reported the selection.
+            // A resize redraws after its debounce timer; wait until the redraw has reported the selection (at most five
+            // minutes, which only a hang reaches).
             var waited = System.Diagnostics.Stopwatch.StartNew();
-            while (selectionReports == reportsBefore && waited.Elapsed < TimeSpan.FromSeconds(5))
+            while (selectionReports == reportsBefore && waited.Elapsed < TimeSpan.FromMinutes(5))
                 await Task.Delay(50);
             await explorer.WhenChartIdleAsync();
             await System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);

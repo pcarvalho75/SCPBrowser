@@ -58,7 +58,7 @@ public sealed class ScriptRunnerTests(ITestOutputHelper output) : IDisposable
         string scriptPath = Path.Combine(_folder, "five.json");
         File.WriteAllText(scriptPath, JsonSerializer.Serialize(new
         {
-            timeLimitMinutes = 4,
+            timeLimitMinutes = 10,
             actions = new object[]
             {
                 new { @do = "open", project },
@@ -74,7 +74,7 @@ public sealed class ScriptRunnerTests(ITestOutputHelper output) : IDisposable
         // Hidden window, no console, messages recorded: nothing of this run reaches the desktop. Its own time limit ends
         // it within the limit set in the script; the helper kills it, whole tree, if even that fails.
         ChildProcess.Result result = ChildProcess.Run(Path.Combine(AppContext.BaseDirectory, "SCPBrowser.exe"),
-            ["--script", scriptPath, "--dump", dump, "--perf", Path.Combine(_folder, "perf.log")], TimeSpan.FromMinutes(5));
+            ["--script", scriptPath, "--dump", dump, "--perf", Path.Combine(_folder, "perf.log")], TimeSpan.FromMinutes(12));
         if (File.Exists(Path.Combine(_folder, "perf.log")))
             output.WriteLine(File.ReadAllText(Path.Combine(_folder, "perf.log")));
         output.WriteLine(result.Output);

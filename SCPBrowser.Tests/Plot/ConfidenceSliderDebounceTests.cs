@@ -13,6 +13,7 @@ namespace SCPBrowser.Tests.Plot
     /// outside k-means mode. A commit is awaited by its result, never by a sleep that a busy machine could outlast; a
     /// sleep only checks that nothing happens while the thumb is held.
     /// </summary>
+    [Collection(RunsAloneCollection.Name)] // it writes user settings; they are put back after it
     public class ConfidenceSliderDebounceTests
     {
         // Longer than the slider's quiet interval (250 ms), so a pending commit has fired when the wait ends.

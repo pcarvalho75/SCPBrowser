@@ -20,16 +20,10 @@ namespace SCPBrowser.Tests.Plot.Views
     {
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
         private readonly string _folder = TestData.NewScratchFolder("snapshotevents");
-        private readonly bool _unattended = AppMessageBox.Unattended;
 
-        public SnapshotEventsTests()
-        {
-            AppMessageBox.Unattended = true;   // a message of the program is recorded, never shown
-        }
-
+        // A message of the program is recorded, never shown: the test process starts so (UnattendedMessages).
         public void Dispose()
         {
-            AppMessageBox.Unattended = _unattended;
             try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 

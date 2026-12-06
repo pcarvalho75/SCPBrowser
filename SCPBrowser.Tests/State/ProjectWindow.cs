@@ -81,13 +81,16 @@ internal static class ProjectWindow
         ?? throw new InvalidOperationException($"{owner.GetType().Name}.{name} not found.");
 
     /// <summary>
-    /// Creates the main window hidden: it lays out and draws but never appears on the desktop, and from here on every
-    /// message the program raises is recorded instead of shown (<see cref="AppMessageBox.Unattended"/>).
+    /// Creates the main window hidden: it lays out and draws but never appears on the desktop, and every message the
+    /// program raises is recorded instead of shown, as in every test of this process (<see cref="UnattendedMessages"/>).
+    /// It runs as a scripted window does, so opening a project does not write it to the recent projects, a user setting
+    /// every test in the process shares.
     /// </summary>
     public static MainWindow Create()
     {
-        AppMessageBox.Unattended = true;
-        return MainWindow.CreateHidden();
+        var window = MainWindow.CreateHidden();
+        ((IScriptHost)window).BeginScript();
+        return window;
     }
 
     /// <summary>Runs one script action on the window, through the same code a scripted run uses, and waits until it is idle.</summary>

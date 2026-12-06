@@ -736,11 +736,17 @@ namespace SCPBrowser
                 {
                     var confStr = await db.GetSettingAsync("ClassificationConfidenceThreshold");
                     double percentile = await ConfidenceThresholds.ReadPercentileAsync(db);
+                    bool showUnassigned = await ConfidenceThresholds.ReadShowUnassignedAsync(db);
                     if (!ReferenceEquals(_databaseService, db))
                         return;
                     double share = confStr != null && PersistedNumber.TryRead(confStr, out double conf) ? conf : _thresholds.Share;
-                    _thresholds = new ConfidenceThresholds(share, percentile);
+                    bool choiceChanged = _thresholds.ShowUnassigned != showUnassigned;
+                    _thresholds = new ConfidenceThresholds(share, percentile, showUnassigned);
+                    ShowUnassignedChoice(showUnassigned);
                     ShowThresholdScale(_storedPredictions);
+                    // Labels already on screen when the project's choice arrives are shown again under it.
+                    if (choiceChanged && _storedPredictions is { Count: > 0 })
+                        ApplyConfidenceThreshold(ConfidenceThresholdSlider.Value);
 
                     // Load any persisted k-means classification so the Selected Points "Cluster" column is populated
                     // on reopen, before the user re-runs k-means.
@@ -1033,6 +1039,7 @@ namespace SCPBrowser
             // settings arrive with its database.
             _confidenceSliderDebounce?.Cancel();
             _thresholds = ConfidenceThresholds.WithShare(Settings.Default.ClassificationConfidenceThreshold);
+            ShowUnassignedChoice(false);
             _sliderOnPercentile = false;
             ConfidenceThresholdSlider.IsEnabled = true;
             ConfidenceThresholdCaption.Text = ConfidenceThresholds.Caption(false);
@@ -1223,6 +1230,33 @@ namespace SCPBrowser
             }
 
             ApplyConfidenceThreshold(threshold);
+        }
+
+        /// <summary>Shows the project's choice in its check box, set from code: nothing is saved and nothing is applied.</summary>
+        private void ShowUnassignedChoice(bool showUnassigned)
+        {
+            _suppressSettingsSave = true;
+            try { ShowUnassignedCheckBox.IsChecked = showUnassigned; }
+            finally { _suppressSettingsSave = false; }
+        }
+
+        /// <summary>
+        /// The user's choice of how the cells unlike the reference are shown: Unassigned when checked, otherwise with their
+        /// best class and marked. Saved with the project, then applied as the threshold slider applies its value.
+        /// </summary>
+        private void ShowUnassignedCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized || _suppressSettingsSave)
+                return;
+            bool showUnassigned = ShowUnassignedCheckBox.IsChecked == true;
+            if (_thresholds.ShowUnassigned == showUnassigned)
+                return;
+            _thresholds = _thresholds with { ShowUnassigned = showUnassigned };
+            if (_databaseService != null)
+                _ = _databaseService.SetSettingAsync(ConfidenceThresholds.ShowUnassignedKey, showUnassigned ? "1" : "0");
+            if (_storedPredictions == null || _storedPredictions.Count == 0)
+                return;
+            ApplyConfidenceThreshold(ConfidenceThresholdSlider.Value);
         }
 
         public void ApplyConfidenceThresholdFromSettings()
@@ -2604,6 +2638,16 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The runs of the data on screen whose shown result the not-in-reference rank flags, marked or Unassigned
+        /// (<see cref="ConfidenceThresholdView.IsMarked"/>).
+        /// </summary>
+        public int NotInReferenceCount() =>
+            _currentData == null || _cellTypePredictions == null
+                ? 0
+                : _currentData.PeptideCountPerFile.Keys.Count(run => _cellTypePredictions.TryGetValue(run, out var prediction)
+                    && ConfidenceThresholdView.IsMarked(prediction));
+
+        /// <summary>
         /// Writes the Peptide/TIC header again after the selection changed in place (a lasso, a legend tick, a clear), so
         /// its selected count stays the pie's. The embedding views state no such count.
         /// </summary>
@@ -2636,7 +2680,9 @@ namespace SCPBrowser
             else if (options.UseCellTypeColoring && _cellTypePredictions != null)
             {
                 var counts = ExplorerCounts();
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({counts.Selected} selected), {counts.WithPredictions} with cell type predictions)";
+                int notInReference = NotInReferenceCount();
+                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({counts.Selected} selected), {counts.WithPredictions} with cell type predictions"
+                    + (notInReference > 0 ? $", {notInReference} unlike the reference)" : ")");
             }
             else if (options.UseBioConditionColoring && _currentData.BiologicalConditionPerFile.Count > 0)
             {

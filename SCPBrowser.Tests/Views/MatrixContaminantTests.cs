@@ -55,6 +55,7 @@ public class MatrixContaminantTests
                 var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
 
                 await (Task)typeof(MainWindow).GetMethod("ImportFastaFileAsync", Instance)!.Invoke(window, [fasta])!;
+                await matrix.WhenBuilt;
                 bool savedRowKept = grid.Items.Cast<DataRowView>().Any(r => r["Protein Group"].ToString() == LoadProject.Contaminant);
                 bool savedRowTicked = savedRowKept && (bool)Row(grid, LoadProject.Contaminant)["Contaminant"];
 
@@ -170,6 +171,7 @@ public class MatrixContaminantTests
                 }
                 await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Protein Matrix" });
                 await Task.Delay(100);
+                await matrix.WhenBuilt;
 
                 var runs = ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames.OrderBy(r => r).ToArray();
                 var px = grid.Items.Cast<DataRowView>().SingleOrDefault(r => r["Protein Group"].ToString() == "PX");
@@ -294,10 +296,14 @@ public class MatrixContaminantTests
                 break;
             case "select all visible":
                 var search = (TextBox)matrix.FindName("SearchTextBox");
+                // The search filters once the typing pauses; the test applies it at once, as the pause would.
+                var applySearch = typeof(ProteinMatrixControl).GetMethod("ApplySearchNow", Instance)!;
                 search.Text = Ticked;
+                applySearch.Invoke(matrix, null);
                 typeof(ProteinMatrixControl).GetMethod("SelectAllVisibleButton_Click", Instance)!
                     .Invoke(matrix, [matrix, new RoutedEventArgs()]);
                 search.Text = string.Empty;
+                applySearch.Invoke(matrix, null);
                 break;
             case "list":
                 // What the bundled list and a list file both call, once their accessions are read; its confirmation
@@ -390,6 +396,7 @@ public class MatrixContaminantTests
                 await ShowMatrixAsync(window, matrix);
                 TickThrough("checkbox", matrix, grid);
                 await (Task)typeof(MainWindow).GetMethod("ImportFastaFileAsync", Instance)!.Invoke(window, [fasta])!;
+                await matrix.WhenBuilt;
                 return (Ticked: (bool)Row(grid, Ticked)["Contaminant"], InUse: matrix.ContaminantIds.OrderBy(p => p).ToArray());
             }
             finally

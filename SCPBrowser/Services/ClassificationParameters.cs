@@ -46,6 +46,32 @@ namespace SCPBrowser.Services
                         w.WriteNumber("specificity_floor", CellTypePredictor.TSpecificityFloor);
                         w.WriteEndObject();
                         break;
+                    case ProfileMethodClassifier profile:
+                        // The second look's settings and each key marker's strength and direction, as the pass used them.
+                        w.WriteStartObject("second_look");
+                        w.WriteNumber("separating_genes", profile.SecondLook.SeparatingGenes);
+                        w.WritePropertyName("normal_fraction");
+                        WriteNumberValue(w, profile.SecondLook.NormalFraction);
+                        w.WritePropertyName("strong_fraction");
+                        WriteNumberValue(w, profile.SecondLook.StrongFraction);
+                        w.WritePropertyName("cap_fraction");
+                        WriteNumberValue(w, profile.SecondLook.CapFraction);
+                        w.WriteEndObject();
+                        w.WriteStartObject("marker_options");
+                        foreach (var (cellType, markers) in (keyMarkers ?? new Dictionary<string, HashSet<string>>())
+                                     .Where(kv => kv.Key != null && kv.Value != null && kv.Value.Count > 0)
+                                     .OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                        {
+                            w.WriteStartObject(cellType);
+                            foreach (string gene in markers.Where(g => g != null).OrderBy(g => g, StringComparer.Ordinal))
+                            {
+                                var declared = profile.Declaration(cellType, gene);
+                                w.WriteString(gene, $"{declared.Strength} {declared.Direction}");
+                            }
+                            w.WriteEndObject();
+                        }
+                        w.WriteEndObject();
+                        break;
                 }
 
                 w.WriteStartObject("key_markers");

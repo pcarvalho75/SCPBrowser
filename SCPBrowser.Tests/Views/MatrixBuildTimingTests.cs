@@ -90,8 +90,7 @@ public class MatrixBuildTimingTests(ITestOutputHelper output)
                 }
                 watch.Restart();
                 var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
-                while (grid.Items.Count == Proteins && watch.ElapsedMilliseconds < 5000)
-                    await Task.Delay(5);
+                await matrix.WhenSearchApplied.WaitAsync(TimeSpan.FromMinutes(3));
                 LayOut(matrix);
                 double filteredMs = watch.Elapsed.TotalMilliseconds;
                 return $"{Proteins} proteins x {runs} runs: build {buildMs:F0} ms; rebuild after a filter pass holds the UI thread {heldMs:F1} ms, shown after {rebuiltMs:F0} ms; search: slowest keystroke {keys.Max():F1} ms, last keystroke to filtered grid {filteredMs:F0} ms ({grid.Items.Count} rows)";

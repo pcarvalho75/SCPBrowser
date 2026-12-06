@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Parquet;
@@ -73,14 +72,11 @@ namespace SCPBrowser.Services
         }
     }
 
-    /// <summary>
-    /// Equal text values share one string instance; lookups by span allocate nothing. Safe to share between row groups
-    /// decoded at the same time: two threads meeting a new value at once keep the instance that was added first.
-    /// </summary>
+    /// <summary>Equal text values share one string instance; lookups by span allocate nothing.</summary>
     internal sealed class StringPool
     {
-        private readonly ConcurrentDictionary<string, string> _strings = new(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> _bySpan;
+        private readonly Dictionary<string, string> _strings = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> _bySpan;
 
         public StringPool()
         {
@@ -92,7 +88,8 @@ namespace SCPBrowser.Services
             if (_bySpan.TryGetValue(value, out var existing))
                 return existing;
             var created = new string(value);
-            return _strings.GetOrAdd(created, created);
+            _strings.Add(created, created);
+            return created;
         }
     }
 }

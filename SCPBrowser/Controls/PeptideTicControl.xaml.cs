@@ -412,6 +412,14 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>Rebuilds the legend and redraws the Explorer with everything a project restore set on it; called once, at the end of the restore.</summary>
+        public void RefreshAfterRestore()
+        {
+            RefreshCheckboxUI();
+            if (_currentData != null && _isInitialized)
+                RefreshChart();
+        }
+
         /// <summary>
         /// Restores the "Hide Grey Dots" state saved with the project. Applied without firing the change handler,
         /// because the caller restores this during project load and the chart is drawn afterwards anyway -

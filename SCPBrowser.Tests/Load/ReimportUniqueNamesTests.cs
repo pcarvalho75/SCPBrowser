@@ -108,6 +108,17 @@ public sealed class ReimportUniqueNamesTests
         return external;
     }
 
+    /// <summary>A report outside the project named as the imported one, with other runs (s1 and s2).</summary>
+    private static async Task<string> ReportOfOtherRunsAsync()
+    {
+        string external = Path.Combine(TestData.NewScratchFolder("reimportunique-other"), "report.parquet");
+        await SyntheticReport.WriteAsync(external, new List<ReportRow>
+        {
+            new("s1", "P1", "PEPTIDEA", 7), new("s2", "P2", "PEPTIDEB", 8),
+        });
+        return external;
+    }
+
     /// <summary>Replace the file in the imports folder with the picked one, and replace its import.</summary>
     private static MessageBoxResult ReplaceTheFileAndTheImport(string caption) => caption switch
     {
@@ -118,38 +129,55 @@ public sealed class ReimportUniqueNamesTests
     };
 
     /// <summary>
-    /// Opens the import dialog on the project (not shown), picks <paramref name="file"/> the way Browse does, gives
-    /// every run a condition and runs the write of the Import button. Returns whether it wrote and the messages raised.
+    /// Opens the import dialog on the project (not shown) and picks <paramref name="file"/> the way Browse does,
+    /// answering every question so as to replace the file and its import. Returns the dialog and the messages it raises.
     /// </summary>
-    private static async Task<(bool Written, List<Message> Messages)> ReimportAsync(Project p, string file)
+    private static async Task<(ImportParquetDialog Dialog, List<Message> Messages)> PickAsync(Project p, string file)
     {
         var messages = new List<Message>();
+        var dialog = await Sta.RunAsync(async () =>
+        {
+            var d = new ImportParquetDialog(new ParquetDataService(p.Path), new PlateService(p.Path), p.Folder);
+            d.ShowMessage = (text, caption, buttons, image) =>
+            {
+                messages.Add(new Message(caption, text));
+                return ReplaceTheFileAndTheImport(caption);
+            };
+            for (int i = 0; i < 100 && d.SelectedPlate == null; i++)
+                await Task.Delay(20);
+            var pick = typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)!;
+            await (Task)pick.Invoke(d, [file])!;
+            return d;
+        });
+        return (dialog, messages);
+    }
+
+    /// <summary>Gives every picked run a condition and runs the write of the Import button; the dialog stays open.</summary>
+    private static async Task<bool> WriteAsync(ImportParquetDialog dialog, string project)
+    {
         bool written = await Sta.RunAsync(async () =>
         {
-            var dialog = new ImportParquetDialog(new ParquetDataService(p.Path), new PlateService(p.Path), p.Folder);
-            try
-            {
-                dialog.ShowMessage = (text, caption, buttons, image) =>
-                {
-                    messages.Add(new Message(caption, text));
-                    return ReplaceTheFileAndTheImport(caption);
-                };
-                for (int i = 0; i < 100 && dialog.SelectedPlate == null; i++)
-                    await Task.Delay(20);
-                var pick = typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)!;
-                await (Task)pick.Invoke(dialog, [file])!;
-                foreach (var run in dialog.RawFiles)
-                    run.BiologicalCondition = "A";
-                var write = typeof(ImportParquetDialog).GetMethod("WriteImportAsync", Private)!;
-                return await (Task<bool>)write.Invoke(dialog, [])!;
-            }
-            finally
-            {
-                dialog.Close();
-            }
+            foreach (var run in dialog.RawFiles)
+                run.BiologicalCondition = "A";
+            var write = typeof(ImportParquetDialog).GetMethod("WriteImportAsync", Private)!;
+            return await (Task<bool>)write.Invoke(dialog, [])!;
         });
-        SqlitePools.Release(p.Path);
-        return (written, messages);
+        SqlitePools.Release(project);
+        return written;
+    }
+
+    /// <summary>Picks <paramref name="file"/> in a new import dialog, writes it and closes the dialog.</summary>
+    private static async Task<(bool Written, List<Message> Messages)> ReimportAsync(Project p, string file)
+    {
+        var (dialog, messages) = await PickAsync(p, file);
+        try
+        {
+            return (await WriteAsync(dialog, p.Path), messages);
+        }
+        finally
+        {
+            Sta.Run(() => dialog.Close());
+        }
     }
 
     [Theory]
@@ -232,5 +260,46 @@ public sealed class ReimportUniqueNamesTests
         Assert.Equal(before.Runs, after.Runs);
         Assert.Equal(before.Imports, after.Imports);
         Assert.Equal((2L, 1L, 0L, 2L), DependentRows(p.Path));
+    }
+
+    [Fact]
+    public async Task AWindowWhoseReplacedImportWasReplacedMeanwhileWritesNothing()
+    {
+        var p = await ProjectAsync();
+        string newer = await NewerReportOfTheSameRunsAsync(), other = await ReportOfOtherRunsAsync();
+        byte[] newerBytes = await File.ReadAllBytesAsync(newer);
+
+        // Two windows on the project both choose to replace report.parquet's import before either imports.
+        var (first, _) = await PickAsync(p, newer);
+        var (second, secondMessages) = await PickAsync(p, other);
+        bool firstWritten = await WriteAsync(first, p.Path);
+        int messagesBeforeWrite = secondMessages.Count;
+        bool secondWritten = await WriteAsync(second, p.Path);
+        var (pickWithdrawn, replacementForgotten) = Sta.Run(() =>
+        {
+            var state = (typeof(ImportParquetDialog).GetField("_selectedParquetPath", Private)!.GetValue(second) == null,
+                         typeof(ImportParquetDialog).GetField("_replacedImportId", Private)!.GetValue(second) == null);
+            first.Close();
+            second.Close();
+            return state;
+        });
+
+        Assert.True(firstWritten);
+        Assert.False(secondWritten);
+        var error = Assert.Single(secondMessages.Skip(messagesBeforeWrite));
+        Assert.Equal("Import Error", error.Caption);
+        Assert.Contains("no longer in the project", error.Text);
+        Assert.Contains("Pick the file again", error.Text);
+        Assert.DoesNotContain("is still in the project", error.Text);
+        Assert.True(pickWithdrawn);
+        Assert.True(replacementForgotten);
+        // The project holds the first window's import alone, and the imports folder its report.
+        var after = Stored(p.Path);
+        Assert.Equal(1, after.Imports);
+        Assert.Equal(new[] { "r1", "r2" }, after.Runs.Select(r => r.Run));
+        Assert.All(after.Runs, r => Assert.NotEqual(p.OldImportId, r.ImportId));
+        Assert.Equal((0L, 0L, 3L, 0L), DependentRows(p.Path));
+        Assert.Equal(newerBytes, await File.ReadAllBytesAsync(p.Report));
+        Assert.Equal(new[] { "report.parquet" }, Directory.GetFiles(Path.GetDirectoryName(p.Report)!).Select(Path.GetFileName));
     }
 }

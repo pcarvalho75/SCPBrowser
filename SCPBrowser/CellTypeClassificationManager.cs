@@ -731,6 +731,9 @@ namespace SCPBrowser
                 headerParts.Add($"Marker_{marker}");
             }
 
+            // The Profile call's evidence ledger, last in the row.
+            headerParts.AddRange(new[] { "ProfileMargin", "MarkerEvidence", "PriorEvidence", "Ledger" });
+
             var lines = new List<string> { string.Join("\t", headerParts) };
 
             int processed = 0;
@@ -810,6 +813,14 @@ namespace SCPBrowser
                 {
                     rowParts.Add(proteinAbundances.ContainsKey(marker) ? "X" : "");
                 }
+
+                // The Profile call's evidence ledger: its lines add up to the decision margin. Blank for the other
+                // methods; the prior column stays blank because the Profile method applies no prior.
+                var ledger = EvidenceLedger.For(result);
+                rowParts.Add(ledger == null ? "" : EvidenceLedger.Number(ledger.ProfileMargin));
+                rowParts.Add(ledger == null ? "" : EvidenceLedger.Number(ledger.MarkerEvidence));
+                rowParts.Add("");
+                rowParts.Add(ledger?.OneLine() ?? "");
 
                 lines.Add(string.Join("\t", rowParts));
             }

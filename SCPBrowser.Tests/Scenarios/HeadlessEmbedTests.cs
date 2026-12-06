@@ -136,6 +136,40 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
         return new Compared(written, stored);
     }
 
+    /// <summary>
+    /// GroundTruth2 through HeadlessEmbed.exe on the settings a new project starts with: the settings file it writes is
+    /// those settings, the PCA file holds every cell of the coordinates file in the same order with every component,
+    /// and the project file is not changed. About half a minute, opt-in.
+    /// </summary>
+    [BenchmarkFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    public void NewProjectSettingsRunWritesItsSettingsAndPcaScores()
+    {
+        string folder = TestData.NewScratchFolder("headless-new-defaults");
+        string project = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "gt2"));
+        string before = Hash(project);
+        string csv = Path.Combine(folder, "embedding.csv"), pca = Path.Combine(folder, "pca.csv"), settings = Path.Combine(folder, "settings.json");
+
+        var run = ChildProcess.Run(HeadlessEmbedExe(),
+            [Path.GetDirectoryName(project)!, csv, "--new-project-defaults", "--pca-out", pca, "--settings-out", settings], TimeSpan.FromMinutes(10));
+        output.WriteLine(run.Output);
+        Assert.False(run.WindowSeen, "HeadlessEmbed showed a window");
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(before, Hash(project));
+
+        var used = System.Text.Json.JsonSerializer.Deserialize<Models.DimensionReductionSettings>(File.ReadAllText(settings),
+            new System.Text.Json.JsonSerializerOptions { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } })!;
+        Assert.False(Models.DimensionReductionSettings.NewProjectDefaults().DiffersFrom(used));
+
+        var cells = File.ReadAllLines(csv).Skip(1).Select(l => l.Split(',')[0]).ToList();
+        var pcaLines = File.ReadAllLines(pca);
+        int components = pcaLines[0].Split(',').Length - 1;
+        Assert.Equal(used.NumPcaComponents, components);
+        Assert.StartsWith("variance_explained,", pcaLines[1]);
+        Assert.Equal(cells, pcaLines.Skip(2).Select(l => l.Split(',')[0]));
+        Assert.All(pcaLines.Skip(2), l => Assert.Equal(components + 1, l.Split(',').Length));
+    }
+
     /// <summary>GroundTruth2 as stored, through HeadlessEmbed.exe and through a hidden main window: about a minute, opt-in.</summary>
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]

@@ -105,12 +105,16 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
         return done.Task;
     }
 
+    // How long the stages of the pass below wait on their own thread before they run.
+    private static readonly TimeSpan StageHold = TimeSpan.FromMilliseconds(600);
+
     /// <summary>
     /// A pass over a large synthetic matrix (1,200 cells by 2,000 proteins) started on a window thread of its own: that
     /// thread keeps running its timer while the pass runs (no gap near the pass's length), and the pass's results appear
     /// all at once when it ends (while it runs, the previous, empty state is what a view reads). Meanwhile the window
     /// thread the other tests share is held for a second, as another test opening a project on it would: the measure
-    /// must not see it.
+    /// must not see it. The stages are held for a fixed time on their own thread before they run, so the pass lasts long
+    /// enough to show a stop of the window thread on any machine (on an idle one its work alone takes 200 ms).
     /// </summary>
     [Fact]
     public async Task APassLeavesTheWindowThreadFreeAndReplacesItsResultsAtOnce()
@@ -128,9 +132,13 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
         using var holding = new ManualResetEventSlim();
         Task? blocker = null;
         // The pass's stages start only once the shared window thread is held, so the second it is held falls inside the
-        // pass whichever thread the measure runs on.
-        typeof(DataFilterService).GetField("_beforeStagesForTest", flags)!.SetValue(filter,
-            new Action(() => holding.Wait(TimeSpan.FromSeconds(30))));
+        // pass whichever thread the measure runs on; then they wait StageHold on their own thread, which the window
+        // thread must not notice.
+        typeof(DataFilterService).GetField("_beforeStagesForTest", flags)!.SetValue(filter, new Action(() =>
+        {
+            holding.Wait(TimeSpan.FromSeconds(30));
+            Thread.Sleep(StageHold);
+        }));
         await OnOwnWindowThreadAsync(async () =>
         {
             blocker = Task.Run(() => Sta.Run(() =>
@@ -169,7 +177,7 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
 
         output.WriteLine($"pass {passTime.TotalMilliseconds:F0} ms, longest gap {longestGap.TotalMilliseconds:F0} ms, {ticks} ticks; shared thread held {sharedHeld.TotalMilliseconds:F0} ms");
         Assert.True(sharedHeld >= TimeSpan.FromMilliseconds(900), "the shared window thread was not held, so the test proves nothing about it");
-        Assert.True(passTime > TimeSpan.FromMilliseconds(300), $"the pass took {passTime.TotalMilliseconds:F0} ms, too short to show anything");
+        Assert.True(passTime >= StageHold, $"the pass took {passTime.TotalMilliseconds:F0} ms, less than its stages were held");
         Assert.True(longestGap < TimeSpan.FromMilliseconds(250) && longestGap < passTime / 2,
             $"the window's thread stopped for {longestGap.TotalMilliseconds:F0} ms of a {passTime.TotalMilliseconds:F0} ms pass");
         Assert.False(sawHalfResult, "a view could read one stage of the pass before the others");

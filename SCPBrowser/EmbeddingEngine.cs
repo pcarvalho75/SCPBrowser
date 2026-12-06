@@ -1381,8 +1381,10 @@ namespace SCPBrowser
 
 
                 // The matrix is complete here (missing values were filled), so one eigen-decomposition of its Gram matrix
-                // gives the components NIPALS iterates towards; NIPALS stays for a matrix with gaps.
-                _pcaResult = GramPca.IsComplete(matrix)
+                // gives the components NIPALS iterates towards. Only with FastPca (new projects): a stored project keeps
+                // NIPALS, so its UMAP, which starts from these scores, stays exactly as it was. NIPALS also for a matrix
+                // with gaps.
+                _pcaResult = settings.FastPca && GramPca.IsComplete(matrix)
                     ? GramPca.Compute(matrix, maxComponents)
                     : NipalsAlgorithm.Compute(
                         matrix,

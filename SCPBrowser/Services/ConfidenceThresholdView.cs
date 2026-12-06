@@ -43,6 +43,7 @@ namespace SCPBrowser.Services
             TopScore = result.TopScore,
             ScorerMethod = result.ScorerMethod,
             Confidence = result.Confidence,
+            MarkerTerms = result.MarkerTerms,
             DecisionMargin = result.DecisionMargin,
             MarginPercentile = result.MarginPercentile,
         };

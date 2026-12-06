@@ -32,51 +32,136 @@ namespace SCPBrowser.Services
 
         // ----------------------------------------------------------------- matchers (pure)
 
+        /// <summary>The method of a cell left unassigned because the name does not single out one raw file for it.</summary>
+        public const string AmbiguousMethod = "ambiguous";
+
         /// <summary>
-        /// Match by name: a raw file whose name contains the cell's drop number as a standalone token (high
-        /// confidence), else one containing the normalized target well (lower confidence). Each raw file is used
-        /// at most once (best cell wins). Cells with no candidate get a null suggestion.
+        /// Match by name. A raw file name is read once into the wells it names and the numbers it holds as drop ids:
+        /// a well is a token of one or two row letters and a column number of one or two digits ("A1", "a01"), or a
+        /// row-letters token followed by a number token ("A_1", "A-01"); a number is a drop id only when it is a
+        /// whole token of its own that is no part of a well and no replicate number (a number right after a well, as
+        /// the 1 of "sample_A10_1", or after a word such as "rep" or "inj"). Then, for each cell:
+        /// a file that names another well than the cell's is never its candidate, whatever number it holds; a file
+        /// that holds the cell's drop id is a candidate at 0.9; a file that names the cell's well, at 0.6.
+        /// A file whose name carries evidence for more than one well or more than one cell (two wells, or the drop numbers
+        /// of two cells) links nothing, whatever else matches: every cell it is a candidate of is ambiguous. Otherwise a cell is linked
+        /// only when it has exactly one candidate and no other cell has that file as a candidate. Every other cell with
+        /// candidates is marked <see cref="AmbiguousMethod"/> and left for the user, because a wrong link would put one
+        /// cell's image and metadata on another cell's proteome. Cells with no candidate get a null suggestion.
         /// </summary>
         public static List<CellLinkSuggestion> SuggestByName(
             IReadOnlyList<IsolatedCell> cells, IReadOnlyList<RawFileRef> rawFiles, string? idTemplate = null)
         {
-            // Pre-tokenize raw files once.
-            var rfTokens = rawFiles.ToDictionary(
-                rf => rf,
-                rf => new HashSet<string>(Tokenize(rf.RawFileName ?? ""), StringComparer.OrdinalIgnoreCase));
+            var names = rawFiles.ToDictionary(rf => rf, rf => NameEvidence.Read(rf.RawFileName ?? ""));
+            var cellDrops = cells.Select(c => c.DropNo).ToHashSet();
 
-            // Rank every (cell, rawFile) candidate, then greedily assign best-first so each raw file is used once.
-            var candidates = new List<(IsolatedCell cell, RawFileRef rf, double conf)>();
+            var candidatesOfCell = new Dictionary<int, List<(RawFileRef rf, double conf)>>();
             foreach (var cell in cells)
             {
-                string dropTok = cell.DropNo.ToString();
-                string well = NormalizeWell(cell.TargetWell);
+                bool hasWell = TryParseWell(NormalizeWell(cell.TargetWell), out var well);
+                var list = new List<(RawFileRef rf, double conf)>();
                 foreach (var rf in rawFiles)
                 {
-                    double c = 0;
-                    if (rfTokens[rf].Contains(dropTok)) c = 0.9;
-                    if (c == 0 && well.Length > 0)
-                    {
-                        string flat = Flatten(rf.RawFileName ?? "");
-                        if (flat.Contains(well, StringComparison.OrdinalIgnoreCase)) c = 0.6;
-                    }
-                    if (c > 0) candidates.Add((cell, rf, c));
+                    var name = names[rf];
+                    bool namesCellWell = hasWell && name.Wells.Contains(well);
+                    if (name.Wells.Count > 0 && !namesCellWell)
+                        continue; // the file names another well: conflicting evidence, never a link
+                    if (name.DropIds.Contains(cell.DropNo)) list.Add((rf, 0.9));
+                    else if (namesCellWell) list.Add((rf, 0.6));
                 }
+                candidatesOfCell[cell.CellId] = list;
             }
 
-            var usedRaw = new HashSet<int>();
-            var usedCell = new HashSet<int>();
-            var byCell = new Dictionary<int, CellLinkSuggestion>();
-            foreach (var (cell, rf, conf) in candidates.OrderByDescending(x => x.conf))
+            // How many cells each raw file is a candidate of, counting every claim.
+            var claims = candidatesOfCell.Values.SelectMany(l => l.Select(c => c.rf.RawFileId))
+                .GroupBy(id => id).ToDictionary(g => g.Key, g => g.Count());
+
+            return cells.Select(cell =>
             {
-                if (usedCell.Contains(cell.CellId) || usedRaw.Contains(rf.RawFileId)) continue;
-                usedCell.Add(cell.CellId);
-                usedRaw.Add(rf.RawFileId);
-                byCell[cell.CellId] = Suggest(cell, rf, conf, "name");
-            }
+                var list = candidatesOfCell[cell.CellId];
+                if (list.Count == 0)
+                    return Suggest(cell, null, 0, "name");
+                if (list.Count > 1 || claims[list[0].rf.RawFileId] > 1 || names[list[0].rf].PointsAtMoreThanOne(cellDrops))
+                    return Suggest(cell, null, 0, AmbiguousMethod);
+                return Suggest(cell, list[0].rf, list[0].conf, "name");
+            }).ToList();
+        }
 
-            // Emit one row per cell (unmatched cells get a null target).
-            return cells.Select(c => byCell.TryGetValue(c.CellId, out var s) ? s : Suggest(c, null, 0, "name")).ToList();
+        /// <summary>What a raw file name says about the cell it holds: the wells it names and its drop ids.</summary>
+        public sealed class NameEvidence
+        {
+            /// <summary>Words after which a number counts a repeat (a replicate or an injection), not a drop.</summary>
+            private static readonly HashSet<string> RepeatWords = new(StringComparer.OrdinalIgnoreCase)
+            {
+                "rep", "replicate", "inj", "injection", "tech", "techrep",
+            };
+
+            public HashSet<(string Row, int Column)> Wells { get; } = new();
+            public HashSet<int> DropIds { get; } = new();
+
+            /// <summary>
+            /// True when the name carries evidence for more than one well, or for more than one of the cells whose drop
+            /// numbers are <paramref name="cellDrops"/> (a number no cell has, such as a date, is no evidence for a cell).
+            /// </summary>
+            public bool PointsAtMoreThanOne(IReadOnlySet<int> cellDrops) =>
+                Wells.Count > 1 || DropIds.Count(cellDrops.Contains) > 1;
+
+            public static NameEvidence Read(string name)
+            {
+                var tokens = Tokenize(name).ToList();
+                var evidence = new NameEvidence();
+                var notDrop = new bool[tokens.Count];
+                for (int i = 0; i < tokens.Count; i++)
+                {
+                    int afterWell = -1;
+                    if (TryParseWell(tokens[i], out var single))
+                    {
+                        evidence.Wells.Add(single);
+                        afterWell = i + 1;
+                    }
+                    else if (i + 1 < tokens.Count && IsRow(tokens[i]) && TryParseColumn(tokens[i + 1], out int column))
+                    {
+                        evidence.Wells.Add((tokens[i].ToUpperInvariant(), column));
+                        notDrop[i + 1] = true; // the number is the well's column
+                        afterWell = i + 2;
+                    }
+                    else if (RepeatWords.Contains(tokens[i]) && i + 1 < tokens.Count)
+                    {
+                        notDrop[i + 1] = true; // the number counts a repeat
+                    }
+                    if (afterWell >= 0 && afterWell < tokens.Count)
+                        notDrop[afterWell] = true; // a number right after a well is a replicate suffix
+                }
+                for (int i = 0; i < tokens.Count; i++)
+                    if (!notDrop[i] && tokens[i].All(char.IsAsciiDigit)
+                        && int.TryParse(tokens[i], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int id))
+                        evidence.DropIds.Add(id);
+                return evidence;
+            }
+        }
+
+        /// <summary>True for one or two row letters of a plate ("A", "AF").</summary>
+        private static bool IsRow(string token) => token.Length is 1 or 2 && token.All(char.IsAsciiLetter);
+
+        /// <summary>A plate column: one or two digits, 1 to 48.</summary>
+        private static bool TryParseColumn(string token, out int column)
+        {
+            column = 0;
+            return token.Length is 1 or 2 && token.All(char.IsAsciiDigit)
+                && int.TryParse(token, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out column)
+                && column is >= 1 and <= 48;
+        }
+
+        /// <summary>Reads one token as a well, "A1" or "a01" as ("A", 1); false for anything else ("plate2", "A549").</summary>
+        private static bool TryParseWell(string token, out (string Row, int Column) well)
+        {
+            well = default;
+            int split = 0;
+            while (split < token.Length && char.IsAsciiLetter(token[split])) split++;
+            if (!IsRow(token[..split]) || !TryParseColumn(token[split..], out int column))
+                return false;
+            well = (token[..split].ToUpperInvariant(), column);
+            return true;
         }
 
         /// <summary>
@@ -183,9 +268,6 @@ namespace SCPBrowser.Services
 
         private static IEnumerable<string> Tokenize(string s)
             => Regex.Split(s, "[^A-Za-z0-9]+").Where(t => t.Length > 0);
-
-        private static string Flatten(string s)
-            => Regex.Replace(s, "[^A-Za-z0-9]", "");
 
         /// <summary>"A-1" / "A_1" / "A 1" -> "A1" for substring matching.</summary>
         private static string NormalizeWell(string? well)

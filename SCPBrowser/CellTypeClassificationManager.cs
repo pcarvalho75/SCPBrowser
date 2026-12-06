@@ -702,6 +702,9 @@ namespace SCPBrowser
                 "PredictedCellType",
                 "Confidence",
                 "Method",
+                "DecisionMargin",
+                "RunnerUp",
+                "RunnerUpScore",
                 "CompositeScore",
                 "SpearmanCorr",
                 "SpecificityScore",
@@ -764,6 +767,11 @@ namespace SCPBrowser
                     result.Confidence.ToString("F4", CultureInfo.InvariantCulture),
                     // What the confidence is depends on the method: a probability, or the Profile decision margin.
                     result.ScorerMethod ?? "",
+                    // The Profile method's raw decision margin (blank for the others), and the class it separates the call
+                    // from with that class's score, so both raw values stand beside the margin.
+                    double.IsNaN(result.DecisionMargin) ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
+                    ClassifierMethods.RunnerUp(result).Class ?? "",
+                    ClassifierMethods.RunnerUp(result).Score?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     result.TopScore?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     result.TopScore?.SpearmanCorrelation.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     quant ? "" : (result.TopScore?.SpecificityScore.ToString("F4", CultureInfo.InvariantCulture) ?? ""),

@@ -194,10 +194,13 @@ public class ObservedScalingTests
 
         Assert.True(settings.ScaleOnObservedValues);
         Assert.Equal(0.2, settings.MinDetectionRate);
-        // Everything else is the factory default, apart from batch correction on measured values.
+        Assert.True(settings.ClassifiedLabelsOnly);
+        // Everything else is the factory default, apart from batch correction on measured values and the embedding
+        // reading only classified labels.
         var expected = DimensionReductionSettings.CreateDefaults();
         expected.ScaleOnObservedValues = true;
         expected.CombatOnObservedValues = true;
+        expected.ClassifiedLabelsOnly = true;
         expected.MinDetectionRate = 0.2;
         Assert.False(expected.DiffersFrom(settings));
     }

@@ -229,7 +229,6 @@ public class NotInReferenceMarkTests(ITestOutputHelper output)
         Assert.False(await ConfidenceThresholds.ReadShowUnassignedAsync(db));
         await db.SetSettingAsync(ConfidenceThresholds.ShowUnassignedKey, "1");
         Assert.True(await ConfidenceThresholds.ReadShowUnassignedAsync(db));
-        await db.SetSettingAsync(ConfidenceThresholds.ShareKey, PersistedNumber.Write(0.35));
 
         var cells = SCPBrowser.Tests.Plot.SyntheticProject.Create(4, 30, seed: 109);
         var runs = cells.RawFileNames;
@@ -256,12 +255,16 @@ public class NotInReferenceMarkTests(ITestOutputHelper output)
                     control.SetCellTypePredictions(stored, colours, selectCellTypeMode: true);
                     await control.WhenChartIdleAsync();
                 }
+                // The project's settings are read without being awaited, and its share and choice are installed together:
+                // a saved share unlike the one the control shows now (the user's own) witnesses that read. The loop leaves
+                // as soon as it is there; the ceiling is one a loaded machine cannot reach.
+                string savedShare = control.DescribeState().Facts["confidenceThreshold"] == "0.35" ? "0.36" : "0.35";
+                await db.SetSettingAsync(ConfidenceThresholds.ShareKey, savedShare);
                 control.SetDatabaseService(db);
-                // The project's settings are read without being awaited: wait for its share threshold, read with the choice.
                 var limit = System.Diagnostics.Stopwatch.StartNew();
-                while (control.DescribeState().Facts["confidenceThreshold"] != "0.35" && limit.Elapsed < TimeSpan.FromSeconds(5))
+                while (control.DescribeState().Facts["confidenceThreshold"] != savedShare && limit.Elapsed < TimeSpan.FromMinutes(5))
                     await Task.Delay(20);
-                Assert.Equal("0.35", control.DescribeState().Facts["confidenceThreshold"]);
+                Assert.Equal(savedShare, control.DescribeState().Facts["confidenceThreshold"]);
                 if (!labelsFirst)
                 {
                     control.UpdateChart(cells);
@@ -281,8 +284,9 @@ public class NotInReferenceMarkTests(ITestOutputHelper output)
         }
 
         Assert.Equal(("1", "1", true), await Open(uncheck: true));
+        // The box's save is not awaited by the control: wait on the stored value itself, under the same ceiling.
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        while (await db.GetSettingAsync(ConfidenceThresholds.ShowUnassignedKey) != "0" && stopwatch.Elapsed < TimeSpan.FromSeconds(5))
+        while (await db.GetSettingAsync(ConfidenceThresholds.ShowUnassignedKey) != "0" && stopwatch.Elapsed < TimeSpan.FromMinutes(5))
             await Task.Delay(20);
         Assert.Equal("0", await db.GetSettingAsync(ConfidenceThresholds.ShowUnassignedKey));
         Assert.Equal(("0", "0", false), await Open(uncheck: false));

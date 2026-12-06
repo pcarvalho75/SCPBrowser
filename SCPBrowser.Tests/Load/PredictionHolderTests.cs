@@ -54,9 +54,8 @@ public sealed class PredictionHolderTests : IDisposable
                 stored = await LoadProject.StoreMarkerLabelsAsync(project);
                 MethodInfo classified = typeof(MainWindow).GetMethod("ProjectBrowserDialog_MarkerCellsClassified", Private)!;
                 classified.Invoke(window, [window, EventArgs.Empty]);
-                var limit = System.Diagnostics.Stopwatch.StartNew();
-                while ((plot.GetCellTypePredictions()?.Count ?? 0) == 0 && limit.Elapsed < TimeSpan.FromSeconds(10))
-                    await Task.Delay(20);
+                Assert.True(await LoadProject.UntilAsync(() => (plot.GetCellTypePredictions()?.Count ?? 0) > 0),
+                    "The marker labels did not reach the Explorer.");
 
                 explorer = LabelsOf(plot.GetCellTypePredictions());
                 exported = await ExportPanelLabelsAsync(window);

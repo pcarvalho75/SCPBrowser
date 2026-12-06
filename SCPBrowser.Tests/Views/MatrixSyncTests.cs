@@ -58,6 +58,17 @@ public class MatrixSyncTests
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
     }
 
+    /// <summary>
+    /// Waits until the matrix has caught up with its session: an open matrix syncs on the session's change, queued on its
+    /// thread behind the work in hand, so a test reads it only once it no longer reports itself behind.
+    /// </summary>
+    private static async Task CaughtUpAsync(ProteinMatrixControl matrix)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (matrix.IsBehindSession && waited.ElapsedMilliseconds < 10000)
+            await Task.Delay(25);
+    }
+
     private static string[] CsvRuns(string path) =>
         Sorted(File.ReadLines(path).First().Split(',').Where(c => c.StartsWith("run", StringComparison.Ordinal)));
 
@@ -123,6 +134,7 @@ public class MatrixSyncTests
                 await Do(window, "showTab", tab: "Protein Matrix");
                 await Do(window, "setProteinCutoff", value: 100);
                 await SettleAsync();
+                await CaughtUpAsync(matrix);
                 await matrix.WhenBuilt;
                 return (Behind: matrix.IsBehindSession,
                         Runs: Sorted(ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames));
@@ -237,6 +249,7 @@ public class MatrixSyncTests
                 ((TextBox)matrix.FindName("SearchTextBox")).Text = "P001";
                 await Do(window, "setProteinCutoff", value: 100);
                 await SettleAsync();
+                await CaughtUpAsync(matrix);
                 await matrix.WhenBuilt;
                 matrix.WriteCsv(csv);
                 return (Rows: grid.Items.Cast<DataRowView>().Select(r => r["Protein Group"].ToString()!).ToArray(),

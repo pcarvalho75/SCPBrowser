@@ -109,12 +109,20 @@ namespace SCPBrowser
 
         // The browser follows the open project's session: after a filter pass (a cutoff, a plate, a run excluded by hand)
         // its Plate Data and Conditions tabs read their runs and the runs excluded by hand again, at once if it is open,
-        // otherwise when it is next opened. Opening it loads every tab. Loads run one at a time; a change during one runs
-        // one more after it.
+        // otherwise when it is next opened. Opening it loads every tab.
+        //
+        // Every load of the tabs goes through one queue, in the order asked: the full load of an opening or a reload of
+        // the project, the read after a data change, the read after an Apply and the read after a condition is deleted.
+        // So no load publishes rows older than the one before it. Each load belongs to the project the browser was bound
+        // to when it was asked (_binding) and stops at its next step once another project is bound.
         private readonly SessionViewSync _sessionSync;
-        private Task _reload = Task.CompletedTask;
-        private bool _reloadAgain;
+        private Task _loads = Task.CompletedTask;
+        private int _binding;
+        private bool _runsReadQueued;
         private bool _loadEveryTabNext;
+
+        /// <summary>Awaited before each step of a load, with the step and the project's database; a test holds a step here.</summary>
+        private Func<string, string, Task> _beforeLoadStep = (_, _) => Task.CompletedTask;
 
         /// <summary>
         /// Follows <paramref name="session"/>: when its data change, the Plate Data and Conditions tabs are read again,
@@ -129,42 +137,72 @@ namespace SCPBrowser
         /// <summary>True when the session followed changed since the browser last read it.</summary>
         public bool IsBehindSession => _sessionSync.IsBehind;
 
-        /// <summary>True while the browser reads its tabs.</summary>
-        public bool IsReloading => !_reload.IsCompleted;
+        /// <summary>True while a load of the browser's tabs is queued or running.</summary>
+        public bool IsReloading => !_loads.IsCompleted;
 
-        private void StartReload()
+        /// <summary>Queues <paramref name="load"/> after every load asked before it; it runs only if the browser is still bound to the same project.</summary>
+        private Task Enqueue(Func<int, Task> load)
         {
-            if (string.IsNullOrEmpty(_databasePath))
-                return;
-            if (!_reload.IsCompleted)
-            {
-                _reloadAgain = true;
-                return;
-            }
-            _reload = ReloadAsync();
+            _loads = RunAfterAsync(_loads, _binding, load);
+            return _loads;
         }
 
-        private async Task ReloadAsync()
+        private async Task RunAfterAsync(Task previous, int binding, Func<int, Task> load)
         {
-            do
+            try
             {
-                _reloadAgain = false;
-                string? databasePath = _databasePath;
-                if (string.IsNullOrEmpty(databasePath))
-                    return;
-                if (_loadEveryTabNext)
-                {
-                    _loadEveryTabNext = false;
-                    await LoadAllChildControlsAsync(databasePath);
-                }
-                else
-                {
-                    // A negative-control change not applied yet stays: the Conditions tab keeps its draft.
-                    await PlateBrowser.ReloadKeepingSelectionAsync();
-                    await ConditionsBrowser.ReloadRunsKeepingSelectionAsync();
-                }
+                await previous;
             }
-            while (_reloadAgain);
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[ProjectBrowser2] an earlier load failed: {ex}");
+            }
+            if (binding != _binding)
+                return;   // another project was bound while this load waited
+            try
+            {
+                await load(binding);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[ProjectBrowser2] load failed: {ex}");
+            }
+        }
+
+        /// <summary>Before a step of a load: true while the load's project is still the browser's, so the step may read and publish.</summary>
+        private async Task<bool> StepAsync(int binding, string step, string databasePath)
+        {
+            await _beforeLoadStep(step, databasePath);
+            return binding == _binding;
+        }
+
+        // The sync's refresh: the full load an opening asked for, or a read of the runs after a data change.
+        private void StartReload()
+        {
+            string? databasePath = _databasePath;
+            var service = _projectDbService;
+            if (string.IsNullOrEmpty(databasePath) || service == null)
+                return;
+            if (_loadEveryTabNext)
+            {
+                _loadEveryTabNext = false;
+                Enqueue(binding => LoadAllChildControlsAsync(databasePath, service, binding));
+                return;
+            }
+            if (_runsReadQueued)
+                return;   // the read already waiting reads the runs as they are when it runs
+            _runsReadQueued = true;
+            Enqueue(async binding =>
+            {
+                _runsReadQueued = false;
+                if (!await StepAsync(binding, "plate data", databasePath))
+                    return;
+                await PlateBrowser.ReloadKeepingSelectionAsync();
+                // A negative-control change not applied yet stays: the Conditions tab keeps its draft.
+                if (!await StepAsync(binding, "conditions", databasePath))
+                    return;
+                await ConditionsBrowser.ReloadRunsKeepingSelectionAsync();
+            });
         }
 
         private async void ConditionsBrowser_ConditionDeleted(object? sender, ConditionDeletedEventArgs e)
@@ -173,8 +211,13 @@ namespace SCPBrowser
             // raw_file totals reflect the cascade delete.
             try
             {
-                if (!string.IsNullOrEmpty(_databasePath))
-                    await PlateBrowser.LoadDataAsync(_databasePath);
+                string? databasePath = _databasePath;
+                if (!string.IsNullOrEmpty(databasePath))
+                    await Enqueue(async binding =>
+                    {
+                        if (await StepAsync(binding, "plate data", databasePath))
+                            await PlateBrowser.LoadDataAsync(databasePath);
+                    });
             }
             catch (Exception ex)
             {
@@ -237,8 +280,9 @@ namespace SCPBrowser
         /// </summary>
         public void ResetForProjectSwitch()
         {
+            _binding++;
             _sessionSync.Follow(null);
-            _reloadAgain = false;
+            _runsReadQueued = false;
             _loadEveryTabNext = false;
             Visibility = Visibility.Collapsed;
             if (ConditionsBrowser.HasPendingNegativeControlChanges)
@@ -250,20 +294,24 @@ namespace SCPBrowser
 
         public async Task ShowWithDatabaseAsync(string databasePath)
         {
-
-
+            // Another project than the one bound: loads asked for that one stand down.
+            if (!string.Equals(_databasePath, databasePath, StringComparison.OrdinalIgnoreCase))
+                _binding++;
+            int binding = _binding;
             _databasePath = databasePath;
             _projectDbService = new ProjectDatabaseService(databasePath);
 
-            // Every tab is loaded, through the sync when the session changed since the last load, so that opening the
+            // Every tab is loaded, through the sync when the session changed since the last load, so that showing the
             // browser below does not read it a second time.
             _loadEveryTabNext = true;
             if (_sessionSync.IsBehind)
                 _sessionSync.Sync();
             else
                 StartReload();
-            this.Visibility = Visibility.Visible;
-            await _reload;
+            await _loads;
+            // Shown once its own load is done, so no row of an earlier load is ever on screen in it.
+            if (binding == _binding)
+                this.Visibility = Visibility.Visible;
         }
 
         /// <summary>
@@ -279,10 +327,9 @@ namespace SCPBrowser
             // Re-create the service so any DB schema migrations or in-process state
             // is fresh, mirroring what ShowWithDatabaseAsync does.
             _projectDbService = new ProjectDatabaseService(_databasePath);
-            // After the loads the sync may have started: one load at a time.
-            _loadEveryTabNext = true;
-            StartReload();
-            await _reload;
+            string databasePath = _databasePath;
+            var service = _projectDbService;
+            await Enqueue(binding => LoadAllChildControlsAsync(databasePath, service, binding));
         }
 
         /// <summary>
@@ -324,15 +371,30 @@ namespace SCPBrowser
         /// </summary>
         public async Task RefreshConditionsAsync()
         {
-            if (string.IsNullOrEmpty(_databasePath))
+            string? databasePath = _databasePath;
+            if (string.IsNullOrEmpty(databasePath))
                 return;
-            await ConditionsBrowser.ReloadKeepingSelectionAsync();
-            await PlateBrowser.ReloadKeepingSelectionAsync();
+            // Queued after any read asked before the Apply, so the applied settings are the last the tabs show.
+            await Enqueue(async binding =>
+            {
+                if (!await StepAsync(binding, "conditions after apply", databasePath))
+                    return;
+                await ConditionsBrowser.ReloadKeepingSelectionAsync();
+                if (!await StepAsync(binding, "plate data after apply", databasePath))
+                    return;
+                await PlateBrowser.ReloadKeepingSelectionAsync();
+            });
         }
 
-        private async Task LoadAllChildControlsAsync(string databasePath)
+        /// <summary>
+        /// Loads every tab from <paramref name="databasePath"/> with <paramref name="service"/>, both taken when the load
+        /// was asked. Before each tab it checks that the browser is still bound to the load's project
+        /// (<paramref name="binding"/>), and stops otherwise.
+        /// </summary>
+        private async Task LoadAllChildControlsAsync(string databasePath, ProjectDatabaseService service, int binding)
         {
             var mainWindow = Window.GetWindow(this) as MainWindow;
+            bool completed = false;
 
             try
             {
@@ -347,12 +409,18 @@ namespace SCPBrowser
                 {
                     mainWindow.LoadingOverlay.SetProgress("Loading key markers...");
                 }
-                var keyMarkers = await _projectDbService.LoadAllKeyMarkersAsync();
+                if (!await StepAsync(binding, "omic data", databasePath))
+                    return;
+                var keyMarkers = await service.LoadAllKeyMarkersAsync();
+                if (binding != _binding)
+                    return;
                 OmicBrowser.SetKeyMarkers(keyMarkers);
 
 
                 // Load prior weights from database
-                var priorWeights = await _projectDbService.LoadAllPriorWeightsAsync();
+                var priorWeights = await service.LoadAllPriorWeightsAsync();
+                if (binding != _binding)
+                    return;
                 OmicBrowser.SetPriorWeights(priorWeights);
 
 
@@ -367,7 +435,7 @@ namespace SCPBrowser
                 // method that produced them, and one with none defaults to Quantitative.
                 try
                 {
-                    string method = await _projectDbService.GetSettingAsync("classification_method", null);
+                    string method = await service.GetSettingAsync("classification_method", null);
                     if (string.IsNullOrEmpty(method))
                         method = await new CellTypeClassificationService(databasePath).GetStoredScorerMethodAsync() ?? "Quantitative";
                     OmicBrowser.SetSelectedClassificationMethod(method);
@@ -379,6 +447,8 @@ namespace SCPBrowser
                 {
                     mainWindow.LoadingOverlay.SetProgress("Loading plate data...");
                 }
+                if (!await StepAsync(binding, "plate data", databasePath))
+                    return;
                 await PlateBrowser.LoadDataAsync(databasePath);
 
 
@@ -386,15 +456,14 @@ namespace SCPBrowser
                 {
                     mainWindow.LoadingOverlay.SetProgress("Loading biological conditions...");
                 }
+                if (!await StepAsync(binding, "conditions", databasePath))
+                    return;
                 await ConditionsBrowser.LoadDataAsync(databasePath);
 
+                if (!await StepAsync(binding, "marker classes", databasePath))
+                    return;
                 await MarkerClassesBrowser.LoadAsync(databasePath);
-
-
-                if (mainWindow != null)
-                {
-                    mainWindow.LoadingOverlay.Hide();
-                }
+                completed = true;
 
                 // Reset dirty flag AFTER loading completes. Hydrating OmicBrowser via
                 // SetKeyMarkers / SetPriorWeights fires its change events, which would
@@ -406,17 +475,19 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                if (mainWindow != null)
-                {
-                    mainWindow.LoadingOverlay.Hide();
-                }
-
-
-                MessageBox.Show(
-                    $"Error loading project browser:\n\n{ex.Message}",
-                    "Browser Error",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                if (binding == _binding)
+                    MessageBox.Show(
+                        $"Error loading project browser:\n\n{ex.Message}",
+                        "Browser Error",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+            }
+            finally
+            {
+                // Hidden on every way out, a load that stopped for another project included.
+                mainWindow?.LoadingOverlay.Hide();
+                if (!completed)
+                    System.Diagnostics.Debug.WriteLine($"[ProjectBrowser2] the load of {databasePath} stopped before its end");
             }
         }
 

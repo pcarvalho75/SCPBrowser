@@ -1005,7 +1005,7 @@ namespace SCPBrowser
             ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             _currentSelectedPoints = null;
-            ProteinCoveragePanel.FollowSession(null);
+            ProteinCoveragePanel.ResetForProjectSwitch();
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
 
@@ -1259,6 +1259,8 @@ namespace SCPBrowser
             ConfidenceThresholdLabel.Text = profileWithoutScale ? "Unavailable" : ConfidenceThresholds.Format(value, _sliderOnPercentile);
         }
 
+        public event EventHandler ConfidenceLabelsChanged;
+
         private void ApplyConfidenceThreshold(double threshold)
         {
             // The slider's value is the threshold of the scale it shows.
@@ -1266,6 +1268,7 @@ namespace SCPBrowser
             // A view derived from the stored labels: the stored results are never relabelled, so a later, lower threshold
             // shows every cell with its classified type again.
             ShowLabels();
+            ConfidenceLabelsChanged?.Invoke(this, EventArgs.Empty);
 
             var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             if (selectedItem?.Tag?.ToString() == "CellType")

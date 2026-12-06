@@ -31,6 +31,9 @@ namespace SCPBrowser.Controls
         }
 
         private ProteinCoverageService _coverageService;
+
+        /// <summary>How a coverage is computed (FASTA, parquet files, protein group, accession, runs); a test replaces it on its own control to hold a computation.</summary>
+        private Func<string, List<string>, string, string, HashSet<string>, Task<ProteinCoverageResult>> _computeCoverage;
         private UniProtService _uniProtService;
         private ProteinCoverageResult _currentResult;
         private List<ProteinFeature> _currentFeatures;
@@ -62,6 +65,21 @@ namespace SCPBrowser.Controls
 
         /// <summary>True when the session followed changed since the view last read it.</summary>
         public bool IsBehindSession => _sessionSync.IsBehind;
+
+        /// <summary>
+        /// Forgets the open project: stops following its session and drops its inputs and drawing, so that neither the
+        /// screen, Copy nor a saved PNG can show its coverage in the next project (also one without a FASTA, whose open
+        /// never initialises this view), and a computation still running for it is not published when it ends.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            FollowSession(null);
+            Initialize(null, null, null, null, null);
+            ProteinInfoText.Text = string.Empty;
+            StatsText.Text = string.Empty;
+            CopyStatsButton.Visibility = Visibility.Collapsed;
+        }
+
         private string _loadedAnnotation = string.Empty;
 
         // Counts the drawings: a UniProt feature response is kept only if no other protein was loaded (and no new data
@@ -133,6 +151,8 @@ namespace SCPBrowser.Controls
         {
             InitializeComponent();
             _coverageService = new ProteinCoverageService();
+            _computeCoverage = (fasta, parquet, group, accession, runs) =>
+                Task.Run(() => _coverageService.ComputeCoverageAsync(fasta, parquet, group, accession, runs));
             _uniProtService = new UniProtService();
             FeatureSource = async accession => (await _uniProtService.GetProteinInfoAsync(accession))?.Features;
             _sessionSync = new SessionViewSync(this, SessionChange.Data | SessionChange.Selection, RefreshForSelection);
@@ -405,6 +425,9 @@ namespace SCPBrowser.Controls
                 return;
             }
 
+            int requestGeneration = ++_loadGeneration;
+            string fastaPath = _fastaPath;
+            var parquetPaths = _parquetPaths.ToList();
             _isLoading = true;
             LoadButton.IsEnabled = false;
             ShowLoading("Computing coverage...");
@@ -418,9 +441,10 @@ namespace SCPBrowser.Controls
                 // background, blanks left out of the analyses, and runs filtered out of the data.
                 var runsForCoverage = RunsForCoverage(proteinGroup, selectedRuns);
 
-                var result = await Task.Run(() =>
-                    _coverageService.ComputeCoverageAsync(_fastaPath, _parquetPaths, proteinGroup, accession, runsForCoverage));
+                var result = await _computeCoverage(fastaPath, parquetPaths, proteinGroup, accession, runsForCoverage);
 
+                if (requestGeneration != _loadGeneration)
+                    return;
                 if (result == null)
                 {
                     ProteinInfoText.Text = "Protein sequence not found in FASTA.";
@@ -429,7 +453,7 @@ namespace SCPBrowser.Controls
 
                 _currentResult = result;
                 _currentFeatures = null;
-                int generation = ++_loadGeneration;
+                int generation = requestGeneration;
                 DomainCanvas.Children.Clear();
                 DomainLegendPanel.Children.Clear();
                 _loadedProteinGroup = proteinGroup;
@@ -467,7 +491,8 @@ namespace SCPBrowser.Controls
             }
             catch (Exception ex)
             {
-                ProteinInfoText.Text = $"Error: {ex.Message}";
+                if (requestGeneration == _loadGeneration)
+                    ProteinInfoText.Text = $"Error: {ex.Message}";
             }
             finally
             {

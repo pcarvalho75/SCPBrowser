@@ -70,6 +70,28 @@ namespace SCPBrowser.Tests.Plot.Views
         }
 
         [Fact]
+        public async Task RebindingBeforeTheOldReadCompletes_StillBuildsTheCurrentPanel()
+        {
+            var session = new ProjectSession(Path.Combine(_folder, "project.db"));
+            var oldRead = new TaskCompletionSource();
+            var panel = Sta.Run(() => new ExportPLPControl());
+            Sta.Run(() => panel.FollowSession(session, async () =>
+            {
+                await oldRead.Task;
+                return Content(SyntheticProject.Create(8, 5, seed: 113));
+            }));
+            var obsolete = Sta.Run(() => panel.RebuildNowAsync());
+
+            Sta.Run(() => panel.FollowSession(session,
+                () => Task.FromResult(Content(SyntheticProject.Create(6, 5, seed: 114)))));
+            var current = Sta.Run(() => panel.RebuildNowAsync());
+            oldRead.SetResult();
+            Assert.False(await Sta.RunAsync(() => obsolete));
+            Assert.True(await Sta.RunAsync(() => current));
+            Assert.Equal(6, Held(panel).Count);
+        }
+
+        [Fact]
         public async Task ARebuildOfTheProjectThatWent_DoesNotFillThePanelAfterTheSwitch()
         {
             var session = new ProjectSession(Path.Combine(_folder, "project.db"));

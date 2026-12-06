@@ -1581,8 +1581,9 @@ namespace SCPBrowser
 
             var result = await System.Threading.Tasks.Task.Run(
                 () => KMeansClusteringService.Fit(coords, fitMask, k, seed: 42));
-            if (!ReferenceEquals(database, _databaseService) || !ReferenceEquals(pts, ScatterPlot.DataPoints))
+            if (!ReferenceEquals(database, _databaseService))
                 return;
+            if (!ReferenceEquals(pts, ScatterPlot.DataPoints)) { _kmeansRerunRequested = true; return; }
 
             var runToCluster = new Dictionary<string, int>();
             for (int i = 0; i < n; i++)

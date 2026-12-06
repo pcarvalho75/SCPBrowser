@@ -81,7 +81,6 @@
     "Explorer to UMAP coloured by condition | included | Protein Matrix vs Explorer",
     "colour by plate | included | Protein Groups vs Explorer",
     "colour by plate | included | Protein Matrix vs Explorer",
-    "contaminant cutoff 30% | greyed:20230929_yzc_Hela_9.raw.dia | Protein Groups",
     "contaminant cutoff 30% | included | Protein Groups vs Explorer",
     "contaminant cutoff 30% | included | Protein Matrix vs Explorer",
     "exclude a run in the Explorer grid | included | Protein Groups vs Explorer",

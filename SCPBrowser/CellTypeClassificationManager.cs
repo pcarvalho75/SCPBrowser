@@ -191,7 +191,8 @@ namespace SCPBrowser
             Dictionary<string, HashSet<string>> keyMarkers = null,
             bool forceRecompute = false,
             HashSet<string> excludedCellTypes = null,
-            Dictionary<string, double> priorWeights = null)
+            Dictionary<string, double> priorWeights = null,
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
         {
             if (proteomicsData == null)
                 throw new ArgumentNullException(nameof(proteomicsData));
@@ -287,7 +288,8 @@ namespace SCPBrowser
             // The pass is bound now, before it is queued, to the classifier, the reference and the method it scores
             // with; nothing it does later reads the manager's current state, which another project or method may have
             // replaced by the time it ends.
-            var classifier = _classifier;
+            // The key markers' strengths and directions (the Profile method uses them; the others are unchanged).
+            var classifier = ClassifierMethods.WithMarkerOptions(_classifier, markerOptions);
             var reference = _database;
             string method = classifier?.MethodName ?? ClassificationMethod;
             string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);
@@ -786,6 +788,9 @@ namespace SCPBrowser
                 headerParts.Add($"Marker_{marker}");
             }
 
+            // The Profile call's evidence ledger, last in the row.
+            headerParts.AddRange(new[] { "ProfileMargin", "MarkerEvidence", "PriorEvidence", "Ledger" });
+
             var lines = new List<string> { string.Join("\t", headerParts) };
 
             int processed = 0;
@@ -869,6 +874,10 @@ namespace SCPBrowser
                 {
                     rowParts.Add(proteinAbundances.ContainsKey(marker) ? "X" : "");
                 }
+
+                // The Profile call's evidence ledger (its sum only when its lines add up to the stored decision margin).
+                // Blank for the other methods; the prior column stays blank because the Profile method applies no prior.
+                rowParts.AddRange(EvidenceLedger.ExportCells(result));
 
                 lines.Add(string.Join("\t", rowParts));
             }

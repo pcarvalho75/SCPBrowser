@@ -66,7 +66,7 @@ namespace SCPBrowser.Tests.Plot
         }
 
         [Fact]
-        public void PeptideTicPoints_KeepARunWhoseTicIsNotANumber_AndLeaveOutOneWithNoTic()
+        public void PeptideTicPoints_LeaveOutARunWhoseTicIsNotANumber_AsOneWithNoTic()
         {
             var data = SyntheticProject.Create(12, 5, seed: 214);
             string nan = data.RawFileNames[3], zero = data.RawFileNames[7];
@@ -80,10 +80,11 @@ namespace SCPBrowser.Tests.Plot
                 return plot.DataPoints.Select(p => p.RunName).ToList();
             });
 
-            // A TIC of zero or less has no place on the axes; one that is not a number was never "zero or less".
-            Assert.Contains(nan, runs);
+            // Neither a TIC of zero or less nor one that is not a number has a place on the axes (the header says how
+            // many runs the second kind leaves out).
+            Assert.DoesNotContain(nan, runs);
             Assert.DoesNotContain(zero, runs);
-            Assert.Equal(11, runs.Count);
+            Assert.Equal(10, runs.Count);
         }
 
         [Fact]

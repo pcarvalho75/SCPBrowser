@@ -182,7 +182,6 @@ namespace SCPBrowser.Services
         public string ProteinGroupColumn { get; set; } = string.Empty;
         public string PeptideColumn { get; set; } = string.Empty;
         public string TotalIonCurrentColumn { get; set; } = string.Empty;
-        public List<string> TargetProteinIdentifiers { get; set; } = new();
     }
 
     /// <summary>
@@ -522,15 +521,6 @@ namespace SCPBrowser.Services
                         mergedData.TotalIonCurrentPerFile[kvp.Key] = kvp.Value;
                 }
 
-                // Merge TargetProteinRatioPerFile (take average if key exists)
-                foreach (var kvp in additionalData.TargetProteinRatioPerFile)
-                {
-                    if (mergedData.TargetProteinRatioPerFile.ContainsKey(kvp.Key))
-                        mergedData.TargetProteinRatioPerFile[kvp.Key] = (mergedData.TargetProteinRatioPerFile[kvp.Key] + kvp.Value) / 2.0;
-                    else
-                        mergedData.TargetProteinRatioPerFile[kvp.Key] = kvp.Value;
-                }
-
                 // Merge BiologicalConditionPerFile
                 foreach (var kvp in additionalData.BiologicalConditionPerFile)
                 {
@@ -602,7 +592,6 @@ namespace SCPBrowser.Services
             var proteinsByFile = new Dictionary<string, HashSet<string>>();
             var peptidesByFile = new Dictionary<string, HashSet<string>>();
             var ticByFile = new Dictionary<string, double>();
-            var targetProteinTicByFile = new Dictionary<string, double>();
             var proteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>();
             var peptideProteinGroups = new Dictionary<string, string[]>(StringComparer.Ordinal);
 
@@ -620,8 +609,6 @@ namespace SCPBrowser.Services
                         f.Name.Equals(mapping.PeptideColumn, StringComparison.Ordinal));
                     var ticField = dataFields.FirstOrDefault(f =>
                         f.Name.Equals(mapping.TotalIonCurrentColumn, StringComparison.Ordinal));
-                    var proteinIdsField = dataFields.FirstOrDefault(f =>
-                        f.Name.Equals("Protein.Ids", StringComparison.Ordinal));
                     var genesField = dataFields.FirstOrDefault(f =>
                         f.Name.Equals("Genes", StringComparison.Ordinal));
 
@@ -658,15 +645,6 @@ namespace SCPBrowser.Services
                             var peptideColumn = await ParquetColumnReader.ReadAsync(groupReader, peptideField, stringPool);
                             var ticColumn = await ParquetColumnReader.ReadAsync(groupReader, ticField, stringPool);
 
-                            // Protein.Ids feeds only the target-protein ratio; without targets it is never read.
-                            Array proteinIdsData = null;
-                            if (proteinIdsField != null && mapping.TargetProteinIdentifiers != null &&
-                                mapping.TargetProteinIdentifiers.Count > 0)
-                            {
-                                var proteinIdsColumn = await ParquetColumnReader.ReadAsync(groupReader, proteinIdsField, stringPool);
-                                proteinIdsData = proteinIdsColumn;
-                            }
-
                             Array genesData = null;
                             if (genesField != null)
                             {
@@ -695,12 +673,10 @@ namespace SCPBrowser.Services
                             var rawFileData = AsStrings(rawFileColumn);
                             var proteinData = AsStrings(proteinColumn);
                             var peptideData = AsStrings(peptideColumn);
-                            var proteinIdsStrings = proteinIdsData != null ? AsStrings(proteinIdsData) : null;
                             var genesStrings = genesData != null ? AsStrings(genesData) : null;
                             ToQuantities(ticColumn, out double[] ticValues, out bool[] ticParsed);
                             bool[] qPass = qValueData != null ? PassFlags(qValueData, QValueThreshold) : null;
                             bool[] pgQPass = pgQValueData != null ? PassFlags(pgQValueData, ProteinQValueThreshold) : null;
-                            bool hasTargets = mapping.TargetProteinIdentifiers != null && mapping.TargetProteinIdentifiers.Count > 0;
 
                             string lastRawFile = null;
                             HashSet<string> fileProteins = null, filePeptides = null;
@@ -733,7 +709,6 @@ namespace SCPBrowser.Services
                                     if (!peptidesByFile.TryGetValue(rawFile, out filePeptides))
                                         peptidesByFile[rawFile] = filePeptides = new HashSet<string>();
                                     ticByFile.TryAdd(rawFile, 0);
-                                    targetProteinTicByFile.TryAdd(rawFile, 0);
                                     lastRawFile = rawFile;
                                 }
 
@@ -742,7 +717,6 @@ namespace SCPBrowser.Services
 
                                 var protein = proteinData[row];
                                 var peptide = peptideData[row];
-                                var proteinIds = proteinIdsStrings?[row];
                                 var genes = genesStrings?[row];
 
                                 if (!string.IsNullOrEmpty(protein))
@@ -782,15 +756,6 @@ namespace SCPBrowser.Services
                                 {
                                     double ticVal = ticValues[row];
                                     ticByFile[rawFile] += ticVal;
-
-                                    if (hasTargets && !string.IsNullOrEmpty(proteinIds))
-                                    {
-                                        if (mapping.TargetProteinIdentifiers.Any(target =>
-                                            proteinIds.Contains(target, StringComparison.OrdinalIgnoreCase)))
-                                        {
-                                            targetProteinTicByFile[rawFile] += ticVal;
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -813,13 +778,6 @@ namespace SCPBrowser.Services
                 data.PeptidesPerFile[rawFile] = peptidesByFile[rawFile].ToArray();
                 data.TotalIonCurrentPerFile[rawFile] = ticByFile[rawFile];
                 data.PeptideProteinGroupsPerFile[rawFile] = peptideProteinGroups;
-
-                if (mapping.TargetProteinIdentifiers != null && mapping.TargetProteinIdentifiers.Count > 0)
-                {
-                    double targetTic = targetProteinTicByFile.ContainsKey(rawFile) ? targetProteinTicByFile[rawFile] : 0;
-                    double totalTic = ticByFile[rawFile];
-                    data.TargetProteinRatioPerFile[rawFile] = totalTic > 0 ? targetTic / totalTic : 0;
-                }
             }
 
             return data;

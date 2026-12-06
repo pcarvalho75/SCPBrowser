@@ -45,7 +45,7 @@ public class ReferenceSourceRunsTests
         var (data, labels) = Runs();
         string path = await NewProjectAsync();
         var service = new ReferenceDataService();
-        await service.WriteTranscriptomicDataAsync(path, service.BuildProteomicReference(data, labels), clearExistingData: true);
+        await service.WriteTranscriptomicDataAsync(path, service.BuildProteomicReferenceWithScale(data, labels), clearExistingData: true);
 
         var profiles = TestProjects.Reference(Enumerable.Range(0, 120).Select(TestProjects.Gene).ToList(), ["C0", "C1", "C2"]);
         await service.WriteTranscriptomicDataAsync(path, new ParsedTranscriptomicData
@@ -57,38 +57,71 @@ public class ReferenceSourceRunsTests
         SqlitePools.Release(path);
 
         Assert.Null(loaded!.SourceRuns);
-        Assert.Null(CellTypeClassificationManager.BuildReferenceScale(loaded, data));
+        Assert.Null(loaded.HeldOutCells);
+        Assert.Null(new CellTypeClassificationManager().ReferenceScaleOf(loaded));
+    }
+
+    /// <summary>Equal held-out cells, NaN included.</summary>
+    private static void SameCells(IReadOnlyList<HeldOutCell> expected, IReadOnlyList<HeldOutCell> actual)
+    {
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
+        {
+            Assert.Equal((expected[i].Run, expected[i].Class, expected[i].Call), (actual[i].Run, actual[i].Class, actual[i].Call));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected[i].Margin), BitConverter.DoubleToInt64Bits(actual[i].Margin));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected[i].OwnCorrelation), BitConverter.DoubleToInt64Bits(actual[i].OwnCorrelation));
+        }
     }
 
     [Fact]
-    public void TheScaleIsTheLeaveOneOutOverTheRecordedRunsAndIsComputedOncePerReference()
+    public async Task AReferenceBuiltWithItsScaleKeepsTheHeldOutCellsAndTheyAreReadBack()
     {
         var (data, labels) = Runs();
-        var reference = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, labels));
+        string path = await NewProjectAsync();
+        var service = new ReferenceDataService();
+        var parsed = service.BuildProteomicReferenceWithScale(data, labels);
+        SameCells(ReferenceScale.FromRuns(data, labels, MarkerEvidenceOptions.Default).Cells, parsed.HeldOutCells!);
+
+        await service.WriteTranscriptomicDataAsync(path, parsed, clearExistingData: true);
+        var loaded = await service.LoadTranscriptomicDataAsync(path);
+        SameCells(parsed.HeldOutCells!, loaded!.HeldOutCells!);
+
+        // Cleared with the reference.
+        await service.ClearTranscriptomicDataAsync(path);
+        await service.WriteTranscriptomicDataAsync(path, parsed, clearExistingData: true);
+        await service.ClearTranscriptomicDataAsync(path);
+        await service.WriteTranscriptomicDataAsync(path, service.BuildProteomicReference(data, labels), clearExistingData: true);
+        var withoutScale = await service.LoadTranscriptomicDataAsync(path);
+        SqlitePools.Release(path);
+        Assert.Null(withoutScale!.HeldOutCells);
+    }
+
+    [Fact]
+    public void TheManagersScaleComesFromTheKeptCellsOncePerReference()
+    {
+        var (data, labels) = Runs();
+        var reference = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReferenceWithScale(data, labels));
         var manager = new CellTypeClassificationManager();
 
-        var scale = manager.ReferenceScaleFor(reference, data);
+        var scale = manager.ReferenceScaleOf(reference);
 
-        var expected = ReferenceScale.FromRuns(data, labels, MarkerEvidenceOptions.Default);
         Assert.NotNull(scale);
-        Assert.Equal(expected.Cells, scale!.Cells);
-        Assert.Same(scale, manager.ReferenceScaleFor(reference, data));
-        var rebuilt = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, labels));
-        Assert.NotSame(scale, manager.ReferenceScaleFor(rebuilt, data));
+        SameCells(reference.HeldOutCells!, scale!.Cells);
+        Assert.Same(scale, manager.ReferenceScaleOf(reference));
+        var rebuilt = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReferenceWithScale(data, labels));
+        Assert.NotSame(scale, manager.ReferenceScaleOf(rebuilt));
     }
 
     [Fact]
-    public void ThereIsNoScaleWhenTheDataLacksARecordedRunOrOnlyOneClassRemains()
+    public void AReferenceWithoutKeptCellsOrOfOneClassHasNoScale()
     {
         var (data, labels) = Runs();
-        var reference = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, labels));
-
-        var missing = new ProteomicsData { TotalRawFiles = data.TotalRawFiles - 1 };
-        missing.RawFileNames.AddRange(data.RawFileNames.Skip(1));
-        Assert.Null(CellTypeClassificationManager.BuildReferenceScale(reference, missing));
+        var manager = new CellTypeClassificationManager();
+        Assert.Null(manager.ReferenceScaleOf(TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, labels))));
 
         var oneClass = labels.Where(kv => kv.Value == "C0").ToDictionary(kv => kv.Key, kv => kv.Value);
-        var single = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, oneClass));
-        Assert.Null(CellTypeClassificationManager.BuildReferenceScale(single, data));
+        var single = new ReferenceDataService().BuildProteomicReferenceWithScale(data, oneClass);
+        Assert.Null(single.HeldOutCells);
+        Assert.Null(manager.ReferenceScaleOf(TranscriptomicDatabase.FromParsed(single)));
     }
 }

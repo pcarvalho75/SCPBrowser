@@ -132,7 +132,7 @@ namespace SCPBrowser
 
         }
 
-        private (TranscriptomicDatabase Reference, ProteomicsData Data, ReferenceScale Scale) _referenceScale;
+        private (TranscriptomicDatabase Reference, ReferenceScale Scale) _referenceScale;
 
         /// <summary>
         /// Puts Profile results on the reference's own scale: a call's confidence becomes the percentile of its decision
@@ -162,33 +162,20 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The reference's own scale for the Profile classifier (<see cref="BuildReferenceScale"/>), computed once for a
-        /// reference and the data it is read against, and kept until either changes.
+        /// The reference's own scale for the Profile classifier: the held-out cells kept with the reference since it was
+        /// built from the same values as its profiles (<see cref="ReferenceScale.FromHeldOut"/>). It is never rebuilt
+        /// from the data being classified, whose values can have changed under the same run names since. Null for a
+        /// reference without kept cells (given as profiles, or stored before the scale was kept): the raw margin stays.
+        /// Made once per reference.
         /// </summary>
-        public ReferenceScale ReferenceScaleFor(TranscriptomicDatabase reference, ProteomicsData data)
+        public ReferenceScale ReferenceScaleOf(TranscriptomicDatabase reference)
         {
             var cached = _referenceScale;
-            if (cached.Reference != null && ReferenceEquals(cached.Reference, reference) && ReferenceEquals(cached.Data, data))
+            if (cached.Reference != null && ReferenceEquals(cached.Reference, reference))
                 return cached.Scale;
-            var scale = BuildReferenceScale(reference, data);
-            _referenceScale = (reference, data, scale);
+            var scale = reference?.HeldOutCells is { Count: > 0 } cells ? ReferenceScale.FromHeldOut(cells) : null;
+            _referenceScale = (reference, scale);
             return scale;
-        }
-
-        /// <summary>
-        /// The reference's own scale for the Profile classifier: a leave-one-out over the runs the reference was built
-        /// from, read from <paramref name="data"/>, with the second look at the Profile classifier's settings. Null when
-        /// the reference does not record its runs (given as profiles, or stored before the runs were recorded), when the
-        /// data lacks one of them, or when fewer than two classes remain; such a reference keeps the raw margin.
-        /// </summary>
-        public static ReferenceScale BuildReferenceScale(TranscriptomicDatabase reference, ProteomicsData data)
-        {
-            var runs = reference?.SourceRuns;
-            if (runs == null || runs.Count == 0 || data?.RawFileNames == null) return null;
-            var present = new HashSet<string>(data.RawFileNames, StringComparer.Ordinal);
-            if (!runs.Keys.All(present.Contains)) return null;
-            if (runs.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2) return null;
-            return ReferenceScale.FromRuns(data, runs, MarkerEvidenceOptions.Default);
         }
 
         /// <summary>
@@ -309,7 +296,7 @@ namespace SCPBrowser
             {
                 var results = ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy);
                 if (string.Equals(method, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
-                    ApplyReferenceScale(results, ReferenceScaleFor(reference, proteomicsData));
+                    ApplyReferenceScale(results, ReferenceScaleOf(reference));
                 return results;
             });
 
@@ -358,7 +345,7 @@ namespace SCPBrowser
 
             var results = ClassifyRuns(_classifier, _database, proteomicsData, progressReporter, keyMarkers, excludedCellTypes, priorWeights);
             if (string.Equals(_classifier?.MethodName, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
-                ApplyReferenceScale(results, ReferenceScaleFor(_database, proteomicsData));
+                ApplyReferenceScale(results, ReferenceScaleOf(_database));
             return results;
         }
 

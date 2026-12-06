@@ -233,7 +233,7 @@ namespace SCPBrowser.Services
                     command.CommandText = @"
                         DELETE FROM cell_type_profiles;
                         DELETE FROM cell_type_metadata;
-                    " + ReferenceInfoTable + "DELETE FROM reference_info;";
+                    " + ReferenceInfoTable + "DELETE FROM reference_info;" + HeldOutTable + "DELETE FROM reference_held_out;";
                     await command.ExecuteNonQueryAsync();
                 }
 
@@ -277,6 +277,57 @@ namespace SCPBrowser.Services
             else
                 runs.CommandText = "DELETE FROM reference_info WHERE key = 'source_runs'";
             await runs.ExecuteNonQueryAsync();
+        }
+
+        private const string HeldOutTable = @"
+            CREATE TABLE IF NOT EXISTS reference_held_out (
+                run TEXT NOT NULL, cell_type TEXT NOT NULL, margin REAL, own_correlation REAL, call TEXT);";
+
+        /// <summary>Stores the reference's held-out cells in place of any before (none for a reference without a scale).</summary>
+        private static async Task WriteHeldOutCellsAsync(SqliteConnection connection, List<HeldOutCell> cells)
+        {
+            using (var clear = connection.CreateCommand())
+            {
+                clear.CommandText = HeldOutTable + "DELETE FROM reference_held_out;";
+                await clear.ExecuteNonQueryAsync();
+            }
+            if (cells == null || cells.Count == 0) return;
+
+            using var insert = connection.CreateCommand();
+            insert.CommandText = "INSERT INTO reference_held_out (run, cell_type, margin, own_correlation, call) VALUES (@run, @class, @margin, @own, @call)";
+            var run = insert.Parameters.Add("@run", SqliteType.Text);
+            var cls = insert.Parameters.Add("@class", SqliteType.Text);
+            var margin = insert.Parameters.Add("@margin", SqliteType.Real);
+            var own = insert.Parameters.Add("@own", SqliteType.Real);
+            var call = insert.Parameters.Add("@call", SqliteType.Text);
+            foreach (var cell in cells)
+            {
+                run.Value = cell.Run;
+                cls.Value = cell.Class;
+                margin.Value = double.IsNaN(cell.Margin) ? DBNull.Value : cell.Margin;
+                own.Value = double.IsNaN(cell.OwnCorrelation) ? DBNull.Value : cell.OwnCorrelation;
+                call.Value = (object)cell.Call ?? DBNull.Value;
+                await insert.ExecuteNonQueryAsync();
+            }
+        }
+
+        /// <summary>The kept held-out cells, in the order stored; null when the reference has none.</summary>
+        private static async Task<List<HeldOutCell>> ReadHeldOutCellsAsync(SqliteConnection connection)
+        {
+            using (var exists = connection.CreateCommand())
+            {
+                exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'reference_held_out'";
+                if (Convert.ToInt64(await exists.ExecuteScalarAsync()) == 0) return null;
+            }
+            var cells = new List<HeldOutCell>();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT run, cell_type, margin, own_correlation, call FROM reference_held_out ORDER BY rowid";
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                cells.Add(new HeldOutCell(reader.GetString(0), reader.GetString(1),
+                    reader.IsDBNull(2) ? double.NaN : reader.GetDouble(2), reader.IsDBNull(3) ? double.NaN : reader.GetDouble(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4)));
+            return cells.Count == 0 ? null : cells;
         }
 
         /// <summary>The recorded run-to-class map; null when it cannot be read, so the reference counts as given as profiles.</summary>
@@ -378,6 +429,9 @@ namespace SCPBrowser.Services
 
                     // Record the scales of the numbers, so no scorer has to guess them from the largest value
                     await WriteReferenceScalesAsync(connection, parsedData);
+
+                    // The reference's own scale replaces the one of the reference before; a reference without one has none.
+                    await WriteHeldOutCellsAsync(connection, parsedData.HeldOutCells);
 
                     await transaction.CommitAsync();
                 }
@@ -619,6 +673,7 @@ namespace SCPBrowser.Services
                 }
 
                 await ReadReferenceScalesAsync(connection, database);
+                database.HeldOutCells = await ReadHeldOutCellsAsync(connection);
 
                 progress?.ReportMessage($"Database loaded: {database.TotalCellTypes} cell types, {database.TotalCells:N0} cells, {database.TotalGenes:N0} features");
             }
@@ -631,6 +686,22 @@ namespace SCPBrowser.Services
                     }
 
                     // ==================== PROTEOMIC REFERENCE FROM PARQUET ====================
+
+                    /// <summary>
+                    /// Builds the profiles as <see cref="BuildProteomicReference(ProteomicsData, Dictionary{string, string})"/>
+                    /// does and, from the same values, the reference's own scale for the profile classifier (each
+                    /// reference cell scored against the reference built without it), to be kept with the reference. A
+                    /// reference of fewer than two classes gets no scale.
+                    /// </summary>
+                    public ParsedTranscriptomicData BuildProteomicReferenceWithScale(
+                        ProteomicsData proteomicsData,
+                        Dictionary<string, string> runCellTypeMap)
+                    {
+                        var parsed = BuildProteomicReference(proteomicsData, runCellTypeMap);
+                        if (runCellTypeMap.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() >= 2)
+                            parsed.HeldOutCells = ReferenceScale.FromRuns(proteomicsData, runCellTypeMap, MarkerEvidenceOptions.Default).Cells.ToList();
+                        return parsed;
+                    }
 
                     /// <summary>
                     /// Builds CellTypeProfiles from a loaded parquet dataset and a run→cellType label map.

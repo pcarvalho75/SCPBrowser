@@ -22,7 +22,7 @@ public class ReferenceScaleClassificationTests(ITestOutputHelper output)
     {
         string path = Path.Combine(TestData.NewScratchFolder("reference-scale"), "project.db");
         await new ProjectDatabaseService(path).CreateProjectAsync("test project", "");
-        await new ReferenceDataService().WriteTranscriptomicDataAsync(path, new ReferenceDataService().BuildProteomicReference(data, referenceRuns));
+        await new ReferenceDataService().WriteTranscriptomicDataAsync(path, new ReferenceDataService().BuildProteomicReferenceWithScale(data, referenceRuns));
         await TestProjects.AddRunsAsync(path, data.RawFileNames, ClassifierMethods.Profile);
         return path;
     }
@@ -91,6 +91,37 @@ public class ReferenceScaleClassificationTests(ITestOutputHelper output)
             Assert.Equal(result.Confidence, loaded[run].Confidence);
             Assert.Equal(result.DecisionMargin, loaded[run].DecisionMargin);
             Assert.Equal(result.Scores.Keys, loaded[run].Scores.Keys);
+        }
+    }
+
+    [Fact]
+    public async Task NewValuesUnderTheSameRunNamesLeaveTheScaleKeptWithTheReference()
+    {
+        // The reference is built from C0 and C1; then the values of those runs change under the same names (as a new
+        // background-removal setting or a second quantification would do). The C2 cells keep their values.
+        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 8, genes: 150, seed: 61);
+        var referenceRuns = data.BiologicalConditionPerFile.Where(kv => kv.Value != "C2").ToDictionary(kv => kv.Key, kv => kv.Value);
+        string path = await ProjectAsync(data, referenceRuns);
+        var (_, before) = await ClassifyAsync(data, path);
+
+        var changed = TestProjects.ClassData(classes: 3, cellsPerClass: 8, genes: 150, seed: 61);
+        var rng = new Random(7);
+        foreach (var perRun in changed.ProteinQuantMatrix.Values)
+            foreach (string run in perRun.Keys.Where(referenceRuns.ContainsKey).ToList())
+                perRun[run] *= 0.2 + 3.0 * rng.NextDouble();
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+        var after = await manager.GetOrComputePredictionsAsync(changed, path, importId: 1, forceRecompute: true);
+
+        // Every percentile is read on the kept scale, made from the values the profiles came from.
+        var kept = ReferenceScale.FromRuns(data, referenceRuns, MarkerEvidenceOptions.Default);
+        foreach (var result in after.Values)
+            Assert.Equal(kept.MarginPercentile(ClassifierMethods.BestClass(result).Class, result.DecisionMargin), result.MarginPercentile);
+        // The cells whose values did not change keep their percentiles and their Unassigned calls.
+        foreach (var (run, result) in before.Where(kv => !referenceRuns.ContainsKey(kv.Key)))
+        {
+            Assert.Equal(result.MarginPercentile, after[run].MarginPercentile);
+            Assert.Equal(result.TopCellType, after[run].TopCellType);
         }
     }
 

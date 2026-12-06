@@ -172,6 +172,13 @@ namespace SCPBrowser
         /// </summary>
         public Dictionary<string, string> SourceRuns { get; set; }
 
+        /// <summary>
+        /// The reference's own scale for the profile classifier, made when the reference was built from runs and from the
+        /// same values as its profiles: each reference cell scored against the reference without it. Null when there is
+        /// no such scale (a reference given as profiles).
+        /// </summary>
+        public List<Services.HeldOutCell> HeldOutCells { get; set; }
+
         // Keep these for backwards compatibility during transition
         public List<GeneExpressionRecord> ExpressionRecords { get; set; }
         public List<CellMetadata> Metadata { get; set; }
@@ -219,6 +226,12 @@ namespace SCPBrowser
         /// </summary>
         public Dictionary<string, string> SourceRuns { get; set; }
 
+        /// <summary>
+        /// The reference's own scale for the profile classifier, kept with it since it was built (see
+        /// <see cref="ParsedTranscriptomicData.HeldOutCells"/>); null for a reference without one.
+        /// </summary>
+        public List<Services.HeldOutCell> HeldOutCells { get; set; }
+
         /// <summary>The expression scale: the stored one, or the guess for a reference that carries none.</summary>
         public ExpressionScale ResolvedExpressionScale =>
             ExpressionScale ?? ReferenceScales.GuessExpression(CellTypeProfiles?.Values);
@@ -247,7 +260,8 @@ namespace SCPBrowser
                 .ToDictionary(g => g.Key, g => g.First(), System.StringComparer.OrdinalIgnoreCase),
             ExpressionScale = parsed?.ExpressionScale,
             DetectionScale = parsed?.DetectionScale,
-            SourceRuns = parsed?.SourceRuns == null ? null : new Dictionary<string, string>(parsed.SourceRuns, System.StringComparer.Ordinal)
+            SourceRuns = parsed?.SourceRuns == null ? null : new Dictionary<string, string>(parsed.SourceRuns, System.StringComparer.Ordinal),
+            HeldOutCells = parsed?.HeldOutCells == null ? null : new List<Services.HeldOutCell>(parsed.HeldOutCells)
         };
 
         /// <summary>

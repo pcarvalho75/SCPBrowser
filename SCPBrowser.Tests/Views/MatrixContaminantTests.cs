@@ -167,10 +167,13 @@ public class MatrixContaminantTests
                 if (howItsRunsGo == "plate unticked")
                 {
                     await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Explorer" });
+                    var session = ProjectWindow.Field<ProjectSession>(window, "_session");
+                    long before = session.DataVersion;
                     await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "untickPlate", Plate = "Plate 2" });
+                    await ViewWait.UntilAsync(() => session.DataVersion > before, "the untick's filter pass");
                 }
                 await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Protein Matrix" });
-                await Task.Delay(100);
+                await ViewWait.UntilAsync(() => !matrix.IsBehindSession, "the matrix to catch up with its session");
                 await matrix.WhenBuilt;
 
                 var runs = ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames.OrderBy(r => r).ToArray();
@@ -336,8 +339,8 @@ public class MatrixContaminantTests
                 int updates = 0;
                 matrix.ContaminantsUpdated += (_, _) => updates++;
 
+                // A tick's effects are synchronous: the draft, the row and the status line change in the handler.
                 TickThrough(path, matrix, grid);
-                await Task.Delay(100);
                 var inUseAfterTick = matrix.ContaminantIds.OrderBy(p => p).ToArray();
                 string statusAfterTick = status.Text;
 

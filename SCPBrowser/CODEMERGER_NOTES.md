@@ -243,6 +243,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 - Move long work out of a click handler into an awaitable method (RunBenchmarkAsync) so tests await its completion instead of driving the handler and polling a status.
 - A headless tool opens projects through the app's own windowless path (MainWindow.CreateHidden plus script actions) rather than reimplementing stages; test its parity on a project saved with non-default cohort switches too.
 - A test that starts a memory sampler thread must stop and join it in finally; otherwise an exception in the measured call leaves the sampler running.
+- An always-on timing test must not require real work to last a minimum time: an idle machine does it faster (a 1,200-cell filter pass took 200 ms against a 300 ms floor). Make the work last on its own thread (DataFilterService._beforeStagesForTest waits before the stages) and assert only on the thread under test.
 
 ### Code health
 

@@ -333,6 +333,13 @@ namespace SCPBrowser.Controls
                 return;
             }
 
+            // An empty selection means no cell is selected (null means the Explorer has drawn none yet: all cells).
+            if (_getSelectedRuns?.Invoke() is { Count: 0 })
+            {
+                ProteinInfoText.Text = "No cell is selected in the Explorer, so there is no coverage to compute. Tick a class in its legend, then press Load.";
+                return;
+            }
+
             _isLoading = true;
             LoadButton.IsEnabled = false;
             ShowLoading("Computing coverage...");

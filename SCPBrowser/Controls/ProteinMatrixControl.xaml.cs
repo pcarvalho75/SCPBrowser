@@ -235,8 +235,13 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>Condition colours by name, from the Explorer's condition legend; header backgrounds are these colours lightened, so header text stays readable.</summary>
+        public Func<IReadOnlyDictionary<string, Color>?>? ConditionColorSource { get; set; }
+
         /// <summary>
-        /// Generates light pastel colors for biological condition column headers
+        /// Background colours of the biological condition column headers: each condition's colour in the Explorer's
+        /// condition legend (<see cref="ConditionColorSource"/>), blended 70 percent toward white so the header text stays
+        /// readable; a light pastel hue for a condition the legend has no colour for, or when no source is set.
         /// </summary>
         private Dictionary<string, Color> GenerateBioConditionHeaderColors(ProteomicsData data)
         {
@@ -251,8 +256,15 @@ namespace SCPBrowser
                 .OrderBy(c => c)
                 .ToList();
 
+            var shared = ConditionColorSource?.Invoke();
             for (int i = 0; i < uniqueConditions.Count; i++)
             {
+                if (shared != null && shared.TryGetValue(uniqueConditions[i], out Color c))
+                {
+                    colorMap[uniqueConditions[i]] = Color.FromRgb(
+                        (byte)(255 - (255 - c.R) * 3 / 10), (byte)(255 - (255 - c.G) * 3 / 10), (byte)(255 - (255 - c.B) * 3 / 10));
+                    continue;
+                }
                 // Generate hue-based colors with HIGH lightness (pastel)
                 double hue = (double)i / uniqueConditions.Count * 360.0;
                 colorMap[uniqueConditions[i]] = ColorMapper.HsvToRgb(hue, 0.25, 0.95); // Low saturation, high value = light pastel

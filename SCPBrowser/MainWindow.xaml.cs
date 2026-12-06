@@ -79,7 +79,8 @@ namespace SCPBrowser
 
         /// <summary>
         /// What each view shows now, always in this order: Explorer, Protein Groups, Protein Matrix, Project Browser,
-        /// export panel. The last two are snapshots filled when they are opened. Reads only.
+        /// export panel, then the cohort the filters make (see <see cref="DescribeAnalysisCohort"/>). The Project Browser
+        /// and the export panel are snapshots filled when they are opened. Reads only.
         /// </summary>
         public IReadOnlyList<ViewState> DescribeViews() => new[]
         {
@@ -88,6 +89,7 @@ namespace SCPBrowser
             ProteinMatrixTab.DescribeState(),
             ProjectBrowserDialog.DescribeState(),
             ExportPLPControl.DescribeState(),
+            DescribeAnalysisCohort().ToViewState(_dataFilterService?.FilteredData),
         };
 
         private void BeginBusy()
@@ -182,6 +184,7 @@ namespace SCPBrowser
             ProjectBrowserDialog.NegativeControlsApplied += ProjectBrowserDialog_NegativeControlsApplied;
             ProjectBrowserDialog.PlateColorSource = () => PlateFilterControl.GetPlateColorMapById();
             ProjectBrowserDialog.ConditionColorSource = () => PeptideTicTab.GetBioConditionColorMap();
+            ProteinMatrixTab.ConditionColorSource = () => PeptideTicTab.GetBioConditionColorMap();
 
             // Subscribe to Settings changes
             SettingsDialog.SettingsSaved += (s, args) => PeptideTicTab.ApplyConfidenceThresholdFromSettings();
@@ -1212,7 +1215,7 @@ namespace SCPBrowser
             // the session and the plot control holds its own copy, so without this the app carries on
             // displaying - and exporting - the classifications it just told the user it had cleared.
             MainControlTab.ClearCellTypePredictions();
-            ShowPredictions(null, null);
+            ShowPredictions(_session, null, null);
 
             // Without labels the Explorer greys out Cell Type as if no reference existed. With a reference loaded it
             // stays choosable, because choosing it is how the cells are classified again.
@@ -2160,6 +2163,7 @@ namespace SCPBrowser
                 rawFileToPlateId, plateIdToName, fastaAnnotations,
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
                 MainControlTab.BackgroundRemoval);
+            ExportPLPControl.Cohort = DescribeAnalysisCohort();   // what the panel's report states about its runs
             return true;
         }
 
@@ -2718,8 +2722,6 @@ namespace SCPBrowser
                 PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
 
 
-                ProteinMatrixTab.FollowSession(_session, () => (ProteinMatrixData(), _dataFilterService.HvpResults));
-
                 // Initialize protein coverage panel
                 LoadingOverlay.SetProgress("Preparing protein coverage...");
                 await InitializeProteinCoverageAsync();
@@ -2764,6 +2766,10 @@ namespace SCPBrowser
                 // Restore checkbox states from database
                 LoadingOverlay.SetProgress("Restoring the saved view...");
                 await RestoreCheckedStatesAsync(saved);
+
+                // The Protein Matrix is filled after the restore: its condition headers take the Explorer's condition
+                // colours, which the restore has just put back, and it keeps them until it is filled again.
+                ProteinMatrixTab.FollowSession(_session, () => (ProteinMatrixData(), _dataFilterService.HvpResults));
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.
@@ -2970,18 +2976,7 @@ namespace SCPBrowser
             if (!string.IsNullOrEmpty(hideGrey) && bool.TryParse(hideGrey, out bool hideGreyValue))
                 PeptideTicTab.RestoreHideGreyDots(hideGreyValue);
 
-            // The view mode and Color-by mode decide what the Explorer is actually showing. Restoring the
-            // dimensionality-reduction settings without them meant a project saved on a UMAP reopened on the
-            // Peptides-vs-TIC scatter, looking nothing like the analysis that was saved.
-            // The cutoff is already in force in the filter service (the load set it before its pass); the slider only
-            // shows it.
-            if (saved.ContaminantCutoff is double cutoffValue)
-                PeptideTicTab.RestoreContaminantCutoff(cutoffValue);
-
-            // With no colour mode saved, Cell Type; it is taken only when its item is enabled (the cells have classes).
-            PeptideTicTab.RestoreViewState(saved.View, string.IsNullOrEmpty(saved.Color) ? "CellType" : saved.Color);
-
-            // Restore color maps
+            // The colours go on before the view and colour mode, so that whatever those draw is drawn in them.
             if (cellTypeColors != null || bioConditionColors != null || plateColors != null)
             {
                 PeptideTicTab.RestoreColorMaps(cellTypeColors, bioConditionColors, plateColors);
@@ -2989,27 +2984,7 @@ namespace SCPBrowser
                 // Also restore plate colors to PlateFilterControl (button rectangles)
                 if (!string.IsNullOrEmpty(plateColors))
                 {
-                    var plateColorMap = new Dictionary<string, System.Windows.Media.Color>();
-                    foreach (var entry in plateColors.Split(','))
-                    {
-                        var eq = entry.LastIndexOf('=');
-                        if (eq < 0) continue;
-                        string key = Uri.UnescapeDataString(entry.Substring(0, eq));
-                        string hex = entry.Substring(eq + 1);
-                        if (hex.Length != 6) continue;
-                        if (!byte.TryParse(hex.Substring(0, 2), System.Globalization.NumberStyles.HexNumber,
-                                System.Globalization.CultureInfo.InvariantCulture, out var r) ||
-                            !byte.TryParse(hex.Substring(2, 2), System.Globalization.NumberStyles.HexNumber,
-                                System.Globalization.CultureInfo.InvariantCulture, out var g) ||
-                            !byte.TryParse(hex.Substring(4, 2), System.Globalization.NumberStyles.HexNumber,
-                                System.Globalization.CultureInfo.InvariantCulture, out var b))
-                        {
-                            System.Diagnostics.Debug.WriteLine($"[Restore plate colors] Skipping malformed hex for '{key}': '{hex}'");
-                            continue;
-                        }
-                        plateColorMap[key] = System.Windows.Media.Color.FromRgb(r, g, b);
-                    }
-
+                    var plateColorMap = ParseSavedColours(plateColors);
                     if (plateColorMap.Count > 0)
                     {
                         PlateFilterControl.RestorePlateColors(plateColorMap);
@@ -3021,8 +2996,50 @@ namespace SCPBrowser
                 }
             }
 
-            // Refresh checkbox/legend UI to reflect restored states and colors
-            PeptideTicTab.RefreshCheckboxUI();
+            // The cutoff is already in force in the filter service (the load set it before its pass); the slider only
+            // shows it.
+            if (saved.ContaminantCutoff is double cutoffValue)
+                PeptideTicTab.RestoreContaminantCutoff(cutoffValue);
+
+            // The view mode and Color-by mode decide what the Explorer is actually showing. Restoring the
+            // dimensionality-reduction settings without them meant a project saved on a UMAP reopened on the
+            // Peptides-vs-TIC scatter, looking nothing like the analysis that was saved.
+            // With no colour mode saved, Cell Type; it is taken only when its item is enabled (the cells have classes).
+            PeptideTicTab.RestoreViewState(saved.View, string.IsNullOrEmpty(saved.Color) ? "CellType" : saved.Color);
+
+            // One redraw at the end, with the legend, colours, view and colour mode all in place: when the view and
+            // colour mode did not change, nothing else would draw the restored colours.
+            PeptideTicTab.RefreshAfterRestore();
+        }
+
+        /// <summary>
+        /// A colour map as the project saves it ("CellTypeColors", "BioConditionColors", "PlateColors"): comma separated
+        /// "key=RRGGBB" entries with escaped keys. Malformed entries are skipped.
+        /// </summary>
+        private static Dictionary<string, System.Windows.Media.Color> ParseSavedColours(string? saved)
+        {
+            var map = new Dictionary<string, System.Windows.Media.Color>();
+            if (string.IsNullOrEmpty(saved)) return map;
+            foreach (var entry in saved.Split(','))
+            {
+                var eq = entry.LastIndexOf('=');
+                if (eq < 0) continue;
+                string key = Uri.UnescapeDataString(entry.Substring(0, eq));
+                string hex = entry.Substring(eq + 1);
+                if (hex.Length != 6) continue;
+                if (!byte.TryParse(hex.Substring(0, 2), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out var r) ||
+                    !byte.TryParse(hex.Substring(2, 2), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out var g) ||
+                    !byte.TryParse(hex.Substring(4, 2), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out var b))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[ParseSavedColours] Skipping malformed hex for '{key}': '{hex}'");
+                    continue;
+                }
+                map[key] = System.Windows.Media.Color.FromRgb(r, g, b);
+            }
+            return map;
         }
 
         /// <summary>
@@ -3039,6 +3056,7 @@ namespace SCPBrowser
         /// </summary>
         private async Task AutoRunCellTypeClassificationAsync(bool selectCellTypeMode = true)
         {
+            var session = _session;
             try
             {
                 var proteomicsData = ClassificationData;
@@ -3050,7 +3068,7 @@ namespace SCPBrowser
 
                 // Get the most recent import ID
                 int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!importId.HasValue)
+                if (!importId.HasValue || !IsCurrent(session))
                 {
 
                     return;
@@ -3061,20 +3079,25 @@ namespace SCPBrowser
 
                 // Get predictions from MainControl (which uses CellTypeClassificationManager)
                 // The project's key markers, exclusions and weights, whether or not the reference browser was opened
-                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var classification = await ClassificationSettingsStore.CurrentAsync(session!.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
                 var keyMarkers = classification.MarkersToApply;
                 var excludedCellTypes = classification.ExcludedCellTypes;
                 var priorWeights = classification.PriorWeights;
                 bool recompute = await ReclassifyPendingAsync();
+                if (!IsCurrent(session))
+                    return;
                 var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                     proteomicsData,
-                    _projectReferenceDatabasePath,
+                    session.ReferenceDatabasePath,
                     importId.Value,
                     progressReporter,
                     keyMarkers,
                     forceRecompute: recompute,
                     excludedCellTypes,
                     priorWeights);
+                // Another project opened while the cells were classified: nothing of this one is written into it.
+                if (!IsCurrent(session))
+                    return;
                 if (recompute && predictions != null && predictions.Count > 0)
                     await SetReclassifyPendingAsync(false);
 
@@ -3088,12 +3111,15 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab (this will also select Cell Type mode when asked)
-                ShowPredictions(predictions, colorMap, selectCellTypeMode);
+                await ShowPredictionsAsync(session, predictions, colorMap, selectCellTypeMode);
 
 
             }
             catch (Exception ex)
             {
+                // A pass overtaken by a newer one (another reference or method, or another project) publishes nothing.
+                if (ex is OperationCanceledException || !IsCurrent(session))
+                    return;
                 // A background operation: no dialog, but the Explorer header says the classification failed and why.
                 PeptideTicTab.ShowClassificationFailure(ex.GetBaseException().Message);
             }
@@ -3133,6 +3159,7 @@ namespace SCPBrowser
 
         private async void PeptideTicTab_CellTypePredictionsRequested(object? sender, EventArgs e)
         {
+            var session = _session;
             try
             {
 
@@ -3151,6 +3178,11 @@ namespace SCPBrowser
 
                 // Get the most recent import ID
                 int? importId = await _parquetService.GetMostRecentImportIdAsync();
+                if (!IsCurrent(session))
+                {
+                    LoadingOverlay.Hide();
+                    return;
+                }
                 if (!importId.HasValue)
                 {
                     LoadingOverlay.Hide();
@@ -3163,20 +3195,31 @@ namespace SCPBrowser
 
                 // Get predictions from MainControl (which uses CellTypeClassificationManager)
                 // The project's key markers, exclusions and weights, whether or not the reference browser was opened
-                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+                var classification = await ClassificationSettingsStore.CurrentAsync(session!.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
                 var keyMarkers = classification.MarkersToApply;
                 var excludedCellTypes = classification.ExcludedCellTypes;
                 var priorWeights = classification.PriorWeights;
                 bool recompute = await ReclassifyPendingAsync();
+                if (!IsCurrent(session))
+                {
+                    LoadingOverlay.Hide();
+                    return;
+                }
                 var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                     proteomicsData,
-                    _projectReferenceDatabasePath,
+                    session.ReferenceDatabasePath,
                     importId.Value,
                     progressReporter,
                     keyMarkers,
                     forceRecompute: recompute,
                     excludedCellTypes,
                     priorWeights);
+                // Another project opened while the cells were classified: nothing of this one is written into it.
+                if (!IsCurrent(session))
+                {
+                    LoadingOverlay.Hide();
+                    return;
+                }
                 if (recompute && predictions != null && predictions.Count > 0)
                     await SetReclassifyPendingAsync(false);
 
@@ -3184,7 +3227,7 @@ namespace SCPBrowser
                 var colorMap = MainControlTab.GetCellTypeColorMap();
 
                 // Pass predictions to PeptideTicTab
-                ShowPredictions(predictions, colorMap);
+                await ShowPredictionsAsync(session, predictions, colorMap);
 
                 LoadingOverlay.Hide();
 
@@ -3192,6 +3235,10 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                // A pass overtaken by a newer one (another reference or method, or another project) publishes nothing:
+                // no message, and the wait screen is left to the work that overtook it.
+                if (ex is OperationCanceledException || !IsCurrent(session))
+                    return;
                 LoadingOverlay.Hide();
                 MessageBox.Show($"Error computing cell type predictions:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -3251,18 +3298,18 @@ namespace SCPBrowser
         /// </summary>
         private async Task<bool> ShowStoredMarkerLabelsAsync(bool selectCellTypeMode)
         {
-            if (string.IsNullOrEmpty(_projectReferenceDatabasePath) || _parquetService == null) return false;
-            if (MainControlTab.GetCurrentData() == null) return false;
+            var session = _session;
+            if (session == null || MainControlTab.GetCurrentData() == null) return false;
 
-            int? importId = await _parquetService.GetMostRecentImportIdAsync();
-            if (!importId.HasValue) return false;
+            int? importId = await session.Parquet.GetMostRecentImportIdAsync();
+            if (!importId.HasValue || !IsCurrent(session)) return false;
 
-            var predictions = await new CellTypeClassificationService(_projectReferenceDatabasePath)
+            var predictions = await new CellTypeClassificationService(session.ReferenceDatabasePath)
                 .LoadCellTypeClassificationsAsync();
-            if (predictions == null || predictions.Count == 0) return false;
+            if (predictions == null || predictions.Count == 0 || !IsCurrent(session)) return false;
 
             PeptideTicTab.EnableCellTypeClassification(true);
-            ShowPredictions(predictions, BuildMarkerCellTypeColorMap(predictions), selectCellTypeMode);
+            await ShowPredictionsAsync(session, predictions, BuildMarkerCellTypeColorMap(predictions), selectCellTypeMode);
             return true;
         }
 
@@ -3274,16 +3321,55 @@ namespace SCPBrowser
             ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
 
         /// <summary>
-        /// The one place the project's cell-type labels change: the session holds them for every view that shows or
-        /// exports them, and the Explorer draws the same object. Null clears them.
+        /// As <see cref="ShowPredictions"/>, with the cell types drawn in the colours saved with the project where the user
+        /// recoloured them (the project's "CellTypeColors"); the classifier's colours stand for the rest. A recolour so
+        /// survives a reclassify, as it survives a reopen.
         /// </summary>
-        private void ShowPredictions(Dictionary<string, CellTypePredictionResult>? predictions,
+        private async Task ShowPredictionsAsync(ProjectSession? session, Dictionary<string, CellTypePredictionResult>? predictions,
             Dictionary<string, System.Windows.Media.Color>? colorMap, bool selectCellTypeMode = false)
         {
-            if (_session != null)
-                _session.Predictions = predictions;
+            if (!IsCurrent(session))
+                return;
+            if (colorMap != null)
+            {
+                var saved = ParseSavedColours(await _readSavedCellTypeColours(session!));
+                // Another project opened during the read: these labels and colours are not written into it.
+                if (!IsCurrent(session))
+                    return;
+                if (saved.Count > 0)
+                {
+                    colorMap = new Dictionary<string, System.Windows.Media.Color>(colorMap, colorMap.Comparer);
+                    foreach (var (cellType, colour) in saved)
+                        if (colorMap.ContainsKey(cellType))
+                            colorMap[cellType] = colour;
+                }
+            }
+            ShowPredictions(session, predictions, colorMap, selectCellTypeMode);
+        }
+
+        /// <summary>
+        /// The one place the project's cell-type labels change: the session holds them for every view that shows or
+        /// exports them, and the Explorer draws the same object. Null clears them. Labels of a <paramref name="session"/>
+        /// that is no longer the open project are dropped: they belong to a project closed or replaced meanwhile.
+        /// </summary>
+        private void ShowPredictions(ProjectSession? session, Dictionary<string, CellTypePredictionResult>? predictions,
+            Dictionary<string, System.Windows.Media.Color>? colorMap, bool selectCellTypeMode = false)
+        {
+            if (!IsCurrent(session))
+                return;
+            session!.Predictions = predictions;
             PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
         }
+
+        /// <summary>
+        /// True while <paramref name="session"/> is the project open in the window. Work started for one project checks
+        /// it after each wait, so that nothing it finishes is written into a project opened since.
+        /// </summary>
+        private bool IsCurrent(ProjectSession? session) => session != null && ReferenceEquals(session, _session);
+
+        /// <summary>The read of a project's saved cell-type colours ("CellTypeColors"); a field, so that a test can hold it back.</summary>
+        private Func<ProjectSession, Task<string?>> _readSavedCellTypeColours =
+            async session => await session.Database.GetSettingAsync("CellTypeColors");
 
         /// <summary>
         /// Assigns each marker class name its colour from the palette the profile classes use, in name order: distinct
@@ -3540,6 +3626,7 @@ namespace SCPBrowser
 
         private async void ProjectBrowserDialog_ReclassifyRequested(object? sender, ReclassifyRequestedEventArgs e)
         {
+            var session = _session;
             try
             {
                 // The request's flag and the project's: the browser's close always asks for its markers, and the
@@ -3573,6 +3660,12 @@ namespace SCPBrowser
 
                 var predictions = await ReclassifyAllRunsAsync(e.ClassificationMethod, keyMarkers, excludedCellTypes,
                     classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
+                if (!IsCurrent(session))
+                {
+                    // The project was replaced while its cells were classified; the new one has its own state.
+                    LoadingOverlay.Hide();
+                    return;
+                }
                 if (predictions == null)
                 {
                     LoadingOverlay.Hide();
@@ -3598,6 +3691,10 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                // A pass overtaken by a newer one (another reference or method, or another project) publishes nothing:
+                // no message, and the wait screen is left to the work that overtook it.
+                if (ex is OperationCanceledException || !IsCurrent(session))
+                    return;
                 LoadingOverlay.Hide();
                 MessageBox.Show($"Error during reclassification:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -3616,23 +3713,27 @@ namespace SCPBrowser
             Dictionary<string, double>? priorWeights,
             IProgressReporter progress)
         {
+            var session = _session;
             var proteomicsData = ClassificationData;
-            if (proteomicsData == null)
+            if (session == null || proteomicsData == null)
                 return null;
 
-            int? importId = await _parquetService.GetMostRecentImportIdAsync();
-            if (!importId.HasValue)
+            // Every step is checked against the project it started for: another one may be opened during a wait, and
+            // nothing of this project is written into it.
+            int? importId = await session.Parquet.GetMostRecentImportIdAsync();
+            if (!importId.HasValue || !IsCurrent(session))
                 return null;
 
             // Persist the selected classifier method to the SAME database the manager reads it from, so its
             // recompute below uses the chosen method.
-            if (!string.IsNullOrEmpty(_projectReferenceDatabasePath))
-                await new ProjectDatabaseService(_projectReferenceDatabasePath)
-                    .SetSettingAsync("classification_method", method ?? "Quantitative");
+            await new ProjectDatabaseService(session.ReferenceDatabasePath)
+                .SetSettingAsync("classification_method", method ?? "Quantitative");
+            if (!IsCurrent(session))
+                return null;
 
             var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                 proteomicsData,
-                _projectReferenceDatabasePath,
+                session.ReferenceDatabasePath,
                 importId.Value,
                 progress,
                 keyMarkers,
@@ -3640,7 +3741,7 @@ namespace SCPBrowser
                 excludedCellTypes,
                 priorWeights);
 
-            ShowPredictions(predictions, MainControlTab.GetCellTypeColorMap());
+            await ShowPredictionsAsync(session, predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;
         }
 

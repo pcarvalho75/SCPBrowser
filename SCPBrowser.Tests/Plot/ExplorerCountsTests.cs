@@ -31,13 +31,15 @@ namespace SCPBrowser.Tests.Plot
         public async Task PredictionsAreCounted_OnlyAmongTheFilesTheExplorerShows()
         {
             var data = SyntheticProject.Create(10, 10, seed: 261);
-            // A prediction for each of the ten runs (one without a type) and for four runs the filters left out.
+            // A prediction for each of the ten runs (one without a type) and for four runs the filters left out. Each is
+            // fully confident, so no position of the confidence slider (0 to 1) labels it Undetermined: the slider starts at
+            // the saved threshold, one setting for the whole process, which a test running beside this one may have moved.
             var predictions = data.RawFileNames.Concat(new[] { "gone_1", "gone_2", "gone_3", "gone_4" })
                 .Select((run, i) => (run, i))
                 .ToDictionary(x => x.run, x => new CellTypePredictionResult
                 {
                     TopCellType = x.i == 2 ? null : x.i % 2 == 0 ? "T1" : "T2",
-                    Confidence = 0.9,
+                    Confidence = 1.0,
                     Scores = new Dictionary<string, CellTypeScore> { ["T1"] = new CellTypeScore(), ["T2"] = new CellTypeScore() },
                 });
             var control = Sta.Run(() =>

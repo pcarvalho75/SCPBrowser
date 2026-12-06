@@ -13,38 +13,90 @@ namespace SCPBrowser.Services
     /// Everything is read from the result as it is stored, so the ledger of a reopened project is the one of the pass.
     /// <para>
     /// The lines are summed in the order and with the operations of the pass (<see cref="MarkerEvidence"/>), with the
-    /// signs turned toward the call, so their sum equals the stored decision margin exactly. The second look's terms are
-    /// signed toward the profile leader; when the key markers turned the call to the runner-up, every line is negated.
+    /// signs turned toward the call. The second look's terms are signed toward the profile leader; when the key markers
+    /// turned the call to the runner-up, every line is negated.
+    /// </para>
+    /// <para>
+    /// The ledger is shown as complete, with its sum, only when its lines add up to the stored decision margin. When they
+    /// do not (a result stored before its marker lines were kept, or a second look with a term the result does not keep,
+    /// such as the separating genes' share), it says how much of the stored margin is evidence not stored with the result
+    /// and prints no sum. Without a stored runner-up (one class scored, or none) it shows the declared markers, each with
+    /// why it was not applied, and no profile margin.
     /// </para>
     /// </summary>
     public sealed class EvidenceLedger
     {
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        /// <summary>The class called.</summary>
+        /// <summary>How far the sum of the lines may be from the stored decision margin for the ledger to be complete.</summary>
+        public const double Tolerance = 1e-9;
+
+        /// <summary>The class called; null for a cell with no call.</summary>
         public string Call { get; private init; }
-        /// <summary>The other of the two leading classes.</summary>
+        /// <summary>The other of the two leading classes; null when no runner-up was stored (one class scored, or none).</summary>
         public string Other { get; private init; }
-        /// <summary>The call's correlation minus the other leading class's: negative when the key markers turned the call.</summary>
+        /// <summary>
+        /// The call's correlation minus the other leading class's: negative when the key markers turned the call. NaN
+        /// without a runner-up.
+        /// </summary>
         public double ProfileMargin { get; private init; }
-        /// <summary>Each declared key marker with its contribution toward the call (zero unless counted), in the pass's order.</summary>
+        /// <summary>
+        /// Each declared key marker with its contribution toward the call (zero unless counted; NaN without a runner-up),
+        /// in the pass's order.
+        /// </summary>
         public IReadOnlyList<(MarkerTerm Term, double TowardCall)> Markers { get; private init; }
-        /// <summary>The counted markers' contribution toward the call together.</summary>
+        /// <summary>
+        /// The counted markers' contribution toward the call together. NaN without a runner-up, and when the result keeps
+        /// no marker lines and its lines do not add up to its stored decision margin (the marker evidence is not known).
+        /// </summary>
         public double MarkerEvidence { get; private init; }
         /// <summary>False: the Profile method applies no prior today, so there is no prior line to add.</summary>
         public bool PriorApplied => false;
-        /// <summary>Profile margin plus each marker's contribution, in that order: the decision margin.</summary>
+        /// <summary>
+        /// Profile margin plus each marker's contribution, in that order: the sum of the lines, equal to the stored decision
+        /// margin when <see cref="IsComplete"/>. NaN without a runner-up.
+        /// </summary>
         public double DecisionMargin { get; private init; }
+        /// <summary>The decision margin stored with the result (NaN when none was stored).</summary>
+        public double StoredDecisionMargin { get; private init; }
+        /// <summary>True when the lines add up to the stored decision margin (within <see cref="Tolerance"/>).</summary>
+        public bool IsComplete { get; private init; }
+        /// <summary>
+        /// The part of the stored decision margin the lines do not account for, toward the call: evidence not stored with
+        /// the result. Zero when complete; NaN without a runner-up or a stored decision margin.
+        /// </summary>
+        public double NotStored => Other == null || double.IsNaN(StoredDecisionMargin) ? double.NaN
+                                 : IsComplete ? 0.0 : StoredDecisionMargin - DecisionMargin;
+
+        private bool _markerLinesStored;
 
         /// <summary>
-        /// The ledger of a Profile result with its two leading classes stored; null for the other methods, for a cell
-        /// with fewer than two scored classes and for a row stored without its runner-up.
+        /// The ledger of a Profile result. Null for the other methods, and for a Profile result with no runner-up stored
+        /// and no declared marker (there is nothing to show beyond the call).
         /// </summary>
         public static EvidenceLedger For(CellTypePredictionResult result)
         {
             if (result == null || ClassifierMethods.Normalize(result.ScorerMethod, null) != ClassifierMethods.Profile) return null;
             var stored = (result.Scores ?? new Dictionary<string, CellTypeScore>()).Take(2).ToList();
-            if (stored.Count < 2 || stored[0].Value == null || stored[1].Value == null) return null;
+            var terms = (result.MarkerTerms ?? Array.Empty<MarkerTerm>()).Where(t => t != null).ToList();
+
+            if (stored.Count < 2 || stored[0].Value == null || stored[1].Value == null)
+            {
+                // No runner-up: no profile margin, no second look to sum; each declared marker with why it did not count.
+                if (terms.Count == 0) return null;
+                return new EvidenceLedger
+                {
+                    Call = result.TopCellType,
+                    Other = null,
+                    ProfileMargin = double.NaN,
+                    Markers = terms.Select(t => (t, double.NaN)).ToList(),
+                    MarkerEvidence = double.NaN,
+                    DecisionMargin = double.NaN,
+                    StoredDecisionMargin = result.DecisionMargin,
+                    IsComplete = false,
+                    _markerLinesStored = result.MarkerTerms != null,
+                };
+            }
 
             // The stored order puts the call first and the other leading class second; the profile leader is the one with
             // the higher correlation, ties to the first name in ordinal order, as the profile classifier decides.
@@ -52,21 +104,23 @@ namespace SCPBrowser.Services
             var (other, otherScore) = (stored[1].Key, stored[1].Value);
             double rCall = callScore.SpearmanCorrelation, rOther = otherScore.SpearmanCorrelation;
             bool callLeads = rCall > rOther || (rCall == rOther && string.CompareOrdinal(call, other) <= 0);
-            string leader = callLeads ? call : other;
 
-            // The pass: decision = (r(leader) - r(runner-up)) + 0 + each contribution toward the leader, in order.
+            // The pass: decision = (r(leader) - r(runner-up)) + separating genes + each contribution toward the leader, in
+            // order. The result does not keep the separating genes' share; it is zero by default, and when it is not, the
+            // lines do not add up to the stored margin and the ledger says so.
             double leaderMargin = callLeads ? rCall - rOther : rOther - rCall;
             double decision = leaderMargin + 0.0;
             var markers = new List<(MarkerTerm, double)>();
-            foreach (var term in result.MarkerTerms ?? Array.Empty<MarkerTerm>())
+            foreach (var term in terms)
             {
-                if (term == null) continue;
                 decision += term.Contribution;
                 markers.Add((term, callLeads ? term.Contribution : -term.Contribution));
             }
             double towardCall = callLeads ? decision : -decision;
             double markerEvidence = 0.0;
             foreach (var (_, value) in markers) markerEvidence += value;
+            double storedMargin = result.DecisionMargin;
+            bool complete = !double.IsNaN(storedMargin) && Math.Abs(towardCall - storedMargin) <= Tolerance;
 
             return new EvidenceLedger
             {
@@ -74,36 +128,64 @@ namespace SCPBrowser.Services
                 Other = other,
                 ProfileMargin = callLeads ? leaderMargin : -leaderMargin,
                 Markers = markers,
-                MarkerEvidence = markerEvidence,
+                MarkerEvidence = result.MarkerTerms == null && !complete ? double.NaN : markerEvidence,
                 DecisionMargin = towardCall,
+                StoredDecisionMargin = storedMargin,
+                IsComplete = complete,
+                _markerLinesStored = result.MarkerTerms != null,
             };
         }
 
         /// <summary>The ledger on one line, for the diagnostics export (invariant numbers, six decimals).</summary>
-        public string OneLine()
+        public string OneLine() => string.Join("; ", Lines("F6"));
+
+        /// <summary>
+        /// The ledger's lines: the profile margin (or that no runner-up was stored), one line per declared marker, the
+        /// prior, then the decision margin when the lines add up to the stored one, otherwise what is missing.
+        /// </summary>
+        private List<string> Lines(string format)
         {
-            var parts = new List<string> { "profile margin " + Signed(ProfileMargin, "F6") + " against " + Other };
-            foreach (var (term, value) in Markers) parts.Add(MarkerLine(term, value, "F6"));
-            parts.Add("prior: not applied");
-            parts.Add("decision margin " + Signed(DecisionMargin, "F6"));
-            return string.Join("; ", parts);
+            var lines = new List<string>
+            {
+                Other == null ? "no runner-up stored, so no profile margin"
+                              : "profile margin " + Signed(ProfileMargin, format) + " against " + Other
+            };
+            foreach (var (term, value) in Markers) lines.Add(MarkerLine(term, value, format));
+            lines.Add("prior: not applied");
+            if (IsComplete) lines.Add("decision margin " + Signed(DecisionMargin, format));
+            else if (Other != null && double.IsNaN(StoredDecisionMargin))
+                lines.Add("incomplete: no decision margin was stored with this result; reclassify the run to see it");
+            else if (Other != null)
+                lines.Add("incomplete: the stored decision margin is " + Signed(StoredDecisionMargin, format)
+                    + "; evidence not stored with this result accounts for " + Signed(NotStored, format) + " of it"
+                    + (_markerLinesStored ? "" : "; a result saved before marker lines were kept shows them once the run is reclassified"));
+            return lines;
         }
 
         /// <summary>
-        /// The evidence block shown on hover for a result: empty for every method but Profile and when the ledger cannot
-        /// be read; otherwise "Evidence for &lt;call&gt;:" and one indented line per item, four decimals.
+        /// The evidence block shown on hover for a result: empty for every method but Profile and when there is no ledger;
+        /// otherwise "Evidence for &lt;call&gt;:" and one indented line per item, four decimals.
         /// </summary>
         public static string Describe(CellTypePredictionResult result)
         {
             var ledger = For(result);
             if (ledger == null) return "";
             var sb = new StringBuilder();
-            sb.Append("\nEvidence for ").Append(ledger.Call).Append(':');
-            sb.Append("\n   profile margin ").Append(Signed(ledger.ProfileMargin, "F4")).Append(" against ").Append(ledger.Other);
-            foreach (var (term, value) in ledger.Markers) sb.Append("\n   ").Append(MarkerLine(term, value, "F4"));
-            sb.Append("\n   prior: not applied");
-            sb.Append("\n   decision margin ").Append(Signed(ledger.DecisionMargin, "F4"));
+            sb.Append(ledger.Call == null ? "\nEvidence:" : "\nEvidence for " + ledger.Call + ":");
+            foreach (string line in ledger.Lines("F4")) sb.Append("\n   ").Append(line);
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// The diagnostics export's four ledger cells of a result: ProfileMargin, MarkerEvidence, PriorEvidence (blank: no
+        /// prior is applied) and Ledger. A number not known is blank; all four are blank for the other methods.
+        /// </summary>
+        public static string[] ExportCells(CellTypePredictionResult result)
+        {
+            var ledger = For(result);
+            if (ledger == null) return ["", "", "", ""];
+            static string Cell(double value) => double.IsNaN(value) ? "" : Number(value);
+            return [Cell(ledger.ProfileMargin), Cell(ledger.MarkerEvidence), "", ledger.OneLine()];
         }
 
         /// <summary>The value written to the export for a number of the ledger: invariant, round-trip.</summary>
@@ -113,9 +195,9 @@ namespace SCPBrowser.Services
         {
             var m = term.Marker;
             string name = $"{m.Gene} for {m.Class}, {m.Strength}, expected {(m.Direction == MarkerDirection.High ? "high" : "low")}";
-            return term.Outcome == MarkerOutcome.Counted
-                ? name + ": " + Signed(towardCall, format)
-                : name + ": " + OutcomeText(term.Outcome);
+            if (term.Outcome != MarkerOutcome.Counted) return name + ": " + OutcomeText(term.Outcome);
+            return double.IsNaN(towardCall) ? name + ": counted, but no runner-up was stored to sign it toward"
+                                            : name + ": " + Signed(towardCall, format);
         }
 
         private static string OutcomeText(MarkerOutcome outcome) => outcome switch

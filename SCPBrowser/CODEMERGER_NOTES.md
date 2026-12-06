@@ -95,6 +95,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 
 ### Classification and labels
 
+- Compare a stored value with the active one in the form the resolver reads it (ProjectClassificationMethod.StoredRowMethod: a blank method is QScore, case and spaces ignored); comparing the raw text made the classifier treat its own stored rows as another method's and classify a stored project again at open.
 - Resolve a project's classification method in one place (ProjectClassificationMethod): five copies of the setting, else stored method, else default chain had drifted (the selector served marker rows as a method), and a new default must reach only projects with no classifications, never stored ones the old default made.
 - Classify every loaded run (MainWindow.ClassificationData, after negative-control removal); plate, cutoff and exclusion filters decide only what is drawn, or reclassifying with a plate unticked loses that plate's labels.
 - Classification inputs (key markers, priors, exclusions, apply flag) come from the per-project store (ClassificationSettingsStore.CurrentAsync), not from a browser control that loads them only when it is opened.

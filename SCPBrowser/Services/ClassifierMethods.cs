@@ -69,6 +69,15 @@ namespace SCPBrowser.Services
         public static bool ConfidenceThresholdApplies(string method) => Normalize(method, null) != Profile;
 
         /// <summary>
+        /// True when the confidence threshold control applies to this result: for every method whose confidence is a
+        /// probability (<see cref="ConfidenceThresholdApplies(string)"/>), and for a Profile result read on its reference's
+        /// own scale, whose confidence is then the margin percentile of its call, between 0 and 1. A Profile result
+        /// without that scale keeps its raw decision margin, which the control does not measure.
+        /// </summary>
+        public static bool ConfidenceThresholdAppliesTo(CellTypePredictionResult result) =>
+            result != null && (ConfidenceThresholdApplies(result.ScorerMethod) || !double.IsNaN(result.MarginPercentile));
+
+        /// <summary>
         /// False for the Profile method, which applies no prior weights (a prior adjustment of a Profile result was never
         /// computed and is not shown as zero); true for every other method.
         /// </summary>

@@ -12,6 +12,10 @@ Improved ProteinCoverageControl with: axis labels on all panels (adaptive interv
 
 - [2026-03-10 14:57] Plate colors are now centrally managed by PlateFilterControl as the single source of truth. Right-click any plate button to pick a color from a 30-swatch palette. Colors propagate to: (1) PeptideTicControl Explorer scatter plot via PlateColorChanged event -> UpdatePlateColors(), (2) ProteinHistogramControl and ProteinDistributionControl via MainControl.SetPlateColorMap(Dictionary<int, Color>), which both use ToScottPlotColor(plateId) lookups. Colors persist in the project DB as "PlateColors" setting (serialized as EscapedKey=RRGGBB). On project load, RestorePlateColors() feeds saved colors back to PlateFilterControl, then re-pushes to all consumers. The old hardcoded PlateColors hex string arrays in histogram/distribution controls have been removed.
 
+## State Dump Excluded Runs
+
+- [2026-12-05] A view's DescribeState must list as excluded every run it draws as left out, for every reason it draws one so: the protein histogram greys runs below the protein cutoff, excluded by hand and over the contaminant-ratio cutoff, and draws runs above the upper cutoff in red. Its description had left out the contaminant-greyed runs, so the sync check saw them as included while the screen showed them grey.
+
 ## Resize Selection Bug Fix
 
 [2026-03-13] Fixed bug where resizing the window broke checkbox filter styling (grey points reverted to colored, Selected Points tab showed all runs). ROOT CAUSE: RestoreCheckedStates replaced _checkedCellTypes/_checkedBioConditions/_checkedPlates field references with new HashSet instances, but _currentOptions in ScatterPlotControl still held references to the OLD HashSets. On resize, UpdatePlot read stale options showing all items checked. FIX: (1) RestoreCheckedStates now modifies HashSets in place (Clear+Add) instead of replacing references. (2) Added RaiseSelectionChanged centralized gate that checks _suppressSelectionEvents before firing, replacing all 4 direct SelectionChanged?.Invoke calls. (3) Added deferred SelectionChanged event in UpdatePlot with _updateGeneration staleness guard. (4) Removed duplicate deferred UpdateSelectionWithFilters from RefreshChart. (5) Fixed _checkedPlates not being cleared in ScatterPlot_SelectionChanged. LESSON: When HashSet references are shared across objects (options pattern), never replace the field; always modify in place.
@@ -197,6 +201,12 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 - A filter pass must not query the database per selected plate: read the run-to-plate map once before filtering, and invalidate and reread it at every load completion so newly imported runs are found.
 - Do not VACUUM a project file after replacing a reference: it rewrites the whole file, slow on image-bearing projects, and SQLite reuses the freed pages for later writes anyway.
 
+### Caches and indexes
+
+- A cache keyed on a file's path, size and write time can serve another version of the file, since a copy or a restore keeps both: check the content where it is used (the header at a FASTA offset, a hash of the parquet footer) and read through the handle that checked it.
+- Read every setting a cached build depends on once, and use the captured values for the key and the whole build; reading the property again mid-build stores results under a key they do not match.
+- A view that keeps a service across reloads must tell it to drop its caches when it is given a project's files again (ProteinCoverageService.ForgetIndexes in ProteinCoverageControl.Initialize).
+
 ### Concurrency
 
 - Capture classifier, reference, method and marker inputs once before a classification pass is queued and use only those to score, save and cache; a pass overtaken by a newer one must store nothing.
@@ -234,3 +244,6 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 
 - A path gated on a configuration list is dead if nothing fills that list (ColumnMapping.TargetProteinIdentifiers was only ever set empty); live contaminant ratios come from the matrix recomputation in MainWindow.
 - A faster LOESS neighbour search must emit equal-distance neighbours in their original input order, as the stable sort did, or highly variable protein fits and ranks change at the bit level.
+## Explorer Outcome Counts
+
+[2026-12-05] The Explorer's state lists how many cells are shown as Undetermined (below the confidence threshold) and as Unassigned (outside every class of the reference). Those two counts were first taken over every prediction the Explorer holds, while the header's "with cell type predictions" counts only the runs of the data it shows, so with runs filtered out the two outcomes could add up to more than the cells with a prediction. FIX: both counts walk the shown runs (PeptideCountPerFile keys), the header's set. LESSON: a count shown beside other counts takes the same set of runs. The legend and the pie count the selected points, the header and the state dump the shown runs, and the diagnostics export the whole project's predictions.

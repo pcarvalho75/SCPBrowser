@@ -28,6 +28,9 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    // Only for a run that hangs: a run takes under a minute alone and a few minutes on a machine running many suites.
+    private static readonly TimeSpan ChildCeiling = TimeSpan.FromMinutes(30);
+
     [Fact]
     public void EngineReportsTheInputsOfItsEmbeddingAsCopies()
     {
@@ -90,7 +93,7 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
         string before = Hash(project);
         string csv = Path.Combine(folder, "embedding.csv");
 
-        var headless = ChildProcess.Run(HeadlessEmbedExe(), [Path.GetDirectoryName(project)!, csv], TimeSpan.FromMinutes(10));
+        var headless = ChildProcess.Run(HeadlessEmbedExe(), [Path.GetDirectoryName(project)!, csv], ChildCeiling);
         output.WriteLine(headless.Output);
         output.WriteLine(headless.Errors);
         Assert.False(headless.WindowSeen, "HeadlessEmbed showed a window");
@@ -151,7 +154,7 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
         string csv = Path.Combine(folder, "embedding.csv"), pca = Path.Combine(folder, "pca.csv"), settings = Path.Combine(folder, "settings.json");
 
         var run = ChildProcess.Run(HeadlessEmbedExe(),
-            [Path.GetDirectoryName(project)!, csv, "--new-project-defaults", "--pca-out", pca, "--settings-out", settings], TimeSpan.FromMinutes(10));
+            [Path.GetDirectoryName(project)!, csv, "--new-project-defaults", "--pca-out", pca, "--settings-out", settings], ChildCeiling);
         output.WriteLine(run.Output);
         Assert.False(run.WindowSeen, "HeadlessEmbed showed a window");
         Assert.Equal(0, run.ExitCode);
@@ -184,7 +187,7 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
         string project = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "gt2"));
         string csv = Path.Combine(folder, "embedding.csv");
 
-        var run = ChildProcess.Run(HeadlessEmbedExe(), [Path.GetDirectoryName(project)!, csv], TimeSpan.FromMinutes(10));
+        var run = ChildProcess.Run(HeadlessEmbedExe(), [Path.GetDirectoryName(project)!, csv], ChildCeiling);
         output.WriteLine(run.Output);
         Assert.False(run.WindowSeen, "HeadlessEmbed showed a window");
         Assert.Equal(0, run.ExitCode);

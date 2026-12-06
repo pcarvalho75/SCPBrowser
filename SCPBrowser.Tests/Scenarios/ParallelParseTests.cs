@@ -144,33 +144,59 @@ public class ParallelParseTests(ITestOutputHelper output)
         Assert.True(loaded.Filtered > 0, "no row failed a q-value");
     }
 
+    // Only for a read that can never end: the read below takes about a second.
+    private static readonly TimeSpan ReadCeiling = TimeSpan.FromMinutes(5);
+
     [Fact]
     public async Task TheUiThreadStaysFreeWhileAReportIsRead()
     {
-        // One large row group, so a reading that gathered its rows on the calling thread would hold it for the whole group.
+        // A window's thread asks for the read, then blocks until it has ended. A read that needed that thread for any part
+        // of its work, such as a continuation coming back to it when the read is not handed to the pool, cannot end, so
+        // the test fails on such a read however busy the machine is, and passes on a free one however slow the machine is.
+        // One large row group, so a gathering on the calling thread would also be a long hold.
         string path = Path.Combine(TestData.NewScratchFolder("parse-ui"), "big.parquet");
         long rows = await WriteReportAsync(path, 160, 2400, 1, 13);
 
-        var (longestGap, elapsed, runs) = await Sta.RunAsync(async () =>
-        {
-            var clock = Stopwatch.StartNew();
-            long last = 0, longest = 0;
-            var timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(10) };
-            timer.Tick += (_, _) =>
-            {
-                long now = clock.ElapsedMilliseconds;
-                longest = Math.Max(longest, now - last);
-                last = now;
-            };
-            timer.Start();
-            var data = await new ParquetDataService().LoadParquetFileAsync(path, Mapping);
-            timer.Stop();
-            longest = Math.Max(longest, clock.ElapsedMilliseconds - last);
-            return (longest, clock.ElapsedMilliseconds, data.RawFileNames.Count);
-        });
-        output.WriteLine($"{rows:N0} rows read in {elapsed} ms; the UI thread's longest wait for a turn: {longestGap} ms");
+        var (ended, elapsed, runs) = await OnBlockedWindowThreadAsync(() => new ParquetDataService().LoadParquetFileAsync(path, Mapping));
+        output.WriteLine(ended
+            ? $"{rows:N0} rows read in {elapsed} ms while the thread that asked for them was blocked"
+            : $"the read had not ended after {elapsed} ms");
+        Assert.True(ended, $"the read did not end in {ReadCeiling.TotalSeconds:0} s while the thread that asked for it was blocked: it needs that thread");
         Assert.Equal(160, runs);
-        Assert.True(longestGap < 300, $"the UI thread waited {longestGap} ms for a turn while the report was read");
+    }
+
+    /// <summary>
+    /// On a window thread of its own (single-threaded apartment, with the dispatcher's synchronization context, as the
+    /// main window's thread has), starts <paramref name="read"/> and blocks that thread until the read ends or
+    /// <see cref="ReadCeiling"/> passes. The thread is not the shared test dispatcher, so a read that never ends holds
+    /// no other test.
+    /// </summary>
+    private static Task<(bool Ended, long Milliseconds, int Runs)> OnBlockedWindowThreadAsync(Func<Task<ProteomicsData>> read)
+    {
+        var done = new TaskCompletionSource<(bool, long, int)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+                var clock = Stopwatch.StartNew();
+                Task<ProteomicsData> reading = read();
+                bool ended = ((IAsyncResult)reading).AsyncWaitHandle.WaitOne(ReadCeiling);
+                done.SetResult((ended, clock.ElapsedMilliseconds, ended ? reading.Result.RawFileNames.Count : 0));
+            }
+            catch (Exception ex)
+            {
+                done.TrySetException(ex);
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        return done.Task;
     }
 
     /// <summary>

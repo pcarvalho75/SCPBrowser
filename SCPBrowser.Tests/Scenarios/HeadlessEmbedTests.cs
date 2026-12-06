@@ -170,6 +170,30 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
         Assert.All(pcaLines.Skip(2), l => Assert.Equal(components + 1, l.Split(',').Length));
     }
 
+    /// <summary>
+    /// GroundTruth2 on its stored settings, through HeadlessEmbed.exe, gives the coordinates of the release before these
+    /// changes to the last digit: a stored project keeps NIPALS and every other figure-moving change is for new projects
+    /// only. The hash is of the lines "run,umap1,umap2" as written, from the same command at the release's commit
+    /// (93ad975). About half a minute, opt-in.
+    /// </summary>
+    [BenchmarkFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    public void StoredGroundTruth2KeepsTheReleasesCoordinates()
+    {
+        string folder = TestData.NewScratchFolder("headless-release");
+        string project = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "gt2"));
+        string csv = Path.Combine(folder, "embedding.csv");
+
+        var run = ChildProcess.Run(HeadlessEmbedExe(), [Path.GetDirectoryName(project)!, csv], TimeSpan.FromMinutes(10));
+        output.WriteLine(run.Output);
+        Assert.False(run.WindowSeen, "HeadlessEmbed showed a window");
+        Assert.Equal(0, run.ExitCode);
+
+        var lines = File.ReadAllLines(csv).Skip(1).Select(l => l.Split(',')).Select(p => $"{p[0]},{p[^2]},{p[^1]}");
+        string hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', lines))))[..16];
+        Assert.Equal("6EAFA691F01210C0", hash);
+    }
+
     /// <summary>GroundTruth2 as stored, through HeadlessEmbed.exe and through a hidden main window: about a minute, opt-in.</summary>
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]

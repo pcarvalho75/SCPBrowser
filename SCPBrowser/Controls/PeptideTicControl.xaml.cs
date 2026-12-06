@@ -800,6 +800,7 @@ namespace SCPBrowser
             ZScaleCheckBox.IsChecked = s.ZScoreScale;
             ObservedScalingCheckBox.IsChecked = s.ScaleOnObservedValues;
             ObservedCombatCheckBox.IsChecked = s.CombatOnObservedValues;
+            FastPcaCheckBox.IsChecked = s.FastPca;
             ClipMaxTextBox.Text = s.ClipMaxValue.ToString("G", CultureInfo.InvariantCulture);
             PcaComponentsTextBox.Text = s.NumPcaComponents.ToString();
             PcsForUmapTextBox.Text = s.NumPcsForUmap.ToString();
@@ -868,6 +869,7 @@ namespace SCPBrowser
             s.ZScoreScale = ZScaleCheckBox.IsChecked == true;
             s.ScaleOnObservedValues = ObservedScalingCheckBox.IsChecked == true;
             s.CombatOnObservedValues = ObservedCombatCheckBox.IsChecked == true;
+            s.FastPca = FastPcaCheckBox.IsChecked == true;
             s.Normalization = (Models.CellNormalization)ReadComboTag(NormalizationComboBox, (int)s.Normalization);
             s.MissingValues = (Models.MissingValueMode)ReadComboTag(MissingValuesComboBox, (int)s.MissingValues);
             if (double.TryParse(ClipMaxTextBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double clip))

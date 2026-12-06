@@ -208,18 +208,49 @@ public class GramPcaTests(ITestOutputHelper output)
     [Fact]
     public void TheEngineComputesItsPcaThisWay()
     {
-        // The engine's PCA input is complete (missing values are filled), so its result is the Gram one.
+        // The engine's PCA input is complete (missing values are filled), so with Fast PCA its result is the Gram one: a
+        // new project's, and a stored project's once the user turns the setting on. A stored project keeps NIPALS.
         var data = Plot.SyntheticProject.Create(30, 40, seed: 77);
-        var engine = new EmbeddingEngine(new ScatterPlotOptions { DimRedSettings = DimensionReductionSettings.CreateDefaults() }, null, false);
-        var input = engine.PreparePcaInput(data, out _, out _);
-        engine.ComputePca(data);
-        var expected = GramPca.Compute(input, engine.PcaResult!.Scores.GetLength(1));
+        string? warning = null;
+        PcaResult Pca(DimensionReductionSettings settings, out double[,] input)
+        {
+            var engine = new EmbeddingEngine(new ScatterPlotOptions { DimRedSettings = settings }, null, false);
+            input = engine.PreparePcaInput(data, out _, out _);
+            engine.ComputePca(data);
+            warning = engine.PcaConvergenceWarning;
+            return engine.PcaResult!;
+        }
+        void AssertGram(PcaResult result, double[,] input)
+        {
+            Assert.Null(warning);
+            var expected = GramPca.Compute(input, result.Scores.GetLength(1));
+            Assert.All(result.Iterations, i => Assert.Equal(0, i));
+            for (int i = 0; i < 30; i++)
+                for (int h = 0; h < expected.Scores.GetLength(1); h++)
+                    Assert.Equal(expected.Scores[i, h], result.Scores[i, h]);
+        }
 
-        Assert.All(engine.PcaResult.Iterations, i => Assert.Equal(0, i));
-        for (int i = 0; i < 30; i++)
-            for (int h = 0; h < expected.Scores.GetLength(1); h++)
-                Assert.Equal(expected.Scores[i, h], engine.PcaResult.Scores[i, h]);
-        Assert.Null(engine.PcaConvergenceWarning);
+        var stored = Pca(DimensionReductionSettings.CreateDefaults(), out _);
+        Assert.Contains(stored.Iterations, i => i > 0);
+
+        var fresh = Pca(DimensionReductionSettings.NewProjectDefaults(), out var freshInput);
+        AssertGram(fresh, freshInput);
+
+        var turnedOn = DimensionReductionSettings.CreateDefaults();
+        turnedOn.FastPca = true;
+        var storedFast = Pca(turnedOn, out var storedInput);
+        AssertGram(storedFast, storedInput);
+    }
+
+    [Fact]
+    public void FastPcaIsOnForNewProjectsOnlyAndTravelsWithTheSettings()
+    {
+        Assert.False(DimensionReductionSettings.CreateDefaults().FastPca);
+        Assert.True(DimensionReductionSettings.NewProjectDefaults().FastPca);
+        var copy = DimensionReductionSettings.NewProjectDefaults().Clone();
+        Assert.True(copy.FastPca);
+        copy.FastPca = false;
+        Assert.True(DimensionReductionSettings.NewProjectDefaults().DiffersFrom(copy));
     }
 
     // How far loading p is from an eigenvector of the centred matrix's Xt X: |Xt X p - lambda p| / lambda, lambda = |X p|^2.

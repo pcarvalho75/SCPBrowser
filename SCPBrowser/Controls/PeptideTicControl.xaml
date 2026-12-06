@@ -195,6 +195,11 @@
                                      PreviewTextInput="NumericTextBox_PreviewTextInput"
                                      ToolTip="Number of PCA components to extract.&#x0a;Range: 2 to 100. Default: 30.&#x0a;Only the first 2 are plotted; the rest feed UMAP."/>
                         </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <CheckBox x:Name="FastPcaCheckBox" VerticalAlignment="Center" Margin="0,0,6,0"
+                                      ToolTip="Much faster PCA on large projects, with the same components to rounding.&#x0a;Turning it on in an existing project may rearrange its UMAP slightly, so existing projects&#x0a;keep it off and their figures stay as they were until you turn it on.&#x0a;New projects start with this on."/>
+                            <TextBlock Text="Fast PCA" Foreground="#C0C0D0" VerticalAlignment="Center"/>
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <TextBlock Text="PCs for UMAP:" Foreground="#9090A0" VerticalAlignment="Center" Width="90"
                                        ToolTip="How many top PCs to use as input for UMAP.&#x0a;UMAP runs on these PCs instead of raw proteins,&#x0a;which denoises the data dramatically.&#x0a;Typical: 10 to 30. Capped by Components above."/>

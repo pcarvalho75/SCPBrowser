@@ -38,6 +38,12 @@ namespace SCPBrowser
         private HashSet<string> _checkedCellTypes = new HashSet<string>();
         private bool _suppressCheckboxEvents = false;
         private bool _suppressSettingsSave = false;
+        // The confidence thresholds the labels are shown under; the slider shows and saves the one of the scale they are read on.
+        private ConfidenceThresholds _thresholds;
+        private bool _sliderOnPercentile;
+
+        /// <summary>The confidence thresholds the labels are shown under: the share threshold and the Profile margin-percentile one.</summary>
+        public ConfidenceThresholds ConfidenceThresholds => _thresholds;
 
         public event EventHandler CellTypePredictionsRequested;
         public event EventHandler SelectionChangedForBioTessera;
@@ -546,8 +552,9 @@ namespace SCPBrowser
             GuidedEmbeddingCheckBox.Unchecked += (s, e) =>
                 GuidedWeightSlider.IsEnabled = false;
 
-            ConfidenceThresholdSlider.Value = Settings.Default.ClassificationConfidenceThreshold;
-            ConfidenceThresholdLabel.Text = $"{Settings.Default.ClassificationConfidenceThreshold:P0}";
+            _thresholds = ConfidenceThresholds.WithShare(Settings.Default.ClassificationConfidenceThreshold);
+            ConfidenceThresholdSlider.Value = _thresholds.Share;
+            ConfidenceThresholdLabel.Text = ConfidenceThresholds.Format(_thresholds.Share, percentile: false);
             _confidenceSliderDebounce = new SliderDebouncer(
                 ConfidenceThresholdSlider, TimeSpan.FromMilliseconds(250), CommitConfidenceThreshold);
 
@@ -680,17 +687,17 @@ namespace SCPBrowser
         {
             _excludedRunNames = excludedRunNames ?? new HashSet<string>();
             if (_storedPredictions != null && _cellTypePredictions != null)
-                ShowLabels(ConfidenceThresholdSlider.Value);
+                ShowLabels();
         }
 
         /// <summary>
-        /// Derives the labels shown from three inputs, in this order: the stored labels, the confidence threshold (a cell
-        /// below it shown as such, see ConfidenceThresholdView), and the runs not excluded (an excluded run keeps its
-        /// stored label but is not counted).
+        /// Derives the labels shown from three inputs, in this order: the stored labels, the confidence thresholds (a cell
+        /// below the one that acts on it shown as such, see ConfidenceThresholdView), and the runs not excluded (an
+        /// excluded run keeps its stored label but is not counted).
         /// </summary>
-        private void ShowLabels(double threshold)
+        private void ShowLabels()
         {
-            var shown = ConfidenceThresholdView.Apply(_storedPredictions, threshold);
+            var shown = ConfidenceThresholdView.Apply(_storedPredictions, _thresholds);
             _cellTypePredictions = shown?.Where(p => !_excludedRunNames.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value, shown.Comparer);
         }
 
@@ -727,15 +734,12 @@ namespace SCPBrowser
                 if (db != null)
                 {
                     var confStr = await db.GetSettingAsync("ClassificationConfidenceThreshold");
+                    double percentile = await ConfidenceThresholds.ReadPercentileAsync(db);
                     if (!ReferenceEquals(_databaseService, db))
                         return;
-                    if (confStr != null && PersistedNumber.TryRead(confStr, out double conf))
-                    {
-                        _suppressSettingsSave = true;
-                        try { ConfidenceThresholdSlider.Value = conf; }
-                        finally { _suppressSettingsSave = false; }
-                        ConfidenceThresholdLabel.Text = $"{conf:P0}";
-                    }
+                    double share = confStr != null && PersistedNumber.TryRead(confStr, out double conf) ? conf : _thresholds.Share;
+                    _thresholds = new ConfidenceThresholds(share, percentile);
+                    ShowThresholdScale(_storedPredictions);
 
                     // Load any persisted k-means classification so the Selected Points "Cluster" column is populated
                     // on reopen, before the user re-runs k-means.
@@ -1043,8 +1047,11 @@ namespace SCPBrowser
             // starts. The guided weight, with the other embedding settings: the defaults, until the next project's own
             // settings arrive with its database.
             _confidenceSliderDebounce?.Cancel();
-            ConfidenceThresholdSlider.Value = Settings.Default.ClassificationConfidenceThreshold;
-            ConfidenceThresholdLabel.Text = $"{ConfidenceThresholdSlider.Value:P0}";
+            _thresholds = ConfidenceThresholds.WithShare(Settings.Default.ClassificationConfidenceThreshold);
+            _sliderOnPercentile = false;
+            ConfidenceThresholdCaption.Text = ConfidenceThresholds.Caption(false);
+            ConfidenceThresholdSlider.Value = _thresholds.Share;
+            ConfidenceThresholdLabel.Text = ConfidenceThresholds.Format(_thresholds.Share, percentile: false);
             _contaminantCutoffDebounce?.Stop();
             _lastAppliedContaminantCutoff = 1.0;
             _pendingContaminantCutoff = 1.0;
@@ -1112,8 +1119,9 @@ namespace SCPBrowser
         public void SetCellTypePredictions(Dictionary<string, CellTypePredictionResult> predictions, Dictionary<string, Color> colorMap, bool selectCellTypeMode = false)
         {
             _storedPredictions = predictions;
-            ShowLabels(ConfidenceThresholdSlider.Value);
+            ShowLabels();
             _cellTypeColorMap = colorMap;
+            ShowThresholdScale(predictions);
             bool hasPredictions = predictions != null && predictions.Count > 0;
             if (hasPredictions && _classificationFailure != null)
             {
@@ -1191,7 +1199,7 @@ namespace SCPBrowser
                 return;
 
             double threshold = ConfidenceThresholdSlider.Value;
-            ConfidenceThresholdLabel.Text = $"{threshold:P0}";
+            ConfidenceThresholdLabel.Text = ConfidenceThresholds.Format(threshold, _sliderOnPercentile);
 
             if (_suppressSettingsSave)
             {
@@ -1214,41 +1222,58 @@ namespace SCPBrowser
                 return;
 
             double threshold = ConfidenceThresholdSlider.Value;
-            Settings.Default.ClassificationConfidenceThreshold = threshold;
-            Settings.Default.Save();
-            if (_databaseService != null)
-                _ = _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(threshold));
+            if (_sliderOnPercentile)
+            {
+                // The margin-percentile threshold belongs to the project; the share threshold of the other methods stays.
+                if (_databaseService != null)
+                    _ = _databaseService.SetSettingAsync(ConfidenceThresholds.PercentileKey, PersistedNumber.Write(threshold));
+            }
+            else
+            {
+                Settings.Default.ClassificationConfidenceThreshold = threshold;
+                Settings.Default.Save();
+                if (_databaseService != null)
+                    _ = _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(threshold));
+            }
 
             ApplyConfidenceThreshold(threshold);
         }
 
         public void ApplyConfidenceThresholdFromSettings()
         {
-            double threshold = Settings.Default.ClassificationConfidenceThreshold;
-
-            _suppressSettingsSave = true;
-            try
-            {
-                ConfidenceThresholdSlider.Value = threshold;
-            }
-            finally
-            {
-                _suppressSettingsSave = false;
-            }
-
-            ConfidenceThresholdLabel.Text = $"{threshold:P0}";
+            // The Settings dialog sets the share threshold; the slider shows it only when the labels are on that scale.
+            _thresholds = _thresholds with { Share = Settings.Default.ClassificationConfidenceThreshold };
+            ShowThresholdScale(_storedPredictions);
 
             if (_cellTypePredictions == null || _cellTypePredictions.Count == 0)
                 return;
 
-            ApplyConfidenceThreshold(threshold);
+            ApplyConfidenceThreshold(ConfidenceThresholdSlider.Value);
+        }
+
+        /// <summary>
+        /// Shows on the slider the threshold of the scale <paramref name="predictions"/> are read on (the margin percentile
+        /// for Profile results on their reference's scale, the share otherwise) and names that scale. Set from code:
+        /// nothing is saved.
+        /// </summary>
+        private void ShowThresholdScale(Dictionary<string, CellTypePredictionResult>? predictions)
+        {
+            _sliderOnPercentile = ConfidenceThresholds.OnPercentileScale(predictions?.Values);
+            double value = _sliderOnPercentile ? _thresholds.Percentile : _thresholds.Share;
+            ConfidenceThresholdCaption.Text = ConfidenceThresholds.Caption(_sliderOnPercentile);
+            _suppressSettingsSave = true;
+            try { ConfidenceThresholdSlider.Value = value; }
+            finally { _suppressSettingsSave = false; }
+            ConfidenceThresholdLabel.Text = ConfidenceThresholds.Format(value, _sliderOnPercentile);
         }
 
         private void ApplyConfidenceThreshold(double threshold)
         {
+            // The slider's value is the threshold of the scale it shows.
+            _thresholds = _sliderOnPercentile ? _thresholds with { Percentile = threshold } : _thresholds with { Share = threshold };
             // A view derived from the stored labels: the stored results are never relabelled, so a later, lower threshold
             // shows every cell with its classified type again.
-            ShowLabels(threshold);
+            ShowLabels();
 
             var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             if (selectedItem?.Tag?.ToString() == "CellType")

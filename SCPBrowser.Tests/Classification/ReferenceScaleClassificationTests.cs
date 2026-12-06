@@ -199,6 +199,60 @@ public class ReferenceScaleClassificationTests(ITestOutputHelper output)
     }
 
     [DataFact]
+    public async Task OnGroundTruth2ANewProfileClassificationShowsNoUndeterminedAtTheDefaultThresholds()
+    {
+        // A new project's classification against the reference built from the 90 cells. At the default thresholds (a
+        // share threshold of 0.1 for the other methods, the Profile one off) every cell keeps its call, and it is right.
+        var data = GroundTruth2Cells();
+        var referenceRuns = new Dictionary<string, string>(data.BiologicalConditionPerFile);
+        string path = await ProjectAsync(data, referenceRuns);
+
+        var (_, predictions) = await ClassifyAsync(data, path);
+
+        var atDefault = ConfidenceThresholdView.Apply(predictions, ConfidenceThresholds.WithShare(0.1))!;
+        Assert.Equal(90, atDefault.Count);
+        Assert.All(atDefault, kv => Assert.Equal(data.BiologicalConditionPerFile[kv.Key], kv.Value.TopCellType));
+
+        // The Profile threshold raised to 0.1. These cells are in the reference that scores them, so their margins sit
+        // above the held-out margins the scale is made of, and fewer than one in ten fall below it (see the next test
+        // for cells the reference does not hold).
+        var atTenth = ConfidenceThresholdView.Apply(predictions, new ConfidenceThresholds(0.1, 0.1))!;
+        int undetermined = atTenth.Values.Count(p => p.TopCellType == ConfidenceThresholdView.Undetermined);
+        output.WriteLine($"{undetermined} of 90 reference cells Undetermined at a margin-percentile threshold of 0.1");
+        Assert.InRange(undetermined, 0, 9);
+    }
+
+    [DataFact]
+    public async Task OnGroundTruth2AMarginPercentileThresholdOfOneTenthMarksAboutOneCellInTenOfThoseOutsideTheReference()
+    {
+        // Two references, each from half the cells of every class; each scores the other half, which it does not hold.
+        // A known cell outside its reference is shown Undetermined at 0.1 when its margin ranks in the lowest tenth of
+        // its class's held-out margins: about one cell in ten (binomial range over the cells that keep a call).
+        var data = GroundTruth2Cells();
+        int undetermined = 0, called = 0;
+        foreach (int half in new[] { 0, 1 })
+        {
+            var byClass = data.BiologicalConditionPerFile.GroupBy(kv => kv.Value)
+                .SelectMany(g => g.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select((kv, i) => (kv.Key, kv.Value, i)));
+            var referenceRuns = byClass.Where(c => c.i % 2 == half).ToDictionary(c => c.Key, c => c.Value);
+            string path = await ProjectAsync(data, referenceRuns);
+
+            var (_, predictions) = await ClassifyAsync(data, path);
+
+            var outside = predictions.Where(kv => !referenceRuns.ContainsKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            var atDefault = ConfidenceThresholdView.Apply(outside, ConfidenceThresholds.WithShare(0.1))!;
+            Assert.DoesNotContain(atDefault.Values, p => p.TopCellType == ConfidenceThresholdView.Undetermined);
+            var atTenth = ConfidenceThresholdView.Apply(outside, new ConfidenceThresholds(0.1, 0.1))!;
+            called += outside.Values.Count(p => p.TopCellType != CellTypePredictionResult.Unassigned);
+            undetermined += atTenth.Values.Count(p => p.TopCellType == ConfidenceThresholdView.Undetermined);
+        }
+
+        double expected = called * 0.1, sd = Math.Sqrt(called * 0.1 * 0.9);
+        output.WriteLine($"{undetermined} of {called} cells outside the reference (and not Unassigned) Undetermined at 0.1; expected {expected:F1} (sd {sd:F2})");
+        Assert.InRange(undetermined, Math.Max(0, expected - 3.29 * sd), expected + 3.29 * sd);
+    }
+
+    [DataFact]
     public async Task OnGroundTruth2KnownCellsLeftOutOfTheReferenceAreUnassignedAtTheStatedRate()
     {
         // Two references, each from half the cells of every class (9 of 18); each scores the other half, which it does

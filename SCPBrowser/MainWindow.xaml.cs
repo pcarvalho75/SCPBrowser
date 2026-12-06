@@ -3323,10 +3323,10 @@ namespace SCPBrowser
 
         /// <summary>
         /// The project's labels as the Explorer shows them: the session's stored labels under the Explorer's confidence
-        /// threshold (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
+        /// thresholds (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
         /// </summary>
         private Dictionary<string, CellTypePredictionResult>? ShownPredictions =>
-            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
+            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholds);
 
         /// <summary>
         /// As <see cref="ShowPredictions"/>, with the cell types drawn in the colours saved with the project where the user

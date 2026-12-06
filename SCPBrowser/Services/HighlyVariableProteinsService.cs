@@ -290,38 +290,6 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Exports HVP results to a CSV file for visualization (e.g., mean-variance plot).
-        /// Useful for debugging and verifying the LOESS fit.
-        /// </summary>
-        /// <param name="results">Results from FindHighlyVariableProteins</param>
-        /// <param name="filePath">Output CSV file path</param>
-        /// <param name="includeAllProteins">If true, exports all proteins; if false, only HVPs</param>
-        public void ExportToCsv(List<HvpResult> results, string filePath, bool includeAllProteins = true)
-        {
-            if (results == null || results.Count == 0)
-                return;
-
-            var toExport = includeAllProteins ? results : results.Where(r => r.IsHighlyVariable);
-
-            var sb = new StringBuilder();
-            sb.AppendLine("ProteinId,Mean,Variance,VarianceExpected,VarianceStandardized,Rank,IsHighlyVariable,DetectionCount,DetectionRate,Log10Mean,Log10Variance,Log10VarianceExpected");
-
-            foreach (var r in toExport.OrderBy(r => r.Rank))
-            {
-                double log10Mean = r.Mean > 0 ? Math.Log10(r.Mean) : double.NaN;
-                double log10Var = r.Variance > 0 ? Math.Log10(r.Variance) : double.NaN;
-                double log10VarExp = r.VarianceExpected > 0 ? Math.Log10(r.VarianceExpected) : double.NaN;
-
-                sb.AppendLine($"{r.ProteinId},{r.Mean:G6},{r.Variance:G6},{r.VarianceExpected:G6},{r.VarianceStandardized:G6}," +
-                              $"{(r.Rank == int.MaxValue ? "NA" : r.Rank.ToString())},{r.IsHighlyVariable},{r.DetectionCount},{r.DetectionRate:F4}," +
-                              $"{log10Mean:G6},{log10Var:G6},{log10VarExp:G6}");
-            }
-
-            File.WriteAllText(filePath, sb.ToString());
-
-        }
-
-        /// <summary>
         /// Gets a summary of the HVP analysis results.
         /// </summary>
         public string GetSummary(List<HvpResult> results)

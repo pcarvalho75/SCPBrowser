@@ -127,6 +127,7 @@ namespace SCPBrowser.Services
                 ("prior_adjustment", "REAL"),
                 ("parameters", "TEXT"),
                 ("decision_margin", "REAL"),
+                ("margin_percentile", "REAL"),
             })
             {
                 if (columns.Contains(name)) continue;
@@ -177,9 +178,9 @@ namespace SCPBrowser.Services
                             insertCmd.CommandText = @"
                                 INSERT OR REPLACE INTO raw_file_cell_type_classifications
                                 (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method, classified_at,
-                                 marker_coverage, key_marker_adjustment, prior_adjustment, parameters, decision_margin)
+                                 marker_coverage, key_marker_adjustment, prior_adjustment, parameters, decision_margin, margin_percentile)
                                 VALUES (@rawFileId, @cellType, @compositeScore, @spearman, @specificity, @pvalue, @confidence, @scorerMethod, @timestamp,
-                                 @coverage, @markerAdjustment, @priorAdjustment, @parameters, @decisionMargin)";
+                                 @coverage, @markerAdjustment, @priorAdjustment, @parameters, @decisionMargin, @marginPercentile)";
 
                             using var clearScores = connection.CreateCommand();
                             clearScores.CommandText = $"DELETE FROM {ClassScoresTable} WHERE raw_file_id = @rawFileId";
@@ -248,6 +249,8 @@ namespace SCPBrowser.Services
                                 insertCmd.Parameters.AddWithValue("@parameters", (object)parameters ?? DBNull.Value);
                                 // The Profile method's raw decision margin; NULL for every other method (NaN).
                                 insertCmd.Parameters.AddWithValue("@decisionMargin", DbValue(prediction.DecisionMargin));
+                                // Its percentile on the reference's own scale; NULL without one.
+                                insertCmd.Parameters.AddWithValue("@marginPercentile", DbValue(prediction.MarginPercentile));
 
                                 await insertCmd.ExecuteNonQueryAsync();
                                 savedCount++;
@@ -331,6 +334,7 @@ namespace SCPBrowser.Services
                 }
                 bool hasCallValues = columns.Contains("marker_coverage") && columns.Contains("key_marker_adjustment") && columns.Contains("prior_adjustment");
                 bool hasDecisionMargin = columns.Contains("decision_margin");
+                bool hasMarginPercentile = columns.Contains("margin_percentile");
                 bool hasClassScores;
                 using (var exists = connection.CreateCommand())
                 {
@@ -354,6 +358,7 @@ namespace SCPBrowser.Services
                             c.confidence, c.scorer_method, c.raw_file_id
                             {(hasCallValues ? ", c.marker_coverage, c.key_marker_adjustment, c.prior_adjustment" : ", NULL, NULL, NULL")}
                             {(hasDecisionMargin ? ", c.decision_margin" : ", NULL")}
+                            {(hasMarginPercentile ? ", c.margin_percentile" : ", NULL")}
                         FROM raw_file_cell_type_classifications c
                         JOIN raw_files rf ON c.raw_file_id = rf.raw_file_id";
                     using var reader = await command.ExecuteReaderAsync();
@@ -383,6 +388,7 @@ namespace SCPBrowser.Services
                             Confidence = reader.GetDouble(6),
                             ScorerMethod = reader.IsDBNull(7) ? "Standard" : reader.GetString(7),
                             DecisionMargin = reader.IsDBNull(12) ? double.NaN : reader.GetDouble(12),
+                            MarginPercentile = reader.IsDBNull(13) ? double.NaN : reader.GetDouble(13),
                             Scores = new Dictionary<string, CellTypeScore> { { cellType, topScore } }
                         };
                         runOfId[reader.GetInt64(8)] = run;
@@ -425,8 +431,15 @@ namespace SCPBrowser.Services
                 foreach (var (id, scores) in classScores)
                 {
                     var result = predictions[runOfId[id]];
-                    // Only a complete set replaces the call alone: it must hold the stored call.
-                    if (!scores.TryGetValue(result.TopCellType, out var top)) continue;
+                    // Only a complete set replaces the call alone: it must hold the stored call, or for an Unassigned cell
+                    // the class it resembles most (listed first).
+                    if (!scores.TryGetValue(result.TopCellType, out var top))
+                    {
+                        if (!string.Equals(result.TopCellType, CellTypePredictionResult.Unassigned, StringComparison.OrdinalIgnoreCase)
+                            || scores.Count == 0)
+                            continue;
+                        top = scores.Values.First();
+                    }
                     result.Scores = scores;
                     result.TopScore = top;
                 }

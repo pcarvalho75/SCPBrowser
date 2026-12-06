@@ -88,6 +88,12 @@ public class HelpGuideTests
         Assert.Contains("53% of the time (24 of 45", text);
         Assert.Contains("5 of the 6 hand-prepared", text);
         Assert.Contains("Every marked call had the right class", text);
+        // Where the setting is, the hover line in a form true for every n, and the advice the depth result gives.
+        Assert.Contains("in the Explorer's confidence panel beside the slider", text);
+        Assert.Contains("ranks r of N among the reference's own class cells", text);
+        Assert.DoesNotContain("than any of them", text);
+        Assert.Contains("build the reference from cells that span the depths of the cells to be classified", text);
+        Assert.Contains("against 10% for a reference drawn across depths and 4% the other way round", text);
     }
 
     [Fact]

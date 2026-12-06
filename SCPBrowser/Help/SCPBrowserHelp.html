@@ -156,8 +156,9 @@ filtered-view counts.</div>
 <!-- ───────────────────────────── PROJECTS ───────────────────────────── -->
 <h2 id="projects">Projects</h2>
 <p>A project is self-contained: the SQLite database holds plates, runs, quantities, isolation metadata,
-images, classifications and settings, and imported source files are copied into the project's
-<code>imports/</code> folder so the project keeps working if the originals move.</p>
+images, classifications and settings. Imported parquet reports and Excel matrices are copied into the
+project's <code>imports/</code> folder, so the project keeps working if the originals move; a FASTA search
+database is read from where it was when you imported it.</p>
 
 <h3>Opening, reloading, closing</h3>
 <ul>
@@ -168,20 +169,23 @@ images, classifications and settings, and imported source files are copied into 
 </ul>
 
 <div class="warn"><b>If files are missing</b>
-If an imported file is absent from <code>imports/</code> at open time, SCPBrowser tells you exactly which
-ones and marks the window title <b>PARTIAL DATA</b>. Every count, figure and export then reflects only the
-files that loaded. Restore the missing files and press <code>F5</code> — do <i>not</i> re-import, which
-would duplicate runs.</div>
+If an imported file is absent from <code>imports/</code> at open time, SCPBrowser names the missing files (up
+to 15, then how many more) and marks the window title <b>PARTIAL DATA</b>. Every count, figure and export then
+reflects only the files that loaded. Restore the missing files and press <code>F5</code>. Do <i>not</i>
+re-import: an Excel matrix would be added a second time, and a parquet report would ask to replace its first
+import.</div>
 
 <!-- ───────────────────────────── PLATES ───────────────────────────── -->
 <h2 id="plates">Plates &amp; cellenONE integration</h2>
 <p>A plate represents one physical sample carrier. Every MS run belongs to a plate, which is why a plate must
-exist before data can be imported.</p>
+exist before a parquet report can be imported. An Excel gene matrix imported with no plate chosen creates a
+plate named after the file.</p>
 
 <h3>Registering a plate</h3>
 <p><span class="path">Import ▸ Import Plate Metadata…</span> Give the plate a name and, optionally, run date,
-instrument, operator and a description. If you attach a cellenONE isolation run in the same dialog, these
-fields are auto-filled from the run and its cells and images are imported against the new plate.</p>
+instrument, operator and a description. If you attach a cellenONE isolation run in the same dialog, the plate
+name, run date, instrument and operator are filled from the run where you left them empty, and its cells and
+images are imported against the new plate.</p>
 
 <h3>Attaching an isolation run later</h3>
 <p><span class="path">Import ▸ Import cellenONE Run into Existing Plate…</span> for when the isolation data
@@ -189,20 +193,23 @@ arrives after the plate was registered. Choose the target plate — the picker s
 holds — and select the <code>.Run</code> folder containing the <code>*_isolated.xls</code> file.</p>
 
 <div class="note"><b>Safeguards</b>
-Re-importing the same run is deduplicated and reported as such. If the run is already attached to a
-<i>different</i> plate, you are warned before anything is written, because that would create a second copy of
-the same cells. The import is irreversible, so the target plate is worth checking.</div>
+Importing a byte-identical <code>*_isolated.xls</code> onto the same plate again is recognised and reported
+as already imported; a re-exported folder is added again, and the dialog says so. When attaching a run that
+carries a Run ID already attached to a <i>different</i> plate, you are warned before anything is written,
+because that would create a second copy of the same cells. The import is irreversible, so the target plate is
+worth checking.</div>
 
 <h3>What is imported</h3>
 <p>For each dispensed well: drop number, target well, field position, X/Y position, diameter, elongation,
-circularity, transmitted and fluorescence intensity, isolation timestamp, and the cropped transmitted-light
-micrograph (plus fluorescence channels where present).</p>
+circularity, transmitted and fluorescence intensity, isolation timestamp, and the transmitted-light
+micrograph (stored whole, shown as a thumbnail cropped around the cell), with the blue fluorescence channel
+where present.</p>
 
 <!-- ───────────────────────────── DOUBLETS ───────────────────────────── -->
 <h2 id="doublets">Image-based doublet QC</h2>
-<p>Open <span class="path">Utils ▸ Cell Plate Viewer…</span> to inspect an isolation run: the plate layout with
-per-well micrographs, the isolation metadata for a selected well, a gating scatter, and the image-derived cell
-count.</p>
+<p>Open <span class="path">Utils ▸ Cell Plate Viewer…</span> to inspect an isolation run: a grid of
+isolated-cell thumbnails (one tile per drop, in reading order), the isolation metadata for a selected cell, a
+gating scatter, and the image-derived cell count.</p>
 
 <h3>Why the image is necessary</h3>
 <p>Standard proteomic quality metrics — peptide count, signal intensity, coefficient of variation — cannot
@@ -220,12 +227,14 @@ the downstream proteomic filters as well. Only re-segmenting the micrograph reso
 
 <h3>Reviewing and excluding</h3>
 <p>Wells whose image-derived count exceeds one are flagged automatically. For each flagged well you can
-<b>Keep</b>, <b>Discard</b>, or annotate with a note. Discarded wells are excluded from downstream analysis,
-and the exclusion is recorded with the reason <code>cellenONE QC: discarded</code>, so an automated QC
-exclusion stays distinguishable from one made by hand later.</p>
+<b>Keep</b>, <b>Discard</b>, or annotate with a note. These decisions are recorded as annotations and on their
+own change nothing in the analysis. <b>Apply discards ▸ exclusions</b> in the viewer's toolbar excludes the
+discarded cells that are already linked to a run (see <a href="#reconcile">Reconciling</a>), with the reason
+<code>cellenONE QC: discarded</code>, so an automated QC exclusion stays distinguishable from one made by hand
+later.</p>
 
-<p>Because the link is stored in the project, every cell-type assignment remains traceable to the image of the
-cell it came from.</p>
+<p>Once a cell is reconciled to its MS run, the link is stored in the project, so its cell-type assignment is
+traceable to the image of the cell it came from.</p>
 
 <!-- ───────────────────────────── MS DATA ───────────────────────────── -->
 <h2 id="msdata">Importing MS data</h2>
@@ -246,8 +255,9 @@ you what is missing.</p>
 
 <h3>Excel gene matrix</h3>
 <p><span class="path">Import ▸ Excel Gene Matrix…</span> for a gene- or protein-group matrix. Cell type is
-auto-detected from each sample's folder path. Gene-matrix projects have no peptide dimension, so
-peptide-specific columns are hidden rather than filled with a duplicate of the protein count.</p>
+auto-detected from each sample's folder path. Gene-matrix projects have no peptide dimension: each run's
+peptide count is filled with its protein count. The Selected Points grid hides its Peptides column; the other
+Peptides columns show that copied count.</p>
 
 <div class="warn"><b>Formats cannot be mixed</b>
 Parquet and Excel intensities are not comparable, so a project holds one or the other. SCPBrowser refuses the
@@ -403,14 +413,17 @@ labels.</div>
 <!-- ───────────────────────────── CLASSIFICATION ───────────────────────────── -->
 <h2 id="classification">Cell-type classification</h2>
 <p>SCPBrowser compares each cell with a reference: one profile per cell type, made of the median level of each gene
-among the cells of that type that detect it (see <a href="#reference">Reference profiles</a>). The reference is either built from
-labelled runs of your own project or imported as profiles.</p>
+among the cells of that type that detect it (see <a href="#reference">Reference profiles</a>). The reference is built
+from labelled runs of a parquet report, read from a <code>.pref</code> profile file, or made from a TSV cell matrix
+with its metadata; only the first keeps the held-out scale described below.</p>
 
 <h3>Three methods</h3>
-<p>A new project uses the <b>Profile</b> method. Choose another in the <span class="path">Project Browser ▸ Omic
-Profile</span> tab; the project stores it. A project that already holds classifications keeps the method that produced
-them until you classify it again, so a project made with an earlier version keeps QScore or Standard; results from one
-method are never displayed as another's.</p>
+<p>A new project uses the <b>Profile</b> method. To choose another, open the
+<span class="path">Project Browser ▸ Omic Data</span> tab, click a cell type, pick the method in the
+<b>Classification method</b> box ("Profile correlation", "QScore classifier" or "Standard (4-metric)") and press
+<b>Reclassify All Cells</b>; the project stores the method then. A project that already holds classifications keeps
+the method that produced them, also when you classify it again without choosing another, so a project made with an
+earlier version keeps QScore or Standard; results from one method are never displayed as another's.</p>
 
 <table>
   <tr><th>Method</th><th>How it scores a cell</th><th>Use when</th></tr>
@@ -436,9 +449,11 @@ scale of the reference (log2 or linear) does not matter, and gene names match wh
 <h3>What is kept</h3>
 <p>For every cell the project stores the call and, for every class the method scored, all its values: the
 correlation (and for QScore its other three channels, for Standard its specificity, enrichment p-value and coverage).
-A value a method does not compute is stored as empty, never as a zero that could pass for a measurement. Reopening the
-project restores the scores that were stored with the result. New results keep the runner-up and margin where available.
-<span class="path">Export Classification Diagnostics</span> writes one row per cell with every class's score.</p>
+In the per-class scores a value a method does not compute is stored as empty, never as a zero that could pass for a
+measurement, and the export and the hover leave it blank. Reopening the project restores the scores that were stored
+with the result. New results keep the runner-up and margin where available. The diagnostics export (the button beside
+the legend title, tooltip "Export classification diagnostics to TSV") writes one row per cell with every class's
+score.</p>
 
 <h3>Confidence</h3>
 <ul>
@@ -446,8 +461,8 @@ project restores the scores that were stored with the result. New results keep t
   two correlations, after any key-marker evidence). Hovering a cell shows the raw margin alongside the two
   correlations when both are available. See the measured example under <i>Why a cell got its label</i>.</li>
   <li><b>Profile, with a reference built from your project's runs:</b> the confidence is read on the reference's own
-  scale. Each reference cell is scored as a new cell would be, against the reference built without it, and those
-  held-out results are stored with the reference. Where the called class has held-out margins, a cell's margin is
+  scale. Each reference cell is scored as a new cell would be, against the reference built without it (with no key
+  markers or exclusions), and those held-out results are stored with the reference. Where the called class has held-out margins, a cell's margin is
   shown as its <b>margin percentile</b> among those margins, between 0 and 1, followed by the raw margin.
   A class without usable held-out margins, an older reference without a stored scale, or a reference imported as
   profiles shows the raw margin alone.</li>
@@ -467,13 +482,15 @@ cell when p is at or below the cutoff. The cutoff is 1/(n + 1) for fewer than 99
 on. The cutoff is a nominal level for comparable cells of that class. Profile references without held-out
 correlations do not use this test.</p>
 <p>A marked cell keeps its called class and is marked <b>unlike the reference</b>. The hover adds "Unlike the
-reference: less like the reference's own <i>class</i> cells than any of them" with its rank (for example "rank 1 of
-10"); the diagnostics export writes yes in its UnlikeReference column, beside BestClass and MarginPercentile; the
-Explorer's header counts "N unlike the reference"; the legend and the pie count the cell under its class. The mark
+reference: its correlation with <i>class</i> ranks <i>r</i> of <i>N</i> among the reference's own <i>class</i> cells",
+where <i>r</i> is 1 plus the number of held-out correlations at or below the cell's and <i>N</i> is <i>n</i> plus 1;
+the diagnostics export writes yes in its UnlikeReference column (between MarginPercentile and BestClass; blank for
+other cells); the Explorer's header adds "N unlike the reference" after its count of cells with predictions; the
+legend and the pie count the cell under its class, and the Profile threshold acts on it as on any call. The mark
 means the cell does not look like the reference's own cells of its called class, whatever the cause. It can occur for
 a known class and does not establish that the true type is absent.</p>
-<p>The project setting <b>Show cells unlike the reference as Unassigned</b>, beside the classification method selector
-in the Project Browser and off by default, shows marked cells as <code>Unassigned</code> instead, counted under
+<p>The check box <b>Show cells unlike the reference as Unassigned</b>, in the Explorer's confidence panel beside the
+slider, saved with the project and off by default, shows marked cells as <code>Unassigned</code> instead, counted under
 Unassigned in the legend and the pie; the called class stays in the hover and the export. Turn it on when the sample
 may hold cell types the reference does not.</p>
 <div class="note"><b>How often correct calls are marked</b>
@@ -482,6 +499,10 @@ reference cells per class, cells like the reference's own were marked 10% of the
 (100 random splits). Cells shallower than the reference's were marked 53% of the time (24 of 45 against a reference of
 the deeper cells of their class), and 4% the other way. Against a reference of the 90 chip-prepared cells, 5 of the 6
 hand-prepared, almost certainly HeLa cells were marked. Every marked call had the right class.</div>
+<p>So build the reference from cells that span the depths of the cells to be classified. A reference made only of
+the deepest cells marks shallower cells of the same class: 53% on GroundTruth2, against 10% for a reference drawn
+across depths and 4% the other way round. Two depth corrections of the test itself were measured and did not remove
+this.</p>
 
 <h3>Confidence threshold: Undetermined</h3>
 <p>The slider on the Explorer shows cells whose confidence is below the threshold as <code>Undetermined</code> rather
@@ -517,7 +538,7 @@ has not been opened in the session.</p>
 <p>Under the marker count, each key marker is checked against the loaded reference: its level and detection in every
 class, and a red flag when the reference does not place it highest in the class you declared it for (lowest, for
 "expected low"), or does not hold it. For example, on the GroundTruth2 reference VIM for R67 reads "highest of 5",
-while VIM declared for H1975 reads "4th highest of 5, highest in R67".</p>
+while VIM declared for H1975 is flagged because the reference places it highest in R67.</p>
 <p>For QScore and Standard, key markers and priors act as multiplicative adjustments on the scores: they bias the
 ranking and can change the call.</p>
 
@@ -528,7 +549,7 @@ of one small share per gene; a key marker has its own share counted again, as if
 shares with the leading profile (Normal) or 1% (Strong). Off contributes zero. The sign comes from the marker's
 contribution to the difference between the two rank correlations.</p>
 <p>A marker adds nothing, and the cell's explanation says why, when it belongs to neither of the two leading classes,
-when the reference does not hold it, when the reference does not place it higher in its class than in the other
+when neither of their two profiles holds it (the explanation says "not in the reference"), when the reference does not place it higher in its class than in the other
 leading class (lower, for "expected low"), when the cell does not detect it, or when only one class could be scored for
 the cell.</p>
 <p>Together the markers can move the decision by at most a quarter of the distance between the two leading profiles
@@ -547,8 +568,8 @@ prints "prior: not applied".</p>
 
 <h3>Why a cell got its label</h3>
 <p>For the Profile method, hovering a cell in the Explorer shows, under the cell type, the evidence behind the call,
-and <span class="path">Export Classification Diagnostics</span> writes the same numbers in its last four columns
-(ProfileMargin, MarkerEvidence, PriorEvidence, Ledger):</p>
+and the diagnostics export writes the same numbers in its last four columns (ProfileMargin, MarkerEvidence,
+PriorEvidence, Ledger):</p>
 <ul>
   <li><b>profile margin</b>: the call's correlation minus that of the other leading class; negative when a key marker
   turned the call to the class the profile alone placed second;</li>
@@ -599,15 +620,17 @@ cell is ever scored against a reference it contributed to.</p>
 Every fold builds its reference in memory. Results leave only through the files you export.</div>
 
 <h3>Subset stability</h3>
-<p>Each cell is re-classified from random halves of its detected proteins. Agreement with the full-data call
-tells you whether an assignment rests on broad evidence or on a few proteins that happened to be measured.
+<p>Each cell is re-classified from 50 random subsets of its detected proteins, each protein kept with probability
+one half (subsets under 10 proteins are skipped). The share of subset calls that agree with the most frequent one (and,
+in a second figure, with the cell's true label) tells you whether an assignment rests on broad evidence or on a few proteins that happened to be measured.
 This is a different question from confidence: a cell can be assigned correctly with a large margin and still
 be sensitive to which proteins were captured.</p>
 
 <h3>Classification Confidence Map</h3>
 <p><span class="path">Utils ▸ Classification Confidence Map…</span> produces a per-cell by per-class figure with
-a margin plot, using the project's selected classifier and its key markers, exclusions and priors. The heatmap
-is a display of relative scores over the full reference, not a held-out estimate; held-out validation is
+a margin plot, using the project's selected classifier and its key markers, exclusions and priors. Its reference
+is built from the loaded cells' own conditions, each cell included, not the imported reference. The heatmap is a
+display of relative scores (for Profile, the correlation), not a held-out estimate; held-out validation is
 overlaid separately, and cells that could not be evaluated are marked rather than assumed correct.</p>
 
 <!-- ───────────────────────────── DIMRED ───────────────────────────── -->
@@ -749,7 +772,8 @@ omitted.</div>
 <p>To describe an analysis in a manuscript, or repeat it later:</p>
 <ol>
   <li>Export the analysis report — it records the parameters that produced the current figures.</li>
-  <li>Record the classifier method, its applicable confidence threshold, and any key markers, priors or exclusions.</li>
+  <li>Record the classifier method, its applicable confidence threshold, whether cells unlike the reference are
+  shown as Unassigned, and any key markers, priors or exclusions.</li>
   <li>Note the reference profile's origin — proteomic or transcriptomic, and which dataset.</li>
   <li>Keep the UMAP seed if the embedding is shown; with the same seed and settings it reproduces exactly.</li>
   <li>Report the QC thresholds: minimum protein count, contaminant handling, and any excluded cells.</li>
@@ -761,12 +785,15 @@ omitted.</div>
 <h2 id="settings">Settings</h2>
 <p><span class="path">Utils ▸ Settings</span></p>
 <table>
-  <tr><th>Setting</th><th>Default</th><th>Effect</th></tr>
-  <tr><td>Min. proteins per cell</td><td>800</td><td>QC gate; decides which cells enter every analysis and export. Applies to the open session immediately.</td></tr>
-  <tr><td>Classification confidence threshold</td><td>10%</td><td>Applies to QScore, Standard and marker-panel
-  scores. Profile uses the project's separate margin-percentile threshold, off by default.</td></tr>
-  <tr><td>GO p-value cutoff</td><td>0.05</td><td>Significance threshold for enrichment.</td></tr>
-  <tr><td>GO minimum overlap</td><td>2</td><td>Fewest sample genes a term needs to be tested.</td></tr>
+  <tr><th>Setting (as captioned on the page)</th><th>Default</th><th>Effect</th></tr>
+  <tr><td>Min. Proteins per Cell</td><td>800</td><td>QC gate for the cells that enter the profile analyses and
+  exports (the marker-panel classifier reads every run that is not excluded). Saving it updates the Explorer's
+  spinner; the page's own note says it takes effect at the next opening, and that changing
+  "Min. Proteins G." on the Explorer re-filters the open session.</td></tr>
+  <tr><td>Confidence Threshold (Cell Type Classification)</td><td>10%</td><td>Applies to QScore, Standard and
+  marker-panel scores. Profile uses the project's separate margin-percentile threshold, off by default.</td></tr>
+  <tr><td>P-Value Cutoff (GO Enrichment Analysis)</td><td>0.05</td><td>Significance threshold for enrichment.</td></tr>
+  <tr><td>Minimum Overlap (GO Enrichment Analysis)</td><td>2</td><td>Fewest sample genes a term needs to be tested.</td></tr>
 </table>
 
 <!-- ───────────────────────────── MENUS ───────────────────────────── -->
@@ -774,7 +801,7 @@ omitted.</div>
 <table>
   <tr><th>File</th><td>New / Open / Close Project · Reload Project Data (<code>F5</code>) · Exit</td></tr>
   <tr><th>Import</th><td>Import Plate Metadata… · Import cellenONE Run into Existing Plate… · Parquet File… ·
-      Excel Gene Matrix… · Search Database (FASTA)… · Omic Profile…</td></tr>
+      Excel Gene Matrix… · Search Database (FASTA)… · Omic Profile (Transcriptomic / Proteomic)…</td></tr>
   <tr><th>Utils</th><td>GO Database… · Settings · Cell Plate Viewer… · Reconcile Cells ↔ Runs… ·
       Evaluate Classifier… · Classification Confidence Map… · Project Browser ·
       Export to PatternLab (PLP)… · Export Analysis Report… · Clear Cell Type Classifications</td></tr>
@@ -785,25 +812,32 @@ omitted.</div>
 <h2 id="troubleshooting">Troubleshooting</h2>
 
 <h3>The Import button stays disabled</h3>
-<p>The dialog states the reason beneath the button: no plate registered, no file chosen, or runs still missing
-a plate or biological condition. Register a plate first if you have none.</p>
+<p>The dialog states the reason beside the button: no file chosen, no runs found in the file, no plate selected,
+runs still missing a plate or a biological condition, or runs already in this project (delete that import first).
+With no plate registered the dialog does not open: register one with
+<span class="path">Import ▸ Import Plate Metadata…</span> first.</p>
 
 <h3>Colour by Cell Type is greyed out</h3>
-<p>No reference profile is loaded. Use <span class="path">Import ▸ Omic Profile…</span>.</p>
+<p>No reference profile is loaded and the project holds no marker-panel labels. Use
+<span class="path">Import ▸ Omic Profile (Transcriptomic / Proteomic)…</span>, or classify with marker panels.</p>
 
 <h3>The window title says PARTIAL DATA</h3>
 <p>Imported files are missing from <code>imports/</code>. Restore them and press <code>F5</code>. Do not
-re-import — that creates duplicate runs.</p>
+re-import: an Excel matrix would be added a second time, and a parquet report would ask to replace its first
+import.</p>
 
 <h3>Cell types disappeared after importing a reference</h3>
 <p>Expected: the previous assignments came from the reference you replaced and were discarded. Reclassify.</p>
 
 <h3>Cell Plate Viewer is empty</h3>
-<p>The project has no cellenONE data. Attach a run via
-<span class="path">Import ▸ Import cellenONE Run into Existing Plate…</span>.</p>
+<p>The project has no cellenONE run with cells. Attach one via
+<span class="path">Import ▸ Import cellenONE Run into Existing Plate…</span>, or with a new plate via
+<span class="path">Import ▸ Import Plate Metadata…</span> (the viewer's own message names the latter).</p>
 
 <h3>Image exclusions are not affecting the analysis</h3>
-<p>Cells must be linked to their MS runs first — <span class="path">Utils ▸ Reconcile Cells ↔ Runs…</span>.</p>
+<p>Two steps are needed. Cells must be linked to their MS runs first
+(<span class="path">Utils ▸ Reconcile Cells ↔ Runs…</span>), and the discards applied with
+<b>Apply discards ▸ exclusions</b> in the Cell Plate Viewer.</p>
 
 <h3>I excluded a population but the UMAP looks the same</h3>
 <p>Unticking a population greys it; the embedding is deliberately left alone while those cells are still on
@@ -816,8 +850,9 @@ screen. Tick <b>Hide Grey Dots</b> to remove them and recompute without them —
 population, or relax the QC filters.</p>
 
 <h3>Numbers changed after an update</h3>
-<p>Check the analysis report and the plot header: the protein count used, the normalisation and
-missing-value modes, and the HVP state are all stated there. The pre-existing behaviours remain selectable
+<p>Check the analysis report: the protein count used, the normalisation and missing-value modes, and the HVP
+state are all stated there (the plot header states the protein count, the HVP state and the share missing, not
+the two modes). The pre-existing behaviours remain selectable
 (<code>None</code>, <code>Zero</code>, HVP off) if you need to reproduce an earlier figure.</p>
 
 <footer>

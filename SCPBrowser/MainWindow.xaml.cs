@@ -188,6 +188,7 @@ namespace SCPBrowser
 
             // Subscribe to Settings changes
             SettingsDialog.SettingsSaved += (s, args) => PeptideTicTab.ApplyConfidenceThresholdFromSettings();
+            PeptideTicTab.ConfidenceLabelsChanged += (_, _) => _session?.NotifyChanged(SessionChange.View);
 
             _goTermResolver = new GoTermResolver(9606); // Human default
             UpdateWindowTitle();

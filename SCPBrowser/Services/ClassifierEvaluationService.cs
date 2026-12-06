@@ -1909,52 +1909,29 @@ namespace SCPBrowser.Services
             {
                 if ((mask & (1 << m)) == 0) continue;
                 for (int i = 0; i < classCount; i++)
-                    agg[i] += quant ? Math.Log(Math.Max(probs[m][i], 1e-12)) : probs[m][i];
+                    agg[i] += quant ? QuantitativeCellTypeScorer.PoolTerm(probs[m][i]) : probs[m][i];
             }
             int argmax = 0;
             for (int i = 1; i < agg.Length; i++) if (agg[i] > agg[argmax]) argmax = i;
             return argmax;
         }
 
+        /// <summary>
+        /// Each channel's probabilities over <paramref name="classes"/> for one scored cell, computed by the scorer's own
+        /// code: QScore's spread-standardised softmax (a channel without spread counts as uniform here, which leaves
+        /// every comparison as the scorer's skip does), or the Standard predictor's four softmaxes at its temperatures.
+        /// </summary>
         private static double[][] ChannelProbabilities(CellPrediction p, string[] classes, bool quant)
         {
+            if (!quant)
+                return CellTypePredictor.ChannelProbabilities(
+                    classes.Select(c => p.RawMetrics[c][0]).ToList(), classes.Select(c => p.RawMetrics[c][1]).ToList(),
+                    classes.Select(c => p.RawMetrics[c][2]).ToList(), classes.Select(c => p.RawMetrics[c][3]).ToList());
+
             var probs = new double[4][];
-            double[] temps;
-            if (quant)
-            {
-                temps = new double[] { 1, 1, 1, 1 };
-            }
-            else
-            {
-                var specVals = classes.Select(c => p.RawMetrics[c][1]).OrderBy(v => v).ToList();
-                double medianSpec = specVals[specVals.Count / 2];
-                temps = new double[] { 0.1, Math.Max(medianSpec * 0.2, 1.0), 2.0, 0.15 };
-            }
-
             for (int m = 0; m < 4; m++)
-            {
-                double[] raw;
-                if (quant)
-                    raw = classes.Select(c => p.RawMetrics[c][m]).ToArray();
-                else
-                    raw = classes.Select(c => m == 2 ? -Math.Log10(Math.Max(p.RawMetrics[c][2], 1e-300)) : p.RawMetrics[c][m]).ToArray();
-
-                double[] vals;
-                if (quant)
-                {
-                    double mean = raw.Average();
-                    double sd = Math.Sqrt(raw.Sum(v => (v - mean) * (v - mean)) / Math.Max(1, raw.Length - 1));
-                    vals = sd < 1e-12 ? raw.Select(_ => 0.0).ToArray() : raw.Select(v => (v - mean) / sd).ToArray();
-                }
-                else
-                {
-                    vals = raw.Select(v => v / temps[m]).ToArray();
-                }
-
-                double mx = vals.Max();
-                double sum = vals.Sum(v => Math.Exp(v - mx));
-                probs[m] = vals.Select(v => Math.Exp(v - mx) / sum).ToArray();
-            }
+                probs[m] = QuantitativeCellTypeScorer.StandardisedSoftmax(classes.Select(c => p.RawMetrics[c][m]).ToArray(), out _)
+                           ?? Enumerable.Repeat(1.0 / classes.Length, classes.Length).ToArray();
             return probs;
         }
 

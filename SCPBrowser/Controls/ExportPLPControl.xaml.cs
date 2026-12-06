@@ -35,6 +35,9 @@ namespace SCPBrowser
         private Dictionary<string, CellTypePredictionResult> _cellTypePredictions;
         private Dictionary<string, int> _rawFileToPlateId;
         private Dictionary<int, string> _plateIdToName;
+
+        /// <summary>The cohort settings the panel was opened with; the analysis report states them.</summary>
+        internal Models.AnalysisCohort? Cohort { get; set; }
         private Dictionary<string, FastaParserService.ProteinAnnotation> _fastaAnnotations;
         private HashSet<string> _checkedBioConditions;
         private HashSet<string> _checkedCellTypes;
@@ -789,21 +792,17 @@ namespace SCPBrowser
             sb.AppendLine(ReportLine("Biological conditions kept", DescribeSet(_checkedBioConditions)));
             sb.AppendLine(ReportLine("Cell types kept", DescribeSet(_checkedCellTypes)));
             sb.AppendLine(ReportLine("Plates kept", DescribeSet(_checkedPlates)));
-            sb.AppendLine(ReportLine("Manually excluded runs", (_excludedRunNames?.Count ?? 0).ToString(inv)));
-
-            if (_excludedRunNames != null && _excludedRunNames.Count > 0)
-            {
-                foreach (var run in _excludedRunNames.OrderBy(r => r, StringComparer.OrdinalIgnoreCase))
-                    sb.AppendLine("    " + run);
-            }
+            foreach (var (label, value) in Cohort?.ReportLines() ?? [])
+                sb.AppendLine(ReportLine(label, value));
+            foreach (string line in Cohort?.ExclusionLines() ?? [])
+                sb.AppendLine("    " + line);
 
             sb.AppendLine(ReportLine("Selection source", _selectedRunNames != null
                 ? "Explorer selection (filters + lasso, minus exclusions)"
                 : "re-derived from the filter checkboxes (Explorer had not rendered a selection)"));
             sb.AppendLine();
-            sb.AppendLine("    The contaminant-ratio cutoff and the lasso outline are session-only state and are");
-            sb.AppendLine("    not persisted with the project; the run list at the end of this report is the only");
-            sb.AppendLine("    durable record of which cells this selection contained.");
+            sb.AppendLine("    The lasso outline is session-only state and is not saved with the project; the run list");
+            sb.AppendLine("    at the end of this report is the only durable record of which cells this selection contained.");
 
             // --- Negative controls ---
             sb.AppendLine();

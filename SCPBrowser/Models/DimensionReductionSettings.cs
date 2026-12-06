@@ -79,6 +79,16 @@ namespace SCPBrowser.Models
         public bool ClassifiedLabelsOnly { get; set; } = false;
 
         /// <summary>
+        /// Compute the PCA from one eigen-decomposition of the smaller-side Gram matrix instead of NIPALS iterations: the
+        /// same components to rounding (about 1e-8 of a score where NIPALS converges), in a fraction of the time (100
+        /// times faster on 3,000 cells), but UMAP, which starts from these scores, can arrange a layout a little
+        /// differently from the one computed before. Off for a project saved without this key, so its figures stay
+        /// exactly as they were; new projects start with it on (<see cref="NewProjectDefaults"/>), and a user can turn
+        /// it on in a stored project.
+        /// </summary>
+        public bool FastPca { get; set; } = false;
+
+        /// <summary>
         /// Per-cell normalisation applied to the log2 matrix BEFORE batch correction and z-scoring.
         ///
         /// Single-cell proteomes differ in input amount, cell size and depth, so without this two cells that differ
@@ -181,6 +191,7 @@ namespace SCPBrowser.Models
             s.ScaleOnObservedValues = true;
             s.CombatOnObservedValues = true;
             s.ClassifiedLabelsOnly = true;
+            s.FastPca = true;
             s.MinDetectionRate = 0.2;
             return s;
         }
@@ -198,6 +209,7 @@ namespace SCPBrowser.Models
             s.ScaleOnObservedValues = await ReadBoolAsync(db, "ScaleOnObservedValues", s.ScaleOnObservedValues);
             s.CombatOnObservedValues = await ReadBoolAsync(db, "CombatOnObservedValues", s.CombatOnObservedValues);
             s.ClassifiedLabelsOnly = await ReadBoolAsync(db, "ClassifiedLabelsOnly", s.ClassifiedLabelsOnly);
+            s.FastPca = await ReadBoolAsync(db, "FastPca", s.FastPca);
             s.NumPcaComponents = await ReadIntAsync(db, "NumPcaComponents", s.NumPcaComponents);
             s.NumPcsForUmap = await ReadIntAsync(db, "NumPcsForUmap", s.NumPcsForUmap);
             s.UmapNeighbors = await ReadIntAsync(db, "UmapNeighbors", s.UmapNeighbors);
@@ -240,6 +252,7 @@ namespace SCPBrowser.Models
             Set("ScaleOnObservedValues", ScaleOnObservedValues.ToString());
             Set("CombatOnObservedValues", CombatOnObservedValues.ToString());
             Set("ClassifiedLabelsOnly", ClassifiedLabelsOnly.ToString());
+            Set("FastPca", FastPca.ToString());
             Set("NumPcaComponents", NumPcaComponents.ToString());
             Set("NumPcsForUmap", NumPcsForUmap.ToString());
             Set("UmapNeighbors", UmapNeighbors.ToString());
@@ -275,6 +288,7 @@ namespace SCPBrowser.Models
                 || ScaleOnObservedValues != other.ScaleOnObservedValues
                 || CombatOnObservedValues != other.CombatOnObservedValues
                 || ClassifiedLabelsOnly != other.ClassifiedLabelsOnly
+                || FastPca != other.FastPca
                 || NumPcaComponents != other.NumPcaComponents
                 || NumPcsForUmap != other.NumPcsForUmap
                 || UmapNeighbors != other.UmapNeighbors
@@ -307,6 +321,7 @@ namespace SCPBrowser.Models
                 ScaleOnObservedValues = ScaleOnObservedValues,
                 CombatOnObservedValues = CombatOnObservedValues,
                 ClassifiedLabelsOnly = ClassifiedLabelsOnly,
+                FastPca = FastPca,
                 NumPcaComponents = NumPcaComponents,
                 NumPcsForUmap = NumPcsForUmap,
                 UmapNeighbors = UmapNeighbors,

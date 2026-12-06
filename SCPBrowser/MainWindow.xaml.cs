@@ -1795,7 +1795,7 @@ namespace SCPBrowser
                 var priorWeights = classification.PriorWeights;
 
                 var result = await System.Threading.Tasks.Task.Run(() =>
-                    Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights));
+                    Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
 
                 LoadingOverlay.Hide();
                 System.Windows.Input.Mouse.OverrideCursor = null;
@@ -3105,7 +3105,8 @@ namespace SCPBrowser
                     keyMarkers,
                     forceRecompute: recompute,
                     excludedCellTypes,
-                    priorWeights);
+                    priorWeights,
+                    markerOptions: classification.MarkerOptions);
                 // Another project opened while the cells were classified: nothing of this one is written into it.
                 if (!IsCurrent(session))
                     return;
@@ -3224,7 +3225,8 @@ namespace SCPBrowser
                     keyMarkers,
                     forceRecompute: recompute,
                     excludedCellTypes,
-                    priorWeights);
+                    priorWeights,
+                    markerOptions: classification.MarkerOptions);
                 // Another project opened while the cells were classified: nothing of this one is written into it.
                 if (!IsCurrent(session))
                 {
@@ -3742,6 +3744,9 @@ namespace SCPBrowser
             if (!IsCurrent(session))
                 return null;
 
+            // The key markers' strengths and directions, from the same settings the caller read the key markers from.
+            var markerOptions = keyMarkers == null ? null
+                : (await ClassificationSettingsStore.CurrentAsync(session.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser)).MarkerOptions;
             var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                 proteomicsData,
                 session.ReferenceDatabasePath,
@@ -3750,7 +3755,8 @@ namespace SCPBrowser
                 keyMarkers,
                 forceRecompute: true,
                 excludedCellTypes,
-                priorWeights);
+                priorWeights,
+                markerOptions);
 
             await ShowPredictionsAsync(session, predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;

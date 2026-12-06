@@ -2456,7 +2456,7 @@ namespace SCPBrowser
                 // Build CellTypeProfiles from labeled parquet data
                 progressReporter.ReportMessage("Computing expression profiles...");
                 var referenceService = new ReferenceDataService();
-                var parsedData = referenceService.BuildProteomicReference(referenceData, referenceLabels);
+                var parsedData = referenceService.BuildProteomicReferenceWithScale(referenceData, referenceLabels);
 
                 // Write to project DB (same path as TSV flow)
                 progressReporter.ReportMessage("Writing reference to database...");

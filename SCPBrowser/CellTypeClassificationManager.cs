@@ -199,9 +199,9 @@ namespace SCPBrowser
 
             // 0. Resolve the active classification method from the project. An explicit setting always wins; with no
             //    setting, a project that ALREADY has classifications keeps the method that produced them (opening it
-            //    never silently re-runs the classifier) while a project with none defaults to the new Quantitative
-            //    method. Each read is guarded independently so a transient failure of one doesn't lose the other, and
-            //    a confirmed-empty project still gets the intended Quantitative default rather than falling to Standard.
+            //    never silently re-runs the classifier) while a project with none uses the default, Profile
+            //    (ProjectClassificationMethod). Each read is guarded independently so a transient failure of one doesn't
+            //    lose the other.
             string setting = null;
             try { setting = await new Services.ProjectDatabaseService(projectDatabasePath).GetSettingAsync("classification_method", null); }
             catch { /* setting unreadable — try the stored method below */ }
@@ -212,19 +212,13 @@ namespace SCPBrowser
             }
             else
             {
-                string stored = null; bool storedKnown = false;
-                try { stored = await new CellTypeClassificationService(projectDatabasePath).GetStoredScorerMethodAsync(); storedKnown = true; }
-                catch { /* stored method unreadable — leave the current method unchanged (conservative) */ }
+                // The method of the stored classifications (marker assignments do not count: no profile method made
+                // them), QScore for rows that name none, else the default.
+                string resolved = null;
+                try { resolved = await Services.ProjectClassificationMethod.FromStoredAsync(projectDatabasePath); }
+                catch { /* stored method unreadable: leave the current method unchanged (conservative) */ }
 
-                // Marker-based assignments are NOT a profile-classifier result: they are produced by
-                // MarkerClassificationService from user-defined gene panels and carry none of the metrics this
-                // classifier computes. Adopting that tag here would make methodMatches true below and serve the
-                // marker rows as CellTypePredictor output (and export fabricated metric columns for them), so it
-                // is treated as "no profile method stored" and the intended default applies instead.
-                bool storedIsProfileMethod = !string.Equals(stored, Services.MarkerClassificationService.MarkerScorerMethod,
-                                                            StringComparison.OrdinalIgnoreCase);
-
-                if (storedKnown) SetClassificationMethod(storedIsProfileMethod ? (stored ?? "Quantitative") : "Quantitative");
+                if (resolved != null) SetClassificationMethod(resolved);
             }
 
             // 1. Check if already in memory cache — but ONLY if it was computed for THIS import and the active method.

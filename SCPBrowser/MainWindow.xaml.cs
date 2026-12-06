@@ -1707,25 +1707,18 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The classifier this project uses, resolved exactly as the manager and the confidence map do: the explicit
-        /// setting, else the method stored with the classifications, else Quantitative.
+        /// The classifier this project uses, resolved as the classifier resolves it (ProjectClassificationMethod); the
+        /// default method when no project is open or it cannot be read.
         /// </summary>
         private async Task<string> ProjectClassificationMethodAsync()
         {
-            string method = "Quantitative";
             try
             {
                 if (!string.IsNullOrEmpty(_projectReferenceDatabasePath))
-                {
-                    method = await new ProjectDatabaseService(_projectReferenceDatabasePath)
-                        .GetSettingAsync("classification_method", null);
-                    if (string.IsNullOrEmpty(method))
-                        method = await new CellTypeClassificationService(_projectReferenceDatabasePath)
-                            .GetStoredScorerMethodAsync() ?? "Quantitative";
-                }
+                    return await ProjectClassificationMethod.ResolveAsync(_projectReferenceDatabasePath);
             }
-            catch { method = "Quantitative"; }
-            return method;
+            catch { /* unreadable: the default below */ }
+            return ProjectClassificationMethod.Default;
         }
 
         /// <summary>
@@ -1773,17 +1766,8 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Scoring cells and running held-out validation…");
                 LoadingOverlay.Show();
 
-                // Resolve the method exactly as the classifier manager does: explicit setting → stored method →
-                // Quantitative, so the figure matches what the app actually classifies with.
-                string method = "Quantitative";
-                if (!string.IsNullOrEmpty(_projectReferenceDatabasePath))
-                {
-                    method = await new ProjectDatabaseService(_projectReferenceDatabasePath)
-                        .GetSettingAsync("classification_method", null);
-                    if (string.IsNullOrEmpty(method))
-                        method = await new CellTypeClassificationService(_projectReferenceDatabasePath)
-                            .GetStoredScorerMethodAsync() ?? "Quantitative";
-                }
+                // The method the classifier uses, so the figure matches what the app actually classifies with.
+                string method = await ProjectClassificationMethodAsync();
 
                 // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
                 // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
@@ -3737,9 +3721,12 @@ namespace SCPBrowser
                 return null;
 
             // Persist the selected classifier method to the SAME database the manager reads it from, so its
-            // recompute below uses the chosen method.
+            // recompute below uses the chosen method. A reclassify that names none keeps the project's own.
+            method ??= await ProjectClassificationMethod.ResolveAsync(session.ReferenceDatabasePath);
+            if (!IsCurrent(session))
+                return null;
             await new ProjectDatabaseService(session.ReferenceDatabasePath)
-                .SetSettingAsync("classification_method", method ?? "Quantitative");
+                .SetSettingAsync(ProjectClassificationMethod.Setting, method);
             if (!IsCurrent(session))
                 return null;
 

@@ -430,14 +430,13 @@ namespace SCPBrowser
                 }
                 await OmicBrowser.LoadDataAsync(databasePath);
 
-                // Reflect the project's active classification method in the selector, mirroring the manager's
-                // resolution: an explicit setting wins; otherwise a project WITH existing classifications keeps the
-                // method that produced them, and one with none defaults to Quantitative.
+                // Reflect the project's active classification method in the selector, resolved as the classifier
+                // resolves it (ProjectClassificationMethod).
                 try
                 {
-                    string method = await service.GetSettingAsync("classification_method", null);
-                    if (string.IsNullOrEmpty(method))
-                        method = await new CellTypeClassificationService(databasePath).GetStoredScorerMethodAsync() ?? "Quantitative";
+                    string method = await ProjectClassificationMethod.ResolveAsync(databasePath);
+                    if (binding != _binding)
+                        return;   // another project was bound while the method was read
                     OmicBrowser.SetSelectedClassificationMethod(method);
                 }
                 catch { /* leave the selector at its default */ }

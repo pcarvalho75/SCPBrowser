@@ -1098,7 +1098,7 @@ namespace SCPBrowser
         /// selector included — is rebuilt every time a cell type is picked; without this field the rebuilt
         /// selector reverts to "Quantitative" and the next reclassify silently switches a Standard project.
         /// </summary>
-        private string _classificationMethod = "Quantitative";
+        private string _classificationMethod = ProjectClassificationMethod.Default;
 
         /// <summary>The classifier method currently selected ("Profile", "Quantitative" or "Standard").</summary>
         public string SelectedClassificationMethod =>
@@ -1541,8 +1541,11 @@ namespace SCPBrowser
     {
         public bool ApplyKeyMarkers { get; set; }
         public Dictionary<string, double> PriorWeights { get; set; }
-        /// <summary>Selected classifier method to persist and apply ("Quantitative" / "Standard").</summary>
-        public string ClassificationMethod { get; set; } = "Quantitative";
+        /// <summary>
+        /// Selected classifier method to persist and apply ("Profile", "Quantitative" or "Standard"); null keeps the
+        /// project's own method (ProjectClassificationMethod).
+        /// </summary>
+        public string ClassificationMethod { get; set; }
     }
 
     public class CellTypeExclusionsChangedEventArgs : EventArgs

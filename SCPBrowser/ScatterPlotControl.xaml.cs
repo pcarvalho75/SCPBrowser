@@ -1226,6 +1226,14 @@ namespace SCPBrowser
             RunsWithoutFiniteTotalIntensity = ticValues.Count(v => !double.IsFinite(v));
             var axisTicValues = ticValues.Select(v => double.IsFinite(v) ? v : 0).ToList();
 
+            // No run to place (no total intensity above zero): an empty frame that says why, with no point, so the
+            // selection told after it is empty.
+            if (!ticValues.Any(v => double.IsFinite(v) && v > 0))
+            {
+                _plotRenderer.DrawMessageFrame(PlotCanvas, canvasWidth, canvasHeight, "No run has a total intensity above zero to place on these axes");
+                return;
+            }
+
             _plotRenderer.IsGeneMatrix = data.IsGeneMatrix;
             _plotRenderer.CalculateAxisRanges(peptideCounts, axisTicValues, options.UseLogLog);
             _viewTransform = _plotRenderer.CreateTransform(canvasWidth, canvasHeight);

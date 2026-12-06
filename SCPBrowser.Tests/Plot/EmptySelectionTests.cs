@@ -94,6 +94,21 @@ namespace SCPBrowser.Tests.Plot
         }
 
         [Fact]
+        public void ACompletedFirstPeptideTicDrawWhereNoRunHasAFiniteTotalIntensity_TellsAnEmptySelection()
+        {
+            var data = SyntheticProject.Create(6, 8, seed: 396);
+            foreach (string run in data.RawFileNames)
+                data.TotalIonCurrentPerFile[run] = double.NaN;
+            var (plot, told) = NewPlot();
+
+            Sta.Run(() => plot.UpdatePlot(data, PeptideTic));
+            Sta.WaitForIdle();
+
+            Assert.Empty(Sta.Run(() => plot.DataPoints.ToArray()));
+            Assert.Empty(Assert.Single(told));
+        }
+
+        [Fact]
         public void ADrawSkippedForWantOfSize_TellsNothing_SoTheSelectionStands()
         {
             var data = SyntheticProject.Create(12, 8, seed: 393);

@@ -222,7 +222,10 @@ namespace SCPBrowser.Services
                                     continue;
                                 }
 
-                                string cellType = prediction.TopCellType ?? "Undetermined";
+                                // A run with nothing to score has no call. It is stored empty (the column holds no NULL) and
+                                // read back as no call, as the session shows it; never as Undetermined, a label under the
+                                // confidence threshold that the view alone gives.
+                                string cellType = prediction.TopCellType ?? "";
                                 double compositeScore = 0.0, spearman = 0.0, specificity = 0.0, pvalue = 1.0;
 
                                 if (prediction.TopScore != null)
@@ -366,7 +369,8 @@ namespace SCPBrowser.Services
                     {
                         string run = reader.GetString(0);
                         if (predictions.ContainsKey(run)) continue;
-                        string cellType = reader.GetString(1);
+                        string? cellType = reader.GetString(1);
+                        if (cellType.Length == 0) cellType = null;   // a run stored without a call
                         var topScore = new CellTypeScore
                         {
                             CompositeScore = reader.GetDouble(2),
@@ -384,12 +388,12 @@ namespace SCPBrowser.Services
                         predictions[run] = new CellTypePredictionResult
                         {
                             TopCellType = cellType,
-                            TopScore = topScore,
+                            TopScore = cellType == null ? null : topScore,
                             Confidence = reader.GetDouble(6),
                             ScorerMethod = reader.IsDBNull(7) ? "Standard" : reader.GetString(7),
                             DecisionMargin = reader.IsDBNull(12) ? double.NaN : reader.GetDouble(12),
                             MarginPercentile = reader.IsDBNull(13) ? double.NaN : reader.GetDouble(13),
-                            Scores = new Dictionary<string, CellTypeScore> { { cellType, topScore } }
+                            Scores = cellType == null ? new Dictionary<string, CellTypeScore>() : new Dictionary<string, CellTypeScore> { { cellType, topScore } }
                         };
                         runOfId[reader.GetInt64(8)] = run;
                     }
@@ -431,6 +435,11 @@ namespace SCPBrowser.Services
                 foreach (var (id, scores) in classScores)
                 {
                     var result = predictions[runOfId[id]];
+                    if (result.TopCellType == null)
+                    {
+                        result.Scores = scores;   // no call: the classes are kept as listed, none of them called
+                        continue;
+                    }
                     // Only a complete set replaces the call alone: it must hold the stored call, or for an Unassigned cell
                     // the class it resembles most (listed first).
                     if (!scores.TryGetValue(result.TopCellType, out var top))

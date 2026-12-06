@@ -38,6 +38,12 @@ namespace SCPBrowser
 
         /// <summary>The cohort settings the panel was opened with; the analysis report states them.</summary>
         internal Models.AnalysisCohort? Cohort { get; set; }
+
+        /// <summary>
+        /// The confidence thresholds that made the labels the panel was given, so that the report states the one that
+        /// acted on them. Null when the caller gave none: the report then prints the saved share threshold, as before.
+        /// </summary>
+        internal ConfidenceThresholds? Thresholds { get; set; }
         private Dictionary<string, FastaParserService.ProteinAnnotation> _fastaAnnotations;
         private HashSet<string> _checkedBioConditions;
         private HashSet<string> _checkedCellTypes;
@@ -697,6 +703,45 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The report's statement of the confidence threshold that acted on <paramref name="labels"/>, one line per scale
+        /// among them (each once, in this order): the margin percentile for Profile labels read on their reference's
+        /// scale, the share across classes for QScore, Standard and marker labels, and none for Profile labels that keep
+        /// their raw decision margin. With no labels, both thresholds and their scales.
+        /// </summary>
+        public static IReadOnlyList<string> ThresholdLines(ConfidenceThresholds thresholds, IEnumerable<CellTypePredictionResult?> labels)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            string percentile = thresholds.Percentile.ToString("0.###", inv) + (thresholds.Percentile <= 0 ? " (off)" : "")
+                + " on the margin percentile (Profile labels, read on their reference's scale)";
+            string share = thresholds.Share.ToString("0.###", inv) + " as a share across classes (QScore, Standard and marker labels)";
+            const string none = "none (Profile labels that keep their raw decision margin)";
+
+            bool onPercentile = false, onShare = false, onNone = false;
+            foreach (var label in labels)
+            {
+                if (label == null)
+                    continue;
+                if (!ClassifierMethods.ConfidenceThresholdAppliesTo(label))
+                    onNone = true;
+                else if (ClassifierMethods.ConfidenceThresholdApplies(label.ScorerMethod))
+                    onShare = true;
+                else
+                    onPercentile = true;
+            }
+
+            var lines = new List<string>();
+            if (onPercentile) lines.Add(percentile);
+            if (onShare) lines.Add(share);
+            if (onNone) lines.Add(none);
+            if (lines.Count == 0)
+            {
+                lines.Add(percentile);
+                lines.Add(share);
+            }
+            return lines;
+        }
+
+        /// <summary>
         /// Builds the plain-text provenance block shared by the report file and the PLP sidecar.
         /// </summary>
         private async Task<string> BuildAnalysisReportAsync()
@@ -873,7 +918,13 @@ namespace SCPBrowser
 
             sb.AppendLine(ReportLine("Classifier method", classificationMethod));
 
-            if (db != null)
+            if (Thresholds is ConfidenceThresholds thresholds)
+            {
+                var labels = selectedRuns.Select(run => _cellTypePredictions != null && _cellTypePredictions.TryGetValue(run, out var p) ? p : null);
+                foreach (string line in ThresholdLines(thresholds, labels))
+                    sb.AppendLine(ReportLine("Confidence threshold", line));
+            }
+            else if (db != null)
                 sb.AppendLine(ReportLine("Confidence threshold", await ReadSettingAsync(db, "ClassificationConfidenceThreshold")));
 
             int classifiedInSelection = selectedRuns.Count(r =>

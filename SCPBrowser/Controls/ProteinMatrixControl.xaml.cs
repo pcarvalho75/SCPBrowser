@@ -22,7 +22,14 @@ namespace SCPBrowser
         private Dictionary<string, Color> _bioConditionHeaderColors;
         private DataTable _fullDataTable;
         private Dictionary<string, FastaParserService.ProteinAnnotation> _proteinAnnotations;
+        // The contaminants in use: the set saved in the project, which the Explorer and the analyses read
+        // (ContaminantIds). It changes only when Apply Contaminants has saved a new set.
         private HashSet<string> _contaminantIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // The contaminants as ticked in the grid: the set in use with the edits not applied yet. Every tick (the
+        // checkbox, the context menu, the toolbar, a list) edits this draft; Apply saves it. It is kept when a save
+        // fails, so the user can apply it again, and through rebuilds of the same project.
+        private HashSet<string> _draftContaminantIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private string _projectDbPath;
 
         /// <summary>
@@ -31,7 +38,8 @@ namespace SCPBrowser
         public event EventHandler ContaminantsUpdated;
 
         /// <summary>
-        /// Currently applied contaminant identifiers (protein group strings).
+        /// The contaminants in use: the protein groups saved in the project as contaminants. Ticks not applied yet are
+        /// not in it.
         /// </summary>
         public HashSet<string> ContaminantIds => _contaminantIds;
 
@@ -86,6 +94,12 @@ namespace SCPBrowser
 
         /// <summary>True when the session followed has new data the matrix has not been built from yet.</summary>
         public bool IsBehindSession => _sessionSync.IsBehind;
+
+        /// <summary>
+        /// Builds the matrix again now from the content it follows (the same data and rows as every other build), for a
+        /// change the session does not count, such as annotations imported from a FASTA file.
+        /// </summary>
+        public void RebuildFromSession() => _sessionSync.Refresh();
 
         private void RefreshFromSession()
         {
@@ -173,6 +187,7 @@ namespace SCPBrowser
             _fullDataTable = null;
             _proteinAnnotations = null;
             _contaminantIds.Clear();
+            _draftContaminantIds.Clear();
             _projectDbPath = null;
             ProteinMatrixGrid.ItemsSource = null;
             ProteinMatrixGrid.Columns.Clear();
@@ -193,6 +208,7 @@ namespace SCPBrowser
             state.Facts["behind"] = _sessionSync.IsBehind ? "true" : "false";
             state.Facts["proteinRows"] = (_fullDataTable?.Rows.Count ?? 0).ToString(inv);
             state.Facts["contaminantsMarked"] = _contaminantIds.Count.ToString(inv);
+            state.Facts["contaminantChangesPending"] = PendingContaminantChanges().ToString(inv);
             state.Facts["selectedRows"] = (ProteinMatrixGrid?.SelectedItems.Count ?? 0).ToString(inv);
             if (_currentData == null)
                 return state;
@@ -208,6 +224,7 @@ namespace SCPBrowser
         /// </summary>
         public async Task LoadProteinAnnotationsAsync(string projectDbPath)
         {
+            bool sameProject = string.Equals(_projectDbPath, projectDbPath, StringComparison.OrdinalIgnoreCase);
             _projectDbPath = projectDbPath;
 
             try
@@ -233,6 +250,11 @@ namespace SCPBrowser
             {
                 System.Diagnostics.Debug.WriteLine($"[ProteinMatrixControl load contaminants] {ex}");
             }
+
+            // A project opened starts from its saved set; read again for the same project (after a FASTA import), the
+            // ticks not applied yet stay.
+            if (!sameProject)
+                _draftContaminantIds = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
         }
 
         /// <summary>Condition colours by name, from the Explorer's condition legend; header backgrounds are these colours lightened, so header text stays readable.</summary>
@@ -366,7 +388,7 @@ namespace SCPBrowser
             foreach (var protein in _currentData.ProteinQuantMatrix.Keys.OrderBy(p => p))
             {
                 var row = _fullDataTable.NewRow();
-                row["Contaminant"] = _contaminantIds.Contains(protein);
+                row["Contaminant"] = _draftContaminantIds.Contains(protein);
                 row["Protein Group"] = protein;
                 row["Description"] = GetProteinDescription(protein);
                 row["Gene"] = GetProteinGene(protein);
@@ -653,49 +675,71 @@ namespace SCPBrowser
                 rowView["Contaminant"] = mark;
 
                 if (mark)
-                    _contaminantIds.Add(proteinGroup);
+                    _draftContaminantIds.Add(proteinGroup);
                 else
-                    _contaminantIds.Remove(proteinGroup);
+                    _draftContaminantIds.Remove(proteinGroup);
             }
 
             ProteinMatrixGrid.Items.Refresh();
             UpdateContaminantStatusText();
         }
 
-        private async void ApplyContaminantsButton_Click(object sender, RoutedEventArgs e)
+        private async void ApplyContaminantsButton_Click(object sender, RoutedEventArgs e) => await ApplyContaminantsAsync();
+
+        /// <summary>
+        /// Applies the contaminants marked in the matrix (Apply Contaminants): saves them in the project, takes them out
+        /// of the data and raises <see cref="ContaminantsUpdated"/>.
+        /// </summary>
+        public async Task ApplyContaminantsAsync()
         {
-            // Sync _contaminantIds from the current DataTable checkbox state
-            _contaminantIds.Clear();
+            // The set to apply is the draft: the contaminants in use with the ticks made since. A ticked row adds its
+            // protein, an unticked row takes it out, and a contaminant with no row in the matrix stays. Building the set
+            // from the rows alone lost every saved contaminant without a row.
+            var toApply = new HashSet<string>(_draftContaminantIds, StringComparer.OrdinalIgnoreCase);
             if (_fullDataTable != null)
             {
                 foreach (DataRow row in _fullDataTable.Rows)
                 {
+                    string proteinGroup = row["Protein Group"].ToString();
                     if (row["Contaminant"] is bool isContaminant && isContaminant)
-                    {
-                        _contaminantIds.Add(row["Protein Group"].ToString());
-                    }
+                        toApply.Add(proteinGroup);
+                    else
+                        toApply.Remove(proteinGroup);
                 }
             }
+
+            _draftContaminantIds = toApply;
+
+            // Saved first. The matrix, the Explorer and the analyses take the set only once the project holds it: a save
+            // that fails (its write rolled back) leaves them, and the next opening of the project, on the set saved
+            // before. The draft is kept, ticked in the grid and counted as not applied, to apply again.
+            if (!string.IsNullOrEmpty(_projectDbPath))
+            {
+                try
+                {
+                    await new ProjectDatabaseService(_projectDbPath).SaveContaminantsAsync(toApply);
+                }
+                catch (Exception ex)
+                {
+                    UpdateContaminantStatusText();
+                    MessageBox.Show(
+                        $"The contaminants could not be saved in the project:\n\n{ex.Message}\n\n" +
+                        "Nothing was applied: the contaminants saved before are still the ones in use. " +
+                        "Your changes are kept in the matrix, to apply again.",
+                        "Apply Contaminants", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+            }
+
+            // In place: the set is read through ContaminantIds.
+            _contaminantIds.Clear();
+            _contaminantIds.UnionWith(toApply);
+            _draftContaminantIds = new HashSet<string>(toApply, StringComparer.OrdinalIgnoreCase);
 
             // Propagate contaminant IDs to ProteomicsData so DataFilterService can exclude them
             if (_currentData != null)
             {
                 _currentData.ContaminantIds = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
-            }
-
-            // Persist to database
-            if (!string.IsNullOrEmpty(_projectDbPath))
-            {
-                try
-                {
-                    var dbService = new ProjectDatabaseService(_projectDbPath);
-                    await dbService.SaveContaminantsAsync(_contaminantIds);
-
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[ProteinMatrixControl save contaminants] {ex}");
-                }
             }
 
             SearchTextBox.Text = string.Empty;
@@ -732,9 +776,9 @@ namespace SCPBrowser
                 rowView["Contaminant"] = mark;
 
                 if (mark)
-                    _contaminantIds.Add(proteinGroup);
+                    _draftContaminantIds.Add(proteinGroup);
                 else
-                    _contaminantIds.Remove(proteinGroup);
+                    _draftContaminantIds.Remove(proteinGroup);
 
                 // Also update the full table
                 foreach (DataRow fullRow in _fullDataTable.Rows)
@@ -886,7 +930,7 @@ namespace SCPBrowser
             foreach (var row in matched)
             {
                 row["Contaminant"] = true;
-                _contaminantIds.Add(row["Protein Group"].ToString());
+                _draftContaminantIds.Add(row["Protein Group"].ToString());
             }
 
             ProteinMatrixGrid.Items.Refresh();
@@ -929,9 +973,9 @@ namespace SCPBrowser
                     isChecked = cb.IsChecked == true;
 
                 if (isChecked)
-                    _contaminantIds.Add(proteinGroup);
+                    _draftContaminantIds.Add(proteinGroup);
                 else
-                    _contaminantIds.Remove(proteinGroup);
+                    _draftContaminantIds.Remove(proteinGroup);
 
                 // Sync to full table
                 foreach (DataRow fullRow in _fullDataTable.Rows)
@@ -943,6 +987,10 @@ namespace SCPBrowser
                     }
                 }
 
+                // The status line says at once that a change is pending; the grid's commit and redraw wait until the edit
+                // has ended.
+                UpdateContaminantStatusText();
+
                 // Defer visual refresh until after commit
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -952,6 +1000,10 @@ namespace SCPBrowser
                 }), System.Windows.Threading.DispatcherPriority.Background);
             }
         }
+
+        /// <summary>The proteins ticked or unticked in the grid since the contaminants in use were saved.</summary>
+        private int PendingContaminantChanges() =>
+            _draftContaminantIds.Count(id => !_contaminantIds.Contains(id)) + _contaminantIds.Count(id => !_draftContaminantIds.Contains(id));
 
         private void UpdateContaminantStatusText()
         {
@@ -965,6 +1017,9 @@ namespace SCPBrowser
             string contaminantInfo = contaminantCount > 0
                 ? $" | {contaminantCount} contaminants marked"
                 : " | no contaminants marked - contaminant-ratio QC inactive (right-click a row to mark a list)";
+            int pending = PendingContaminantChanges();
+            if (pending > 0)
+                contaminantInfo += $" | {pending} contaminant change{(pending == 1 ? "" : "s")} not applied (Apply Contaminants)";
             StatusText.Text = $"Displaying {_fullDataTable?.DefaultView.Count ?? 0} proteins across {_currentData?.RawFileNames.Count ?? 0} raw files{hvpInfo}{contaminantInfo}";
         }
 
@@ -1082,10 +1137,10 @@ namespace SCPBrowser
         {
             e.Row.Header = (e.Row.GetIndex() + 1).ToString();
 
-            if (_contaminantIds.Count > 0 && e.Row.Item is DataRowView rowView)
+            if (_draftContaminantIds.Count > 0 && e.Row.Item is DataRowView rowView)
             {
                 string proteinGroup = rowView["Protein Group"]?.ToString() ?? "";
-                bool isContaminant = _contaminantIds.Contains(proteinGroup);
+                bool isContaminant = _draftContaminantIds.Contains(proteinGroup);
 
                 if (isContaminant)
                 {

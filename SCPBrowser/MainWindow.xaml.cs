@@ -985,7 +985,9 @@ namespace SCPBrowser
                 if (proteins.Count == 0)
                 {
                     MessageBox.Show(
-                        selectedRuns != null && selectedRuns.Count > 0
+                        selectedRuns is { Count: 0 }
+                            ? "No run is selected in the Explorer, so there is nothing to map. Tick a class in its legend and try again."
+                            : selectedRuns != null
                             ? $"None of the {selectedRuns.Count} selected run(s) contributed any proteins, so there is " +
                               "nothing to map. Widen the Explorer selection or relax the filters and try again."
                             : "The current filters leave no proteins to map. Relax the protein-count cutoff or the " +
@@ -2106,7 +2108,9 @@ namespace SCPBrowser
 
             // Gather all data needed by the export control
             var excludedRuns = await _parquetService.GetExcludedRunNamesAsync();
-            var cellTypePredictions = ShownPredictions;
+            // The thresholds are read once: they make the labels handed to the panel, and its report states them.
+            var thresholds = PeptideTicTab.ConfidenceThresholds;
+            var cellTypePredictions = ConfidenceThresholdView.Apply(_session?.Predictions, thresholds);
             var rawFileToPlateId = _dataFilterService?.RawFileToPlateId;
             var plateIdToName = _dataFilterService?.PlateIdToName;
 
@@ -2143,6 +2147,7 @@ namespace SCPBrowser
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
                 MainControlTab.BackgroundRemoval);
             ExportPLPControl.Cohort = DescribeAnalysisCohort();   // what the panel's report states about its runs
+            ExportPLPControl.Thresholds = thresholds;              // and the thresholds that made its labels
             return true;
         }
 
@@ -2871,8 +2876,9 @@ namespace SCPBrowser
 
         /// <summary>
         /// What the Protein Matrix shows after a load: the runs the filter pass keeps, with every protein row the loaded
-        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps them, because it is
-        /// where a contaminant is unmarked.
+        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps every contaminant of
+        /// the loaded data, because it is where a contaminant is unmarked: also one that no kept run detects (its runs
+        /// filtered out by a plate, a cutoff or the contaminant cutoff itself), with empty cells.
         /// </summary>
         private ProteomicsData ProteinMatrixData()
         {
@@ -2885,9 +2891,7 @@ namespace SCPBrowser
             {
                 if (rows.ContainsKey(protein) || !loaded.ProteinQuantMatrix.TryGetValue(protein, out var perRun))
                     continue;
-                var kept = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
-                if (kept.Count > 0)
-                    rows[protein] = kept;
+                rows[protein] = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
             }
 
             return new ProteomicsData
@@ -3307,10 +3311,10 @@ namespace SCPBrowser
 
         /// <summary>
         /// The project's labels as the Explorer shows them: the session's stored labels under the Explorer's confidence
-        /// threshold (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
+        /// thresholds (<see cref="ConfidenceThresholdView"/>). What the views export is what the user sees.
         /// </summary>
         private Dictionary<string, CellTypePredictionResult>? ShownPredictions =>
-            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholdSlider.Value);
+            ConfidenceThresholdView.Apply(_session?.Predictions, PeptideTicTab.ConfidenceThresholds);
 
         /// <summary>
         /// As <see cref="ShowPredictions"/>, with the cell types drawn in the colours saved with the project where the user
@@ -4059,6 +4063,12 @@ namespace SCPBrowser
             if (dialog.ShowDialog() != true)
                 return;
 
+            await ImportFastaFileAsync(dialog.FileName);
+        }
+
+        /// <summary>Imports the protein annotations of a FASTA file into the open project (File > Import FASTA).</summary>
+        private async Task ImportFastaFileAsync(string fileName)
+        {
             try
             {
                 LoadingOverlay.SetMessage("Importing FASTA Database...");
@@ -4075,17 +4085,14 @@ namespace SCPBrowser
                     Dispatcher.Invoke(() => LoadingOverlay.SetProgress(msg));
                 });
 
-                int count = await fastaService.ImportFastaAsync(dialog.FileName, progress);
+                int count = await fastaService.ImportFastaAsync(fileName, progress);
 
                 // Save FASTA file path for protein coverage viewer
-                await _projectDatabaseService.SetSettingAsync("fasta_path", dialog.FileName);
+                await _projectDatabaseService.SetSettingAsync("fasta_path", fileName);
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);
-                if (_dataFilterService?.FilteredData != null)
-                {
-                    ProteinMatrixTab.UpdateMatrix(_dataFilterService.FilteredData, _dataFilterService.HvpResults);
-                }
+                ProteinMatrixTab.RebuildFromSession();
 
                 // Re-initialize protein coverage with new FASTA
                 await InitializeProteinCoverageAsync();
@@ -4094,7 +4101,7 @@ namespace SCPBrowser
                 await UpdatePipelineStatusAsync();
 
                 MessageBox.Show(
-                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(dialog.FileName)}",
+                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(fileName)}",
                     "FASTA Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

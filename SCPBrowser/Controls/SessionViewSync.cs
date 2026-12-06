@@ -58,8 +58,18 @@ namespace SCPBrowser
         /// <summary>Draws the view again from the session if it is behind; does nothing otherwise.</summary>
         public void Sync()
         {
+            if (IsBehind)
+                Refresh();
+        }
+
+        /// <summary>
+        /// Draws the view again from the session now, behind or not: for a change the session's versions do not count,
+        /// such as new annotations. Does nothing when no session is followed.
+        /// </summary>
+        public void Refresh()
+        {
             var session = _session;
-            if (session == null || !IsBehind)
+            if (session == null)
                 return;
             // Taken before the refresh: a change made while it runs leaves the view behind for the next sync.
             var versions = Versions(session);

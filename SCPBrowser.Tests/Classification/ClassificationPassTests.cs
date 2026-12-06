@@ -21,17 +21,23 @@ public class ClassificationPassTests
         return (data, path);
     }
 
-    /// <summary>Holds the pass that reports to it at its first progress message until released.</summary>
+    /// <summary>
+    /// Holds the pass that reports to it at its first "Classifying run" message until released. Only that one report
+    /// waits: the pass cannot finish while one of its runs is held, and the other runs return at once, so the test holds
+    /// one pool thread, not one per core.
+    /// </summary>
     private sealed class HoldingReporter : IProgressReporter
     {
         public readonly ManualResetEventSlim Started = new(false);
         public readonly ManualResetEventSlim Release = new(false);
+        private int _held;
         public void ReportMessage(string message) { }
         public void ReportProgress(string progress)
         {
             if (!progress.StartsWith("Classifying run", StringComparison.Ordinal)) return;
+            if (Interlocked.Exchange(ref _held, 1) != 0) return;
             Started.Set();
-            Release.Wait(TimeSpan.FromSeconds(60));
+            Release.Wait(TimeSpan.FromMinutes(5));
         }
     }
 
@@ -48,7 +54,16 @@ public class ClassificationPassTests
             await manager.LoadDatabaseAsync(pathA);
             var hold = new HoldingReporter();
             var passA = manager.GetOrComputePredictionsAsync(dataA, pathA, importId: 1, hold, forceRecompute: true);
-            Assert.True(hold.Started.Wait(TimeSpan.FromSeconds(60)), "the pass for A never started");
+            // Until pass A reports its first run. A pass that ended first (faulted, or done without a report) says so at
+            // once; five minutes is a ceiling for a heavily loaded run, not a wait the test normally makes.
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (!hold.Started.Wait(TimeSpan.FromMilliseconds(100)))
+            {
+                if (passA.IsCompleted || waited.Elapsed > TimeSpan.FromMinutes(5))
+                    Assert.Fail("the pass for A never started" + (passA.IsFaulted
+                        ? ": " + passA.Exception!.GetBaseException()
+                        : $" (status {passA.Status} after {waited.Elapsed.TotalSeconds:F0} s)"));
+            }
 
             // While A is being scored, project B opens with the other method and is classified.
             await manager.LoadDatabaseAsync(pathB);

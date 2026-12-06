@@ -81,8 +81,7 @@ public class ReimportTests
         {
             var d = new ImportParquetDialog(new ParquetDataService(p.Path), new PlateService(p.Path), p.Folder);
             d.ShowMessage = (text, caption, buttons, image) => { messages.Add(caption); LastMessageText = text; return answer(caption); };
-            for (int i = 0; i < 100 && d.SelectedPlate == null; i++)
-                await Task.Delay(20);
+            await ViewWait.UntilAsync(() => d.SelectedPlate != null, "the dialog's plates");
             var pick = typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)
                 ?? throw new InvalidOperationException("ImportParquetDialog.ValidateAndLoadParquetFileAsync not found.");
             await (Task)pick.Invoke(d, [file])!;

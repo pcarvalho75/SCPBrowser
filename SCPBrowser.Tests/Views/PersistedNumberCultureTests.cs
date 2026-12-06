@@ -98,8 +98,7 @@ public class PersistedNumberCultureTests
             var slider = (Slider)control.FindName("ConfidenceThresholdSlider");
             slider.Value = 0.3;
             control.SetDatabaseService(new ProjectDatabaseService(project));
-            for (int i = 0; i < 200 && slider.Value == 0.3; i++)
-                await Task.Delay(10);
+            await ViewWait.UntilAsync(() => slider.Value != 0.3, "the stored threshold to reach the slider");
             return slider.Value;
         });
 
@@ -120,7 +119,10 @@ public class PersistedNumberCultureTests
                 CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
                 var control = new PeptideTicControl();
                 control.SetDatabaseService(new ProjectDatabaseService(project));
-                await Task.Delay(50);
+                // The control reads the project's settings asynchronously; its last read (the k-means labels) fills this
+                // field, so a commit made after it is not overwritten by the read.
+                await ViewWait.UntilAsync(() => typeof(PeptideTicControl).GetField("_persistedClusterLabels", Private)!.GetValue(control) != null,
+                    "the Explorer to read the project's settings");
                 typeof(PeptideTicControl).GetField("_cellTypePredictions", Private)!.SetValue(control,
                     new Dictionary<string, CellTypePredictionResult> { ["run1"] = new() { TopCellType = "A" } });
                 ((Slider)control.FindName("ConfidenceThresholdSlider")).Value = 0.75;
@@ -128,12 +130,8 @@ public class PersistedNumberCultureTests
             });
 
             string? stored = null;
-            for (int i = 0; i < 200 && stored == null; i++)
-            {
-                stored = await StoredTextAsync(project, "ClassificationConfidenceThreshold");
-                if (stored == null) await Task.Delay(10);
-            }
-            Assert.NotNull(stored);
+            await ViewWait.UntilAsync(async () => (stored = await StoredTextAsync(project, "ClassificationConfidenceThreshold")) != null,
+                "the threshold to be stored");
             Assert.Equal(0.75, double.Parse(stored!, NumberStyles.Float, CultureInfo.InvariantCulture), 6);
         }
         finally
@@ -220,17 +218,22 @@ public class PersistedNumberCultureTests
                 var overlap = (Xceed.Wpf.Toolkit.IntegerUpDown)panel.FindName("MinOverlapUpDown");
                 overlap.Value = (overlap.Value ?? 3) + 1;
                 typeof(SettingsControl).GetMethod("SaveSettings_Click", Private)!.Invoke(panel, [panel, new System.Windows.RoutedEventArgs()]);
-                return (p, c);
+                return (p, c, Overlap: overlap.Value!.Value);
             });
 
+            // The save writes the p-value, the edited overlap, then the threshold: it has run once the overlap is the
+            // edited one and both numbers read back as stored the same everywhere.
             string? storedP = null, storedC = null;
-            for (int i = 0; i < 200; i++)
+            string newOverlap = shown.Overlap.ToString(CultureInfo.InvariantCulture);
+            static bool Reads(string? text, double expected) =>
+                double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && value == expected;
+            await ViewWait.UntilAsync(async () =>
             {
+                string? storedO = await StoredTextAsync(project, "GOMinimumOverlap");
                 storedP = await StoredTextAsync(project, "GOPValueCutoff");
                 storedC = await StoredTextAsync(project, "ClassificationConfidenceThreshold");
-                if (storedP != pValue && storedC != threshold) break;
-                await Task.Delay(10);
-            }
+                return storedO == newOverlap && Reads(storedP, 0.02) && Reads(storedC, 0.75);
+            }, "the settings to be saved");
 
             Assert.Equal(0.02, shown.p);
             Assert.Equal(0.75, shown.c);

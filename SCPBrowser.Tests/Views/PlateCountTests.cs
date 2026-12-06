@@ -72,11 +72,9 @@ public class PlateCountTests
 
         // Selecting a plate reads its runs asynchronously; wait for the summary to show them.
         string runs = "";
-        for (int i = 0; i < 100 && runs != "2"; i++)
-        {
-            await Task.Delay(50);
-            runs = Sta.Run(() => ((System.Windows.Documents.Run)browser.FindName("SelectedPlateRawFilesText")).Text);
-        }
+        await ViewWait.UntilAsync(() =>
+            (runs = Sta.Run(() => ((System.Windows.Documents.Run)browser.FindName("SelectedPlateRawFilesText")).Text)) == "2",
+            "the selected plate's runs");
         Assert.Equal("2", runs);
     }
 

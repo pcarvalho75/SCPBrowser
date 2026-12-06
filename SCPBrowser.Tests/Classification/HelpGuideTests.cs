@@ -59,6 +59,69 @@ public class HelpGuideTests
     }
 
     [Fact]
+    public void TheGuideNamesTheScaleAndCohortOfEachReportedResult()
+    {
+        string html = Guide();
+        string text = Text(Sections(html));
+
+        Assert.Contains("9 of 79 held-out cells that had a class label", text);
+        Assert.Contains("1 of 90 cells scored against a reference they contributed to", text);
+        Assert.Contains("confidence is the margin percentile", text);
+        Assert.Contains("marker-panel scores. Profile uses the project's separate margin-percentile threshold", Text(html));
+        Assert.DoesNotContain("classifier method (QScore or Standard)", Text(html));
+    }
+
+    [Fact]
+    public void TheGuideSaysACellUnlikeTheReferenceKeepsItsClassUnlessTheSettingShowsItAsUnassigned()
+    {
+        string text = Text(Sections(Guide()));
+
+        Assert.Contains("A marked cell keeps its called class and is marked unlike the reference", text);
+        Assert.Contains("whatever the cause", text);
+        Assert.Contains("UnlikeReference column", text);
+        Assert.Contains("Show cells unlike the reference as Unassigned", text);
+        Assert.Contains("off by default, shows marked cells as Unassigned instead", text);
+        Assert.Contains("Turn it on when the sample may hold cell types the reference does not", text);
+        // The measured rates, with what GroundTruth2 could not test.
+        Assert.Contains("one plate and one date, so no true plate or day batch could be tested", text);
+        Assert.Contains("marked 10% of the time", text);
+        Assert.Contains("53% of the time (24 of 45", text);
+        Assert.Contains("5 of the 6 hand-prepared", text);
+        Assert.Contains("Every marked call had the right class", text);
+    }
+
+    [Fact]
+    public void TheGuideClaimsTheLedgerSumOnlyForCompleteStoredEvidenceAsTheLedgerDoes()
+    {
+        string text = Text(Sections(Guide()));
+
+        Assert.Contains("For a result stored with its complete evidence it is the sum of the lines above", text);
+        Assert.Contains("the last line starts with \"incomplete:\" and says what is missing", text);
+        Assert.DoesNotContain("always add up", text);
+
+        // As the ledger does: a Profile result whose stored margin the stored lines do not reach (saved before marker
+        // lines were kept) ends with an "incomplete:" line and no sum; one whose lines reach it ends with the sum.
+        CellTypePredictionResult Result(double storedMargin) => new()
+        {
+            TopCellType = "H1975",
+            ScorerMethod = ClassifierMethods.Profile,
+            DecisionMargin = storedMargin,
+            Scores = new Dictionary<string, CellTypeScore>
+            {
+                ["H1975"] = new CellTypeScore { SpearmanCorrelation = 0.939 },
+                ["R67"] = new CellTypeScore { SpearmanCorrelation = 0.885 },
+            },
+        };
+        var incomplete = EvidenceLedger.For(Result(0.048))!;
+        Assert.False(incomplete.IsComplete);
+        Assert.Contains("incomplete:", incomplete.OneLine());
+        Assert.DoesNotContain("decision margin +", incomplete.OneLine());
+        var complete = EvidenceLedger.For(Result(0.939 - 0.885))!;
+        Assert.True(complete.IsComplete);
+        Assert.Contains("decision margin +0.054000", complete.OneLine());
+    }
+
+    [Fact]
     public void TheSectionsStateWhatTheProgramDoesInItsOwnNumbers()
     {
         string sections = Sections(Guide());
@@ -92,7 +155,10 @@ public class HelpGuideTests
         Assert.Contains("the slider is off and reads Unavailable", text);
 
         // The not-in-reference rate as the reference's scale computes it.
-        Assert.Contains("1/(n + 1) for fewer than 99 reference cells in the class, 0.01 from 99 on", text);
+        Assert.Contains("1/(n + 1) for fewer than 99 held-out correlations, 0.01 from 99 on", text);
+        Assert.Contains("The cutoff is a nominal level for comparable cells of that class", text);
+        Assert.Contains("can occur for a known class and does not establish that the true type is absent", text);
+        Assert.DoesNotContain("probably of a type the reference does not hold", text);
         static double Rate(int n)
         {
             var cells = Enumerable.Range(0, n).SelectMany(i => new[]

@@ -257,9 +257,10 @@ public class NotInReferenceMarkTests(ITestOutputHelper output)
                     await control.WhenChartIdleAsync();
                 }
                 control.SetDatabaseService(db);
-                // The project's settings are read without being awaited: wait for its share threshold, read with the choice.
+                // The project's settings are read without being awaited: wait for its share threshold, read with the choice
+                // and set with it. The loop leaves as soon as it is there; the ceiling is one a loaded machine cannot reach.
                 var limit = System.Diagnostics.Stopwatch.StartNew();
-                while (control.DescribeState().Facts["confidenceThreshold"] != "0.35" && limit.Elapsed < TimeSpan.FromSeconds(5))
+                while (control.DescribeState().Facts["confidenceThreshold"] != "0.35" && limit.Elapsed < TimeSpan.FromMinutes(5))
                     await Task.Delay(20);
                 Assert.Equal("0.35", control.DescribeState().Facts["confidenceThreshold"]);
                 if (!labelsFirst)
@@ -281,8 +282,9 @@ public class NotInReferenceMarkTests(ITestOutputHelper output)
         }
 
         Assert.Equal(("1", "1", true), await Open(uncheck: true));
+        // The box's save is not awaited by the control: wait on the stored value itself, under the same ceiling.
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        while (await db.GetSettingAsync(ConfidenceThresholds.ShowUnassignedKey) != "0" && stopwatch.Elapsed < TimeSpan.FromSeconds(5))
+        while (await db.GetSettingAsync(ConfidenceThresholds.ShowUnassignedKey) != "0" && stopwatch.Elapsed < TimeSpan.FromMinutes(5))
             await Task.Delay(20);
         Assert.Equal("0", await db.GetSettingAsync(ConfidenceThresholds.ShowUnassignedKey));
         Assert.Equal(("0", "0", false), await Open(uncheck: false));

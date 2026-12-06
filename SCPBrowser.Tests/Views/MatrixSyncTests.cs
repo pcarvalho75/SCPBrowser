@@ -1,3 +1,4 @@
+using System.Data;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using SCPBrowser.Models;
@@ -132,6 +133,121 @@ public class MatrixSyncTests
 
         Assert.False(result.Behind);
         Assert.Equal(Kept(100), result.Runs);
+    }
+
+    [Fact]
+    public async Task WhenNoRunIsLeftTheMatrixShowsNoRowsAndExportsNothing()
+    {
+        string project = await ProjectAsync(TestData.NewScratchFolder("matrixsync"));
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+                var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
+                int rowsAtOpen = grid.Items.Count;
+
+                // The only plate is unticked with the Explorer in front, then the matrix is opened.
+                await Do(window, "showTab", tab: "Explorer");
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "untickPlate", Plate = "Plate 1" });
+                await SettleAsync();
+                await Do(window, "showTab", tab: "Protein Matrix");
+                await SettleAsync();
+
+                // The export (never clicked here: with rows its handler opens a file dialog) has nothing to write.
+                bool writerRefuses = false;
+                try { matrix.WriteCsv(Path.Combine(TestData.NewScratchFolder("matrixsync"), "empty.csv")); }
+                catch (InvalidOperationException) { writerRefuses = true; }
+                return (rowsAtOpen, Rows: grid.Items.Count, Columns: grid.Columns.Count,
+                        Table: typeof(ProteinMatrixControl).GetField("_fullDataTable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(matrix) as DataTable,
+                        Filtered: ProjectWindow.Field<DataFilterService>(window, "_dataFilterService").FilteredData.RawFileNames.Count,
+                        ExportEnabled: ((Button)matrix.FindName("ExportButton")).IsEnabled, writerRefuses);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Assert.True(result.rowsAtOpen > 0);
+        Assert.Equal(0, result.Filtered);
+        Assert.Equal(0, result.Rows);
+        Assert.Equal(0, result.Columns);
+        Assert.Null(result.Table);
+        Assert.False(result.ExportEnabled);
+        Assert.True(result.writerRefuses);
+    }
+
+    [Fact]
+    public async Task DescribingAMatrixThatIsBehindReportsItBehindAndDoesNotBuildIt()
+    {
+        string project = await ProjectAsync(TestData.NewScratchFolder("matrixsync"));
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+                string describedAtOpen = matrix.DescribeState().Facts["behind"];
+                await Do(window, "showTab", tab: "Explorer");
+                await Do(window, "setProteinCutoff", value: 100);
+                await SettleAsync();
+                var state = matrix.DescribeState();
+                return (describedAtOpen, Behind: state.Facts["behind"], Shown: state.RunsShown.ToArray(),
+                        StillBehind: matrix.IsBehindSession,
+                        Held: Sorted(ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        Assert.Equal("false", result.describedAtOpen);
+        Assert.Equal("true", result.Behind);
+        Assert.Equal(Kept(0), result.Shown);
+        Assert.True(result.StillBehind);
+        Assert.Equal(Kept(0), result.Held);
+    }
+
+    [Fact]
+    public async Task TheSearchTypedBeforeARebuildStillFiltersTheRowsShownAndExported()
+    {
+        string folder = TestData.NewScratchFolder("matrixsync");
+        string project = await ProjectAsync(folder);
+        string csv = Path.Combine(folder, "matrix.csv");
+
+        var result = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+                var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
+                await Do(window, "showTab", tab: "Protein Matrix");
+                ((TextBox)matrix.FindName("SearchTextBox")).Text = "P001";
+                await Do(window, "setProteinCutoff", value: 100);
+                await SettleAsync();
+                matrix.WriteCsv(csv);
+                return (Rows: grid.Items.Cast<DataRowView>().Select(r => r["Protein Group"].ToString()!).ToArray(),
+                        Runs: Sorted(ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        string[] expected = Enumerable.Range(10, 10).Select(g => $"P{g:D4}").ToArray();
+        Assert.Equal(Kept(100), result.Runs);
+        Assert.Equal(expected, result.Rows);
+        Assert.Equal(expected, File.ReadLines(csv).Skip(1).Select(l => l.Split(',')[1]).ToArray());
     }
 
     [Fact]

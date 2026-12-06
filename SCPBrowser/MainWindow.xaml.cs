@@ -2433,6 +2433,34 @@ namespace SCPBrowser
             return (result.Cleaned ?? data, kept, result.ShortNote());
         }
 
+        /// <summary>
+        /// What the import from labelled runs does once its dialog has given the runs: the project's negative controls
+        /// applied, the reference built with its own scale, and both written to the project database.
+        /// </summary>
+        private async Task<(ParsedTranscriptomicData Parsed, Dictionary<string, string> Labels, string RemovalNote)> BuildReferenceFromRunsAsync(
+            ProteomicsData loadedData, Dictionary<string, string> runCellTypeMap, string referenceDatabasePath, IProgressReporter progressReporter)
+        {
+            // A reference built from this project's own runs gets the same negative-control background removal as
+            // the cells it will classify; otherwise the profiles would still carry the background proteins.
+            progressReporter.ReportMessage("Applying negative controls...");
+            var (referenceData, referenceLabels, removalNote) =
+                await ApplyProjectNegativeControlsAsync(loadedData, runCellTypeMap);
+
+            // Build CellTypeProfiles from labeled parquet data
+            progressReporter.ReportMessage("Computing expression profiles...");
+            var referenceService = new ReferenceDataService();
+            var parsedData = referenceService.BuildProteomicReferenceWithScale(referenceData, referenceLabels);
+
+            // Write to project DB (same path as TSV flow)
+            progressReporter.ReportMessage("Writing reference to database...");
+            await referenceService.WriteTranscriptomicDataAsync(
+                referenceDatabasePath,
+                parsedData,
+                clearExistingData: true,
+                progress: progressReporter);
+            return (parsedData, referenceLabels, removalNote);
+        }
+
         private async Task ImportOmicProfile_FromParquet(string parquetFilePath)
         {
             var dialog = new ParquetReferenceLabelDialog(parquetFilePath)
@@ -2450,25 +2478,8 @@ namespace SCPBrowser
 
                 var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
                 string referenceDatabasePath = _projectReferenceDatabasePath;
-
-                // A reference built from this project's own runs gets the same negative-control background removal as
-                // the cells it will classify; otherwise the profiles would still carry the background proteins.
-                progressReporter.ReportMessage("Applying negative controls...");
-                var (referenceData, referenceLabels, removalNote) =
-                    await ApplyProjectNegativeControlsAsync(dialog.LoadedData, dialog.RunCellTypeMap);
-
-                // Build CellTypeProfiles from labeled parquet data
-                progressReporter.ReportMessage("Computing expression profiles...");
-                var referenceService = new ReferenceDataService();
-                var parsedData = referenceService.BuildProteomicReference(referenceData, referenceLabels);
-
-                // Write to project DB (same path as TSV flow)
-                progressReporter.ReportMessage("Writing reference to database...");
-                await referenceService.WriteTranscriptomicDataAsync(
-                    referenceDatabasePath,
-                    parsedData,
-                    clearExistingData: true,
-                    progress: progressReporter);
+                var (parsedData, referenceLabels, removalNote) = await BuildReferenceFromRunsAsync(
+                    dialog.LoadedData, dialog.RunCellTypeMap, referenceDatabasePath, progressReporter);
 
                 LoadingOverlay.Hide();
 
@@ -2769,7 +2780,7 @@ namespace SCPBrowser
 
                 // The Protein Matrix is filled after the restore: its condition headers take the Explorer's condition
                 // colours, which the restore has just put back, and it keeps them until it is filled again.
-                ProteinMatrixTab.UpdateMatrix(ProteinMatrixData(), _dataFilterService.HvpResults);
+                ProteinMatrixTab.FollowSession(_session, () => (ProteinMatrixData(), _dataFilterService.HvpResults));
 
                 // BioTessera renders only when this flag is set, and until now only an Explorer selection change
                 // set it - so going straight to the BioTessera tab after a load gave a permanently blank panel.

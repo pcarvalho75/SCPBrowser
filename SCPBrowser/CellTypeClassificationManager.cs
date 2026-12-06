@@ -132,6 +132,52 @@ namespace SCPBrowser
 
         }
 
+        private (TranscriptomicDatabase Reference, ReferenceScale Scale) _referenceScale;
+
+        /// <summary>
+        /// Puts Profile results on the reference's own scale: a call's confidence becomes the percentile of its decision
+        /// margin among the margins the call's own reference cells reach, and a cell whose correlation with its call ranks
+        /// at or below the not-in-reference threshold among that class's reference cells is called Unassigned (its scores
+        /// keep the class it resembles most first). The raw decision margin and every class's correlation stay as
+        /// computed. Without a scale (a reference given as profiles) nothing changes: the confidence stays the raw margin.
+        /// </summary>
+        public static void ApplyReferenceScale(IDictionary<string, CellTypePredictionResult> predictions, ReferenceScale scale)
+        {
+            if (scale == null || predictions == null) return;
+            foreach (var result in predictions.Values)
+            {
+                if (result?.TopCellType == null || result.TopScore == null
+                    || !string.Equals(result.ScorerMethod, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string call = result.TopCellType;
+                double percentile = scale.MarginPercentile(call, result.DecisionMargin);
+                if (!double.IsNaN(percentile))
+                {
+                    result.MarginPercentile = percentile;
+                    result.Confidence = percentile;
+                }
+                if (scale.IsNotInReference(call, result.TopScore.SpearmanCorrelation))
+                    result.TopCellType = CellTypePredictionResult.Unassigned;
+            }
+        }
+
+        /// <summary>
+        /// The reference's own scale for the Profile classifier: the held-out cells kept with the reference since it was
+        /// built from the same values as its profiles (<see cref="ReferenceScale.FromHeldOut"/>). It is never rebuilt
+        /// from the data being classified, whose values can have changed under the same run names since. Null for a
+        /// reference without kept cells (given as profiles, or stored before the scale was kept): the raw margin stays.
+        /// Made once per reference.
+        /// </summary>
+        public ReferenceScale ReferenceScaleOf(TranscriptomicDatabase reference)
+        {
+            var cached = _referenceScale;
+            if (cached.Reference != null && ReferenceEquals(cached.Reference, reference))
+                return cached.Scale;
+            var scale = reference?.HeldOutCells is { Count: > 0 } cells ? ReferenceScale.FromHeldOut(cells) : null;
+            _referenceScale = (reference, scale);
+            return scale;
+        }
+
         /// <summary>
         /// Gets cell type predictions from cache, database, or computes them if needed
         /// </summary>
@@ -248,7 +294,13 @@ namespace SCPBrowser
             string method = classifier?.MethodName ?? ClassificationMethod;
             string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);
             long pass = Interlocked.Increment(ref _passVersion);
-            var predictions = await Task.Run(() => ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy));
+            var predictions = await Task.Run(() =>
+            {
+                var results = ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy);
+                if (string.Equals(method, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
+                    ApplyReferenceScale(results, ReferenceScaleOf(reference));
+                return results;
+            });
 
             await _storeGate.WaitAsync();
             try
@@ -293,7 +345,10 @@ namespace SCPBrowser
             if (!IsLoaded)
                 throw new InvalidOperationException("Reference database not loaded");
 
-            return ClassifyRuns(_classifier, _database, proteomicsData, progressReporter, keyMarkers, excludedCellTypes, priorWeights);
+            var results = ClassifyRuns(_classifier, _database, proteomicsData, progressReporter, keyMarkers, excludedCellTypes, priorWeights);
+            if (string.Equals(_classifier?.MethodName, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
+                ApplyReferenceScale(results, ReferenceScaleOf(_database));
+            return results;
         }
 
         /// <summary>
@@ -705,6 +760,8 @@ namespace SCPBrowser
                 "Confidence",
                 "Method",
                 "DecisionMargin",
+                "MarginPercentile",
+                "BestClass",
                 "RunnerUp",
                 "RunnerUpScore",
                 "CompositeScore",
@@ -775,6 +832,10 @@ namespace SCPBrowser
                     // The Profile method's raw decision margin (blank for the others), and the class it separates the call
                     // from with that class's score, so both raw values stand beside the margin.
                     double.IsNaN(result.DecisionMargin) ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
+                    // The margin's percentile on the reference's own scale (blank without one), and the class the cell
+                    // resembles most, which an outcome label (Unassigned, Undetermined) does not name.
+                    double.IsNaN(result.MarginPercentile) ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),
+                    ClassifierMethods.BestClass(result).Class ?? "",
                     ClassifierMethods.RunnerUp(result).Class ?? "",
                     ClassifierMethods.RunnerUp(result).Score?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     result.TopScore?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",

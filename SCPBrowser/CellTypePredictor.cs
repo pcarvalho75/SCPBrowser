@@ -643,6 +643,12 @@ namespace SCPBrowser
     /// </summary>
     public class CellTypePredictionResult
     {
+        /// <summary>
+        /// The call of a cell no class claims: no marker class reaches its minimum, or the cell lies outside every class
+        /// of the reference. Unlike a call below the confidence threshold, it is an outcome, not a close call.
+        /// </summary>
+        public const string Unassigned = "Unassigned";
+
         public Dictionary<string, CellTypeScore> Scores { get; set; } = new Dictionary<string, CellTypeScore>();
         public string TopCellType { get; set; }
         public CellTypeScore TopScore { get; set; }
@@ -669,6 +675,13 @@ namespace SCPBrowser
         /// and when no key marker was given.
         /// </summary>
         public IReadOnlyList<Services.MarkerTerm> MarkerTerms { get; set; }
+
+        /// <summary>
+        /// The Profile call's decision margin as a percentile (0 to 1) of the margins the call's own reference cells
+        /// reach, when the reference was built from the project's runs; the confidence then holds the same value. NaN
+        /// when there is no such scale (a reference given as profiles, another method, or a result stored before).
+        /// </summary>
+        public double MarginPercentile { get; set; } = double.NaN;
     }
 
     /// <summary>

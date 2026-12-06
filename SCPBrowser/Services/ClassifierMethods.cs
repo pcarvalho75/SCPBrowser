@@ -109,6 +109,10 @@ namespace SCPBrowser.Services
             double margin = double.IsNaN(result.DecisionMargin) ? result.Confidence : result.DecisionMargin;
             string text = "decision margin " + margin.ToString("F3", inv);
             var (call, callScore) = Ranked(result, 0);
+            // On the reference's own scale the confidence is the margin's percentile: said as such, before the raw margin.
+            if (!double.IsNaN(result.MarginPercentile))
+                text = "margin percentile " + result.MarginPercentile.ToString("F3", inv)
+                       + (call == null ? "" : " among the reference cells of " + call) + "; " + text;
             if (call == null) return text;
             var (runnerUp, runnerUpScore) = Ranked(result, 1);
             string first = callScore.SpearmanCorrelation.ToString("F3", inv) + " " + call;
@@ -135,6 +139,12 @@ namespace SCPBrowser.Services
         /// method it is the other of the two leading classes, also when the key markers turned the call.
         /// </summary>
         public static (string Class, CellTypeScore Score) RunnerUp(CellTypePredictionResult result) => Ranked(result, 1);
+
+        /// <summary>
+        /// The class the classifier called, first in its stored order, with its scores; null when none was stored. It is
+        /// named apart from the label shown, which can be an outcome (Unassigned, Undetermined).
+        /// </summary>
+        public static (string Class, CellTypeScore Score) BestClass(CellTypePredictionResult result) => Ranked(result, 0);
 
         /// <summary>The class at <paramref name="rank"/> of a result's stored order (0 is the classifier's call), or nulls.</summary>
         private static (string Class, CellTypeScore Score) Ranked(CellTypePredictionResult result, int rank)

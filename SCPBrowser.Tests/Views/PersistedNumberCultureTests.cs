@@ -16,15 +16,10 @@ namespace SCPBrowser.Tests.Views;
 /// class runs alone.
 /// </summary>
 [Collection(RunsAloneCollection.Name)]
-public class PersistedNumberCultureTests : IDisposable
+public class PersistedNumberCultureTests
 {
     // The handlers some of these tests call can raise a message (a value out of range): it goes to the message service,
-    // recorded and never shown, whatever ran before in the process.
-    private readonly bool _unattendedBefore = AppMessageBox.Unattended;
-
-    public PersistedNumberCultureTests() => AppMessageBox.Unattended = true;
-
-    public void Dispose() => AppMessageBox.Unattended = _unattendedBefore;
+    // which records it and shows nothing in every test of this process (UnattendedMessages).
 
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 

@@ -29,35 +29,28 @@ public sealed class ScriptSafetyTests : IDisposable
     [Fact]
     public void UnattendedMessagesAreRecordedAndAnsweredWithTheDefaultButton()
     {
-        bool saved = AppMessageBox.Unattended;
+        // The test process records every message from its start (UnattendedMessages); nothing here turns that off.
+        Assert.True(AppMessageBox.Unattended);
+        AppMessageBox.ClearRecorded();
+        var seen = new List<AppMessage>();
+        void OnRecorded(AppMessage m) => seen.Add(m);
+        AppMessageBox.Recorded += OnRecorded;
         try
         {
-            AppMessageBox.Unattended = true;
-            AppMessageBox.ClearRecorded();
-            var seen = new List<AppMessage>();
-            void OnRecorded(AppMessage m) => seen.Add(m);
-            AppMessageBox.Recorded += OnRecorded;
-            try
-            {
-                Assert.Equal(MessageBoxResult.OK, AppMessageBox.Show("plain"));
-                Assert.Equal(MessageBoxResult.Yes, AppMessageBox.Show("go on?", "Q", MessageBoxButton.YesNo, MessageBoxImage.Question));
-                Assert.Equal(MessageBoxResult.No, AppMessageBox.Show("close anyway?", "Q", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No));
-                Assert.Equal(MessageBoxResult.OK, AppMessageBox.Show("failed", "Error", MessageBoxButton.OKCancel, MessageBoxImage.Error));
-            }
-            finally
-            {
-                AppMessageBox.Recorded -= OnRecorded;
-            }
-
-            Assert.Equal(4, seen.Count);
-            Assert.Equal(["plain", "go on?", "close anyway?", "failed"], AppMessageBox.RecordedMessages.Select(m => m.Text).ToArray());
-            Assert.Equal([false, false, true, true], seen.Select(m => m.IsProblem).ToArray());
-            Assert.Equal(0, ProjectWindow.VisibleWindowsOfThisProcess());
+            Assert.Equal(MessageBoxResult.OK, AppMessageBox.Show("plain"));
+            Assert.Equal(MessageBoxResult.Yes, AppMessageBox.Show("go on?", "Q", MessageBoxButton.YesNo, MessageBoxImage.Question));
+            Assert.Equal(MessageBoxResult.No, AppMessageBox.Show("close anyway?", "Q", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No));
+            Assert.Equal(MessageBoxResult.OK, AppMessageBox.Show("failed", "Error", MessageBoxButton.OKCancel, MessageBoxImage.Error));
         }
         finally
         {
-            AppMessageBox.Unattended = saved;
+            AppMessageBox.Recorded -= OnRecorded;
         }
+
+        Assert.Equal(4, seen.Count);
+        Assert.Equal(["plain", "go on?", "close anyway?", "failed"], AppMessageBox.RecordedMessages.Select(m => m.Text).ToArray());
+        Assert.Equal([false, false, true, true], seen.Select(m => m.IsProblem).ToArray());
+        Assert.Equal(0, ProjectWindow.VisibleWindowsOfThisProcess());
     }
 
     [Fact]

@@ -778,26 +778,6 @@ namespace SCPBrowser
                 () => GetSelectedRunNames());
         }
 
-        /// <summary>
-        /// Refreshes the protein coverage panel when selection changes.
-        /// Only repopulates if the control is visible to avoid unnecessary work.
-        /// </summary>
-        private void RefreshProteinCoverageList()
-        {
-            if (ProteinCoveragePanel.IsVisible)
-                ProteinCoveragePanel.RefreshForSelection();
-        }
-
-        private void BottomTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (e.Source != BottomTabControl)
-                return;
-
-            // Refresh protein list when switching to the coverage tab
-            if (BottomTabControl.SelectedIndex == 2 && _currentData != null)
-                ProteinCoveragePanel.RefreshForSelection();
-        }
-
         private void ApplySettingsToUI(DimensionReductionSettings s)
         {
             if (s == null) return;
@@ -1025,6 +1005,7 @@ namespace SCPBrowser
             ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             _currentSelectedPoints = null;
+            ProteinCoveragePanel.ResetForProjectSwitch();
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
 
@@ -1278,6 +1259,8 @@ namespace SCPBrowser
             ConfidenceThresholdLabel.Text = profileWithoutScale ? "Unavailable" : ConfidenceThresholds.Format(value, _sliderOnPercentile);
         }
 
+        public event EventHandler ConfidenceLabelsChanged;
+
         private void ApplyConfidenceThreshold(double threshold)
         {
             // The slider's value is the threshold of the scale it shows.
@@ -1285,6 +1268,7 @@ namespace SCPBrowser
             // A view derived from the stored labels: the stored results are never relabelled, so a later, lower threshold
             // shows every cell with its classified type again.
             ShowLabels();
+            ConfidenceLabelsChanged?.Invoke(this, EventArgs.Empty);
 
             var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             if (selectedItem?.Tag?.ToString() == "CellType")
@@ -3131,9 +3115,6 @@ namespace SCPBrowser
 
             // Keep excluded runs grid in sync after any selection change
             UpdateExcludedRunsGrid();
-
-            // Refresh protein coverage list for the new selection
-            RefreshProteinCoverageList();
 
             // Notify MainWindow for BioTessera update
             SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);

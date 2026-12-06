@@ -213,7 +213,7 @@ Location: SCPBrowser/Controls/ExportPLPControl.xaml
                         BorderBrush="#cbd5e1" BorderThickness="1"
                         Cursor="Hand"/>
 
-                <TextBlock Text="Records project, imported files, active filters, dimensionality-reduction settings, classifier, and the runs in this selection — the settings block a methods section or a reviewer asks for. Written automatically next to every exported PLP as well."
+                <TextBlock Text="Records project, imported files, active filters, dimensionality-reduction settings, classifier, and the runs in this selection: the settings block a methods section or a reviewer asks for. Written automatically next to every exported PLP as well."
                            FontSize="11" Foreground="#64748b" TextWrapping="Wrap" Margin="0,6,0,0"/>
 
             </StackPanel>

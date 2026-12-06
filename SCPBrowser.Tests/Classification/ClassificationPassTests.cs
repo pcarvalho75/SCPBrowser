@@ -21,18 +21,65 @@ public class ClassificationPassTests
         return (data, path);
     }
 
-    /// <summary>Holds the pass that reports to it at its first progress message until released.</summary>
-    private sealed class HoldingReporter : IProgressReporter
+    private static readonly TimeSpan PassCeiling = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Holds the pass that reports to it at its first "Classifying run" message until released. Only that one report
+    /// waits: the pass cannot finish while one of its runs is held, and the other runs return at once, so the test holds
+    /// one pool thread, not one per core.
+    /// </summary>
+    private sealed class HoldingReporter(string? faultMessage = null) : IProgressReporter
     {
-        public readonly ManualResetEventSlim Started = new(false);
+        public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly ManualResetEventSlim Release = new(false);
-        public void ReportMessage(string message) { }
+        private int _held;
+        public void ReportMessage(string message)
+        {
+            if (faultMessage != null)
+                throw new InvalidOperationException(faultMessage);
+        }
         public void ReportProgress(string progress)
         {
             if (!progress.StartsWith("Classifying run", StringComparison.Ordinal)) return;
-            Started.Set();
-            Release.Wait(TimeSpan.FromSeconds(60));
+            if (Interlocked.Exchange(ref _held, 1) != 0) return;
+            Started.SetResult();
+            Release.Wait(PassCeiling);
         }
+    }
+
+    private static async Task WaitForFirstReportAsync(HoldingReporter reporter, Task pass)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            if (await Task.WhenAny(reporter.Started.Task, pass).WaitAsync(PassCeiling) == reporter.Started.Task)
+                return;
+        }
+        catch (TimeoutException)
+        {
+        }
+
+        Assert.Fail("the pass for A never started" + (pass.IsFaulted
+            ? ": " + pass.Exception!.GetBaseException()
+            : $" (status {pass.Status} after {waited.Elapsed.TotalSeconds:F0} s)"));
+    }
+
+    [Fact]
+    public async Task APassFaultBeforeItsFirstProgressReportNamesTheException()
+    {
+        var (data, path) = await ProjectAsync("Standard", seed: 11);
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+        const string fault = "Injected failure before the first classified run";
+        var hold = new HoldingReporter(fault);
+        var pass = manager.GetOrComputePredictionsAsync(data, path, importId: 1, hold, forceRecompute: true);
+
+        var failure = await Record.ExceptionAsync(() => WaitForFirstReportAsync(hold, pass));
+
+        Assert.NotNull(failure);
+        Assert.Contains(fault, failure!.Message);
+        Assert.False(hold.Started.Task.IsCompleted);
+        SqlitePools.Release(path);
     }
 
     [Fact]
@@ -48,13 +95,18 @@ public class ClassificationPassTests
             await manager.LoadDatabaseAsync(pathA);
             var hold = new HoldingReporter();
             var passA = manager.GetOrComputePredictionsAsync(dataA, pathA, importId: 1, hold, forceRecompute: true);
-            Assert.True(hold.Started.Wait(TimeSpan.FromSeconds(60)), "the pass for A never started");
-
-            // While A is being scored, project B opens with the other method and is classified.
-            await manager.LoadDatabaseAsync(pathB);
-            var b = await manager.GetOrComputePredictionsAsync(dataB, pathB, importId: 1, forceRecompute: true);
-            Assert.Equal(60, b.Count);
-            hold.Release.Set();
+            Dictionary<string, CellTypePredictionResult> b;
+            try
+            {
+                await WaitForFirstReportAsync(hold, passA);
+                await manager.LoadDatabaseAsync(pathB);
+                b = await manager.GetOrComputePredictionsAsync(dataB, pathB, importId: 1, forceRecompute: true);
+                Assert.Equal(60, b.Count);
+            }
+            finally
+            {
+                hold.Release.Set();
+            }
 
             try { await passA; }
             catch (OperationCanceledException) { passACancelled = true; }
@@ -63,7 +115,7 @@ public class ClassificationPassTests
         });
 
         SqlitePools.Release(pathA, pathB);
-        Assert.NotEqual("Quantitative", await new CellTypeClassificationService(pathA).GetStoredScorerMethodAsync());
+        Assert.Empty(await new CellTypeClassificationService(pathA).LoadCellTypeClassificationsAsync());
         Assert.Equal("Quantitative", await new CellTypeClassificationService(pathB).GetStoredScorerMethodAsync());
         Assert.True(passACancelled, "the overtaken pass ended as if it were current");
     }

@@ -63,15 +63,13 @@ public sealed class ProjectSwitchLabelTests : IDisposable
                 var reclassify = (Task<Dictionary<string, CellTypePredictionResult>?>)typeof(MainWindow)
                     .GetMethod("ReclassifyAllRunsAsync", Private)!
                     .Invoke(window, ["Quantitative", null, null, null, new NoProgress()])!;
-                var limit = System.Diagnostics.Stopwatch.StartNew();
-                while (!held && limit.Elapsed < TimeSpan.FromSeconds(10))
-                    await Task.Delay(20);
+                Assert.True(await LoadProject.UntilAsync(() => held), "A's colour read was never reached.");
 
                 // B opens while A's labels wait; then A's read comes back.
                 await LoadProject.OpenAsync(window, b);
                 release.SetResult(null);
                 await reclassify;
-                await Task.Delay(100);
+                await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
 
                 var session = ProjectWindow.Field<ProjectSession>(window, "_session");
                 sessionProject = session.ProjectPath;

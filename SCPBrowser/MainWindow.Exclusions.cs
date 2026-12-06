@@ -43,7 +43,7 @@ namespace SCPBrowser
                 // The pass's event gives the views the set again. Nothing is classified again: each run is scored on its
                 // own, so the other runs' labels are the stored ones whatever is excluded, and the Explorer counts only
                 // the labels of runs not excluded (a restored run has its stored label back). The colour mode stays.
-                await filters.ApplyFiltersAsync(parquet);
+                await ApplyFiltersWithWaitScreenAsync(filters, parquet, "the excluded runs");
             }
             finally
             {

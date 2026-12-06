@@ -71,6 +71,14 @@ namespace SCPBrowser.Models
         public bool CombatOnObservedValues { get; set; } = false;
 
         /// <summary>
+        /// Read only classified labels where the embedding reads cell-type labels, the guided embedding's class columns
+        /// and the label purity: a cell called Undetermined (below the confidence threshold) or Unassigned (no class
+        /// claims it) is left unlabelled there, not taken as a class of its own that pulls those cells together. Off
+        /// for a project saved without this key; new projects start with it on (<see cref="NewProjectDefaults"/>).
+        /// </summary>
+        public bool ClassifiedLabelsOnly { get; set; } = false;
+
+        /// <summary>
         /// Per-cell normalisation applied to the log2 matrix BEFORE batch correction and z-scoring.
         ///
         /// Single-cell proteomes differ in input amount, cell size and depth, so without this two cells that differ
@@ -163,14 +171,16 @@ namespace SCPBrowser.Models
 
         /// <summary>
         /// The settings a new project is created with: the factory defaults, with z-scores and batch correction on
-        /// measured values and a detection floor of 20%. Saved into the project when it is created, so a project made before them, which
-        /// has none of these keys, keeps the factory defaults.
+        /// measured values, a detection floor of 20% and only classified labels read by the embedding. Saved into the
+        /// project when it is created, so a project made before them, which has none of these keys, keeps the factory
+        /// defaults.
         /// </summary>
         public static DimensionReductionSettings NewProjectDefaults()
         {
             var s = CreateDefaults();
             s.ScaleOnObservedValues = true;
             s.CombatOnObservedValues = true;
+            s.ClassifiedLabelsOnly = true;
             s.MinDetectionRate = 0.2;
             return s;
         }
@@ -187,6 +197,7 @@ namespace SCPBrowser.Models
             s.ClipMaxValue = await ReadDoubleAsync(db, "ClipMaxValue", s.ClipMaxValue);
             s.ScaleOnObservedValues = await ReadBoolAsync(db, "ScaleOnObservedValues", s.ScaleOnObservedValues);
             s.CombatOnObservedValues = await ReadBoolAsync(db, "CombatOnObservedValues", s.CombatOnObservedValues);
+            s.ClassifiedLabelsOnly = await ReadBoolAsync(db, "ClassifiedLabelsOnly", s.ClassifiedLabelsOnly);
             s.NumPcaComponents = await ReadIntAsync(db, "NumPcaComponents", s.NumPcaComponents);
             s.NumPcsForUmap = await ReadIntAsync(db, "NumPcsForUmap", s.NumPcsForUmap);
             s.UmapNeighbors = await ReadIntAsync(db, "UmapNeighbors", s.UmapNeighbors);
@@ -217,32 +228,39 @@ namespace SCPBrowser.Models
         {
             if (db == null) return;
 
-            await db.SetSettingAsync(KeyPrefix + "ZScoreScale", ZScoreScale.ToString());
+            // One connection and one transaction for all of them: the saved settings are always one whole set.
+            var settings = new List<KeyValuePair<string, string>>();
+            void Set(string name, string text) => settings.Add(new KeyValuePair<string, string>(KeyPrefix + name, text));
+
+            Set("ZScoreScale", ZScoreScale.ToString());
             // ReadDoubleAsync parses with InvariantCulture, so the writer must use it too. Writing with the
             // current culture stores "3,5" on a comma-decimal machine, which then fails to parse on reload and
             // silently reverts the setting to its default - the saved figure stops being reproducible.
-            await db.SetSettingAsync(KeyPrefix + "ClipMaxValue", ClipMaxValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-            await db.SetSettingAsync(KeyPrefix + "ScaleOnObservedValues", ScaleOnObservedValues.ToString());
-            await db.SetSettingAsync(KeyPrefix + "CombatOnObservedValues", CombatOnObservedValues.ToString());
-            await db.SetSettingAsync(KeyPrefix + "NumPcaComponents", NumPcaComponents.ToString());
-            await db.SetSettingAsync(KeyPrefix + "NumPcsForUmap", NumPcsForUmap.ToString());
-            await db.SetSettingAsync(KeyPrefix + "UmapNeighbors", UmapNeighbors.ToString());
-            await db.SetSettingAsync(KeyPrefix + "UmapSeed", UmapSeed.ToString());
-            await db.SetSettingAsync(KeyPrefix + "UseGuidedEmbedding", UseGuidedEmbedding.ToString());
-            await db.SetSettingAsync(KeyPrefix + "GuidedWeight", GuidedWeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-            await db.SetSettingAsync(KeyPrefix + "ShowPcaView", ShowPcaView.ToString());
-            await db.SetSettingAsync(KeyPrefix + "UseHvpFilter", UseHvpFilter.ToString());
-            await db.SetSettingAsync(KeyPrefix + "HvpCount", HvpCount.ToString());
-            await db.SetSettingAsync(KeyPrefix + "ApplyBatchCorrection", ApplyBatchCorrection.ToString());
-            await db.SetSettingAsync(KeyPrefix + "Normalization", ((int)Normalization).ToString());
-            await db.SetSettingAsync(KeyPrefix + "MissingValues", ((int)MissingValues).ToString());
-            await db.SetSettingAsync(KeyPrefix + "MinDetectionRate", MinDetectionRate.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-            await db.SetSettingAsync(KeyPrefix + "RegressDepth", RegressDepth.ToString());
-            await db.SetSettingAsync(KeyPrefix + "SmoothingNeighbors", SmoothingNeighbors.ToString());
-            await db.SetSettingAsync(KeyPrefix + "SmoothingSteps", SmoothingSteps.ToString());
-            await db.SetSettingAsync(KeyPrefix + "UmapEngine", ((int)UmapEngine).ToString());
-            await db.SetSettingAsync(KeyPrefix + "UmapMinDist", UmapMinDist.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-            await db.SetSettingAsync(KeyPrefix + "UmapSpread", UmapSpread.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            Set("ClipMaxValue", ClipMaxValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            Set("ScaleOnObservedValues", ScaleOnObservedValues.ToString());
+            Set("CombatOnObservedValues", CombatOnObservedValues.ToString());
+            Set("ClassifiedLabelsOnly", ClassifiedLabelsOnly.ToString());
+            Set("NumPcaComponents", NumPcaComponents.ToString());
+            Set("NumPcsForUmap", NumPcsForUmap.ToString());
+            Set("UmapNeighbors", UmapNeighbors.ToString());
+            Set("UmapSeed", UmapSeed.ToString());
+            Set("UseGuidedEmbedding", UseGuidedEmbedding.ToString());
+            Set("GuidedWeight", GuidedWeight.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            Set("ShowPcaView", ShowPcaView.ToString());
+            Set("UseHvpFilter", UseHvpFilter.ToString());
+            Set("HvpCount", HvpCount.ToString());
+            Set("ApplyBatchCorrection", ApplyBatchCorrection.ToString());
+            Set("Normalization", ((int)Normalization).ToString());
+            Set("MissingValues", ((int)MissingValues).ToString());
+            Set("MinDetectionRate", MinDetectionRate.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            Set("RegressDepth", RegressDepth.ToString());
+            Set("SmoothingNeighbors", SmoothingNeighbors.ToString());
+            Set("SmoothingSteps", SmoothingSteps.ToString());
+            Set("UmapEngine", ((int)UmapEngine).ToString());
+            Set("UmapMinDist", UmapMinDist.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            Set("UmapSpread", UmapSpread.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+
+            await db.SetSettingsAsync(settings);
         }
 
         /// <summary>
@@ -256,6 +274,7 @@ namespace SCPBrowser.Models
                 || Math.Abs(ClipMaxValue - other.ClipMaxValue) > 1e-9
                 || ScaleOnObservedValues != other.ScaleOnObservedValues
                 || CombatOnObservedValues != other.CombatOnObservedValues
+                || ClassifiedLabelsOnly != other.ClassifiedLabelsOnly
                 || NumPcaComponents != other.NumPcaComponents
                 || NumPcsForUmap != other.NumPcsForUmap
                 || UmapNeighbors != other.UmapNeighbors
@@ -287,6 +306,7 @@ namespace SCPBrowser.Models
                 ClipMaxValue = ClipMaxValue,
                 ScaleOnObservedValues = ScaleOnObservedValues,
                 CombatOnObservedValues = CombatOnObservedValues,
+                ClassifiedLabelsOnly = ClassifiedLabelsOnly,
                 NumPcaComponents = NumPcaComponents,
                 NumPcsForUmap = NumPcsForUmap,
                 UmapNeighbors = UmapNeighbors,

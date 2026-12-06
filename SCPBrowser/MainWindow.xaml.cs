@@ -751,37 +751,32 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                // Restoring the saved cutoff at project open fires this from the debounce timer in the middle of the
-                // load, whose wait screen is already up (and held): leave its title and progress alone.
-                if (!IsLoadingProjectData)
+                // One wait screen with the other filter paths, for the save and the pass: a pass of the upper cutoff that
+                // overlaps this one keeps it up until both end. Restoring the saved cutoff at project open fires this from
+                // the debounce timer in the middle of the load, whose wait screen is already up (and held): the shared
+                // screen leaves its title and progress alone.
+                await WithFilterWaitScreenAsync("Applying Filter", "Filtering by protein count...", async () =>
                 {
-                    LoadingOverlay.SetMessage("Applying Filter");
-                    LoadingOverlay.SetProgress("Filtering by protein count...");
-                    LoadingOverlay.Show();
-                }
+                    // Allow UI to render the overlay
+                    await Task.Delay(50);
 
-                // Allow UI to render the overlay
-                await Task.Delay(50);
+                    // Save to database
+                    if (_projectDatabaseService != null)
+                    {
+                        await _projectDatabaseService.SetSettingAsync(SETTING_PROTEIN_CUTOFF, newCutoff.ToString());
+                    }
 
-                // Save to database
-                if (_projectDatabaseService != null)
-                {
-                    await _projectDatabaseService.SetSettingAsync(SETTING_PROTEIN_CUTOFF, newCutoff.ToString());
-                }
-
-                // Apply filters via service. A load in progress runs its own one pass with the cutoffs the controls
-                // show; this one would be a second.
-                if (_dataFilterService.OriginalData != null && !IsLoadingProjectData)
-                {
-                    _dataFilterService.ProteinCutoff = newCutoff;
-                    await _dataFilterService.ApplyFiltersAsync(_parquetService);
-                }
-
-                LoadingOverlay.Hide();
+                    // Apply filters via service. A load in progress runs its own one pass with the cutoffs the controls
+                    // show; this one would be a second.
+                    if (_dataFilterService.OriginalData != null && !IsLoadingProjectData)
+                    {
+                        _dataFilterService.ProteinCutoff = newCutoff;
+                        await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                    }
+                });
             }
             catch (Exception ex)
             {
-                LoadingOverlay.Hide();
                 System.Diagnostics.Debug.WriteLine($"[ApplyProteinCutoffAsync] {ex}");
                 MessageBox.Show($"Error applying protein cutoff:\n\n{ex.Message}", "Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
@@ -811,7 +806,7 @@ namespace SCPBrowser
                 if (!IsLoadingProjectData)
                 {
                     _dataFilterService.UpperProteinCutoff = newUpperCutoff;
-                    await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                    await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the upper protein cutoff");
                 }
             }
             catch (Exception ex)
@@ -881,7 +876,7 @@ namespace SCPBrowser
                 }
 
                 _dataFilterService.SelectedPlateIds = e.SelectedPlateIds;
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the plate bar");
             }
             catch (Exception ex)
             {
@@ -2842,7 +2837,7 @@ namespace SCPBrowser
             SetContaminantRatios(originalData);
 
             // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants
-            await _dataFilterService.ApplyFiltersAsync(_parquetService);
+            await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the contaminant list");
 
             // Refresh the Explorer chart with updated ratios (excluded runs stay in it, drawn grey)
             PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
@@ -2892,8 +2887,9 @@ namespace SCPBrowser
 
         /// <summary>
         /// What the Protein Matrix shows after a load: the runs the filter pass keeps, with every protein row the loaded
-        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps them, because it is
-        /// where a contaminant is unmarked.
+        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps every contaminant of
+        /// the loaded data, because it is where a contaminant is unmarked: also one that no kept run detects (its runs
+        /// filtered out by a plate, a cutoff or the contaminant cutoff itself), with empty cells.
         /// </summary>
         private ProteomicsData ProteinMatrixData()
         {
@@ -2906,9 +2902,7 @@ namespace SCPBrowser
             {
                 if (rows.ContainsKey(protein) || !loaded.ProteinQuantMatrix.TryGetValue(protein, out var perRun))
                     continue;
-                var kept = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
-                if (kept.Count > 0)
-                    rows[protein] = kept;
+                rows[protein] = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
             }
 
             return new ProteomicsData
@@ -3494,7 +3488,7 @@ namespace SCPBrowser
                 if (_projectDatabaseService != null)
                     await _projectDatabaseService.SetSettingAsync("ContaminantRatioCutoff",
                         cutoff.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the contaminant ratio cutoff");
             }
             catch (Exception ex)
             {
@@ -4077,6 +4071,12 @@ namespace SCPBrowser
             if (dialog.ShowDialog() != true)
                 return;
 
+            await ImportFastaFileAsync(dialog.FileName);
+        }
+
+        /// <summary>Imports the protein annotations of a FASTA file into the open project (File > Import FASTA).</summary>
+        private async Task ImportFastaFileAsync(string fileName)
+        {
             try
             {
                 LoadingOverlay.SetMessage("Importing FASTA Database...");
@@ -4093,17 +4093,14 @@ namespace SCPBrowser
                     Dispatcher.Invoke(() => LoadingOverlay.SetProgress(msg));
                 });
 
-                int count = await fastaService.ImportFastaAsync(dialog.FileName, progress);
+                int count = await fastaService.ImportFastaAsync(fileName, progress);
 
                 // Save FASTA file path for protein coverage viewer
-                await _projectDatabaseService.SetSettingAsync("fasta_path", dialog.FileName);
+                await _projectDatabaseService.SetSettingAsync("fasta_path", fileName);
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);
-                if (_dataFilterService?.FilteredData != null)
-                {
-                    ProteinMatrixTab.UpdateMatrix(_dataFilterService.FilteredData, _dataFilterService.HvpResults);
-                }
+                ProteinMatrixTab.RebuildFromSession();
 
                 // Re-initialize protein coverage with new FASTA
                 await InitializeProteinCoverageAsync();
@@ -4112,7 +4109,7 @@ namespace SCPBrowser
                 await UpdatePipelineStatusAsync();
 
                 MessageBox.Show(
-                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(dialog.FileName)}",
+                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(fileName)}",
                     "FASTA Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

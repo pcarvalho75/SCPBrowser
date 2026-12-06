@@ -76,6 +76,62 @@ public class ProfileThresholdTests
         Assert.False(ConfidenceThresholds.OnPercentileScale([stored["p-raw"], stored["q-low"]]));
     }
 
+    [Theory]
+    [InlineData(ClassifierMethods.QScore)]
+    [InlineData(ClassifierMethods.Standard)]
+    public void AResultWithNoCallIsNotAnUndeterminedCall(string method)
+    {
+        var noCall = new CellTypePredictionResult { ScorerMethod = method, Confidence = 0.0 };
+        var stored = new Dictionary<string, CellTypePredictionResult> { ["no_call"] = noCall };
+
+        var shown = ConfidenceThresholdView.Apply(stored, new ConfidenceThresholds(0.1, 0.1))!;
+
+        Assert.Same(noCall, shown["no_call"]);
+        Assert.Null(shown["no_call"].TopCellType);
+    }
+
+    [Fact]
+    public async Task TheExplorerShowsARunWithoutACallWithoutALabelAtAnyThreshold()
+    {
+        // Three QScore cells, one without a call (confidence 0), under a share threshold above every confidence.
+        var cells = Plot.SyntheticProject.Create(3, 30, seed: 113);
+        var runs = cells.RawFileNames;
+        var stored = new Dictionary<string, CellTypePredictionResult>
+        {
+            [runs[0]] = Result("A", 0.4, ClassifierMethods.QScore),
+            [runs[1]] = Result("B", 0.5, ClassifierMethods.QScore),
+            [runs[2]] = new CellTypePredictionResult { ScorerMethod = ClassifierMethods.QScore, Confidence = 0.0 },
+        };
+        var colours = new Dictionary<string, Color>
+        {
+            ["A"] = Colors.SeaGreen, ["B"] = Colors.Peru, [ConfidenceThresholdView.Undetermined] = Color.FromRgb(180, 180, 180),
+        };
+        double userShare = UserShareThreshold();
+
+        var facts = await Sta.RunAsync(async () =>
+        {
+            var control = new PeptideTicControl();
+            control.Measure(new Size(1400, 900));
+            control.Arrange(new Rect(0, 0, 1400, 900));
+            control.UpdateLayout();
+            control.UpdateChart(cells);
+            try
+            {
+                SetUserShareThreshold(0.9);
+                control.ApplyConfidenceThresholdFromSettings();
+                control.SetCellTypePredictions(stored, colours, selectCellTypeMode: true);
+                var state = control.DescribeState().Facts;
+                var legend = ((Panel)control.FindName("BioConditionCheckboxes")).Children.OfType<CheckBox>().Select(c => (string)c.Tag).ToList();
+                await control.WhenChartIdleAsync();
+                return (state["undetermined"], state["withPredictions"], legend.Count(tag => tag == ConfidenceThresholdView.Undetermined));
+            }
+            finally { SetUserShareThreshold(userShare); }
+        });
+
+        // The two calls are Undetermined; the run without a call is neither Undetermined nor counted as a prediction.
+        Assert.Equal(("2", "2", 1), facts);
+    }
+
     /// <summary>Waits on the STA thread, letting it run, until <paramref name="done"/> holds (the database reads are not awaited by the control).</summary>
     private static async Task UntilAsync(Func<bool> done)
     {
@@ -157,11 +213,21 @@ public class ProfileThresholdTests
                 SetUserShareThreshold(0.45);
                 control.ApplyConfidenceThresholdFromSettings();
                 var settingsOnPercentile = Look();
+                // Profile results with their raw margin only (a project classified before the scale existed): no
+                // threshold can act on them, so the slider is off and says so. A value forced onto it from code and a
+                // drag's end (a user cannot drag a disabled slider) save nothing and change neither threshold.
+                var rawProfile = runs.ToDictionary(run => run, _ => Result("C0", 0.05, ClassifierMethods.Profile));
+                control.SetCellTypePredictions(rawProfile, colours);
+                bool rawProfileSliderEnabled = slider.IsEnabled;
+                var rawProfileLook = Look();
+                Drag(0.6);
+                var rawProfileForced = Look();
                 // A project switch: the user's share threshold and the percentile threshold off, on the share scale.
                 control.ResetForNewProject();
                 var reset = Look();
                 await control.WhenChartIdleAsync();
-                return (profileAtDefault, profileAtTenth, qscoreAtShare, settingsOnShare, settingsOnPercentile, reset);
+                return (profileAtDefault, profileAtTenth, qscoreAtShare, settingsOnShare, settingsOnPercentile, rawProfileSliderEnabled,
+                        rawProfileLook, rawProfileForced, reset);
             }
             finally { SetUserShareThreshold(userShare); }
         });
@@ -178,6 +244,11 @@ public class ProfileThresholdTests
         Assert.Equal(("percentile", "0.45", "0.1", "2", "Min margin percentile:", 0.1),
             (seen.settingsOnPercentile.Scale, seen.settingsOnPercentile.Share, seen.settingsOnPercentile.Percentile,
              seen.settingsOnPercentile.Undetermined, seen.settingsOnPercentile.Caption, seen.settingsOnPercentile.Slider));
+        Assert.False(seen.rawProfileSliderEnabled);
+        Assert.Equal(("none", "0.45", "0.1", "0", "Min margin percentile:", "Unavailable"),
+            (seen.rawProfileLook.Scale, seen.rawProfileLook.Share, seen.rawProfileLook.Percentile, seen.rawProfileLook.Undetermined,
+             seen.rawProfileLook.Caption, seen.rawProfileLook.Label));
+        Assert.Equal(("none", "0.45", "0.1"), (seen.rawProfileForced.Scale, seen.rawProfileForced.Share, seen.rawProfileForced.Percentile));
         Assert.Equal(("share", "0.45", "0", "Min Confidence:", 0.45),
             (seen.reset.Scale, seen.reset.Share, seen.reset.Percentile, seen.reset.Caption, seen.reset.Slider));
 

@@ -54,6 +54,7 @@ public class MatrixContaminantTests
                 var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
 
                 await (Task)typeof(MainWindow).GetMethod("ImportFastaFileAsync", Instance)!.Invoke(window, [fasta])!;
+                await matrix.WhenBuilt;
                 bool savedRowKept = grid.Items.Cast<DataRowView>().Any(r => r["Protein Group"].ToString() == LoadProject.Contaminant);
                 bool savedRowTicked = savedRowKept && (bool)Row(grid, LoadProject.Contaminant)["Contaminant"];
 
@@ -169,6 +170,7 @@ public class MatrixContaminantTests
                 }
                 await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "showTab", Tab = "Protein Matrix" });
                 await Task.Delay(100);
+                await matrix.WhenBuilt;
 
                 var runs = ProjectWindow.Field<ProteomicsData>(matrix, "_currentData").RawFileNames.OrderBy(r => r).ToArray();
                 var px = grid.Items.Cast<DataRowView>().SingleOrDefault(r => r["Protein Group"].ToString() == "PX");

@@ -4060,6 +4060,12 @@ namespace SCPBrowser
             if (dialog.ShowDialog() != true)
                 return;
 
+            await ImportFastaFileAsync(dialog.FileName);
+        }
+
+        /// <summary>Imports the protein annotations of a FASTA file into the open project (File > Import FASTA).</summary>
+        private async Task ImportFastaFileAsync(string fileName)
+        {
             try
             {
                 LoadingOverlay.SetMessage("Importing FASTA Database...");
@@ -4076,17 +4082,14 @@ namespace SCPBrowser
                     Dispatcher.Invoke(() => LoadingOverlay.SetProgress(msg));
                 });
 
-                int count = await fastaService.ImportFastaAsync(dialog.FileName, progress);
+                int count = await fastaService.ImportFastaAsync(fileName, progress);
 
                 // Save FASTA file path for protein coverage viewer
-                await _projectDatabaseService.SetSettingAsync("fasta_path", dialog.FileName);
+                await _projectDatabaseService.SetSettingAsync("fasta_path", fileName);
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);
-                if (_dataFilterService?.FilteredData != null)
-                {
-                    ProteinMatrixTab.UpdateMatrix(_dataFilterService.FilteredData, _dataFilterService.HvpResults);
-                }
+                ProteinMatrixTab.RebuildFromSession();
 
                 // Re-initialize protein coverage with new FASTA
                 await InitializeProteinCoverageAsync();
@@ -4095,7 +4098,7 @@ namespace SCPBrowser
                 await UpdatePipelineStatusAsync();
 
                 MessageBox.Show(
-                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(dialog.FileName)}",
+                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(fileName)}",
                     "FASTA Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

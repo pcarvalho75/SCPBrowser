@@ -87,6 +87,12 @@ namespace SCPBrowser
         /// <summary>True when the session followed has new data the matrix has not been built from yet.</summary>
         public bool IsBehindSession => _sessionSync.IsBehind;
 
+        /// <summary>
+        /// Builds the matrix again now from the content it follows (the same data and rows as every other build), for a
+        /// change the session does not count, such as annotations imported from a FASTA file.
+        /// </summary>
+        public void RebuildFromSession() => _sessionSync.Refresh();
+
         private void RefreshFromSession()
         {
             if (_sessionContent == null)
@@ -664,16 +670,19 @@ namespace SCPBrowser
 
         private async void ApplyContaminantsButton_Click(object sender, RoutedEventArgs e)
         {
-            // Sync _contaminantIds from the current DataTable checkbox state
-            _contaminantIds.Clear();
+            // Start from the contaminants saved in the project, with the ticks made since (each tick updates the set at
+            // once): a ticked row adds its protein, an unticked row takes it out, and a saved contaminant with no row in
+            // the matrix (a protein of none of the runs shown) stays saved. Building the set from the rows alone lost
+            // every saved contaminant without a row.
             if (_fullDataTable != null)
             {
                 foreach (DataRow row in _fullDataTable.Rows)
                 {
+                    string proteinGroup = row["Protein Group"].ToString();
                     if (row["Contaminant"] is bool isContaminant && isContaminant)
-                    {
-                        _contaminantIds.Add(row["Protein Group"].ToString());
-                    }
+                        _contaminantIds.Add(proteinGroup);
+                    else
+                        _contaminantIds.Remove(proteinGroup);
                 }
             }
 

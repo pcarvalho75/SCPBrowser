@@ -3126,7 +3126,8 @@ namespace SCPBrowser
             if (string.IsNullOrEmpty(_projectReferenceDatabasePath)) return false;
             try
             {
-                string? method = await new CellTypeClassificationService(_projectReferenceDatabasePath).GetStoredScorerMethodAsync();
+                string? method = ProjectClassificationMethod.StoredRowMethod(
+                    await new CellTypeClassificationService(_projectReferenceDatabasePath).GetStoredScorerMethodAsync());
                 return string.Equals(method, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception ex)

@@ -182,15 +182,15 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// What the Protein Matrix shows when it is opened: one column per run, one row per protein group, header colours
-        /// by condition, the proteins marked as contaminants and the rows selected. A matrix behind on its session is
-        /// built first, as opening it would; nothing else changes.
+        /// What the Protein Matrix shows now: one column per run, one row per protein group, header colours by condition,
+        /// the proteins marked as contaminants and the rows selected, and whether it is behind its session (new data it
+        /// is built from only when it is next shown). Reads only: describing a matrix that is behind does not build it.
         /// </summary>
         public Models.ViewState DescribeState()
         {
-            _sessionSync.Sync();
             var inv = CultureInfo.InvariantCulture;
             var state = new Models.ViewState { View = "Protein Matrix", HasData = _currentData != null };
+            state.Facts["behind"] = _sessionSync.IsBehind ? "true" : "false";
             state.Facts["proteinRows"] = (_fullDataTable?.Rows.Count ?? 0).ToString(inv);
             state.Facts["contaminantsMarked"] = _contaminantIds.Count.ToString(inv);
             state.Facts["selectedRows"] = (ProteinMatrixGrid?.SelectedItems.Count ?? 0).ToString(inv);
@@ -310,8 +310,13 @@ namespace SCPBrowser
 
         private void RefreshMatrix()
         {
-            if (_currentData == null || _currentData.ProteinQuantMatrix.Count == 0)
+            if (_currentData == null || _currentData.ProteinQuantMatrix.Count == 0 || _currentData.RawFileNames.Count == 0)
             {
+                // Nothing to show (no run passes the filters, or no data): the rows and run columns of the data shown
+                // before go too, so neither the grid nor an export can show runs the data no longer has.
+                _fullDataTable = null;
+                ProteinMatrixGrid.ItemsSource = null;
+                ProteinMatrixGrid.Columns.Clear();
                 StatusText.Text = "No data to display";
                 ExportButton.IsEnabled = false;
                 return;
@@ -383,6 +388,8 @@ namespace SCPBrowser
                 _fullDataTable.Rows.Add(row);
             }
 
+            // The search typed before the rebuild still applies to the new rows, in the grid and in an export.
+            ApplySearchFilter();
             ProteinMatrixGrid.Columns.Clear();
             ProteinMatrixGrid.ItemsSource = _fullDataTable.DefaultView;
 
@@ -949,7 +956,8 @@ namespace SCPBrowser
             StatusText.Text = $"Displaying {_fullDataTable?.DefaultView.Count ?? 0} proteins across {_currentData?.RawFileNames.Count ?? 0} raw files{hvpInfo}{contaminantInfo}";
         }
 
-        private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
+        /// <summary>Filters the table's rows by the text in the search box (all rows when it is empty).</summary>
+        private void ApplySearchFilter()
         {
             if (_fullDataTable == null)
                 return;
@@ -967,6 +975,14 @@ namespace SCPBrowser
                 _fullDataTable.DefaultView.RowFilter =
                     $"[Protein Group] LIKE '%{escaped}%' OR [Description] LIKE '%{escaped}%' OR [Gene] LIKE '%{escaped}%'";
             }
+        }
+
+        private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_fullDataTable == null)
+                return;
+
+            ApplySearchFilter();
 
             // Force all rows to re-render so LoadingRow fires and contaminant highlighting is correct
             ProteinMatrixGrid.Items.Refresh();
@@ -1012,6 +1028,8 @@ namespace SCPBrowser
         /// <summary>Writes the rows the matrix shows (its search applied), every column, to a CSV file.</summary>
         public void WriteCsv(string path)
         {
+            if (_fullDataTable == null)
+                throw new InvalidOperationException("The Protein Matrix shows no data to export.");
             using var writer = new StreamWriter(path);
             var columnNames = _fullDataTable.Columns.Cast<DataColumn>()
                 .Select(column => EscapeCsvField(column.ColumnName));

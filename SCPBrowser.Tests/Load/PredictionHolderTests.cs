@@ -28,8 +28,7 @@ public sealed class PredictionHolderTests : IDisposable
     /// <summary>Gives the export panel the data and labels it exports, as opening it does, and returns its labels.</summary>
     private static async Task<Dictionary<string, string>> ExportPanelLabelsAsync(MainWindow window)
     {
-        MethodInfo initialize = typeof(MainWindow).GetMethod("InitializeExportPanelAsync", Private)!;
-        Assert.True(await (Task<bool>)initialize.Invoke(window, null)!, "The export panel found no data.");
+        Assert.True(await ProjectWindow.Field<ExportPLPControl>(window, "ExportPLPControl").RebuildNowAsync(), "The export panel found no data.");
         var panel = ProjectWindow.Field<ExportPLPControl>(window, "ExportPLPControl");
         var predictions = panel.GetType().GetField("_cellTypePredictions", Private)!.GetValue(panel)
             as Dictionary<string, CellTypePredictionResult>;

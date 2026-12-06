@@ -26,12 +26,15 @@ namespace SCPBrowser
                 .Select(r => r.ScorerMethod).Where(m => !string.IsNullOrEmpty(m)).Distinct().OrderBy(m => m, StringComparer.Ordinal));
             int undetermined = 0;
             int unassigned = 0;
+            int unlikeReference = 0;
             if (_currentData != null && _cellTypePredictions != null)
             {
                 foreach (string run in _currentData.PeptideCountPerFile.Keys)
                 {
                     if (!_cellTypePredictions.TryGetValue(run, out var prediction))
                         continue;
+                    if (Services.ConfidenceThresholdView.IsMarked(prediction))
+                        unlikeReference++;
                     if (prediction?.TopCellType == Services.ConfidenceThresholdView.Undetermined)
                         undetermined++;
                     else if (prediction?.TopCellType == CellTypePredictionResult.Unassigned)
@@ -40,6 +43,9 @@ namespace SCPBrowser
             }
             state.Facts["undetermined"] = undetermined.ToString(System.Globalization.CultureInfo.InvariantCulture);
             state.Facts["unassigned"] = unassigned.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // The cells the not-in-reference rank flags, counted under either setting, and how they are shown.
+            state.Facts["unlikeReference"] = unlikeReference.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            state.Facts["showUnassigned"] = _thresholds.ShowUnassigned ? "1" : "0";
             state.Facts["confidenceThreshold"] = Services.PersistedNumber.Write(_thresholds.Share);
             state.Facts["percentileThreshold"] = Services.PersistedNumber.Write(_thresholds.Percentile);
             state.Facts["thresholdScale"] = !ConfidenceThresholdSlider.IsEnabled ? "none" : _sliderOnPercentile ? "percentile" : "share";

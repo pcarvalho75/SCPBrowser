@@ -355,6 +355,10 @@
                         ToolTip="Runs below this confidence are marked Undetermined"/>
                 <TextBlock x:Name="ConfidenceThresholdLabel" Text="50%"
                            VerticalAlignment="Center" Margin="5,0,0,0" FontWeight="SemiBold"/>
+                <CheckBox x:Name="ShowUnassignedCheckBox" Content="Show cells unlike the reference as Unassigned"
+                          IsChecked="False" VerticalAlignment="Center" Margin="10,0,0,0"
+                          Checked="ShowUnassignedCheckBox_Changed" Unchecked="ShowUnassignedCheckBox_Changed"
+                          ToolTip="Profile method: a cell unlike the reference (its correlation with its best class ranks at the not-in-reference cut among that class's reference cells) keeps its best class and is marked. Check to show such cells as Unassigned instead. Saved with the project."/>
             </StackPanel>
 
             <StackPanel x:Name="KMeansPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,15,0">
@@ -511,8 +515,7 @@
                       VerticalAlignment="Stretch"
                       Background="#e2e8f0"/>
 
-        <TabControl Grid.Row="3" Margin="0,5,0,0" x:Name="BottomTabControl"
-                    SelectionChanged="BottomTabControl_SelectionChanged">
+        <TabControl Grid.Row="3" Margin="0,5,0,0" x:Name="BottomTabControl">
             <TabItem Header="Selected Points">
                 <local:SelectedPointsGridControl x:Name="SelectedPointsGridPanel"/>
             </TabItem>

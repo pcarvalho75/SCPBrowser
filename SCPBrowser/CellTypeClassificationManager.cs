@@ -159,6 +159,29 @@ namespace SCPBrowser
                 if (scale.IsNotInReference(call, result.TopScore.SpearmanCorrelation))
                     result.TopCellType = CellTypePredictionResult.Unassigned;
             }
+            RankAgainstReference(predictions, scale);
+        }
+
+        /// <summary>
+        /// Sets on each Profile result the rank of its correlation with its best class among that class's reference cells
+        /// (<see cref="CellTypePredictionResult.UnlikeReferenceRank"/> of <see cref="CellTypePredictionResult.UnlikeReferenceOf"/>),
+        /// from the reference's own scale: what the hover says of a cell unlike the reference. Changes no label and no
+        /// stored value; without a scale nothing is set.
+        /// </summary>
+        public static void RankAgainstReference(IDictionary<string, CellTypePredictionResult> predictions, ReferenceScale scale)
+        {
+            if (scale == null || predictions == null) return;
+            foreach (var result in predictions.Values)
+            {
+                if (result == null || !string.Equals(result.ScorerMethod, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var (best, score) = ClassifierMethods.BestClass(result);
+                int n = best == null || score == null ? 0 : scale.HeldOutCorrelations(best);
+                double p = n == 0 ? double.NaN : scale.NotInReferenceP(best, score.SpearmanCorrelation);
+                if (double.IsNaN(p)) continue;
+                result.UnlikeReferenceOf = n + 1;
+                result.UnlikeReferenceRank = (int)Math.Round(p * (n + 1));
+            }
         }
 
         /// <summary>
@@ -254,6 +277,8 @@ namespace SCPBrowser
 
                 if (methodMatches && existingPredictions.Count > 0 && existingPredictions.Count == proteomicsData.TotalRawFiles)
                 {
+                    // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
+                    RankAgainstReference(existingPredictions, ReferenceScaleOf(_database));
 
                     _cachedPredictions = existingPredictions;
                     _cachedImportId = importId;
@@ -757,6 +782,7 @@ namespace SCPBrowser
                 "Method",
                 "DecisionMargin",
                 "MarginPercentile",
+                "UnlikeReference",
                 "BestClass",
                 "RunnerUp",
                 "RunnerUpScore",
@@ -831,6 +857,8 @@ namespace SCPBrowser
                     // The margin's percentile on the reference's own scale (blank without one), and the class the cell
                     // resembles most, which an outcome label (Unassigned, Undetermined) does not name.
                     double.IsNaN(result.MarginPercentile) ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),
+                    // "yes" when the not-in-reference rank flags the cell, whether it is shown marked or as Unassigned.
+                    ConfidenceThresholdView.IsMarked(result) ? "yes" : "",
                     ClassifierMethods.BestClass(result).Class ?? "",
                     ClassifierMethods.RunnerUp(result).Class ?? "",
                     ClassifierMethods.RunnerUp(result).Score?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",

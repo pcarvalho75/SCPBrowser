@@ -199,8 +199,10 @@ namespace SCPBrowser.Services
         // Bumped whenever the loaded data is replaced or cleared; a pass publishes only if it is unchanged.
         private long _dataGeneration;
 
-        // Lets a test change the loaded data at the moment a pass's stages start, on the pass's own thread.
+        // Let a test change the loaded data at the moment a pass's stages start, and close the project at the moment the
+        // plate map's query has answered, on the thread each runs on.
         private Action _beforeStagesForTest;
+        private Action _afterPlateQueryForTest;
 
         /// <summary>
         /// Loads the mapping of raw file names to plate IDs (cached after first load)
@@ -214,18 +216,26 @@ namespace SCPBrowser.Services
                 return;
             }
 
-            _rawFileToPlateId = new Dictionary<string, int>();
-            _plateIdToName = new Dictionary<int, string>();
+            // Read into maps of its own and put in place at the end, and only if the data is still the data it was read
+            // for: a close (or another load) while the database answers must not have a map filled under it.
+            long generation = _dataGeneration;
+            var runToPlate = new Dictionary<string, int>();
+            var plateNames = new Dictionary<int, string>();
 
             if (parquetService == null)
+            {
+                _rawFileToPlateId = runToPlate;
+                _plateIdToName = plateNames;
                 return;
+            }
 
             var rawFiles = await parquetService.GetRawFilesAsync().ConfigureAwait(false);
+            _afterPlateQueryForTest?.Invoke();
             foreach (var rf in rawFiles)
             {
                 if (rf.PlateId.HasValue)
                 {
-                    _rawFileToPlateId[rf.RawFileName] = rf.PlateId.Value;
+                    runToPlate[rf.RawFileName] = rf.PlateId.Value;
                 }
             }
 
@@ -235,10 +245,14 @@ namespace SCPBrowser.Services
                 var plates = await plateService.GetPlatesAsync().ConfigureAwait(false);
                 foreach (var plate in plates)
                 {
-                    _plateIdToName[plate.PlateId] = plate.PlateName;
+                    plateNames[plate.PlateId] = plate.PlateName;
                 }
             }
 
+            if (generation != _dataGeneration)
+                return;
+            _rawFileToPlateId = runToPlate;
+            _plateIdToName = plateNames;
             _plateMappingLoaded = true;
 
         }

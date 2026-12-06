@@ -93,8 +93,31 @@ public sealed class FilterPassOverlapTests : IDisposable
     }
 
     /// <summary>
-    /// The lower and the upper protein cutoff both start a pass, the upper while the lower runs: the wait screen stays up
-    /// until the upper pass ends, not only the lower, and is down after both.
+    /// The project is closed at the moment the first plate-map query of a pass has answered (no map was loaded yet): the
+    /// pass neither fails nor publishes, and the service stays as the close left it.
+    /// </summary>
+    [DataFact]
+    public async Task ACloseDuringTheFirstPlateQueryPublishesNothing()
+    {
+        string project = ProjectWindow.CopyGroundTruth2(_folder);
+        var filter = new DataFilterService { SelectedPlateIds = [1] };
+        filter.SetOriginalData(SCPBrowser.Tests.Classification.GroundTruth2.Data);
+        typeof(DataFilterService).GetField("_afterPlateQueryForTest", Private)!.SetValue(filter, new Action(filter.Clear));
+        int published = 0;
+        filter.FilteredDataChanged += (_, _) => published++;
+
+        await filter.ApplyFiltersAsync(new ParquetDataService(project));
+
+        Assert.Equal(0, published);
+        Assert.Null(filter.OriginalData);
+        Assert.Null(filter.FilteredData);
+        Assert.Null(filter.RawFileToPlateId);
+    }
+
+    /// <summary>
+    /// The lower and the upper protein cutoff both start a pass. The lower pass is held in its stages until the upper
+    /// cutoff has joined the wait screen, then released; while the upper pass is still held, the screen must be up (the
+    /// lower path must not take it down for both), and it is down after both.
     /// </summary>
     [Fact]
     public async Task TwoCutoffPassesKeepTheWaitScreenUpUntilBothEnd()
@@ -102,9 +125,11 @@ public sealed class FilterPassOverlapTests : IDisposable
         var data = SCPBrowser.Tests.Plot.SyntheticProject.Create(40, 60, seed: 83);
         for (int i = 0; i < data.RawFileNames.Count; i++)
             data.ProteinCountPerFile[data.RawFileNames[i]] = 1000 + 50 * i;
-        using var holdSecond = new ManualResetEventSlim();
+        using var releaseLower = new ManualResetEventSlim();
+        using var releaseUpper = new ManualResetEventSlim();
         int passes = 0;
-        bool upAfterLower = false, downAfterBoth = false;
+        bool upperJoined = false, upAfterLower = false, downAfterBoth = false;
+        AppMessageBox.ClearRecorded();
 
         await Sta.RunAsync(async () =>
         {
@@ -116,33 +141,46 @@ public sealed class FilterPassOverlapTests : IDisposable
                 typeof(DataFilterService).GetField("_rawFileToPlateId", Private)!.SetValue(session.Filters, data.RawFileNames.ToDictionary(r => r, _ => 1));
                 typeof(DataFilterService).GetField("_plateMappingLoaded", Private)!.SetValue(session.Filters, true);
                 session.Filters.SelectedPlateIds = [1];
-                typeof(DataFilterService).GetField("_beforeStagesForTest", Private)!.SetValue(session.Filters,
-                    new Action(() => { if (Interlocked.Increment(ref passes) == 2) holdSecond.Wait(TimeSpan.FromSeconds(10)); }));
+                typeof(DataFilterService).GetField("_beforeStagesForTest", Private)!.SetValue(session.Filters, new Action(() =>
+                {
+                    int pass = Interlocked.Increment(ref passes);
+                    (pass == 1 ? releaseLower : releaseUpper).Wait(TimeSpan.FromSeconds(10));
+                }));
                 typeof(MainWindow).GetField("_session", Private)!.SetValue(window, session);
                 typeof(MainWindow).GetField("_hasOpenProject", Private)!.SetValue(window, true);
                 var overlay = ProjectWindow.Field<LoadingOverlay>(window, "LoadingOverlay");
+                var running = typeof(MainWindow).GetField("_filterPassesRunning", Private)!;
+                async Task<bool> UntilAsync(Func<bool> condition)
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    while (!condition() && clock.Elapsed < TimeSpan.FromSeconds(10))
+                        await Task.Delay(10);
+                    return condition();
+                }
 
                 var lower = (Task)typeof(MainWindow).GetMethod("ApplyProteinCutoffAsync", Private)!.Invoke(window, [1500])!;
-                // The upper cutoff's pass starts once the lower one's is running, so it is the second and is held.
-                var waited = System.Diagnostics.Stopwatch.StartNew();
-                while (Volatile.Read(ref passes) == 0 && waited.Elapsed < TimeSpan.FromSeconds(10))
-                    await Task.Delay(10);
+                await UntilAsync(() => Volatile.Read(ref passes) == 1);   // the lower pass is held in its stages
                 var upper = (Task)typeof(MainWindow).GetMethod("ApplyMaxProteinCutoffAsync", Private)!.Invoke(window, [2500])!;
+                upperJoined = await UntilAsync(() => (int)running.GetValue(window)! == 2);
+                releaseLower.Set();
                 await lower;
-                upAfterLower = overlay.Visibility == Visibility.Visible;
-                holdSecond.Set();
+                upAfterLower = overlay.Visibility == Visibility.Visible && !upper.IsCompleted;
+                releaseUpper.Set();
                 await upper;
                 downAfterBoth = overlay.Visibility != Visibility.Visible;
             }
             finally
             {
-                holdSecond.Set();
+                releaseLower.Set();
+                releaseUpper.Set();
                 window.Close();
             }
         });
 
+        Assert.True(upperJoined, "the upper cutoff never joined the wait screen while the lower pass ran");
         Assert.Equal(2, passes);
         Assert.True(upAfterLower, "the wait screen came down while the upper cutoff's pass still ran");
         Assert.True(downAfterBoth, "the wait screen stayed up after both passes");
+        Assert.Empty(AppMessageBox.RecordedMessages.Where(m => m.IsProblem));
     }
 }

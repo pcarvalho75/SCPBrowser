@@ -60,10 +60,10 @@ public class ThresholdLedgerTests(ITestOutputHelper output)
         Assert.Same(stored[data.RawFileNames[0]], ConfidenceThresholdView.Apply(stored, 0.0)![data.RawFileNames[0]]);
         Assert.DoesNotContain(ConfidenceThresholdView.Apply(stored, 0.0)!.Values, r => r.TopCellType == ConfidenceThresholdView.Undetermined);
 
-        // The threshold as the Explorer applies it on this master. When the Profile method's own threshold is merged
-        // (M20), this call becomes Apply(stored, new ConfidenceThresholds(Share: 0.0, Percentile: threshold)).
+        // The threshold as the Explorer applies it to Profile results: the margin-percentile threshold, the Profile
+        // method's own, with the share threshold of the other methods left at 0.
         const double threshold = 0.75;
-        var shown = ConfidenceThresholdView.Apply(stored, threshold)!;
+        var shown = ConfidenceThresholdView.Apply(stored, new ConfidenceThresholds(Share: 0.0, Percentile: threshold))!;
         var moved = shown.Where(kv => kv.Value.TopCellType == ConfidenceThresholdView.Undetermined).Select(kv => kv.Key).ToList();
         Assert.NotEmpty(moved);
         static bool Counted(CellTypePredictionResult r) => r.MarkerTerms?.Any(t => t.Outcome == MarkerOutcome.Counted && t.Contribution != 0.0) == true;

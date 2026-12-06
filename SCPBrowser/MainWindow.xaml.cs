@@ -2887,8 +2887,9 @@ namespace SCPBrowser
 
         /// <summary>
         /// What the Protein Matrix shows after a load: the runs the filter pass keeps, with every protein row the loaded
-        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps them, because it is
-        /// where a contaminant is unmarked.
+        /// data has for them. The pass takes the contaminant rows out of its data; the matrix keeps every contaminant of
+        /// the loaded data, because it is where a contaminant is unmarked: also one that no kept run detects (its runs
+        /// filtered out by a plate, a cutoff or the contaminant cutoff itself), with empty cells.
         /// </summary>
         private ProteomicsData ProteinMatrixData()
         {
@@ -2901,9 +2902,7 @@ namespace SCPBrowser
             {
                 if (rows.ContainsKey(protein) || !loaded.ProteinQuantMatrix.TryGetValue(protein, out var perRun))
                     continue;
-                var kept = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
-                if (kept.Count > 0)
-                    rows[protein] = kept;
+                rows[protein] = perRun.Where(v => runs.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
             }
 
             return new ProteomicsData
@@ -4072,6 +4071,12 @@ namespace SCPBrowser
             if (dialog.ShowDialog() != true)
                 return;
 
+            await ImportFastaFileAsync(dialog.FileName);
+        }
+
+        /// <summary>Imports the protein annotations of a FASTA file into the open project (File > Import FASTA).</summary>
+        private async Task ImportFastaFileAsync(string fileName)
+        {
             try
             {
                 LoadingOverlay.SetMessage("Importing FASTA Database...");
@@ -4088,17 +4093,14 @@ namespace SCPBrowser
                     Dispatcher.Invoke(() => LoadingOverlay.SetProgress(msg));
                 });
 
-                int count = await fastaService.ImportFastaAsync(dialog.FileName, progress);
+                int count = await fastaService.ImportFastaAsync(fileName, progress);
 
                 // Save FASTA file path for protein coverage viewer
-                await _projectDatabaseService.SetSettingAsync("fasta_path", dialog.FileName);
+                await _projectDatabaseService.SetSettingAsync("fasta_path", fileName);
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);
-                if (_dataFilterService?.FilteredData != null)
-                {
-                    ProteinMatrixTab.UpdateMatrix(_dataFilterService.FilteredData, _dataFilterService.HvpResults);
-                }
+                ProteinMatrixTab.RebuildFromSession();
 
                 // Re-initialize protein coverage with new FASTA
                 await InitializeProteinCoverageAsync();
@@ -4107,7 +4109,7 @@ namespace SCPBrowser
                 await UpdatePipelineStatusAsync();
 
                 MessageBox.Show(
-                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(dialog.FileName)}",
+                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(fileName)}",
                     "FASTA Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

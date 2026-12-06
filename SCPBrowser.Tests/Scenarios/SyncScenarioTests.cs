@@ -190,6 +190,30 @@ public class SyncScenarioTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void AViewBehindTheDataIsComparedOnlyOnceShown()
+    {
+        string[] Ids(List<ViewState> views, IReadOnlySet<string>? shown = null) =>
+            SyncChecks.Evaluate("s", "included", views, shown).Select(f => f.Id).ToArray();
+        List<ViewState> WithMatrix(string behind)
+        {
+            var views = Agreeing();
+            views[2] = View("Protein Matrix", ["r1", "r2", "r9"], facts: new Dictionary<string, string> { ["behind"] = behind });
+            return views;
+        }
+
+        // Behind and not shown: it says it is out of date, so it is not compared.
+        Assert.Empty(Ids(WithMatrix("true")));
+        Assert.Empty(Ids(WithMatrix("true"), new HashSet<string> { "Explorer" }));
+
+        // Shown during the scenario and still behind: it did not catch up.
+        Assert.Equal(["s | included | Protein Matrix behind"], Ids(WithMatrix("true"), new HashSet<string> { "Explorer", "Protein Matrix" }));
+
+        // Not behind: compared, and its old run r9 fails it, shown or not.
+        Assert.Equal(["s | included | Protein Matrix vs Explorer"], Ids(WithMatrix("false")));
+        Assert.Equal(["s | included | Protein Matrix vs Explorer"], Ids(WithMatrix("false"), new HashSet<string> { "Protein Matrix" }));
+    }
+
+    [Fact]
     public void AMissingViewOrFieldIsAFailureNotASkip()
     {
         // No Explorer at all.

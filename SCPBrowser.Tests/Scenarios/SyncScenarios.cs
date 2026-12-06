@@ -124,8 +124,13 @@ public static class SyncChecks
         return $"{onlyA.Count} only in the first ({Sample(onlyA)}), {onlyB.Count} only in the second ({Sample(onlyB)})";
     }
 
-    /// <summary>Every failing equality of <paramref name="check"/> on one dump.</summary>
-    public static List<Failure> Evaluate(string scenario, string check, IReadOnlyList<ViewState> views)
+    /// <summary>
+    /// Every failing equality of <paramref name="check"/> on one dump. <paramref name="shownViews"/> names the views whose
+    /// tab was shown during the scenario (the one selected when it began included): a view that follows the session
+    /// only when shown must have caught up by then.
+    /// </summary>
+    public static List<Failure> Evaluate(string scenario, string check, IReadOnlyList<ViewState> views,
+        IReadOnlySet<string>? shownViews = null)
     {
         var failures = new List<Failure>();
         void Fail(string where, string detail) => failures.Add(new Failure(scenario, check, where, detail));
@@ -191,6 +196,15 @@ public static class SyncChecks
                     filtered = new SortedSet<string>(cohort.RunsShown, StringComparer.Ordinal);
                 foreach (var v in compared.Where(v => v != explorer))
                 {
+                    // A view that follows the session only when it is shown says behind=true while it has not been
+                    // shown since the data changed; it is compared once shown. Shown during the scenario and still
+                    // behind, it did not catch up.
+                    if (v.Facts.TryGetValue("behind", out var behind) && behind == "true")
+                    {
+                        if (shownViews?.Contains(v.View) == true)
+                            Fail($"{v.View} behind", "shown during the scenario, yet still behind the data");
+                        continue;
+                    }
                     SortedSet<string>? reference = filtered;
                     if (v.View == "Export")
                     {
@@ -397,14 +411,22 @@ internal static class SyncScenarioRunner
     {
         var (a, b) = PrepareProjects(folder, file.Projects);
         var actions = new List<object>();
+        // The tabs each scenario showed: the one selected when it began, and every one it selected.
+        var shownIn = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        string? selectedTab = null;
         foreach (var scenario in file.Scenarios)
         {
+            var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (selectedTab != null) shown.Add(selectedTab);
             foreach (var action in scenario.Actions)
             {
                 if (action.Project == "$A") action.Project = a;
                 else if (action.Project == "$B") action.Project = b;
+                if (string.Equals(action.Do, "showTab", StringComparison.OrdinalIgnoreCase) && action.Tab != null)
+                    shown.Add(selectedTab = action.Tab);
                 actions.Add(action);
             }
+            shownIn[scenario.Name] = shown;
             actions.Add(new ScriptAction { Do = "dump", Label = scenario.Name });
         }
         string scriptPath = Path.Combine(folder, "sync_scenarios.script.json");
@@ -426,7 +448,7 @@ internal static class SyncScenarioRunner
             var dump = report?.Dumps.FirstOrDefault(d => d.Label == scenario.Name);
             if (dump == null) { notDumped.Add(scenario.Name); continue; }
             foreach (var check in scenario.Checks)
-                failures.AddRange(SyncChecks.Evaluate(scenario.Name, check, dump.Views));
+                failures.AddRange(SyncChecks.Evaluate(scenario.Name, check, dump.Views, shownIn[scenario.Name]));
         }
 
         var text = new StringBuilder();
@@ -444,6 +466,7 @@ internal static class SyncScenarioRunner
             text.AppendLine($"## {scenario.Name}");
             if (notDumped.Contains(scenario.Name)) { text.AppendLine("- no dump: the run stopped before this point"); continue; }
             var dump = report!.Dumps.First(d => d.Label == scenario.Name);
+            text.AppendLine($"- tabs shown: {string.Join(", ", shownIn[scenario.Name].Order(StringComparer.Ordinal))}");
             foreach (var v in dump.Views)
                 text.AppendLine($"- {v.View}: {(v.HasData ? $"{v.RunsShown.Count} shown, {v.RunsExcluded.Count} greyed, {v.RunsSelected.Count} selected" : "no data")}" +
                                 (v.Facts.Count > 0 ? "; " + string.Join(", ", v.Facts.Select(kv => $"{kv.Key}={kv.Value}")) : ""));

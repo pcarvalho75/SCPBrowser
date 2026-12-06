@@ -30,6 +30,10 @@ namespace HeadlessEmbed;
 ///   --smooth K   --smooth-steps S   --depth on|off   --guided on|off
 ///   --keep-markers               recompute the Explorer's embedding from its own inputs with the key-marker proteins
 ///                                protected from the detection floor
+///   --new-project-defaults       open the copy with the embedding settings a new project starts with, in place of the
+///                                project's own (the options above still apply on top)
+///   --pca-out FILE               also write the stored PCA scores: one row per cell, every component, in the CSV's order
+///   --settings-out FILE          also write every embedding setting the run used, as JSON
 ///   --sweep                      fit a grid of UMAP settings from the Explorer's PCA; out.csv's folder receives one file each
 ///   --ui-roundtrip               self-test of the dimensionality-reduction dialog wiring (no project needed)
 /// </summary>
@@ -81,7 +85,9 @@ internal static class Program
         try
         {
             // ---- settings, exactly as the application persists them, then per-run overrides into the copy ----------
-            var settings = await DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(copy));
+            var settings = args.Contains("--new-project-defaults")
+                ? DimensionReductionSettings.NewProjectDefaults()
+                : await DimensionReductionSettings.LoadAsync(new ProjectDatabaseService(copy));
             if (args.Contains("--no-batch-correction")) settings.ApplyBatchCorrection = false;
             string engine = OptStr(args, "--engine", null);
             if (engine != null)
@@ -109,6 +115,9 @@ internal static class Program
                               $"norm={settings.Normalization} missing={settings.MissingValues} depth={settings.RegressDepth} " +
                               $"smooth={settings.SmoothingNeighbors}x{settings.SmoothingSteps} combat={settings.ApplyBatchCorrection} " +
                               $"hvp={settings.UseHvpFilter} observedScaling={settings.ScaleOnObservedValues} observedCombat={settings.CombatOnObservedValues}");
+            if (OptStr(args, "--settings-out", null) is string settingsOut)
+                File.WriteAllText(settingsOut, System.Text.Json.JsonSerializer.Serialize(settings,
+                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } }));
 
             // ---- the application: open, show the Explorer, UMAP view, as a user (or a script) does -----------------
             window = MainWindow.CreateHidden();
@@ -161,6 +170,11 @@ internal static class Program
 
             WriteCsv(outCsv, used, umap, data, meta);
             Console.WriteLine($"\nwrote {used.Count} rows to {outCsv}");
+            if (OptStr(args, "--pca-out", null) is string pcaOut)
+            {
+                WritePcaCsv(pcaOut, used, stored.PcaResult);
+                Console.WriteLine($"wrote the PCA scores of {used.Count} cells to {pcaOut}");
+            }
             return 0;
         }
         finally
@@ -334,6 +348,19 @@ internal static class Program
                 (data.PeptideCountPerFile.TryGetValue(rf, out int pe) ? pe : 0).ToString(Inv),
                 e[i][0].ToString("R", Inv), e[i][1].ToString("R", Inv)));
         }
+    }
+
+    // The PCA scores in the order of the embedding's runs, every component, with each component's share of the variance.
+    private static void WritePcaCsv(string path, List<string> runs, PCANipals.PcaResult pca)
+    {
+        if (pca == null)
+            throw new InvalidOperationException("The Explorer holds no PCA.");
+        int components = pca.Scores.GetLength(1);
+        using var w = new StreamWriter(path);
+        w.WriteLine("run," + string.Join(",", Enumerable.Range(1, components).Select(c => $"pc{c}")));
+        w.WriteLine("variance_explained," + string.Join(",", Enumerable.Range(0, components).Select(c => pca.VarianceExplained[c].ToString("R", Inv))));
+        for (int i = 0; i < runs.Count; i++)
+            w.WriteLine(Csv(runs[i]) + "," + string.Join(",", Enumerable.Range(0, components).Select(c => pca.Scores[i, c].ToString("R", Inv))));
     }
 
     // ---------------- project reads ----------------

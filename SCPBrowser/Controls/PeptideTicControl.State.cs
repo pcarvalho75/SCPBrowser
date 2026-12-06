@@ -22,6 +22,9 @@ namespace SCPBrowser
             state.Facts["viewMode"] = (ViewModeComboBox?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? string.Empty;
             state.Facts["predictions"] = (_cellTypePredictions?.Count ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
             state.Facts["project"] = ProjectPath ?? string.Empty;
+            var counts = ExplorerCounts();
+            state.Facts["files"] = counts.Files.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            state.Facts["withPredictions"] = counts.WithPredictions.ToString(System.Globalization.CultureInfo.InvariantCulture);
             state.RunSets["checkedConditions"] = ViewState.Sorted(_checkedBioConditions);
             state.RunSets["checkedCellTypes"] = ViewState.Sorted(_checkedCellTypes);
             state.RunSets["checkedPlates"] = ViewState.Sorted(_checkedPlates);

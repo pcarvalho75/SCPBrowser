@@ -27,7 +27,7 @@ namespace SCPBrowser.Models
     /// <summary>The marker-based class a cell was assigned to, with its score and how many markers were found.</summary>
     public class MarkerAssignment
     {
-        public string ClassName { get; set; } = "Unassigned";
+        public string ClassName { get; set; } = CellTypePredictionResult.Unassigned;
 
         /// <summary>Raw additive marker score. Unbounded - used to rank classes, never as a probability.</summary>
         public double Score { get; set; }

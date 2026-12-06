@@ -83,7 +83,8 @@ public class SyncScenarioTests(ITestOutputHelper output)
 
     private static ViewState Closed(string name) => new() { View = name, Facts = { ["open"] = "False" } };
 
-    // Five views that agree: r3 excluded by hand and greyed, r4 outside the protein range in Protein Groups only.
+    // Five views that agree, and the filter pass's cohort: r3 excluded by hand and greyed, r4 outside the protein range,
+    // so left out by the filter pass and greyed in Protein Groups.
     private static List<ViewState> Agreeing()
     {
         var plates = new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1", ["r3"] = "P2", ["r4"] = "P2" };
@@ -96,6 +97,7 @@ public class SyncScenarioTests(ITestOutputHelper output)
             View("Protein Matrix", ["r1", "r2"]),
             Closed("Project Browser"),
             Closed("Export"),
+            View("Cohort", ["r1", "r2"]),
         ];
     }
 
@@ -107,8 +109,9 @@ public class SyncScenarioTests(ITestOutputHelper output)
                                       "inSet:Explorer:excludedByHand:r3", "cutoffValue:800", "upperCutoffValue:99999", "view:UMAP", "colour:Plate" })
             Assert.Empty(SyncChecks.Evaluate("s", check, views));
 
-        views[4] = View("Export", ["r1", "r2"], byHand: ["r3"], plates: new Dictionary<string, string> { ["r1"] = "P1", ["r2"] = "P1" },
-            facts: new Dictionary<string, string> { ["open"] = "True" });
+        // The export holds the Explorer's selection, r1 and r3, less r3 excluded by hand.
+        views[4] = View("Export", ["r1"], byHand: ["r3"], plates: new Dictionary<string, string> { ["r1"] = "P1" },
+            facts: new Dictionary<string, string> { ["open"] = "True" }, selected: ["r1"]);
         foreach (var check in new[] { "included", "excludedByHand", "plates", "selection", "open:Export" })
             Assert.Empty(SyncChecks.Evaluate("s", check, views));
     }
@@ -125,6 +128,7 @@ public class SyncScenarioTests(ITestOutputHelper output)
             View("Protein Matrix", ["r1", "r2", "r3"]),
             Closed("Project Browser"),
             Closed("Export"),
+            View("Cohort", ["r1"]),
         };
 
         string[] Ids(string check) => SyncChecks.Evaluate("s", check, views).Select(f => f.Id).ToArray();
@@ -141,6 +145,72 @@ public class SyncScenarioTests(ITestOutputHelper output)
         Assert.Equal(["s | notShown:r1 | Explorer", "s | notShown:r1 | Protein Groups"], Ids("notShown:r1"));
         Assert.Equal(["s | inSet:Explorer:excludedByHand:r1 | Explorer excludedByHand"], Ids("inSet:Explorer:excludedByHand:r1"));
         Assert.Equal(["s | open:Export | Export"], Ids("open:Export"));
+    }
+
+    [Fact]
+    public void TheMatrixViewsFollowTheFilterPassAndTheExportFollowsTheSelection()
+    {
+        // The Explorer shows r1 to r4: r2 greyed by its legend only, r3 by the contaminant ratio, r4 by hand. It selects
+        // r1 and r4, so it hands r1 to the export. The filter pass kept r1 and r2.
+        var explorer = View("Explorer", ["r1", "r2", "r3", "r4"], greyed: ["r2", "r3", "r4"], byHand: ["r4"], selected: ["r1", "r4"]);
+        List<ViewState> Views(IEnumerable<string> matrixRuns, IEnumerable<string> exported, IEnumerable<string> exportSelection,
+            IEnumerable<string> cohort) =>
+        [
+            explorer,
+            View("Protein Groups", matrixRuns),
+            View("Protein Matrix", matrixRuns),
+            Closed("Project Browser"),
+            View("Export", exported, facts: new Dictionary<string, string> { ["open"] = "True" }, selected: exportSelection),
+            View("Cohort", cohort),
+        ];
+        string[] Ids(List<ViewState> views) => SyncChecks.Evaluate("s", "included", views).Select(f => f.Id).ToArray();
+        string[] matrixViews = ["s | included | Protein Groups vs Explorer", "s | included | Protein Matrix vs Explorer"];
+
+        // The legend's grey run stays in the matrix views; the export holds the selection less the hand exclusion.
+        Assert.Empty(Ids(Views(["r1", "r2"], ["r1"], ["r1"], ["r1", "r2"])));
+        Assert.Equal(matrixViews, Ids(Views(["r1"], ["r1"], ["r1"], ["r1", "r2"])));
+
+        // A filter pass that kept r5 which no view received: every view agrees with the others, and all are stale.
+        Assert.Equal(matrixViews, Ids(Views(["r1", "r2"], ["r1"], ["r1"], ["r1", "r2", "r5"])));
+
+        // The export showing what the Explorer leaves ungreyed is not enough: r2 is visible but not selected.
+        Assert.Equal(["s | included | Export vs Explorer"], Ids(Views(["r1", "r2"], ["r1", "r2"], ["r1", "r2"], ["r1", "r2"])));
+
+        // An export that derived its runs itself while the Explorer has a selection fails even when the runs agree.
+        Assert.Equal(["s | included | Export vs Explorer"], Ids(Views(["r1", "r2"], ["r1"], [], ["r1", "r2"])));
+
+        // With nothing selected the Explorer hands over nothing: the export derives its runs, and must not keep an old selection.
+        explorer.RunsSelected = [];
+        Assert.Empty(Ids(Views(["r1", "r2"], ["r1"], [], ["r1", "r2"])));
+        Assert.Equal(["s | included | Export vs Explorer"], Ids(Views(["r1", "r2"], ["r1"], ["r1"], ["r1", "r2"])));
+
+        // Without the filter pass's cohort the matrix comparisons fail rather than pass.
+        var noCohort = Views(["r1", "r2"], ["r1"], [], ["r1", "r2"]).Where(v => v.View != "Cohort").ToList();
+        Assert.Equal(["s | included | Cohort missing"], Ids(noCohort));
+    }
+
+    [Fact]
+    public void AViewBehindTheDataIsComparedOnlyOnceShown()
+    {
+        string[] Ids(List<ViewState> views, IReadOnlySet<string>? shown = null) =>
+            SyncChecks.Evaluate("s", "included", views, shown).Select(f => f.Id).ToArray();
+        List<ViewState> WithMatrix(string behind)
+        {
+            var views = Agreeing();
+            views[2] = View("Protein Matrix", ["r1", "r2", "r9"], facts: new Dictionary<string, string> { ["behind"] = behind });
+            return views;
+        }
+
+        // Behind and not shown: it says it is out of date, so it is not compared.
+        Assert.Empty(Ids(WithMatrix("true")));
+        Assert.Empty(Ids(WithMatrix("true"), new HashSet<string> { "Explorer" }));
+
+        // Shown during the scenario and still behind: it did not catch up.
+        Assert.Equal(["s | included | Protein Matrix behind"], Ids(WithMatrix("true"), new HashSet<string> { "Explorer", "Protein Matrix" }));
+
+        // Not behind: compared, and its old run r9 fails it, shown or not.
+        Assert.Equal(["s | included | Protein Matrix vs Explorer"], Ids(WithMatrix("false")));
+        Assert.Equal(["s | included | Protein Matrix vs Explorer"], Ids(WithMatrix("false"), new HashSet<string> { "Protein Matrix" }));
     }
 
     [Fact]
@@ -182,8 +252,8 @@ public class SyncScenarioTests(ITestOutputHelper output)
         Assert.Contains("s | excludedByHand | Project Browser missing", SyncChecks.Evaluate("s", "excludedByHand", noBrowser).Select(f => f.Id));
 
         // A run set that is not in the dump.
-        Assert.Equal(["s | inSet:Explorer:contaminantRatio:r1 | Explorer contaminantRatio missing"],
-            SyncChecks.Evaluate("s", "inSet:Explorer:contaminantRatio:r1", Agreeing()).Select(f => f.Id));
+        Assert.Equal(["s | inSet:Explorer:checkedPlates:r1 | Explorer checkedPlates missing"],
+            SyncChecks.Evaluate("s", "inSet:Explorer:checkedPlates:r1", Agreeing()).Select(f => f.Id));
     }
 
     /// <summary>

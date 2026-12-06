@@ -15,8 +15,8 @@ namespace SCPBrowser.Tests.Infrastructure;
 /// Explorer's confidence slider, the GO settings, the identification plot style, the recent projects), so a test that
 /// writes one turns a neighbour that reads it red, whether the two overlap or one only follows the other. Around every
 /// test of this assembly: a test of a collection that runs alone (<see cref="RunsAloneCollection"/>,
-/// <see cref="TimingLogCollection"/>) may write settings, and they are put back as they were when it ends; any other test
-/// that changes one fails, naming it, and the settings are put back too.
+/// <see cref="TimingLogCollection"/>) may write settings, and they are put back to the value the process started with;
+/// any other test that changes one fails, naming it, and the settings are put back to that same value.
 /// </summary>
 [AttributeUsage(AttributeTargets.Assembly)]
 public sealed class UserSettingsKeptPerTestAttribute : BeforeAfterTestAttribute
@@ -29,6 +29,17 @@ public sealed class UserSettingsKeptPerTestAttribute : BeforeAfterTestAttribute
     // The settings as each running test found them, by its method (a theory's rows run one after another), with the
     // number of saves made before it began.
     private static readonly ConcurrentDictionary<MethodInfo, (Dictionary<string, object?> Values, long Saves)> Found = new();
+
+    // The settings at the first test of this process. A test's own snapshot can already be a value a neighbour
+    // wrote, and putting that snapshot back would leave it for every test that follows.
+    private static readonly object BaselineGate = new();
+    private static Dictionary<string, object?>? _baseline;
+
+    private static Dictionary<string, object?> Baseline()
+    {
+        lock (BaselineGate)
+            return _baseline ??= Read();
+    }
 
     // Every save of the settings in this process, with the code that made it, so a failure can name the writer.
     private static readonly ConcurrentQueue<(long Number, string Where)> Saves = new();
@@ -98,7 +109,11 @@ public sealed class UserSettingsKeptPerTestAttribute : BeforeAfterTestAttribute
         settings.Save();
     }
 
-    public override void Before(MethodInfo methodUnderTest) => Found[methodUnderTest] = (Read(), Interlocked.Read(ref _saves));
+    public override void Before(MethodInfo methodUnderTest)
+    {
+        Baseline();
+        Found[methodUnderTest] = (Read(), Interlocked.Read(ref _saves));
+    }
 
     public override void After(MethodInfo methodUnderTest)
     {
@@ -108,7 +123,7 @@ public sealed class UserSettingsKeptPerTestAttribute : BeforeAfterTestAttribute
         var changed = Changed(found);
         if (changed.Count == 0)
             return;
-        PutBack(found);
+        PutBack(Baseline());
         string writers = string.Join(" | ", Saves.Where(s => s.Number > savesBefore).Select(s => s.Where).Distinct());
         var guarded = changed.Where(name => !NotGuarded.Contains(name)).ToList();
         if (guarded.Count > 0 && !RunsAlone(methodUnderTest.ReflectedType ?? methodUnderTest.DeclaringType))

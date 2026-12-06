@@ -21,6 +21,9 @@ public sealed class SettingsIsolationTests
     /// <summary>A stand-in for a test that runs beside others.</summary>
     private sealed class ParallelTest { public void Run() { } }
 
+    /// <summary>A second stand-in, so two tests beside the runs-alone collection can be in flight together.</summary>
+    private sealed class NeighbourTest { public void Run() { } }
+
     private static MethodInfo Method<T>() => typeof(T).GetMethod("Run")!;
 
     private static Dictionary<string, CellTypePredictionResult> TwoPredictions() => new()
@@ -78,6 +81,32 @@ public sealed class SettingsIsolationTests
 
         Assert.Contains("GOMinimumOverlap", failure.Message);
         Assert.Equal(before, (int)settings["GOMinimumOverlap"]);
+    }
+
+    /// <summary>
+    /// Two tests beside the runs-alone collection, in the order an overlap takes. The neighbour's snapshot is taken
+    /// after the first test has saved the threshold, and the neighbour ends after the first test has restored.
+    /// The threshold must be the value from before either test.
+    /// </summary>
+    [Fact]
+    public void AnOverlappingSaveIsNotWrittenBackByTheNeighbourThatSawIt()
+    {
+        var guard = new UserSettingsKeptPerTestAttribute();
+        var settings = UserSettingsKeptPerTestAttribute.Settings;
+        double before = (double)settings[Threshold];
+        double written = before == 0.95 ? 0.5 : 0.95;
+
+        guard.Before(Method<ParallelTest>());
+        settings[Threshold] = written;
+        settings.Save();
+        Assert.Equal(written, (double)settings[Threshold]);
+        guard.Before(Method<NeighbourTest>());
+        try { guard.After(Method<ParallelTest>()); }
+        catch (InvalidOperationException) { }
+        try { guard.After(Method<NeighbourTest>()); }
+        catch (InvalidOperationException) { }
+
+        Assert.Equal(before, (double)settings[Threshold]);
     }
 
     /// <summary>Which classes may write: those of the two collections that run alone, not the others.</summary>

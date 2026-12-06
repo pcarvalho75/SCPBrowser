@@ -159,8 +159,9 @@ namespace SCPBrowser.Services
         {
             var conditionToRuns = new Dictionary<string, List<string>>();
 
-            // Determine which runs to include
-            var runsToInclude = selectedRuns != null && selectedRuns.Count > 0
+            // Determine which runs to include: null means no selection was made (all runs), an empty set that nothing
+            // is selected (no run).
+            var runsToInclude = selectedRuns != null
                 ? data.RawFileNames.Where(run => selectedRuns.Contains(run)).ToList()
                 : data.RawFileNames;
 

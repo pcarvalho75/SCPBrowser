@@ -85,8 +85,8 @@ public class OutcomeTests
 
         Assert.True(ClassifierMethods.ConfidenceThresholdAppliesTo(stored["run1"]));
         Assert.False(ClassifierMethods.ConfidenceThresholdAppliesTo(stored["run4"]));   // the raw margin is not on the scale
-        var low = ConfidenceThresholdView.Apply(stored, 0.5)!;
-        var high = ConfidenceThresholdView.Apply(stored, 0.95)!;
+        var low = ConfidenceThresholdView.Apply(stored, new ConfidenceThresholds(0.0, 0.5))!;
+        var high = ConfidenceThresholdView.Apply(stored, new ConfidenceThresholds(0.0, 0.95))!;
 
         Assert.Equal((1, 1), Count(low));
         Assert.Equal((2, 1), Count(high));
@@ -98,7 +98,7 @@ public class OutcomeTests
         Assert.Equal(0.05, high["run2"].DecisionMargin);
         Assert.StartsWith("margin percentile 0.300", ClassifierMethods.DescribeConfidence(high["run2"]));
         // Lowered again, every label comes back.
-        Assert.Equal(stored.Values.Select(p => p.TopCellType), ConfidenceThresholdView.Apply(stored, 0.0)!.Values.Select(p => p.TopCellType));
+        Assert.Equal(stored.Values.Select(p => p.TopCellType), ConfidenceThresholdView.Apply(stored, new ConfidenceThresholds(0.0, 0.0))!.Values.Select(p => p.TopCellType));
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public class OutcomeTests
             [runs[4]] = Profile("C0", 0.8), [runs[5]] = Profile("C1", 0.7),
             [runs[6]] = Profile("C0", 0.6), [runs[7]] = Profile(CellTypePredictionResult.Unassigned, 0.02),
         };
-        var (facts, legend) = await Sta.RunAsync(async () =>
+        var (facts, legend, thresholds) = await Sta.RunAsync(async () =>
         {
             var control = new PeptideTicControl();
             control.Measure(new Size(1400, 900));
@@ -145,7 +145,8 @@ public class OutcomeTests
             await control.WhenChartIdleAsync();
             var state = control.DescribeState();
             var entries = ((Panel)control.FindName("BioConditionCheckboxes")).Children.OfType<CheckBox>().Select(c => (string)c.Tag).ToList();
-            return ((state.Facts["colourMode"], state.Facts["undetermined"], state.Facts["unassigned"], state.Facts["withPredictions"]), entries);
+            return ((state.Facts["colourMode"], state.Facts["undetermined"], state.Facts["unassigned"], state.Facts["withPredictions"]), entries,
+                    control.ConfidenceThresholds);
         });
 
         // Every cell still counts as one with a prediction in the header, both outcomes included.
@@ -173,10 +174,10 @@ public class OutcomeTests
         Assert.Equal(colours[CellTypePredictionResult.Unassigned], pie[CellTypePredictionResult.Unassigned]);
         Assert.Equal(colours[ConfidenceThresholdView.Undetermined], pie[ConfidenceThresholdView.Undetermined]);
 
-        // The diagnostics export writes the labels shown at the threshold, as the app passes them: each outcome by name,
-        // with the percentile it was read on.
+        // The diagnostics export writes the labels shown under the Explorer's thresholds, as the app passes them: each
+        // outcome by name, with the percentile it was read on.
         string export = Path.Combine(TestData.NewScratchFolder("outcomes-export"), "diagnostics.tsv");
-        await manager.ExportClassificationDiagnosticsAsync(export, ConfidenceThresholdView.Apply(stored, 0.5)!, cells);
+        await manager.ExportClassificationDiagnosticsAsync(export, ConfidenceThresholdView.Apply(stored, thresholds)!, cells);
         var rows = File.ReadAllLines(export).Select(line => line.Split('\t')).ToList();
         int label = Array.IndexOf(rows[0], "PredictedCellType"), percentile = Array.IndexOf(rows[0], "MarginPercentile");
         var byRun = rows.Skip(1).ToDictionary(r => r[0]);

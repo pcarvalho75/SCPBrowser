@@ -605,12 +605,16 @@ namespace SCPBrowser
             }
 
 
+            _toldRuns = selectedPoints.Count > 0;
             SelectionChanged?.Invoke(this, new PlotSelectionChangedEventArgs
             {
                 SelectedPoints = selectedPoints,
                 ClearedByUser = clearedByUser,
             });
         }
+
+        /// <summary>True when the last selection this control told its listeners named at least one point.</summary>
+        private bool _toldRuns;
 
         private bool _hideUnselected = false;
 
@@ -757,6 +761,7 @@ namespace SCPBrowser
 
                 if (data == null || options == null || data.PeptideCountPerFile.Count == 0)
                 {
+                    TellSelectionAfterRedraw(gen);
                     return;
                 }
 
@@ -796,38 +801,40 @@ namespace SCPBrowser
                         ApplySelectionStyling(point, point.IsSelected);
                 }
 
-                // Schedule a deferred SelectionChanged event AFTER the finally block
-                // has cleared _suppressSelectionEvents. This ensures every caller of
-                // UpdatePlot (RefreshChart, SizeChanged, etc.) gets a single clean event
-                // notification once WPF layout has settled.
-                //
-                // CODEMERGER NOTE: This deferred call is the ONLY place where
-                // SelectionChanged fires after UpdatePlot. Do not add another
-                // SelectionChanged trigger inside or after UpdatePlot; if you need
-                // to change what fires, modify this block.
-                if (_dataPoints.Count > 0)
-                {
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        // Stale guard: if another UpdatePlot started since we scheduled
-                        // this, our snapshot is outdated; skip.
-                        if (gen != _updateGeneration)
-                        {
-
-                            return;
-                        }
-
-                        var selected = _dataPoints.Where(p => p.IsSelected).ToList();
-
-                        RaiseSelectionChanged(selected);
-                    }), System.Windows.Threading.DispatcherPriority.Loaded);
-                }
+                TellSelectionAfterRedraw(gen);
             }
             finally
             {
                 _suppressSelectionEvents = false;
                 _isRefreshing = false;
             }
+        }
+
+        /// <summary>
+        /// Tells the selection after a redraw, deferred until the redraw's finally block has cleared
+        /// _suppressSelectionEvents and WPF layout has settled, so every caller of UpdatePlot (RefreshChart, SizeChanged,
+        /// etc.) gets one clean notice; it stands down when another redraw started since (gen). A redraw with points tells
+        /// the points selected. One that leaves none tells an empty selection when data was available to draw or the
+        /// last notice named runs. A completed draw can produce no points, for example when PCA has too few runs, and
+        /// listeners must then keep the empty selection instead of treating it as a view that has not drawn yet.
+        /// A draw skipped for lack of size tells nothing until the redraw after the resize.
+        ///
+        /// CODEMERGER NOTE: This deferred call is the ONLY place where SelectionChanged fires after UpdatePlot. Do not add
+        /// another SelectionChanged trigger inside or after UpdatePlot; if you need to change what fires, modify this
+        /// method.
+        /// </summary>
+        private void TellSelectionAfterRedraw(int gen)
+        {
+            bool hasDataToDraw = _currentData != null && _currentData.PeptideCountPerFile.Count > 0;
+            if (_drawSkippedForSize || (!hasDataToDraw && !_toldRuns))
+                return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                // Stale guard: if another UpdatePlot started since we scheduled this, our snapshot is outdated; skip.
+                if (gen != _updateGeneration)
+                    return;
+                RaiseSelectionChanged(_dataPoints.Where(p => p.IsSelected).ToList());
+            }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         /// <summary>
@@ -1218,6 +1225,14 @@ namespace SCPBrowser
             // axes, and it is counted so that the header can say so.
             RunsWithoutFiniteTotalIntensity = ticValues.Count(v => !double.IsFinite(v));
             var axisTicValues = ticValues.Select(v => double.IsFinite(v) ? v : 0).ToList();
+
+            // No run to place (no total intensity above zero): an empty frame that says why, with no point, so the
+            // selection told after it is empty.
+            if (!ticValues.Any(v => double.IsFinite(v) && v > 0))
+            {
+                _plotRenderer.DrawMessageFrame(PlotCanvas, canvasWidth, canvasHeight, "No run has a total intensity above zero to place on these axes");
+                return;
+            }
 
             _plotRenderer.IsGeneMatrix = data.IsGeneMatrix;
             _plotRenderer.CalculateAxisRanges(peptideCounts, axisTicValues, options.UseLogLog);
@@ -1752,7 +1767,7 @@ namespace SCPBrowser
             if (!string.IsNullOrEmpty(point.PredictedCellType))
             {
                 string confidenceStr = point.FullPrediction != null 
-                    ? $" — {ClassifierMethods.DescribeConfidence(point.FullPrediction)}" 
+                    ? $", {ClassifierMethods.DescribeConfidence(point.FullPrediction)}" 
                     : "";
                 tooltipText += $"\nCell Type: {point.PredictedCellType}{confidenceStr}";
                 tooltipText += EvidenceLedger.Describe(point.FullPrediction);

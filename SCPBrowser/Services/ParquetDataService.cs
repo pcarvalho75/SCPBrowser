@@ -832,12 +832,15 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<int> InsertParquetImportAsync(ParquetImportInfo importInfo)
         {
-            return await WithConnectionAsync(connection => InsertParquetImportRowAsync(connection, importInfo));
+            return await WithConnectionAsync(connection => InsertParquetImportRowAsync(connection, null, importInfo));
         }
 
-        private static async Task<int> InsertParquetImportRowAsync(SqliteConnection connection, ParquetImportInfo importInfo)
+        /// <summary>Inserts an import record on <paramref name="connection"/>, in <paramref name="transaction"/> if one is open.</summary>
+        private static async Task<int> InsertParquetImportRowAsync(SqliteConnection connection, SqliteTransaction transaction,
+            ParquetImportInfo importInfo)
         {
             using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = @"
                 INSERT INTO parquet_imports
                 (plate_id, file_name, file_hash, import_timestamp, row_count, protein_count, cell_count, column_mapping)
@@ -867,7 +870,7 @@ namespace SCPBrowser.Services
                 {
                     try
                     {
-                        var insertedFiles = await InsertRawFileRowsAsync(connection, importId, rawFiles);
+                        var insertedFiles = await InsertRawFileRowsAsync(connection, transaction, importId, rawFiles);
                         await transaction.CommitAsync();
                         return insertedFiles;
                     }
@@ -880,14 +883,16 @@ namespace SCPBrowser.Services
             });
         }
 
-        /// <summary>Inserts the runs of an import on <paramref name="connection"/>, in its open transaction.</summary>
-        private static async Task<List<RawFileInfo>> InsertRawFileRowsAsync(SqliteConnection connection, int importId, List<RawFileInfo> rawFiles)
+        /// <summary>Inserts the runs of an import on <paramref name="connection"/>, in <paramref name="transaction"/>.</summary>
+        private static async Task<List<RawFileInfo>> InsertRawFileRowsAsync(SqliteConnection connection, SqliteTransaction transaction,
+            int importId, List<RawFileInfo> rawFiles)
         {
             var insertedFiles = new List<RawFileInfo>();
             foreach (var rawFile in rawFiles)
             {
                 using (var command = connection.CreateCommand())
                 {
+                    command.Transaction = transaction;
                     command.CommandText = @"
                         INSERT INTO raw_files
                         (import_id, raw_file_name, biological_condition, plate_id, protein_count, peptide_count, total_ion_current)
@@ -937,14 +942,14 @@ namespace SCPBrowser.Services
                         }
 
                         progress?.Report("Creating import record...");
-                        int importId = await InsertParquetImportRowAsync(connection, importInfo);
+                        int importId = await InsertParquetImportRowAsync(connection, transaction, importInfo);
 
                         progress?.Report("Saving raw file information...");
-                        var insertedRawFiles = await InsertRawFileRowsAsync(connection, importId, rawFiles);
+                        var insertedRawFiles = await InsertRawFileRowsAsync(connection, transaction, importId, rawFiles);
 
                         var proteinStats = ProteinQuantRows(data, insertedRawFiles);
                         progress?.Report($"Storing {proteinStats.Count} protein quantification records...");
-                        await InsertProteinQuantRowsAsync(connection, proteinStats);
+                        await InsertProteinQuantRowsAsync(connection, transaction, proteinStats);
 
                         if (beforeCommit != null)
                             await beforeCommit();
@@ -1376,7 +1381,7 @@ namespace SCPBrowser.Services
                 {
                     try
                     {
-                        await InsertProteinQuantRowsAsync(connection, proteinStats).ConfigureAwait(false);
+                        await InsertProteinQuantRowsAsync(connection, transaction, proteinStats).ConfigureAwait(false);
                         await transaction.CommitAsync().ConfigureAwait(false);
                     }
                     catch
@@ -1388,14 +1393,16 @@ namespace SCPBrowser.Services
             });
         }
 
-        /// <summary>Inserts protein quantification summary rows on <paramref name="connection"/>, in its open transaction.</summary>
-        private static async Task InsertProteinQuantRowsAsync(SqliteConnection connection, List<ProteinQuantSummary> proteinStats)
+        /// <summary>Inserts protein quantification summary rows on <paramref name="connection"/>, in <paramref name="transaction"/>.</summary>
+        private static async Task InsertProteinQuantRowsAsync(SqliteConnection connection, SqliteTransaction transaction,
+            List<ProteinQuantSummary> proteinStats)
         {
             if (proteinStats.Count == 0)
                 return;
 
             using (var command = connection.CreateCommand())
             {
+                command.Transaction = transaction;
                 command.CommandText = @"
                     INSERT INTO protein_quant_summary
                     (protein_id, raw_file_id, median_intensity, mean_intensity, detection_count)

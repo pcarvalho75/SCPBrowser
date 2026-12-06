@@ -133,15 +133,16 @@ public class MatrixBuildTests
                 search.Text += c;
             string filterWhileTyping = table.DefaultView.RowFilter;
             int rowsWhileTyping = grid.Items.Count;
-            // The filter comes once the pause has passed; on a busy test thread the timer can fire later, so wait for it.
-            var waited = System.Diagnostics.Stopwatch.StartNew();
-            while (grid.Items.Count == 300 && waited.ElapsedMilliseconds < 10000)
-                await Task.Delay(25);
-            return (filterWhileTyping, rowsWhileTyping, Rows: grid.Items.Count);
+            bool appliedWhileTyping = matrix.WhenSearchApplied.IsCompleted;
+            // The filter comes once the pause has passed, when the window thread gets to it: the test waits for the
+            // matrix to say it has applied the search, with a ceiling no load on the test thread reaches.
+            await matrix.WhenSearchApplied.WaitAsync(TimeSpan.FromMinutes(3));
+            return (filterWhileTyping, rowsWhileTyping, appliedWhileTyping, Rows: grid.Items.Count);
         });
 
         Assert.Equal(string.Empty, result.filterWhileTyping);
         Assert.Equal(300, result.rowsWhileTyping);
+        Assert.False(result.appliedWhileTyping);
         Assert.Equal(10, result.Rows);   // P00120 to P00129
     }
 }

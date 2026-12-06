@@ -81,6 +81,23 @@ namespace SCPBrowser
         // walks every row of the table and redraws the grid.
         private readonly DispatcherTimer _searchTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
 
+        // Completed once the text in the search box has been applied to the rows; a keystroke that starts the pause
+        // starts a new one.
+        private TaskCompletionSource _searchApplied = AppliedSearch();
+
+        private static TaskCompletionSource AppliedSearch()
+        {
+            var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            applied.SetResult();
+            return applied;
+        }
+
+        /// <summary>
+        /// Completes when the text in the search box has been applied to the rows: at once when no typing waits for its
+        /// pause, otherwise when the pause has passed and the rows are filtered.
+        /// </summary>
+        public Task WhenSearchApplied => _searchApplied.Task;
+
         // Bumped by every build that takes new data; a table built off the UI thread goes into the grid only if no build
         // started after it.
         private int _buildGeneration;
@@ -1133,20 +1150,23 @@ namespace SCPBrowser
             // Filtered when the typing pauses (see _searchTimer).
             _searchTimer.Stop();
             _searchTimer.Start();
+            if (_searchApplied.Task.IsCompleted)
+                _searchApplied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         /// <summary>Filters the rows by the search box now and redraws the grid.</summary>
         private void ApplySearchNow()
         {
             _searchTimer.Stop();
-            if (_fullDataTable == null)
-                return;
+            if (_fullDataTable != null)
+            {
+                ApplySearchFilter();
 
-            ApplySearchFilter();
-
-            // Force all rows to re-render so LoadingRow fires and contaminant highlighting is correct
-            ProteinMatrixGrid.Items.Refresh();
-            UpdateContaminantStatusText();
+                // Force all rows to re-render so LoadingRow fires and contaminant highlighting is correct
+                ProteinMatrixGrid.Items.Refresh();
+                UpdateContaminantStatusText();
+            }
+            _searchApplied.TrySetResult();
         }
 
         private void ClearSearchButton_Click(object sender, RoutedEventArgs e)

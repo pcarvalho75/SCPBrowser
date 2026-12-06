@@ -175,19 +175,31 @@ namespace SCPBrowser
         }
 
         /// <summary>The proteins of one run under the settings shown (the draft, applied or not).</summary>
-        private void ShowRunProteins(string run, bool removedPart)
+        private void ShowRunProteins(string run, bool removedPart) => CreateRunProteinsWindow(run, removedPart)?.Show();
+
+        /// <summary>
+        /// The window listing one run's proteins under the settings shown, not shown yet. It stays current while the
+        /// loaded data, the settings being edited, the saved settings and the applied removal are the ones it was made
+        /// from; any change, or a closed project, makes it out of date. Null when no data is loaded.
+        /// </summary>
+        public RunProteinsWindow? CreateRunProteinsWindow(string run, bool removedPart)
         {
             var data = LoadedDataSource?.Invoke();
             if (data == null)
-                return;
+                return null;
             var plan = _plan ?? BackgroundRemovalService.BuildPlan(data, new NegativeControlSettings(), null, null);
             string note = _plan == null ? "No negative control is marked."
                 : !_draft.RemovalEnabled ? "Preview: background removal is not switched on."
                 : _draft.SameAs(_savedSettings) ? "As applied to the analyses." : "Preview of the settings being edited, not applied yet.";
-            new RunProteinsWindow(run, BackgroundRemovalService.DescribeRun(data, plan, run), removedPart, note)
+            var draft = _draft.Clone();
+            var saved = _savedSettings.Clone();
+            var applied = AppliedRemovalSource?.Invoke();
+            return new RunProteinsWindow(run, BackgroundRemovalService.DescribeRun(data, plan, run), removedPart, note,
+                stillCurrent: () => ReferenceEquals(LoadedDataSource?.Invoke(), data) && _draft.SameAs(draft)
+                                    && _savedSettings.SameAs(saved) && ReferenceEquals(AppliedRemovalSource?.Invoke(), applied))
             {
                 Owner = Window.GetWindow(this)
-            }.Show();
+            };
         }
 
         private void SelectCondition(string condition)
@@ -412,6 +424,26 @@ namespace SCPBrowser
             if (showNegativeControls && (DetailTabs.SelectedItem == null || DetailTabs.SelectedItem == BlastRadiusTab))
                 DetailTabs.SelectedItem = NegativeControlsTab;
             ShowStatsArea(showNegativeControls);
+        }
+
+        /// <summary>
+        /// Reads the runs, their conditions and the runs excluded by hand again (after a filter pass), keeping the selected
+        /// condition and tab and the negative-control changes not applied yet, which then act on the runs as they are now.
+        /// </summary>
+        public async Task ReloadRunsKeepingSelectionAsync()
+        {
+            if (string.IsNullOrEmpty(_databasePath))
+                return;
+            string? selected = (ConditionsListBox.SelectedItem as ConditionListItem)?.Name;
+            var tab = DetailTabs.SelectedItem;
+            await PopulateConditionsListAsync();
+            if (selected != null)
+            {
+                SelectCondition(selected);
+                DetailTabs.SelectedItem = tab;
+            }
+            else
+                ResetDetailsPane();
         }
 
         /// <summary>

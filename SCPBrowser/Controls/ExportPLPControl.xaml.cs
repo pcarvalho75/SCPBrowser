@@ -27,6 +27,26 @@ namespace SCPBrowser
         public double BarWidth { get; set; }
     }
 
+    /// <summary>
+    /// What the export panel is built from: the data the analyses use now and what goes with it, read by the window from
+    /// the open project (see <see cref="ExportPLPControl.FollowSession"/>).
+    /// </summary>
+    public sealed record ExportPanelContent(
+        ProteomicsData Data,
+        HashSet<string> ExcludedRunNames,
+        Dictionary<string, CellTypePredictionResult> CellTypePredictions,
+        Dictionary<string, int> RawFileToPlateId,
+        Dictionary<int, string> PlateIdToName,
+        Dictionary<string, FastaParserService.ProteinAnnotation> FastaAnnotations,
+        HashSet<string> CheckedBioConditions,
+        HashSet<string> CheckedCellTypes,
+        HashSet<string> CheckedPlates,
+        List<string> SelectedRunNames,
+        Dictionary<string, string> KMeansLabels,
+        BackgroundRemovalResult BackgroundRemoval,
+        Models.AnalysisCohort? Cohort,
+        ConfidenceThresholds? Thresholds = null);
+
     public partial class ExportPLPControl : UserControl
     {
         // Data references set by MainWindow
@@ -38,6 +58,12 @@ namespace SCPBrowser
 
         /// <summary>The cohort settings the panel was opened with; the analysis report states them.</summary>
         internal Models.AnalysisCohort? Cohort { get; set; }
+
+        /// <summary>
+        /// The confidence thresholds that made the labels the panel was given, so that the report states the one that
+        /// acted on them. Null when the caller gave none: the report then prints the saved share threshold, as before.
+        /// </summary>
+        internal ConfidenceThresholds? Thresholds { get; set; }
         private Dictionary<string, FastaParserService.ProteinAnnotation> _fastaAnnotations;
         private HashSet<string> _checkedBioConditions;
         private HashSet<string> _checkedCellTypes;
@@ -59,6 +85,166 @@ namespace SCPBrowser
         public ExportPLPControl()
         {
             InitializeComponent();
+            _sessionSync = new SessionViewSync(this,
+                SessionChange.Data | SessionChange.Predictions | SessionChange.Selection | SessionChange.View, StartRebuild);
+        }
+
+        // The panel follows the open project's session: when the data, the labels or the Explorer's selection change, it
+        // is built again from _content, at once if it is open, otherwise when it is next opened. Rebuilds run one at a
+        // time; a change during one runs one more after it. _generation tells a rebuild started for a project that went.
+        private readonly SessionViewSync _sessionSync;
+        private Func<Task<ExportPanelContent>> _content;
+        private Task<bool> _rebuild = Task.FromResult(false);
+        private bool _rebuildAgain;
+        private int _generation;
+
+        /// <summary>
+        /// Follows <paramref name="session"/>: the panel is built from <paramref name="content"/> (null: no data), now if
+        /// it is open, and again whenever the session's data, labels or selection change while it is open, or when it
+        /// is next opened after such a change. A closed panel costs nothing.
+        /// </summary>
+        public void FollowSession(ProjectSession session, Func<Task<ExportPanelContent>> content)
+        {
+            StartBinding();
+            _content = content;
+            _sessionSync.Follow(session);
+            _sessionSync.SyncIfShown();
+        }
+
+        /// <summary>True when the session followed changed since the panel was last built.</summary>
+        public bool IsBehindSession => _sessionSync.IsBehind || IsRebuilding;
+
+        /// <summary>True while the panel is being built again.</summary>
+        public bool IsRebuilding => !_rebuild.IsCompleted;
+
+        /// <summary>
+        /// Builds the panel from the session's content now, behind or not (it also holds what the session does not
+        /// count, such as k-means labels), and opens it if there is data. False when there is none.
+        /// </summary>
+        public async Task<bool> OpenAsync()
+        {
+            if (!await RebuildNowAsync())
+                return false;
+            Show();
+            return true;
+        }
+
+        /// <summary>Builds the panel from the session's content now, behind or not, open or not. False when there is no data.</summary>
+        public Task<bool> RebuildNowAsync()
+        {
+            if (_sessionSync.IsBehind)
+                _sessionSync.Sync();   // rebuilds and records the versions it was built from
+            else
+                StartRebuild();
+            return _rebuild;
+        }
+
+        /// <summary>
+        /// Waits until the panel holds the session's current content: for a rebuild under way, or for one started now
+        /// when the session changed since the last. An export calls this first, so it never writes the earlier content
+        /// as if it were current. False when there is no data.
+        /// </summary>
+        public async Task<bool> WhenUpToDateAsync()
+        {
+            int generation = _generation;
+            while (generation == _generation)
+            {
+                if (_sessionSync.IsBehind)
+                    _sessionSync.Sync();
+                var rebuild = _rebuild;
+                bool hasData = await rebuild;
+                if (generation != _generation)
+                    return false;
+                if (!_sessionSync.IsBehind && ReferenceEquals(rebuild, _rebuild))
+                    return hasData && _isInitialized && _data != null;
+            }
+            return false;
+        }
+
+        private void StartBinding()
+        {
+            _generation++;
+            _rebuild = Task.FromResult(false);
+            _rebuildAgain = false;
+        }
+
+        private (int Generation, Task<bool> Rebuild, long Data, long Predictions, long Selection, long View) ExportVersion()
+        {
+            var session = _sessionSync.Session;
+            return (_generation, _rebuild, session?.DataVersion ?? 0, session?.PredictionsVersion ?? 0,
+                session?.SelectionVersion ?? 0, session?.ViewVersion ?? 0);
+        }
+
+        private void RefuseChangedExport()
+        {
+            const string message = "The project changed while preparing the export. Open the export again to use the current data.";
+            if (!IsBehindSession)
+                UpdateSummary();
+            StatusText.Text = message;
+            MessageBox.Show(message, "Export", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private void StartRebuild()
+        {
+            if (!_rebuild.IsCompleted)
+            {
+                _rebuildAgain = true;
+                return;
+            }
+            _rebuild = RebuildAsync(_generation);
+        }
+
+        private async Task<bool> RebuildAsync(int generation)
+        {
+            bool hasData = false;
+            do
+            {
+                _rebuildAgain = false;
+                if (_content == null)
+                    return false;
+                ExportButton.IsEnabled = false;
+                StatusText.Text = "Updating to the project's current data...";
+                ExportPanelContent content;
+                try
+                {
+                    content = await _content();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[ExportPLPControl] rebuild: {ex}");
+                    content = null;
+                }
+                if (generation != _generation)
+                    return false;   // the project went while its content was read
+                hasData = content != null;
+                if (hasData)
+                    Initialize(content);
+                else
+                {
+                    // No data now: the summary of the earlier build does not stay on screen as if it were current.
+                    _isInitialized = false;
+                    _data = null;
+                    TotalRunsText.Text = "0";
+                    TotalProteinsText.Text = "0";
+                    SkippedRunsText.Text = "0";
+                    ClassBreakdownList.ItemsSource = null;
+                    NoClassesText.Visibility = Visibility.Visible;
+                    ExportButton.IsEnabled = false;
+                    StatusText.Text = "No data loaded. Import omic data first.";
+                }
+            }
+            while (_rebuildAgain && generation == _generation);
+            return hasData;
+        }
+
+        /// <summary>Takes <paramref name="content"/> as the panel's data, as <see cref="Initialize"/> does.</summary>
+        private void Initialize(ExportPanelContent content)
+        {
+            Initialize(content.Data, content.ExcludedRunNames, content.CellTypePredictions, content.RawFileToPlateId,
+                content.PlateIdToName, content.FastaAnnotations, content.CheckedBioConditions, content.CheckedCellTypes,
+                content.CheckedPlates, content.SelectedRunNames, content.KMeansLabels, content.BackgroundRemoval);
+            Cohort = content.Cohort;
+            Thresholds = content.Thresholds;
         }
 
         private BackgroundRemovalResult _backgroundRemoval;
@@ -148,7 +334,7 @@ namespace SCPBrowser
 
             item.IsEnabled = available;
             // Tag drives ParseLabelMode, so annotating Content is safe.
-            item.Content = available ? modeName : $"{modeName} — {requirement}";
+            item.Content = available ? modeName : $"{modeName} ({requirement})";
         }
 
         /// <summary>
@@ -173,6 +359,9 @@ namespace SCPBrowser
         /// </summary>
         public void ResetForProjectSwitch()
         {
+            _sessionSync.Follow(null);
+            _content = null;
+            StartBinding();
             Visibility = Visibility.Collapsed;
             _isInitialized = false;
             _data = null;
@@ -199,6 +388,7 @@ namespace SCPBrowser
             var inv = CultureInfo.InvariantCulture;
             var state = new Models.ViewState { View = "Export", HasData = _isInitialized && _data != null };
             state.Facts["open"] = (Visibility == Visibility.Visible).ToString();
+            state.Facts["behind"] = IsBehindSession ? "true" : "false";
             state.Facts["predictions"] = (_cellTypePredictions?.Count ?? 0).ToString(inv);
             if (!state.HasData)
                 return state;
@@ -492,37 +682,76 @@ namespace SCPBrowser
             }
         }
 
-        private async void ExportButton_Click(object sender, RoutedEventArgs e)
+        private async void ExportButton_Click(object sender, RoutedEventArgs e) => await ExportPlpAsync(ChoosePlpPath);
+
+        /// <summary>The PLP file the user names in the Save dialog; null when the dialog is cancelled.</summary>
+        private static Task<string> ChoosePlpPath()
+        {
+            var saveDialog = new SaveFileDialog
+            {
+                Filter = "PatternLab Project (*.plp)|*.plp",
+                DefaultExt = ".plp",
+                FileName = "SCPBrowser_Export.plp",
+                Title = "Save PLP File"
+            };
+            return Task.FromResult(saveDialog.ShowDialog() == true ? saveDialog.FileName : null);
+        }
+
+        /// <summary>
+        /// Writes the PLP file and its settings file to the path <paramref name="choosePath"/> gives (null: cancelled),
+        /// from the panel's current content. The content is brought up to date first, and checked again after the path
+        /// is chosen and after the settings are read: if the project changed meanwhile, nothing is written and the user
+        /// is told. True when the files were written.
+        /// </summary>
+        public async Task<bool> ExportPlpAsync(Func<Task<string>> choosePath)
         {
             try
             {
+                // Reload items such as saved cluster labels that do not advance a session version.
+                if (!await RebuildNowAsync() || !await WhenUpToDateAsync())
+                {
+                    MessageBox.Show("The export panel has no data to export. Import omic data first.", "Export",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return false;
+                }
+                var version = ExportVersion();
                 var options = BuildOptions();
                 var selectedRuns = GetSelectedRuns();
 
                 if (selectedRuns.Count == 0)
                 {
                     MessageBox.Show("No runs selected for export.", "Export", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
+                    return false;
                 }
 
-                var saveDialog = new SaveFileDialog
-                {
-                    Filter = "PatternLab Project (*.plp)|*.plp",
-                    DefaultExt = ".plp",
-                    FileName = "SCPBrowser_Export.plp",
-                    Title = "Save PLP File"
-                };
+                string fileName = await choosePath();
+                if (fileName == null)
+                    return false;
 
-                if (saveDialog.ShowDialog() != true)
-                    return;
+                if (version != ExportVersion())
+                {
+                    RefuseChangedExport();
+                    return false;
+                }
 
                 ExportButton.IsEnabled = false;
                 StatusText.Text = "Exporting...";
 
+                string sidecarText = null;
+                Exception sidecarError = null;
+                try { sidecarText = await BuildAnalysisReportForSelectionAsync(options, selectedRuns); }
+                catch (Exception ex) { sidecarError = ex; }
+
+                if (version != ExportVersion())
+                {
+                    RefuseChangedExport();
+                    return false;
+                }
+
                 PLPExportService.Export(
                     selectedRuns, _data, options,
                     _cellTypePredictions, _rawFileToPlateId, _plateIdToName,
-                    _fastaAnnotations, saveDialog.FileName, _kmeansLabels);
+                    _fastaAnnotations, fileName, _kmeansLabels);
 
                 var summary = PLPExportService.GetExportSummary(
                     selectedRuns, _data, options,
@@ -531,18 +760,23 @@ namespace SCPBrowser
                 // Provenance sidecar. The .plp itself records no filter, seed, classifier or selection, so
                 // write the settings block beside it. A failed sidecar must never read as a failed export.
                 string sidecarLine;
-                string sidecarPath = System.IO.Path.ChangeExtension(saveDialog.FileName, ".settings.txt");
+                string sidecarPath = System.IO.Path.ChangeExtension(fileName, ".settings.txt");
                 try
                 {
-                    System.IO.File.WriteAllText(sidecarPath, await BuildAnalysisReportAsync());
-                    sidecarLine = $"Settings: {System.IO.Path.GetFileName(sidecarPath)}";
+                    if (sidecarError != null)
+                        sidecarLine = $"Settings file could not be prepared: {sidecarError.Message}";
+                    else
+                    {
+                        System.IO.File.WriteAllText(sidecarPath, sidecarText);
+                        sidecarLine = $"Settings: {System.IO.Path.GetFileName(sidecarPath)}";
+                    }
                 }
                 catch (Exception sidecarEx)
                 {
                     sidecarLine = $"Settings file could not be written: {sidecarEx.Message}";
                 }
 
-                StatusText.Text = $"✅ Exported {summary.TotalRuns} runs, {summary.TotalProteins} proteins to {System.IO.Path.GetFileName(saveDialog.FileName)}";
+                StatusText.Text = $"✅ Exported {summary.TotalRuns} runs, {summary.TotalProteins} proteins to {System.IO.Path.GetFileName(fileName)}";
                 ExportButton.IsEnabled = true;
 
                 MessageBox.Show(
@@ -550,11 +784,12 @@ namespace SCPBrowser
                     $"Runs: {summary.TotalRuns}\n" +
                     $"Proteins: {summary.TotalProteins}\n" +
                     $"Classes: {summary.ClassBreakdown.Count}\n\n" +
-                    $"File: {saveDialog.FileName}\n" +
+                    $"File: {fileName}\n" +
                     sidecarLine,
                     "Export Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
+                return true;
             }
             catch (Exception ex)
             {
@@ -566,6 +801,7 @@ namespace SCPBrowser
                     "Export Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
+                return false;
             }
         }
 
@@ -595,15 +831,11 @@ namespace SCPBrowser
         /// </summary>
         public void ExportAnalysisReport() => ExportReportButton_Click(this, new RoutedEventArgs());
 
-        private async void ExportReportButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (!_isInitialized || _data == null)
-            {
-                MessageBox.Show("Load a project with omic data before writing an analysis report.",
-                    "Analysis Report", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
+        private async void ExportReportButton_Click(object sender, RoutedEventArgs e) => await ExportReportAsync(ChooseReportPath);
 
+        /// <summary>The report file the user names in the Save dialog; null when the dialog is cancelled.</summary>
+        private static Task<string> ChooseReportPath()
+        {
             var saveDialog = new SaveFileDialog
             {
                 Filter = "HTML report (*.html)|*.html|Text report (*.txt)|*.txt",
@@ -611,21 +843,52 @@ namespace SCPBrowser
                 FileName = "SCPBrowser_AnalysisReport.html",
                 Title = "Save Analysis Report"
             };
+            return Task.FromResult(saveDialog.ShowDialog() == true ? saveDialog.FileName : null);
+        }
 
-            if (saveDialog.ShowDialog() != true)
-                return;
+        /// <summary>
+        /// Writes the analysis report to the path <paramref name="choosePath"/> gives (null: cancelled), from the panel's
+        /// current content, checked again after the path is chosen and after the settings are read: if the project
+        /// changed meanwhile, nothing is written and the user is told. True when the report was written.
+        /// </summary>
+        public async Task<bool> ExportReportAsync(Func<Task<string>> choosePath)
+        {
+            if (!await WhenUpToDateAsync() || !_isInitialized || _data == null)
+            {
+                MessageBox.Show("Load a project with omic data before writing an analysis report.",
+                    "Analysis Report", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            var version = ExportVersion();
+            string fileName = await choosePath();
+            if (fileName == null)
+                return false;
 
             try
             {
                 ExportReportButton.IsEnabled = false;
 
+                if (version != ExportVersion())
+                {
+                    RefuseChangedExport();
+                    return false;
+                }
+
                 string report = await BuildAnalysisReportAsync();
-                bool asHtml = saveDialog.FileName.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
-                              saveDialog.FileName.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
+                if (version != ExportVersion())
+                {
+                    RefuseChangedExport();
+                    return false;
+                }
 
-                System.IO.File.WriteAllText(saveDialog.FileName, asHtml ? WrapReportInHtml(report) : report);
+                bool asHtml = fileName.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
+                              fileName.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
 
-                StatusText.Text = $"Analysis report written to {System.IO.Path.GetFileName(saveDialog.FileName)}";
+                System.IO.File.WriteAllText(fileName, asHtml ? WrapReportInHtml(report) : report);
+
+                StatusText.Text = $"Analysis report written to {System.IO.Path.GetFileName(fileName)}";
+                return true;
             }
             catch (Exception ex)
             {
@@ -636,6 +899,7 @@ namespace SCPBrowser
                     "Analysis Report",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
+                return false;
             }
             finally
             {
@@ -697,12 +961,52 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The report's statement of the confidence threshold that acted on <paramref name="labels"/>, one line per scale
+        /// among them (each once, in this order): the margin percentile for Profile labels read on their reference's
+        /// scale, the share across classes for QScore, Standard and marker labels, and none for Profile labels that keep
+        /// their raw decision margin. With no labels, both thresholds and their scales.
+        /// </summary>
+        public static IReadOnlyList<string> ThresholdLines(ConfidenceThresholds thresholds, IEnumerable<CellTypePredictionResult?> labels)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            string percentile = thresholds.Percentile.ToString("0.###", inv) + (thresholds.Percentile <= 0 ? " (off)" : "")
+                + " on the margin percentile (Profile labels, read on their reference's scale)";
+            string share = thresholds.Share.ToString("0.###", inv) + " as a share across classes (QScore, Standard and marker labels)";
+            const string none = "none (Profile labels that keep their raw decision margin)";
+
+            bool onPercentile = false, onShare = false, onNone = false;
+            foreach (var label in labels)
+            {
+                if (label == null)
+                    continue;
+                if (!ClassifierMethods.ConfidenceThresholdAppliesTo(label))
+                    onNone = true;
+                else if (ClassifierMethods.ConfidenceThresholdApplies(label.ScorerMethod))
+                    onShare = true;
+                else
+                    onPercentile = true;
+            }
+
+            var lines = new List<string>();
+            if (onPercentile) lines.Add(percentile);
+            if (onShare) lines.Add(share);
+            if (onNone) lines.Add(none);
+            if (lines.Count == 0)
+            {
+                lines.Add(percentile);
+                lines.Add(share);
+            }
+            return lines;
+        }
+
+        /// <summary>
         /// Builds the plain-text provenance block shared by the report file and the PLP sidecar.
         /// </summary>
-        private async Task<string> BuildAnalysisReportAsync()
+        private Task<string> BuildAnalysisReportAsync() =>
+            BuildAnalysisReportForSelectionAsync(BuildOptions(), GetSelectedRuns());
+
+        private async Task<string> BuildAnalysisReportForSelectionAsync(PLPExportOptions options, List<string> selectedRuns)
         {
-            var options = BuildOptions();
-            var selectedRuns = GetSelectedRuns();
             var summary = PLPExportService.GetExportSummary(
                 selectedRuns, _data, options,
                 _cellTypePredictions, _rawFileToPlateId, _plateIdToName, _kmeansLabels);
@@ -841,7 +1145,7 @@ namespace SCPBrowser
                     : "legacy managed UMAP"));
                 sb.AppendLine();
                 sb.AppendLine("    These are the values currently stored in the project. If they were changed after");
-                sb.AppendLine("    the embedding on screen was computed, the plot still reflects the earlier values —");
+                sb.AppendLine("    the embedding on screen was computed, the plot still reflects the earlier values;");
                 sb.AppendLine("    re-run the embedding to make the two agree.");
             }
             else
@@ -873,7 +1177,13 @@ namespace SCPBrowser
 
             sb.AppendLine(ReportLine("Classifier method", classificationMethod));
 
-            if (db != null)
+            if (Thresholds is ConfidenceThresholds thresholds)
+            {
+                var labels = selectedRuns.Select(run => _cellTypePredictions != null && _cellTypePredictions.TryGetValue(run, out var p) ? p : null);
+                foreach (string line in ThresholdLines(thresholds, labels))
+                    sb.AppendLine(ReportLine("Confidence threshold", line));
+            }
+            else if (db != null)
                 sb.AppendLine(ReportLine("Confidence threshold", await ReadSettingAsync(db, "ClassificationConfidenceThreshold")));
 
             int classifiedInSelection = selectedRuns.Count(r =>

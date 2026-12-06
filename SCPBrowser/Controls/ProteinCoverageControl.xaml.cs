@@ -31,6 +31,9 @@ namespace SCPBrowser.Controls
         }
 
         private ProteinCoverageService _coverageService;
+
+        /// <summary>How a coverage is computed (FASTA, parquet files, protein group, accession, runs); a test replaces it on its own control to hold a computation.</summary>
+        private Func<string, List<string>, string, string, HashSet<string>, Task<ProteinCoverageResult>> _computeCoverage;
         private UniProtService _uniProtService;
         private ProteinCoverageResult _currentResult;
         private List<ProteinFeature> _currentFeatures;
@@ -41,6 +44,42 @@ namespace SCPBrowser.Controls
         // Export PNG name these, whatever the protein box holds now; choosing another protein marks the drawing stale.
         private string _loadedProteinGroup;
         private int? _loadedCellCount;
+        // The cells the drawn coverage was computed from; null when they are not known (no data: all cells of the files).
+        private HashSet<string> _loadedRuns;
+
+        // The view follows the open project's session: when the data or the Explorer's selection change, its protein list
+        // is read again and the drawn coverage says whether it is out of date, at once if the view is shown, otherwise
+        // when it is next shown.
+        private readonly SessionViewSync _sessionSync;
+
+        /// <summary>
+        /// Follows <paramref name="session"/> (null: none): after a change of its data or of the Explorer's selection the
+        /// protein list is read again and the drawn coverage says when it is out of date, now if the view is shown,
+        /// otherwise when it is next shown.
+        /// </summary>
+        public void FollowSession(ProjectSession session)
+        {
+            _sessionSync.Follow(session);
+            _sessionSync.SyncIfShown();
+        }
+
+        /// <summary>True when the session followed changed since the view last read it.</summary>
+        public bool IsBehindSession => _sessionSync.IsBehind;
+
+        /// <summary>
+        /// Forgets the open project: stops following its session and drops its inputs and drawing, so that neither the
+        /// screen, Copy nor a saved PNG can show its coverage in the next project (also one without a FASTA, whose open
+        /// never initialises this view), and a computation still running for it is not published when it ends.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            FollowSession(null);
+            Initialize(null, null, null, null, null);
+            ProteinInfoText.Text = string.Empty;
+            StatsText.Text = string.Empty;
+            CopyStatsButton.Visibility = Visibility.Collapsed;
+        }
+
         private string _loadedAnnotation = string.Empty;
 
         // Counts the drawings: a UniProt feature response is kept only if no other protein was loaded (and no new data
@@ -112,8 +151,11 @@ namespace SCPBrowser.Controls
         {
             InitializeComponent();
             _coverageService = new ProteinCoverageService();
+            _computeCoverage = (fasta, parquet, group, accession, runs) =>
+                Task.Run(() => _coverageService.ComputeCoverageAsync(fasta, parquet, group, accession, runs));
             _uniProtService = new UniProtService();
             FeatureSource = async accession => (await _uniProtService.GetProteinInfoAsync(accession))?.Features;
+            _sessionSync = new SessionViewSync(this, SessionChange.Data | SessionChange.Selection, RefreshForSelection);
 
             SizeChanged += (s, e) =>
             {
@@ -153,6 +195,7 @@ namespace SCPBrowser.Controls
             _currentResult = null;
             _loadedProteinGroup = null;
             _loadedCellCount = null;
+            _loadedRuns = null;
             _loadedAnnotation = string.Empty;
             _loadGeneration++;
             _coverageService.ForgetIndexes();
@@ -258,12 +301,46 @@ namespace SCPBrowser.Controls
             if (StaleText == null || ProteinComboBox == null)
                 return;
             string chosen = _currentResult == null ? null : GetSelectedProteinGroup();
-            bool stale = _loadedProteinGroup != null && !string.IsNullOrEmpty(ProteinComboBox.Text)
+            bool otherProtein = _loadedProteinGroup != null && !string.IsNullOrEmpty(ProteinComboBox.Text)
                          && !string.Equals(chosen, _loadedProteinGroup, StringComparison.Ordinal);
-            StaleText.Text = stale
+            string note = otherProtein
                 ? $"Showing {_loadedProteinGroup}. Press Load to show {(chosen ?? ProteinComboBox.Text.Trim())}."
-                : string.Empty;
-            StaleText.Visibility = stale ? Visibility.Visible : Visibility.Collapsed;
+                : OutOfDateLine(System.Globalization.CultureInfo.CurrentCulture) is { } outOfDate
+                    ? outOfDate + " Press Load to compute it again."
+                    : string.Empty;
+            StaleText.Text = note;
+            StaleText.Visibility = note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>
+        /// The cells a coverage of <paramref name="proteinGroup"/> is computed from with <paramref name="selectedRuns"/>:
+        /// the selected cells (all analysed cells when the Explorer names none) where the analyses keep the protein, less
+        /// blanks left out and runs filtered out of the data. With no data, the selection as it is (null: every cell of
+        /// the files).
+        /// </summary>
+        private HashSet<string> RunsForCoverage(string proteinGroup, HashSet<string> selectedRuns)
+        {
+            if (_proteomicsData == null)
+                return selectedRuns == null ? null : new HashSet<string>(selectedRuns, StringComparer.Ordinal);
+            return (selectedRuns ?? (IEnumerable<string>)_proteomicsData.RawFileNames)
+                // A selected run this snapshot does not know (filters changed since) is kept rather than dropped.
+                .Where(run => !_proteomicsData.ProteinsPerFile.TryGetValue(run, out var proteins) || Array.IndexOf(proteins, proteinGroup) >= 0)
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// When the drawn coverage was computed from other cells than the Explorer's selection gives now, a line that says
+        /// so with both counts; null when it is current or nothing is drawn.
+        /// </summary>
+        private string OutOfDateLine(IFormatProvider culture)
+        {
+            if (_currentResult == null || _loadedProteinGroup == null || _loadedRuns == null)
+                return null;
+            var selected = _getSelectedRuns?.Invoke();
+            var now = selected is { Count: 0 } ? new HashSet<string>() : RunsForCoverage(_loadedProteinGroup, selected);
+            if (now == null || now.SetEquals(_loadedRuns))
+                return null;
+            return $"This coverage is out of date: computed from {_loadedRuns.Count.ToString(culture)} cells, and the selection now gives {now.Count.ToString(culture)} cells.";
         }
 
         /// <summary>The stats line of the drawn coverage: the protein, its coverage and the cells it was computed from.</summary>
@@ -278,17 +355,25 @@ namespace SCPBrowser.Controls
         /// What Copy puts on the clipboard: the drawn protein, its annotation and its stats line. Null when nothing is
         /// drawn.
         /// </summary>
-        public string CopyText() =>
-            _currentResult == null ? null
-            : $"{_loadedProteinGroup}\n{_loadedAnnotation}\n{StatsLine(_loadedProteinGroup, _currentResult, _loadedCellCount, System.Globalization.CultureInfo.CurrentCulture)}";
+        public string CopyText()
+        {
+            if (_currentResult == null)
+                return null;
+            var culture = System.Globalization.CultureInfo.CurrentCulture;
+            string text = $"{_loadedProteinGroup}\n{_loadedAnnotation}\n{StatsLine(_loadedProteinGroup, _currentResult, _loadedCellCount, culture)}";
+            return OutOfDateLine(culture) is { } outOfDate ? $"{text}\n{outOfDate}" : text;
+        }
 
         /// <summary>The caption written above the coverage in a saved PNG, with invariant numbers. Null when nothing is drawn.</summary>
         public string ExportCaption()
         {
             if (_currentResult == null)
                 return null;
-            string stats = StatsLine(_loadedProteinGroup, _currentResult, _loadedCellCount, System.Globalization.CultureInfo.InvariantCulture);
-            return _loadedAnnotation.Length > 0 ? $"{stats}\n{_loadedAnnotation}" : stats;
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            string stats = StatsLine(_loadedProteinGroup, _currentResult, _loadedCellCount, culture);
+            string caption = _loadedAnnotation.Length > 0 ? $"{stats}\n{_loadedAnnotation}" : stats;
+            // A coverage of other cells than the ones selected now says so in the file.
+            return OutOfDateLine(culture) is { } outOfDate ? $"{caption}\n{outOfDate}" : caption;
         }
 
         /// <summary>The file name Export PNG proposes: the drawn protein and the DPI.</summary>
@@ -333,6 +418,16 @@ namespace SCPBrowser.Controls
                 return;
             }
 
+            // An empty selection means no cell is selected (null means the Explorer has drawn none yet: all cells).
+            if (_getSelectedRuns?.Invoke() is { Count: 0 })
+            {
+                ProteinInfoText.Text = "No cell is selected in the Explorer, so there is no coverage to compute. Tick a class in its legend, then press Load.";
+                return;
+            }
+
+            int requestGeneration = ++_loadGeneration;
+            string fastaPath = _fastaPath;
+            var parquetPaths = _parquetPaths.ToList();
             _isLoading = true;
             LoadButton.IsEnabled = false;
             ShowLoading("Computing coverage...");
@@ -344,16 +439,12 @@ namespace SCPBrowser.Controls
                 // The service re-reads every run of the parquet files, so it is handed the runs where the analyses keep
                 // this protein: the selection (or all analysed runs) less those where it was removed as negative-control
                 // background, blanks left out of the analyses, and runs filtered out of the data.
-                var analysedRuns = (selectedRuns != null && selectedRuns.Count > 0 ? selectedRuns : (IEnumerable<string>)(_proteomicsData?.RawFileNames ?? new List<string>()))
-                    // A selected run this snapshot does not know (filters changed since) is kept rather than dropped.
-                    .Where(run => _proteomicsData != null && (!_proteomicsData.ProteinsPerFile.TryGetValue(run, out var proteins)
-                                  || Array.IndexOf(proteins, proteinGroup) >= 0))
-                    .ToHashSet(StringComparer.Ordinal);
-                var runsForCoverage = _proteomicsData == null ? selectedRuns : analysedRuns;
+                var runsForCoverage = RunsForCoverage(proteinGroup, selectedRuns);
 
-                var result = await Task.Run(() =>
-                    _coverageService.ComputeCoverageAsync(_fastaPath, _parquetPaths, proteinGroup, accession, runsForCoverage));
+                var result = await _computeCoverage(fastaPath, parquetPaths, proteinGroup, accession, runsForCoverage);
 
+                if (requestGeneration != _loadGeneration)
+                    return;
                 if (result == null)
                 {
                     ProteinInfoText.Text = "Protein sequence not found in FASTA.";
@@ -362,11 +453,12 @@ namespace SCPBrowser.Controls
 
                 _currentResult = result;
                 _currentFeatures = null;
-                int generation = ++_loadGeneration;
+                int generation = requestGeneration;
                 DomainCanvas.Children.Clear();
                 DomainLegendPanel.Children.Clear();
                 _loadedProteinGroup = proteinGroup;
                 _loadedCellCount = runsForCoverage?.Count;
+                _loadedRuns = runsForCoverage;
                 _viewStart = 0;
                 _viewEnd = result.SequenceLength;
                 UpdateZoomInfo();
@@ -399,7 +491,8 @@ namespace SCPBrowser.Controls
             }
             catch (Exception ex)
             {
-                ProteinInfoText.Text = $"Error: {ex.Message}";
+                if (requestGeneration == _loadGeneration)
+                    ProteinInfoText.Text = $"Error: {ex.Message}";
             }
             finally
             {

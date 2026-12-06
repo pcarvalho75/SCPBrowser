@@ -143,25 +143,25 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <TextBlock Text="Clip max:" Foreground="#9090A0" VerticalAlignment="Center" Margin="16,0,6,0"
-                                       ToolTip="After z-score, values beyond ±clip are clamped.&#x0a;Reduces influence of extreme outliers.&#x0a;Default: 10 (very permissive). Use 3–5 for stricter clipping."/>
+                                       ToolTip="After z-score, values beyond ±clip are clamped.&#x0a;Reduces influence of extreme outliers.&#x0a;Default: 10 (very permissive). Use 3 to 5 for stricter clipping."/>
                             <TextBox x:Name="ClipMaxTextBox" Text="10" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="NumericTextBox_PreviewTextInput"
-                                     ToolTip="Clipping threshold for z-scored values.&#x0a;Range: 1–50. Default: 10."/>
+                                     ToolTip="Clipping threshold for z-scored values.&#x0a;Range: 1 to 50. Default: 10."/>
                         </StackPanel>
 
                         <!-- Feature Selection Section -->
                         <TextBlock Text="FEATURE SELECTION" FontSize="10" Foreground="#8888AA" FontWeight="SemiBold" Margin="0,0,0,6"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <CheckBox x:Name="UseHvpCheckBox" IsChecked="False" VerticalAlignment="Center" Margin="0,0,6,0"
-                                    ToolTip="Use only the top N highly variable proteins (HVPs) for PCA/UMAP.&#x0a;Filters out low-variance proteins before dimensionality reduction.&#x0a;Usually unnecessary — PCA already downweights flat proteins —&#x0a;but can help with very large protein sets (3000+)."
+                                    ToolTip="Use only the top N highly variable proteins (HVPs) for PCA/UMAP.&#x0a;Filters out low-variance proteins before dimensionality reduction.&#x0a;Usually unnecessary (PCA already downweights flat proteins),&#x0a;but can help with very large protein sets (3000+)."
                                     Checked="UseHvpCheckBox_Changed" Unchecked="UseHvpCheckBox_Changed"/>
                             <TextBlock Text="Top HVPs only" Foreground="#C0C0D0" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="16,0,0,10">
                             <TextBlock Text="Count:" Foreground="#9090A0" VerticalAlignment="Center" Margin="0,0,6,0"
-                                    ToolTip="Number of top highly variable proteins to keep.&#x0a;Ranked by standardized variance (Brennecke et al.).&#x0a;Range: 10–5000. Default: 500."/>
+                                    ToolTip="Number of top highly variable proteins to keep.&#x0a;Ranked by standardized variance (Brennecke et al.).&#x0a;Range: 10 to 5000. Default: 500."/>
                             <Button x:Name="HvpCountDown" Content="−" FontSize="11" FontWeight="Bold" Padding="4,1"
                                     Background="#2A2A40" Foreground="#C0C0D0" BorderBrush="#4A4A60" BorderThickness="1"
                                     Click="HvpCountDown_Click" Cursor="Hand" IsEnabled="False"/>
@@ -173,7 +173,7 @@
                                     LostFocus="HvpCountTextBox_LostFocus"
                                     KeyDown="HvpCountTextBox_KeyDown"
                                     IsEnabled="False"
-                                    ToolTip="Number of top HVPs. Range: 10–5000."/>
+                                    ToolTip="Number of top HVPs. Range: 10 to 5000."/>
                             <Button x:Name="HvpCountUp" Content="+" FontSize="11" FontWeight="Bold" Padding="4,1"
                                     Background="#2A2A40" Foreground="#C0C0D0" BorderBrush="#4A4A60" BorderThickness="1"
                                     Click="HvpCountUp_Click" Cursor="Hand" IsEnabled="False"/>
@@ -193,28 +193,33 @@
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="NumericTextBox_PreviewTextInput"
-                                     ToolTip="Number of PCA components to extract.&#x0a;Range: 2–100. Default: 30.&#x0a;Only the first 2 are plotted; the rest feed UMAP."/>
+                                     ToolTip="Number of PCA components to extract.&#x0a;Range: 2 to 100. Default: 30.&#x0a;Only the first 2 are plotted; the rest feed UMAP."/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <CheckBox x:Name="FastPcaCheckBox" VerticalAlignment="Center" Margin="0,0,6,0"
+                                      ToolTip="Much faster PCA on large projects, with the same components to rounding.&#x0a;Turning it on in an existing project may rearrange its UMAP slightly, so existing projects&#x0a;keep it off and their figures stay as they were until you turn it on.&#x0a;New projects start with this on."/>
+                            <TextBlock Text="Fast PCA" Foreground="#C0C0D0" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <TextBlock Text="PCs for UMAP:" Foreground="#9090A0" VerticalAlignment="Center" Width="90"
-                                       ToolTip="How many top PCs to use as input for UMAP.&#x0a;UMAP runs on these PCs instead of raw proteins,&#x0a;which denoises the data dramatically.&#x0a;Typical: 10–30. Capped by Components above."/>
+                                       ToolTip="How many top PCs to use as input for UMAP.&#x0a;UMAP runs on these PCs instead of raw proteins,&#x0a;which denoises the data dramatically.&#x0a;Typical: 10 to 30. Capped by Components above."/>
                             <TextBox x:Name="PcsForUmapTextBox" Text="20" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="NumericTextBox_PreviewTextInput"
-                                     ToolTip="Top N principal components fed into UMAP.&#x0a;Range: 2–100. Default: 20.&#x0a;Lower = smoother clusters, higher = more detail."/>
+                                     ToolTip="Top N principal components fed into UMAP.&#x0a;Range: 2 to 100. Default: 20.&#x0a;Lower = smoother clusters, higher = more detail."/>
                         </StackPanel>
 
                         <!-- UMAP Section -->
                         <TextBlock Text="UMAP" FontSize="10" Foreground="#8888AA" FontWeight="SemiBold" Margin="0,0,0,6"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <TextBlock Text="Neighbors:" Foreground="#9090A0" VerticalAlignment="Center" Width="90"
-                                       ToolTip="Number of nearest neighbors in the high-dimensional space.&#x0a;Controls local vs global structure preservation.&#x0a;Low (5–10): tight local clusters.&#x0a;High (30–50): broader, more connected layout."/>
+                                       ToolTip="Number of nearest neighbors in the high-dimensional space.&#x0a;Controls local vs global structure preservation.&#x0a;Low (5 to 10): tight local clusters.&#x0a;High (30 to 50): broader, more connected layout."/>
                             <TextBox x:Name="UmapNeighborsTextBox" Text="15" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="NumericTextBox_PreviewTextInput"
-                                                 ToolTip="k-nearest neighbors for UMAP graph.&#x0a;Range: 5–50. Default: 15.&#x0a;Also used for label purity kNN diagnostic."/>
+                                                 ToolTip="k-nearest neighbors for UMAP graph.&#x0a;Range: 5 to 50. Default: 15.&#x0a;Also used for label purity kNN diagnostic."/>
                                      </StackPanel>
                                      <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                              <TextBlock Text="Seed:" Foreground="#9090A0" VerticalAlignment="Center" Width="90"
@@ -265,7 +270,7 @@
                                        ToolTip="Strength of the label guidance signal.&#x0a;0.05 = subtle nudge, 1.0 = strong pull.&#x0a;Higher values force tighter type-specific clusters&#x0a;but risk masking true data structure."/>
                             <Slider x:Name="GuidedWeightSlider" Minimum="0.05" Maximum="1.0" Value="0.3"
                                     Width="100" VerticalAlignment="Center" IsEnabled="False"
-                                    ToolTip="Guided embedding weight.&#x0a;Default: 0.30. Range: 0.05–1.0.&#x0a;Start low and increase if clusters don't separate."/>
+                                    ToolTip="Guided embedding weight.&#x0a;Default: 0.30. Range: 0.05 to 1.0.&#x0a;Start low and increase if clusters don't separate."/>
                             <TextBlock x:Name="GuidedWeightLabel" Text="0.30" Foreground="#C0C0D0"
                                        VerticalAlignment="Center" Margin="6,0,0,0" FontSize="11"/>
                         </StackPanel>
@@ -350,6 +355,10 @@
                         ToolTip="Runs below this confidence are marked Undetermined"/>
                 <TextBlock x:Name="ConfidenceThresholdLabel" Text="50%"
                            VerticalAlignment="Center" Margin="5,0,0,0" FontWeight="SemiBold"/>
+                <CheckBox x:Name="ShowUnassignedCheckBox" Content="Show cells unlike the reference as Unassigned"
+                          IsChecked="False" VerticalAlignment="Center" Margin="10,0,0,0"
+                          Checked="ShowUnassignedCheckBox_Changed" Unchecked="ShowUnassignedCheckBox_Changed"
+                          ToolTip="Profile method: a cell unlike the reference (its correlation with its best class ranks at the not-in-reference cut among that class's reference cells) keeps its best class and is marked. Check to show such cells as Unassigned instead. Saved with the project."/>
             </StackPanel>
 
             <StackPanel x:Name="KMeansPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,15,0">
@@ -506,8 +515,7 @@
                       VerticalAlignment="Stretch"
                       Background="#e2e8f0"/>
 
-        <TabControl Grid.Row="3" Margin="0,5,0,0" x:Name="BottomTabControl"
-                    SelectionChanged="BottomTabControl_SelectionChanged">
+        <TabControl Grid.Row="3" Margin="0,5,0,0" x:Name="BottomTabControl">
             <TabItem Header="Selected Points">
                 <local:SelectedPointsGridControl x:Name="SelectedPointsGridPanel"/>
             </TabItem>

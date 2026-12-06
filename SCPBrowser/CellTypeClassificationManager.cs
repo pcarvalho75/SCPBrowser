@@ -249,7 +249,7 @@ namespace SCPBrowser
 
                 // Only serve stored rows if they were produced by the ACTIVE method — otherwise a method switch would
                 // silently display the other classifier's results. On a method mismatch, fall through and recompute.
-                string storedMethod = await cellTypeService.GetStoredScorerMethodAsync() ?? "Standard";
+                string storedMethod = Services.ProjectClassificationMethod.StoredRowMethod(await cellTypeService.GetStoredScorerMethodAsync()) ?? "Standard";
                 bool methodMatches = string.Equals(storedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase);
 
                 if (methodMatches && existingPredictions.Count > 0 && existingPredictions.Count == proteomicsData.TotalRawFiles)

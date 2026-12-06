@@ -79,9 +79,7 @@ public class CoverageExportTests
         var result = typeof(ProteinCoverageControl).GetField("_currentResult", Private)!;
         var before = result.GetValue(control);
         typeof(ProteinCoverageControl).GetMethod("LoadCoverage", Private)!.Invoke(control, null);
-        for (int i = 0; i < 200 && ReferenceEquals(result.GetValue(control), before); i++)
-            await Task.Delay(25);
-        Assert.NotSame(before, result.GetValue(control));
+        await ViewWait.UntilAsync(() => !ReferenceEquals(result.GetValue(control), before), "the coverage of " + proteinGroup);
         LayOut(control, 600);
         typeof(ProteinCoverageControl).GetMethod("RedrawAll", Private)!.Invoke(control, null);
         LayOut(control, 600);
@@ -206,7 +204,7 @@ public class CoverageExportTests
             var afterA = ShownFeatures(control);
 
             pending["P22222"].SetResult(featuresOfB);
-            await Task.Delay(50);
+            await ViewWait.UntilAsync(() => ShownFeatures(control) != null, "B's features to be shown");
             var afterB = ShownFeatures(control);
 
             pending.Remove("P11111");

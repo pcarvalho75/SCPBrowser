@@ -28,7 +28,8 @@ namespace SCPBrowser
         private Dictionary<string, Color> _cellTypeColorMap;
         private Dictionary<string, RunGoEnrichmentResult> _goEnrichmentResults;
         private Dictionary<string, Color> _goTermColorMap;
-        private List<DataPoint> _currentSelectedPoints = new List<DataPoint>();
+        // The selection the plot last told (see ScatterPlot_SelectionChanged); null until it told one for the data shown.
+        private List<DataPoint> _currentSelectedPoints;
         private Dictionary<string, int> _runNameToRawFileId = new Dictionary<string, int>();
         private HashSet<string> _excludedRunNames = new HashSet<string>();
         private Dictionary<string, Color> _plateColorMap;
@@ -1017,6 +1018,7 @@ namespace SCPBrowser
             ScatterPlot.ClearLasso();
             ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
+            _currentSelectedPoints = null;
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
 
@@ -1087,7 +1089,7 @@ namespace SCPBrowser
                 _checkedBioConditions.Clear();
                 _checkedPlates.Clear();
                 TickAll();
-                _currentSelectedPoints.Clear();
+                _currentSelectedPoints = null;   // the plot tells the selection of the new data when it draws it
                 _bioConditionColorMap = null;
                 // The lasso is a selection too: its cells may not exist in the new data.
                 ScatterPlot.ClearLasso();
@@ -2713,7 +2715,7 @@ namespace SCPBrowser
             // The HVP filter was asked for but nothing could be scored, so it was bypassed. Say so — a silent
             // fallback would present an embedding computed on ALL proteins as a highly-variable-protein embedding.
             if (_hvpUnscored && options.DimRedSettings?.UseHvpFilter == true)
-                baseHeader += "  |  HVP filter inactive: too few cells to score variability — using all proteins";
+                baseHeader += "  |  HVP filter inactive: too few cells to score variability, so all proteins are used";
 
             baseHeader += FailureNotes();
 
@@ -2759,7 +2761,7 @@ namespace SCPBrowser
                 // Clear UI panels
                 SelectedPointsGridPanel.ClearGrid();
                 ClearSelectionButton.IsEnabled = false;
-                _currentSelectedPoints.Clear();
+                _currentSelectedPoints = new List<DataPoint>();
 
                 // Reset lasso state and re-enable checkboxes
                 _isLassoActive = false;
@@ -3212,20 +3214,16 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Gets the names of currently selected runs (from lasso or checkbox selection), excluding any excluded runs
+        /// The runs selected now (by the legend or the lasso), excluded runs left out; what the export, BioTessera and
+        /// the coverage view are handed. An empty set means nothing is selected (every legend class unticked, a cleared
+        /// selection, no run left to draw), so nothing is handed on. Null only before the plot has told a selection for
+        /// the data shown: the export then derives its runs from the legend, BioTessera takes all runs.
         /// </summary>
         public HashSet<string> GetSelectedRunNames()
         {
-            if (_currentSelectedPoints == null || _currentSelectedPoints.Count == 0)
-                return null; // null means "use all runs"
-
-            var selectedRuns = new HashSet<string>(
-                _currentSelectedPoints
-                    .Select(p => p.RunName)
-                    .Where(name => !_excludedRunNames.Contains(name))
-            );
-
-            return selectedRuns.Count > 0 ? selectedRuns : null;
+            if (_currentSelectedPoints == null)
+                return null;
+            return new HashSet<string>(_currentSelectedPoints.Select(p => p.RunName).Where(name => !_excludedRunNames.Contains(name)));
         }
 
         public bool HasBioTesseraLasso => ScatterPlot.HasPolygonSelection();

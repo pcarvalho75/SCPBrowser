@@ -985,7 +985,9 @@ namespace SCPBrowser
                 if (proteins.Count == 0)
                 {
                     MessageBox.Show(
-                        selectedRuns != null && selectedRuns.Count > 0
+                        selectedRuns is { Count: 0 }
+                            ? "No run is selected in the Explorer, so there is nothing to map. Tick a class in its legend and try again."
+                            : selectedRuns != null
                             ? $"None of the {selectedRuns.Count} selected run(s) contributed any proteins, so there is " +
                               "nothing to map. Widen the Explorer selection or relax the filters and try again."
                             : "The current filters leave no proteins to map. Relax the protein-count cutoff or the " +

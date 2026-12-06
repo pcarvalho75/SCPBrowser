@@ -12,6 +12,10 @@ Improved ProteinCoverageControl with: axis labels on all panels (adaptive interv
 
 - [2026-03-10 14:57] Plate colors are now centrally managed by PlateFilterControl as the single source of truth. Right-click any plate button to pick a color from a 30-swatch palette. Colors propagate to: (1) PeptideTicControl Explorer scatter plot via PlateColorChanged event -> UpdatePlateColors(), (2) ProteinHistogramControl and ProteinDistributionControl via MainControl.SetPlateColorMap(Dictionary<int, Color>), which both use ToScottPlotColor(plateId) lookups. Colors persist in the project DB as "PlateColors" setting (serialized as EscapedKey=RRGGBB). On project load, RestorePlateColors() feeds saved colors back to PlateFilterControl, then re-pushes to all consumers. The old hardcoded PlateColors hex string arrays in histogram/distribution controls have been removed.
 
+## State Dump Excluded Runs
+
+- [2026-12-05] A view's DescribeState must list as excluded every run it draws as left out, for every reason it draws one so: the protein histogram greys runs below the protein cutoff, excluded by hand and over the contaminant-ratio cutoff, and draws runs above the upper cutoff in red. Its description had left out the contaminant-greyed runs, so the sync check saw them as included while the screen showed them grey.
+
 ## Resize Selection Bug Fix
 
 [2026-03-13] Fixed bug where resizing the window broke checkbox filter styling (grey points reverted to colored, Selected Points tab showed all runs). ROOT CAUSE: RestoreCheckedStates replaced _checkedCellTypes/_checkedBioConditions/_checkedPlates field references with new HashSet instances, but _currentOptions in ScatterPlotControl still held references to the OLD HashSets. On resize, UpdatePlot read stale options showing all items checked. FIX: (1) RestoreCheckedStates now modifies HashSets in place (Clear+Add) instead of replacing references. (2) Added RaiseSelectionChanged centralized gate that checks _suppressSelectionEvents before firing, replacing all 4 direct SelectionChanged?.Invoke calls. (3) Added deferred SelectionChanged event in UpdatePlot with _updateGeneration staleness guard. (4) Removed duplicate deferred UpdateSelectionWithFilters from RefreshChart. (5) Fixed _checkedPlates not being cleared in ScatterPlot_SelectionChanged. LESSON: When HashSet references are shared across objects (options pattern), never replace the field; always modify in place.
@@ -63,3 +67,181 @@ Improved ProteinCoverageControl with: axis labels on all panels (adaptive interv
 - [2026-12-05] Apply Contaminants saves the set before it applies it: the matrix, the Explorer (through ContaminantsUpdated) and the analyses take a contaminant set only once the project holds it, so a save that fails (its transaction rolled back) changes nothing in memory and the user is told. Applying first and saving after left the analyses on a set the project did not have, and the next opening gave another cohort.
 - [2026-12-05] The Protein Matrix keeps a row for every contaminant of the loaded data, with empty cells when no kept run detects it (its runs filtered out by a plate, a cutoff or the contaminant cutoff itself): the matrix is the only place a contaminant is unmarked, so its row must not depend on the runs kept.
 - [2026-12-05] The ticks in the Protein Matrix are a draft (_draftContaminantIds), kept apart from the set in use (ContaminantIds, the saved set the Explorer and the analyses read). Every tick path writes the draft: the checkbox edit, the context menu, select or deselect all visible, the bundled list and a list file. Only a successful Apply changes the set in use; a failed save keeps the draft, shown as pending in the status line. The draft survives rebuilds and a FASTA re-read of the same project and starts from the saved set when a project is opened. A tick that changed the set in use at once left the analyses on a set the project did not hold whenever the save then failed.
+## Lessons from fixes
+
+One line per lesson: a fault a fix once had to correct, stated as the rule that keeps it from coming back. The names are the code where it applied.
+
+### Project open, restore and switch
+
+- In PeptideTicControl.SetDatabaseService, check after every await that the database handle is still the one the load started with before applying settings, confidence or labels; a late load from one project otherwise rewrites the next.
+- After any await in a classification path (the saved-colour read in ShowPredictionsAsync included), check that the session captured at the start is still the open one before publishing colours, predictions or messages, or one project's labels land in the next one and its exports.
+- A view reset must drop references to sets it borrows from another view instead of clearing them (which empties the owner's data), and clear in place only the collections it owns.
+- Save handlers such as Apply Contaminants must do nothing once a reset has cleared the view's project path, so a late click cannot write the previous project's marks into its file.
+- Run project-switch resets before the new ProjectSession exists, and track every child window or panel holding a database service (Cell Plate Viewer, Project Browser) so the reset closes or rebinds it.
+- A busy flag for open and reload must stay set after the nested data load ends, and commands must check it when they execute as well as in CanExecute, so the reload key pressed during a load cannot start a second load.
+- On open, read the saved view and colour mode before touching Explorer controls: changing a control persists its value and can overwrite the saved view; choose Cell Type automatically only when no colour mode was saved.
+- When restoring cutoffs at load, set them on the filter service directly, cancel the sliders' pending debounces and mark each value applied before moving its slider, or every restore schedules another filter pass.
+- Build Protein Matrix headers after the saved condition colours are restored: the matrix caches its header colours and the final restore refreshes only the Explorer, so an earlier build keeps the default colours.
+- Escape legend values before comma-joining them into a setting: cell type names contain commas (CD4-positive, alpha-beta T cell), so a plain comma list splits one name into two on reopen.
+- Migrate legacy settings one category at a time: keep the old key until its values are available, write only converted keys, and never rewrite unrelated settings (Hide Grey Dots) during the conversion.
+- Change a default only for new projects: save the new value when the project is created and have LoadAsync return the legacy value when the key is absent, without writing it back, so existing projects keep their results.
+- Remove stored exclusions in a late filter stage, after the stage that feeds the Explorer, and load them before the first pass on open and reload, so excluded runs leave the analyses but can still be drawn grey.
+
+### Classification and labels
+
+- Classify every loaded run (MainWindow.ClassificationData, after negative-control removal); plate, cutoff and exclusion filters decide only what is drawn, or reclassifying with a plate unticked loses that plate's labels.
+- Classification inputs (key markers, priors, exclusions, apply flag) come from the per-project store (ClassificationSettingsStore.CurrentAsync), not from a browser control that loads them only when it is opened.
+- Loading a project with a reference classifies it automatically, so after Clear classifications keep Cell Type selectable, move Color by to a valid mode, and say that reopening the project classifies again.
+- Evaluate Classifier must take its runs from DataFilterService.FilteredData (all proteins kept via SubsetRuns); the main tab's copy is filtered only by plate, so cutoffs and hand exclusions were ignored.
+- A message that quotes counts and a percentage must take all three from one real cell (for example the median-share cell); medians of separate lists can contradict each other (50 of 200 shown as 17%).
+- Rebuild every gene-keyed dictionary with GeneNameUtility.Comparer (OrdinalIgnoreCase) instead of trusting an input dictionary's comparer; otherwise Vim and VIM silently drop out of correlations and markers.
+- Holding a dictionary's Keys collection keeps the whole dictionary alive: collect what each 256-run block needs, then clear its abundance dictionaries before the next block, or memory grows with the project.
+- Store a reference's scale tags (log2 or linear, fraction or percent) with it at import (reference_info) and let scorers read them; guessing the scale from the largest value misreads small linear count tables.
+- Rank marker-panel classes by score divided by the panel's maximum attainable score, or a long half-matched panel beats a complete short one; normalise each cell by its own median before a top-fraction cut.
+- A tie-break inside a scorer must also put the chosen class first in the result's score dictionary, because threshold, runner-up and storage code take the call from that order (score_rank 0 is the call).
+- Map each stored classification method name to its own choice in the UI; a catch-all default (anything but Standard means QScore) made Profile projects be benchmarked and labelled as QScore.
+- Measure a not-in-reference flag rate only on cells left out of the reference that scores them; a cell scored against a profile that contains it is almost never flagged, so the rate looks fine for that reason alone.
+- Keep the outcome label (Unassigned, Undetermined) apart from the identities of the two best scored classes wherever a result is shown; the call's name is not the class of the top score.
+- Build a reference's margin scale once, from the same values its profiles came from, and store it with the reference; never rebuild it later from the current matrix by run name, since the values under the same names change.
+- Standard errors need the right grouping: spread across repeated draws (sample SD over sqrt n) for reduced-reference regimes, binomial sqrt(p(1-p)/n) over independent cells for leave-one-out; empty groups get none.
+- A Spearman correlation with fewer than 3 shared genes or no spread is NaN and must never win; returning 0 (as QuantitativeCellTypeScorer.Spearman does) lets it beat a real negative correlation.
+- For a legacy result without per-class scores, say the runner-up is not available; a positive stored margin proves two classes were scored, so saying that no other class scored would be false.
+- Compute a reference's margin scale leave-one-out (each reference cell scored against profiles built without it), ties counting half; a class with one cell has no scale (NaN), not a guessed one.
+- With about 18 held-out values per class no cut can promise 1%: use the rank p = (1 + count at or below) / (n + 1), alpha 1/(n + 1) below 99 values, and fit no distribution to small held-out samples.
+- Per-gene shares that claim to split a Spearman margin must be each gene's Pearson term on average ranks in the two correlations, on their own gene sets, and a test must check that they sum to the margin.
+- Equal overall accuracy does not show zero harm: count switched calls in both directions, and define a clear call explicitly before claiming that a cap prevents reversals.
+- A marker the cell does not detect must add nothing to the margin (it is absent from both correlations), rather than counting against its class.
+- Put priors on the margin scale through the held-out log-likelihood (2 mu / sigma^2 log-odds per unit of margin) and add them after the capped marker terms, so the cap cannot shrink them.
+- Compare candidate scorers on exact correct/predictions counts, not displayed percentages: two scorers can both show 99.0 while one is six cells worse.
+- In stress evaluations apply query cuts only to the cells being scored, after extraction; references and inner calibration are built from uncut training cells.
+- Excluding a run must not reclassify the cohort with the reference browser's in-memory markers or priors (they may differ from the stored inputs) or change the colour mode; derive the counted labels from the stored ones.
+- Every scorer query must honour excluded_runs (the marker scorer read runs without it); NOT IN (SELECT raw_file_id FROM excluded_runs) is null-safe only because that column is an INTEGER PRIMARY KEY.
+- Publish predictions through one setter that updates the session and the Explorer (profile, reclassify, marker, clear), so exports never read a separate copy of the labels; marker-only projects load their stored labels at open.
+- Apply the confidence threshold as a derived dictionary of copied results; never edit the stored TopCellType, since restoring it from Scores.First() depends on dictionary order and loses the original label.
+- ClassificationSupersededException derives from OperationCanceledException: catches in classify paths must treat it, or a changed session, as abandoned work (no error message, no change to the shared overlay).
+- Clear the reference browser's details on every reload and read marker dictionaries with TryGetValue (recreating a missing set): the marker store can be replaced while a type is shown, and the indexer throws.
+
+### Import and report reading
+
+- Never delete or overwrite an imported report when a file is picked: stage the new file beside the target, write the rows, swap the files just before the commit, and on any failure restore the set-aside file and say what the project holds.
+- A re-import whose runs keep their names must delete the replaced import before inserting, in one transaction shared by every helper, because idx_raw_files_name_unique refuses a second raw_file_name.
+- Inside that write transaction, before any delete, recheck what the user confirmed at the pick: the replaced import must still exist and no other import may name the new file, since another window may have changed the project (the transaction begins IMMEDIATE, so the check holds for the write).
+- Register a run from any of its rows before the q-value test skips the row (ParquetDataService); otherwise a run whose identifications all fail vanishes instead of appearing with zero counts and counting as a blank.
+- Every reader of the DIA-NN report must apply the loader's row test (precursor and protein-group q-values, the same 0.01 default, PassFlags) and count distinct runs per peptide, not rows, or coverage disagrees with the loader.
+- Match cellenONE wells as whole tokens (one or two row letters, column 1 to 48), and do not read a number that belongs to a split well or a replicate suffix as a drop id: A1 must not match A10, nor E2 match plate2.
+- Leave a cell unassigned when a file name points at more than one well or at more than one of the run's drop numbers, and count candidate claims from every cell first; a wrong automatic link is worse than none.
+- Skip DIA-NN annotation columns of a gene matrix by header name (N.Sequences, N.Proteotypic.Sequences) before creating runs; treating every numeric column after the gene columns as a sample adds fake cells.
+- Rows keyed by run name (kmeans_clusters.run_name) are not removed by any cascade from raw_files: a delete must drop the labels of its runs, keeping a label only while an older run of the same name stays.
+- TotalIonCurrentPerFile holds each run's sum of Precursor.Quantity over passing precursors, not an MS1 ion current; label and describe it as Summed Precursor Quantity (gene matrices: Total Intensity).
+
+### Plots and views
+
+- Every class colour map (profile classes and marker classes) must use the one palette, CellTypeClassificationManager.CellTypePalette; a separate fixed list of ten colours repeated from class 11 and included a yellow.
+- In a virtualized list, bind each row's check box to its own item (CellTypeMetadata.IsIncluded) and record a change only when the set really changes, so a recycled row cannot write its state onto another item.
+- When an embedding cannot be computed, draw an empty frame with the reason and return; never fall through to the QC scatter under a PCA or UMAP header. Keep the base exception text and clear stale reasons on each compute.
+- K-means in the QC view must cluster the values as drawn (PlotRenderer.ToAxisValue, log10(max(v, 1)) in log-log mode) and say so in its basis text; clustering raw values gives clusters that disagree with the picture.
+- Never read an unscored class as score 0: correlations can be negative, so a 0 can become the runner-up; keep NaN, draw it hatched, and scale Profile colours and margins on their own range, not 0 to 1.
+- A semantic selection version must not advance on redraw: the scatter plot republishes SelectionChanged after every draw (resize included), so compare with the last reported run set before bumping it.
+- When the Protein Matrix refreshes to an empty cohort, also clear the DataGrid's ItemsSource, columns and backing table; a no-data message alone leaves the old rows visible and in the CSV export.
+- A rebuilt DataTable gets a fresh DataView with an empty RowFilter: reapply the search box text after every rebuild, or the CSV export writes all rows while the grid still shows the old search.
+- Debounce resizes against the size last drawn, not the previous event's size: a per-event threshold discards a slow drag of one-pixel steps and the plot never redraws at its final size.
+- With Hide Grey Dots on, legend ticks define the PCA/UMAP cohort, so a legend change must recompute the embedding through the refresh path; greying in place leaves the header count and the layout stale.
+- Store a lasso as the selected run names plus the axes it was drawn on: filter by names, show the outline only on its own axes, and forget it on project open even when the new project has no data.
+- Use one transform per view with an unclamped inverse (log-log included) for drawing, hit testing and lasso; store lasso vertices in axis units, since clamping screen points moves outside vertices onto the axis.
+- Keep not filtered (null) distinct from none ticked (empty) in legend sets, with an explicit all-ticked flag so new values arrive ticked; treating empty as all makes legend boxes and plotted points disagree.
+- Erase legend choices only on the user's explicit Clear, not when legend unticks produce an empty intersection, so re-ticking can restore the earlier cohort.
+- Look up each run's plate name through the plate id-to-name map; pairing sorted plate ids with positions in a colour map mislabels plates when name order differs from id order (Plate 10 before Plate 8).
+- Keep plate ticks and colours by plate id across reloads, refuse a repeated plate name at registration, and let colour maps tolerate duplicate names in older databases (deterministic, lowest id wins).
+- Count "N files, M with predictions" over the same current-data key set: the prediction dictionary also holds filtered-out runs and null types, so counting it directly lets M exceed N.
+- Count a plate's runs by grouping raw_files by plate id; a report file can span plates, so counting report files per plate gives plates the wrong run count.
+- Overlay rings tied to points must follow the point's hidden state in every in-place styling path (selection styling, Hide Grey Dots), not only on a full redraw, or a ring stays on a hidden point.
+- Remember a draw skipped because the canvas had no size and rerun the host's full refresh (k-means, header) at first layout; otherwise a project saved in k-means mode opens with grey dots.
+- DataGrid columns bound by run name parse it as a binding path, so names with '.', '/' or brackets show blank: bind through the row indexer and escape ^, comma, [ and ] with ^.
+- Box statistics and the bar's n must count the same runs: a run left out of the box (unused blanks, excluded or hollow runs) must also be left out of the n, and the caption should say so.
+- State dumps must report the points actually on screen: exclude hidden points and report none when the plot shows a message frame; the backing point list is not the screen.
+- A grid hit test for hover must use the hover tolerance as its cell size, skip hidden points and keep the earlier point on equal distance, so it matches a linear scan; hover must not resize other points.
+- When a chart updates plottables in place instead of rebuilding, refit the axes as a full build does (Axes.Margins(bottom: 0)), or a cutoff moved beyond the bars falls outside the view.
+
+### Export and copied output
+
+- Exports that pair predictions with measurements (diagnostics, gene presence) must read the dataset the cells were classified on, not the Explorer's filtered copy, or classified runs print 0 proteins and 0 genes.
+- Print a filter cutoff in report text with invariant exact formatting, never cut to two decimals: the filter compares the full slider value, so a header saying 0.50 hides that 0.504 kept a 0.503 run.
+- Take the runner-up from position 1 of the stored score order (score_rank), not as the first class unequal to the shown label: a threshold view relabels the call Undetermined but keeps the order.
+- Never export 0 for a value that was not computed (Profile applies no prior): leave it blank, and add a Method column so a margin is not read as a probability.
+- Clipboard rows meant for analysis must use invariant numbers (no grouping, no percent signs) and replace tabs and newlines in text fields, so pasted rows parse under any locale (pt-BR included).
+- Saved and copied figures (PNG, SVG, clipboard) format tick and n= labels with the invariant culture, by swapping the label text for the render only and restoring the live text after; Save Image and Copy Image share one render path.
+- Copy Image draws an opaque white rectangle at the bitmap's size and DPI under the figure when the transparent style is on, while saved PNG and SVG keep their transparency.
+- Copy, the PNG name and the export caption must describe the drawn protein, not the combo box's pending choice; render the export at its own width on a separate copy so the live view is untouched.
+
+### Numbers and locale
+
+- Parse numbers from imported text tables with NumberStyles.Float and CultureInfo.InvariantCulture, and count and report every skipped value; under pt-BR a culture-default parse dropped 2.5 without a word.
+- Write persisted numbers invariant and read them through one tolerant helper (PersistedNumber) everywhere, Settings panel included; one culture-bound reader shows a default that an unrelated save then writes back.
+- Typed numbers and stored numbers need separate rules: typed text follows the user's culture, and an ambiguous entry such as 1,000 or 1.000 must be refused with a visible message, never silently read as 1.
+- A tooltip that explains a cutoff exclusion must print enough decimals that the shown value stays strictly above the shown cutoff (0.2504 against 0.2503 must not both read 0.25).
+- value > 0 and !(value <= 0) differ for NaN: pick the form on purpose (> 0 drops NaN before a log or a median; test double.IsFinite before a log axis) and never swap one for the other in a refactor, which pixel-identical images cannot catch.
+
+### PCA and embeddings
+
+- Z-score sparse proteins over measured entries only and set missing entries to zero after centring; filling first shrinks the SD and inflates measured z-scores by about sqrt(cells/measured), 4.5x at 5% detection.
+- Estimate ComBat batch effects on measured entries only (CombatService.ApplyOnObserved) and impute afterwards; filling first pulls each plate mean toward the global mean and removes only about 40% of an offset at 60% missing.
+- When populations are hidden, rank highly variable proteins on the cells actually embedded (TopProteinsOver) and print that cell count in the header; keep the overall ranking when the cohort cannot be scored.
+- A failed read must never become an empty result: an exception reading saved key markers has to fail the PCA or UMAP redraw visibly, not proceed as no markers; CREATE TABLE IF NOT EXISTS does not repair a broken table.
+- Report the unit actually counted (rescued protein groups, not key markers) and only when the filtered list became the PCA input; reset the count when the detection floor falls back to all proteins.
+- Compute embeddings from copied inputs, adopt the result on the UI thread only if the generation still matches, and bump the generation on ClearEmbedding, so a running computation cannot revive invalidated state.
+- An embedding cache key must include the protein column order (PCA ties depend on it), join values with a named separator and keep null distinct from empty, or different inputs collide on one key.
+- Data edited in place keeps its object identity, so a content-keyed cache must recompute keys and reread content after InvalidateCaches instead of serving the changed data under the old key.
+- Build the PCA input from the kept protein rows through a run index of the cohort; a dense proteins-by-all-runs array overflows on large sparse projects (40,000 runs by 60,000 proteins) before the cohort is reduced.
+- A single-start Lanczos run finds one direction per repeated eigenvalue, and small residuals do not prove multiplicity: restart orthogonal to the accepted vectors, and test a repeated leading eigenvalue in GramPca.
+- An in-place ComBat correction must finish validation, fitting and shrinkage before its single write pass, so a refused design matrix leaves the values unchanged for the retry; only missing entries are filled after.
+- Validate shape, labels and finite values before cloning a large input matrix, so an invalid call to the copying API fails without first allocating a full copy.
+
+### SQLite and storage
+
+- Store NULL, not 0 or 1, for per-class metrics a method does not compute (raw_file_cell_type_scores); 0 and 1 are legal Standard results, so a stored placeholder cannot be told apart from a real value.
+- SqliteDataReader.GetDouble throws on NULL: read nullable REAL columns (coverage, marker and prior adjustments) behind an IsDBNull check and map NULL to NaN, or reopening a project with NULL-stored values fails.
+- Read a stored reference (metadata, profiles, scale, source runs, held-out cells) inside one read transaction; two separate queries can join old profiles with a scale another window committed in between.
+- These connections enforce foreign keys: deleting an import or a condition must, in the same transaction, null isolated_cells.raw_file_id of the removed runs and delete their kmeans_clusters rows, or the delete fails.
+- A filter pass must not query the database per selected plate: read the run-to-plate map once before filtering, and invalidate and reread it at every load completion so newly imported runs are found.
+- Do not VACUUM a project file after replacing a reference: it rewrites the whole file, slow on image-bearing projects, and SQLite reuses the freed pages for later writes anyway.
+
+### Concurrency
+
+- Capture classifier, reference, method and marker inputs once before a classification pass is queued and use only those to score, save and cache; a pass overtaken by a newer one must store nothing.
+- To parallelise an evaluation and keep its report byte-identical, draw folds and seeded samples on one thread in the original order, score in parallel, then merge results, warnings and counts in job order.
+- A reload must await queued settings saves of the same project (OmicBrowserControl._settingsSaves) before reading the store; a fire-and-forget save lets the reload bring back the old marker weight or direction.
+- A wait for an idle latest-wins refresh queue must re-read the current loop after each await, and the task a request returns must cover passes requested while it runs, or callers observe half-finished state.
+- Tag each asynchronous feature request with a load generation and publish its result or error only if still current; a new load must clear the previous protein's features so late replies cannot draw over it.
+
+### Tests
+
+- Run tests at project level (dotnet test SCPBrowser.Tests/SCPBrowser.Tests.csproj): the solution also holds TLearningWebSite.esproj, whose SDK does not resolve from the command line; test data comes only from SCPBROWSER_DATA.
+- Freeze classification with per-cell score fingerprints (SHA-256 over five-fold scores) as well as accuracy counts, since a score change can keep the count; a held-out cell must be absent from its training reference.
+- A culture test must drive the real read path of each persisted value (ReadGoParametersAsync for the GO cutoff); testing only the write passed while the reader still parsed 0.05 as 5 under pt-BR.
+- Settings.Default, the timing log and other process-wide state are shared by every test in the process: tests that change them run in a non-parallel collection, restore them in Dispose, and capture expected values in the same dispatcher call that seeds them.
+- A view-state fingerprint must hash every measured value with its run and protein, not only the ids, and the Explorer state must list drawn points, grey points and held runs separately.
+- In unattended runs (scripts, tests) route every message box through one wrapper (AppMessageBox) that records and default-answers, and create the main window hidden; a modal dialog otherwise blocks the run on the user's screen.
+- A child-process time-limit test needs a generous wall-clock allowance on a loaded machine (killing and draining took 89 s); assert the forced-timeout outcome, not a tight elapsed bound.
+- A state-comparison check must fail when an expected view or field is missing (null equal to null passes), and every scenario switch needs a fixture value that actually changes an expected run.
+- Keep a known-failures list as a ratchet: fail on any failure outside the list and also when a listed entry passes, so each fix shrinks the list in its own commit.
+- Take the expected cohort from the filter service's own snapshot (AnalysisCohort), not from one view's copies, so stale views cannot agree with each other; the export expects the Explorer's real selection, not its visible points.
+- Settings.Default is process-wide and file-backed (one user.config per testhost path): install an in-memory settings provider from a module initializer before any control reads settings, or parallel test hosts collide and leak values.
+- A process a test starts (SCPBrowser.exe --script) keeps the file settings provider; with UpgradeRequired true its hidden window calls Settings.Default.Save, so --script installs the in-memory provider at startup.
+- Never call SqliteConnection.ClearAllPools in tests (it disposes handles other tests hold); free only your own file with ClearPool on a connection to each spelling of its path (full path, both separators, read-only).
+- When window fields become properties that forward to a session object, reflection-based test helpers must fall back from GetField to GetProperty, or every test reading that member fails on a missing field.
+- End-to-end tests on the full benchmark project (two opens with UMAP, the analysis report) take up to a minute: mark them opt-in (BenchmarkFact, not DataFact, which runs whenever the data folder exists) and guard the same rule with a small synthetic fixture.
+- A state dump (DescribeState) must only observe: calling Sync or rebuilding inside it changes the view by reading it and lets a broken show-time refresh pass the scenario.
+- The Explorer confidence slider starts from process-wide user settings: fixtures must use confidences valid at any threshold or reset the settings per test, since a saved threshold relabels them Undetermined.
+- A sync check must skip a hidden view that reports itself behind but fail a shown view that is still behind; add scenario steps that show the tab, so catching up is proven, not assumed.
+- Control tests measure and arrange the control on the shared STA thread instead of constructing a Window and calling Show, then drive real mouse events on the laid-out elements.
+- Move long work out of a click handler into an awaitable method (RunBenchmarkAsync) so tests await its completion instead of driving the handler and polling a status.
+- A headless tool opens projects through the app's own windowless path (MainWindow.CreateHidden plus script actions) rather than reimplementing stages; test its parity on a project saved with non-default cohort switches too.
+- A test that starts a memory sampler thread must stop and join it in finally; otherwise an exception in the measured call leaves the sampler running.
+
+### Code health
+
+- A path gated on a configuration list is dead if nothing fills that list (ColumnMapping.TargetProteinIdentifiers was only ever set empty); live contaminant ratios come from the matrix recomputation in MainWindow.
+- A faster LOESS neighbour search must emit equal-distance neighbours in their original input order, as the stable sort did, or highly variable protein fits and ranks change at the bit level.
+## Explorer Outcome Counts
+
+[2026-12-05] The Explorer's state lists how many cells are shown as Undetermined (below the confidence threshold) and as Unassigned (outside every class of the reference). Those two counts were first taken over every prediction the Explorer holds, while the header's "with cell type predictions" counts only the runs of the data it shows, so with runs filtered out the two outcomes could add up to more than the cells with a prediction. FIX: both counts walk the shown runs (PeptideCountPerFile keys), the header's set. LESSON: a count shown beside other counts takes the same set of runs. The legend and the pie count the selected points, the header and the state dump the shown runs, and the diagnostics export the whole project's predictions.

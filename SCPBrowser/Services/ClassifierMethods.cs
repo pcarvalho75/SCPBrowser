@@ -69,6 +69,15 @@ namespace SCPBrowser.Services
         public static bool ConfidenceThresholdApplies(string method) => Normalize(method, null) != Profile;
 
         /// <summary>
+        /// True when the confidence threshold control applies to this result: for every method whose confidence is a
+        /// probability (<see cref="ConfidenceThresholdApplies(string)"/>), and for a Profile result read on its reference's
+        /// own scale, whose confidence is then the margin percentile of its call, between 0 and 1. A Profile result
+        /// without that scale keeps its raw decision margin, which the control does not measure.
+        /// </summary>
+        public static bool ConfidenceThresholdAppliesTo(CellTypePredictionResult result) =>
+            result != null && (ConfidenceThresholdApplies(result.ScorerMethod) || !double.IsNaN(result.MarginPercentile));
+
+        /// <summary>
         /// False for the Profile method, which applies no prior weights (a prior adjustment of a Profile result was never
         /// computed and is not shown as zero); true for every other method.
         /// </summary>
@@ -122,6 +131,17 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// The classifier a pass uses with the user's marker strengths and directions (by cell type and gene, as the
+        /// project stores them): for the Profile method one bound to them; every other classifier, and a Profile
+        /// classifier given no options, is returned as it is.
+        /// </summary>
+        public static IClassifier WithMarkerOptions(IClassifier classifier,
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions) =>
+            classifier is ProfileMethodClassifier profile && markerOptions != null && markerOptions.Count > 0
+                ? profile.WithMarkerOptions(markerOptions)
+                : classifier;
+
+        /// <summary>
         /// The runner-up of a result: the second class of the classifier's stored order, in which its call comes first,
         /// with its scores; null when no second class was scored or stored. It does not depend on the label the result
         /// is shown with (under the confidence threshold a result shown as Undetermined keeps its order). For the Profile
@@ -149,7 +169,9 @@ namespace SCPBrowser.Services
     /// <summary>
     /// The Profile method on the shared wire type: <see cref="ProfileClassifier"/> scores the cell against every class
     /// that is not excluded, and <see cref="MarkerEvidence"/> takes its second look at the two leading classes with the
-    /// user's key markers (each a Normal marker expected high in its class; without markers the call is the profile's). <see cref="CellTypePredictionResult.Scores"/>
+    /// user's key markers, each with the strength and direction the user set (<see cref="WithMarkerOptions"/>; Normal and
+    /// expected high when none is set), and its line kept in <see cref="CellTypePredictionResult.MarkerTerms"/>; without
+    /// markers the call is the profile's. <see cref="CellTypePredictionResult.Scores"/>
     /// holds the scored classes, the call first and then by correlation, with the correlation as both the composite
     /// score and the Spearman value; a class that could not be scored is left out rather than shown with a made-up
     /// value. <see cref="CellTypePredictionResult.DecisionMargin"/>, and for now <see cref="CellTypePredictionResult.Confidence"/>,
@@ -160,6 +182,7 @@ namespace SCPBrowser.Services
     {
         private readonly ProfileClassifier _classifier;
         private readonly MarkerEvidenceOptions _secondLook;
+        private readonly IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> _markerOptions;
 
         /// <param name="reference">A reference with at least two class profiles.</param>
         /// <param name="secondLook">Settings of the second look; the defaults when null.</param>
@@ -167,6 +190,54 @@ namespace SCPBrowser.Services
         {
             _classifier = new ProfileClassifier(reference);
             _secondLook = secondLook ?? MarkerEvidenceOptions.Default;
+        }
+
+        private ProfileMethodClassifier(ProfileClassifier classifier, MarkerEvidenceOptions secondLook,
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions)
+        {
+            _classifier = classifier;
+            _secondLook = secondLook;
+            _markerOptions = markerOptions;
+        }
+
+        /// <summary>
+        /// The same classifier, its key markers taking the strengths and directions given (by cell type and gene). The
+        /// options are copied, so a later change to them cannot reach a pass already bound to this classifier.
+        /// </summary>
+        public ProfileMethodClassifier WithMarkerOptions(IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions) =>
+            new(_classifier, _secondLook, Copy(markerOptions));
+
+        private static Dictionary<string, Dictionary<string, MarkerDeclaration>> Copy(
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> options)
+        {
+            if (options == null) return null;
+            var copy = new Dictionary<string, Dictionary<string, MarkerDeclaration>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (cellType, genes) in options)
+            {
+                if (cellType == null || genes == null) continue;
+                if (!copy.TryGetValue(cellType, out var target)) copy[cellType] = target = new Dictionary<string, MarkerDeclaration>(GeneNameUtility.Comparer);
+                foreach (var (gene, declared) in genes)
+                    if (gene != null && declared != null) target[gene] = declared;
+            }
+            return copy;
+        }
+
+        /// <summary>Settings of the second look this classifier uses.</summary>
+        public MarkerEvidenceOptions SecondLook => _secondLook;
+
+        /// <summary>
+        /// A key marker's strength and direction: those set for its cell type and gene (names matched without case), or
+        /// Normal and expected high.
+        /// </summary>
+        public MarkerDeclaration Declaration(string cellType, string gene)
+        {
+            if (_markerOptions != null)
+                foreach (var (type, genes) in _markerOptions)
+                    if (string.Equals(type, cellType, StringComparison.OrdinalIgnoreCase) && genes != null)
+                        foreach (var (name, declared) in genes)
+                            if (declared != null && GeneNameUtility.Comparer.Equals(name, gene))
+                                return new MarkerDeclaration(gene, cellType, declared.Direction, declared.Strength);
+            return new MarkerDeclaration(gene, cellType);
         }
 
         public string MethodName => ClassifierMethods.Profile;
@@ -181,17 +252,31 @@ namespace SCPBrowser.Services
             Dictionary<string, double> priorWeights)
         {
             var result = new CellTypePredictionResult { ScorerMethod = ClassifierMethods.Profile };
-            abundances = GeneNameUtility.ToCellAbundances(abundances);
-            if (abundances == null || abundances.Count == 0) return result;
-
-            var profile = _classifier.Score(abundances, excludedCellTypes);
-            if (profile.TopClass == null) return result;
-
             var markers = (keyMarkers ?? new Dictionary<string, HashSet<string>>())
                 .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .SelectMany(kv => (kv.Value ?? new HashSet<string>()).OrderBy(g => g, StringComparer.Ordinal)
-                                                                     .Select(g => new MarkerDeclaration(g, kv.Key)))
+                                                                     .Select(g => Declaration(kv.Key, g)))
                 .ToList();
+            var look = Call(result, GeneNameUtility.ToCellAbundances(abundances), keyMarkers, excludedCellTypes, markers);
+
+            // The declared markers are recorded here and only here, whatever the cell gave: the second look's lines when
+            // it had one, otherwise each declared marker as not applied (no gene detected, no class scored, or one).
+            result.MarkerTerms = look != null && markers.Count > 0 ? look.Markers : NotApplied(markers);
+            return result;
+        }
+
+        /// <summary>
+        /// Scores the cell into <paramref name="result"/> (the call, the scored classes and the decision margin) and returns
+        /// its second look, or null when it has none: no gene detected, no class scored, or only one. Leaves the marker
+        /// lines to the caller.
+        /// </summary>
+        private SecondLook Call(CellTypePredictionResult result, Dictionary<string, double> abundances,
+            Dictionary<string, HashSet<string>> keyMarkers, HashSet<string> excludedCellTypes, List<MarkerDeclaration> markers)
+        {
+            if (abundances == null || abundances.Count == 0) return null;
+            var profile = _classifier.Score(abundances, excludedCellTypes);
+            if (profile.TopClass == null) return null;
+
             var look = MarkerEvidence.Evaluate(_classifier, profile, abundances, markers, _secondLook);
 
             string call = look?.Call ?? profile.TopClass;
@@ -221,7 +306,27 @@ namespace SCPBrowser.Services
             result.TopScore = result.Scores[call];
             result.DecisionMargin = look == null ? 0.0 : Math.Abs(look.DecisionValue);
             result.Confidence = result.DecisionMargin;
-            return result;
+            return look;
+        }
+
+        /// <summary>
+        /// Each declared marker (a repeated gene and class pair once) with the outcome of a cell that has no second look,
+        /// because fewer than two classes could be scored (none when the cell detects no gene): not applied (or off), no
+        /// share computed, nothing contributed. Null when no marker was declared.
+        /// </summary>
+        private static IReadOnlyList<MarkerTerm> NotApplied(List<MarkerDeclaration> markers)
+        {
+            if (markers.Count == 0) return null;
+            var seen = new HashSet<(string, string)>();
+            var terms = new List<MarkerTerm>();
+            foreach (var marker in markers)
+            {
+                if (marker?.Gene == null || marker.Class == null) continue;
+                if (!seen.Add((marker.Gene.ToUpperInvariant(), marker.Class.ToUpperInvariant()))) continue;
+                var outcome = marker.Strength == MarkerStrength.Off ? MarkerOutcome.Off : MarkerOutcome.NotAppliedNoRunnerUp;
+                terms.Add(new MarkerTerm(marker, outcome, double.NaN, double.NaN, double.NaN, double.NaN, 0.0));
+            }
+            return terms;
         }
 
         /// <summary>What a class's own markers added in its favour (the second look's terms are signed toward the leader).</summary>

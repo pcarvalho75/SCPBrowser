@@ -188,28 +188,38 @@ public class OutcomeTests
     }
 
     [Fact]
-    public void TheExplorersStateDumpCountsBothOutcomes()
+    public async Task TheExplorersStateDumpCountsBothOutcomes()
     {
-        var facts = Sta.Run(() =>
+        // Four runs on the Explorer and two predictions for runs it does not show: only the four are counted, as the
+        // header counts them.
+        var facts = await Sta.RunAsync(async () =>
         {
             var control = new PeptideTicControl();
-            control.SetCellTypePredictions(Stored(), new Dictionary<string, Color> { ["A"] = Colors.SteelBlue, ["B"] = Colors.IndianRed });
+            var data = Plot.SyntheticProject.Create(4, 30, seed: 103);
+            var stored = Stored().Values.Zip(data.RawFileNames, (prediction, run) => (run, prediction))
+                .ToDictionary(pair => pair.run, pair => pair.prediction);
+            stored["outside1"] = Result(CellTypePredictionResult.Unassigned, 0.0);
+            stored["outside2"] = Result("A", 0.3);
+            control.UpdateChart(data);
+            control.SetCellTypePredictions(stored, new Dictionary<string, Color> { ["A"] = Colors.SteelBlue, ["B"] = Colors.IndianRed });
             var slider = (Slider)control.FindName("ConfidenceThresholdSlider");
 
-            (string, string) Dump(double threshold)
+            (string, string, string) Dump(double threshold)
             {
                 // A drag of the confidence slider, as a user makes it.
                 slider.RaiseEvent(new DragStartedEventArgs(0, 0));
                 slider.Value = threshold;
                 slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
                 var state = control.DescribeState();
-                return (state.Facts["undetermined"], state.Facts["unassigned"]);
+                return (state.Facts["undetermined"], state.Facts["unassigned"], state.Facts["withPredictions"]);
             }
 
-            return (low: Dump(0.5), high: Dump(0.95));
+            var dumps = (low: Dump(0.5), high: Dump(0.95));
+            await control.WhenChartIdleAsync();
+            return dumps;
         });
 
-        Assert.Equal(("1", "2"), facts.low);
-        Assert.Equal(("2", "2"), facts.high);
+        Assert.Equal(("1", "2", "4"), facts.low);
+        Assert.Equal(("2", "2", "4"), facts.high);
     }
 }

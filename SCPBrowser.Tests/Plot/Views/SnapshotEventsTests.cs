@@ -254,8 +254,7 @@ namespace SCPBrowser.Tests.Plot.Views
             {
                 var (explorer, coverage) = ExplorerWithCoverage(fasta, report, data);
                 Load(coverage);
-                for (int i = 0; i < 200 && Drawn(coverage) == null; i++)
-                    await Task.Delay(25);
+                await Eventually.UntilHereAsync(() => Drawn(coverage) != null, "the coverage to be drawn");
                 Assert.NotNull(coverage.CopyText());
 
                 // Another project opens; it has no FASTA, so nothing initialises the coverage view again.

@@ -184,13 +184,67 @@ public class MarkerWiringTests(ITestOutputHelper output)
         {
             Assert.Equal("C0", before.TopCellType);
             var term = Assert.Single(before.MarkerTerms!);
-            Assert.Equal(MarkerOutcome.NotAppliedOneClassScored, term.Outcome);
+            Assert.Equal(MarkerOutcome.NotAppliedNoRunnerUp, term.Outcome);
             Assert.Equal(MarkerStrength.Strong, term.Marker.Strength);
             Assert.Equal(MarkerDirection.Low, term.Marker.Direction);
             Assert.Equal(0.0, term.Contribution);
             Assert.True(double.IsNaN(term.MarginShare));
             Assert.Equal(before.MarkerTerms!, reopened[run].MarkerTerms!);
         }
+    }
+
+    /// <summary>
+    /// A cell that detects no gene (its run's values all zero) has no call and no class scored; its declared marker is
+    /// still recorded, as not applied, with nothing contributed, stored with the result and read back after reopen. The
+    /// cells beside it, two classes scored, keep their second-look lines the same way, so every return of the Profile
+    /// pass records the declared markers (one class scored: the test above).
+    /// </summary>
+    [Fact]
+    public async Task AMarkerOfACellWithNoDetectedGeneIsStoredAsNotApplied()
+    {
+        var data = TestProjects.ClassData(classes: 2, cellsPerClass: 4, genes: 80, seed: 107);
+        var labels = data.BiologicalConditionPerFile.ToDictionary(kv => kv.Key, kv => kv.Value);
+        var reference = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, labels));
+        const string empty = "C0_cell99";
+        data.RawFileNames.Add(empty);
+        data.TotalRawFiles = data.RawFileNames.Count;
+        foreach (var perRun in data.ProteinQuantMatrix.Values) perRun[empty] = 0.0;   // quantified, never detected
+        string path = await TestProjects.CreateWithReferenceAsync(reference);
+        await TestProjects.AddRunsAsync(path, data.RawFileNames, "Profile");
+        string gene = TestProjects.Gene(0);
+        var markers = new Dictionary<string, HashSet<string>> { ["C0"] = new([gene]) };
+        var options = Options(new MarkerDeclaration(gene, "C0", MarkerDirection.Low, MarkerStrength.Strong));
+
+        var classified = await Task.Run(async () =>
+        {
+            var manager = new CellTypeClassificationManager();
+            await manager.LoadDatabaseAsync(path);
+            return await manager.GetOrComputePredictionsAsync(data, path, importId: 1, keyMarkers: markers, forceRecompute: true,
+                markerOptions: options);
+        });
+        SqlitePools.Release(path);
+        var reopened = await new CellTypeClassificationService(path).LoadCellTypeClassificationsAsync();
+        SqlitePools.Release(path);
+
+        var none = classified[empty];
+        Assert.Null(none.TopCellType);
+        var term = Assert.Single(none.MarkerTerms!);
+        Assert.Equal(MarkerOutcome.NotAppliedNoRunnerUp, term.Outcome);
+        Assert.Equal(MarkerStrength.Strong, term.Marker.Strength);
+        Assert.Equal(MarkerDirection.Low, term.Marker.Direction);
+        Assert.Equal(0.0, term.Contribution);
+        Assert.True(double.IsNaN(term.MarginShare));
+        Assert.Equal(data.RawFileNames.Count, reopened.Count);
+        foreach (var (run, before) in classified)
+        {
+            Assert.Single(before.MarkerTerms!);
+            Assert.Equal(before.MarkerTerms!, reopened[run].MarkerTerms!);
+        }
+        Assert.All(classified.Where(kv => kv.Key != empty), kv => Assert.NotEqual(MarkerOutcome.NotAppliedNoRunnerUp, kv.Value.MarkerTerms![0].Outcome));
+
+        // The classifier alone, given nothing at all, records the marker the same way.
+        var profile = ClassifierMethods.WithMarkerOptions(new ProfileMethodClassifier(reference), options);
+        Assert.Equal(MarkerOutcome.NotAppliedNoRunnerUp, Assert.Single(profile.PredictCellType(null, markers, null, null).MarkerTerms!).Outcome);
     }
 
     /// <summary>

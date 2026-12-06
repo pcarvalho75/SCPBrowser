@@ -48,10 +48,11 @@ namespace SCPBrowser.Services
         /// </summary>
         NotDetected,
         /// <summary>
-        /// Fewer than two classes could be scored for the cell (the others excluded or sharing too few genes with it),
-        /// so there is no runner-up and no second look: the marker was declared and not applied, and adds nothing.
+        /// Fewer than two classes could be scored for the cell (the others excluded or sharing too few genes with it,
+        /// or no gene detected at all), so there is no runner-up and no second look: the marker was declared and not
+        /// applied, and adds nothing.
         /// </summary>
-        NotAppliedOneClassScored
+        NotAppliedNoRunnerUp
     }
 
     /// <summary>

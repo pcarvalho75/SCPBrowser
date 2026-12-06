@@ -125,7 +125,7 @@ namespace SCPBrowser.Services
             MarkerOutcome.NotInReference => "not in the reference",
             MarkerOutcome.ReferenceDisagrees => "the reference disagrees with its direction",
             MarkerOutcome.NotDetected => "not detected in the cell",
-            MarkerOutcome.NotAppliedOneClassScored => "not applied, one class scored",
+            MarkerOutcome.NotAppliedNoRunnerUp => "not applied, fewer than two classes scored",
             _ => outcome.ToString()
         };
 

@@ -233,20 +233,30 @@ namespace SCPBrowser.Services
             Dictionary<string, double> priorWeights)
         {
             var result = new CellTypePredictionResult { ScorerMethod = ClassifierMethods.Profile };
-            abundances = GeneNameUtility.ToCellAbundances(abundances);
-            if (abundances == null || abundances.Count == 0) return result;
-
-            var profile = _classifier.Score(abundances, excludedCellTypes);
             var markers = (keyMarkers ?? new Dictionary<string, HashSet<string>>())
                 .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .SelectMany(kv => (kv.Value ?? new HashSet<string>()).OrderBy(g => g, StringComparer.Ordinal)
                                                                      .Select(g => Declaration(kv.Key, g)))
                 .ToList();
-            if (profile.TopClass == null)
-            {
-                result.MarkerTerms = NotApplied(markers);
-                return result;
-            }
+            var look = Call(result, GeneNameUtility.ToCellAbundances(abundances), keyMarkers, excludedCellTypes, markers);
+
+            // The declared markers are recorded here and only here, whatever the cell gave: the second look's lines when
+            // it had one, otherwise each declared marker as not applied (no gene detected, no class scored, or one).
+            result.MarkerTerms = look != null && markers.Count > 0 ? look.Markers : NotApplied(markers);
+            return result;
+        }
+
+        /// <summary>
+        /// Scores the cell into <paramref name="result"/> (the call, the scored classes and the decision margin) and returns
+        /// its second look, or null when it has none: no gene detected, no class scored, or only one. Leaves the marker
+        /// lines to the caller.
+        /// </summary>
+        private SecondLook Call(CellTypePredictionResult result, Dictionary<string, double> abundances,
+            Dictionary<string, HashSet<string>> keyMarkers, HashSet<string> excludedCellTypes, List<MarkerDeclaration> markers)
+        {
+            if (abundances == null || abundances.Count == 0) return null;
+            var profile = _classifier.Score(abundances, excludedCellTypes);
+            if (profile.TopClass == null) return null;
 
             var look = MarkerEvidence.Evaluate(_classifier, profile, abundances, markers, _secondLook);
 
@@ -276,15 +286,14 @@ namespace SCPBrowser.Services
             result.TopCellType = call;
             result.TopScore = result.Scores[call];
             result.DecisionMargin = look == null ? 0.0 : Math.Abs(look.DecisionValue);
-            result.MarkerTerms = look != null && markers.Count > 0 ? look.Markers : NotApplied(markers);
             result.Confidence = result.DecisionMargin;
-            return result;
+            return look;
         }
 
         /// <summary>
         /// Each declared marker (a repeated gene and class pair once) with the outcome of a cell that has no second look,
-        /// because fewer than two classes could be scored: not applied (or off), no share computed, nothing contributed. Null when no
-        /// marker was declared.
+        /// because fewer than two classes could be scored (none when the cell detects no gene): not applied (or off), no
+        /// share computed, nothing contributed. Null when no marker was declared.
         /// </summary>
         private static IReadOnlyList<MarkerTerm> NotApplied(List<MarkerDeclaration> markers)
         {
@@ -295,7 +304,7 @@ namespace SCPBrowser.Services
             {
                 if (marker?.Gene == null || marker.Class == null) continue;
                 if (!seen.Add((marker.Gene.ToUpperInvariant(), marker.Class.ToUpperInvariant()))) continue;
-                var outcome = marker.Strength == MarkerStrength.Off ? MarkerOutcome.Off : MarkerOutcome.NotAppliedOneClassScored;
+                var outcome = marker.Strength == MarkerStrength.Off ? MarkerOutcome.Off : MarkerOutcome.NotAppliedNoRunnerUp;
                 terms.Add(new MarkerTerm(marker, outcome, double.NaN, double.NaN, double.NaN, double.NaN, 0.0));
             }
             return terms;

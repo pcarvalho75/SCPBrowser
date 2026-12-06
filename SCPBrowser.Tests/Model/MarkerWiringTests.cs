@@ -151,6 +151,49 @@ public class MarkerWiringTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// A cell for which only one class can be scored (here the other of a two-class reference is excluded) has no
+    /// runner-up and no second look; its declared marker is still recorded, as not applied, with nothing contributed,
+    /// stored with the result and read back after reopen, so the saved result says the marker was declared and not used.
+    /// </summary>
+    [Fact]
+    public async Task AMarkerOfACellWithOneScoredClassIsStoredAsNotApplied()
+    {
+        var data = TestProjects.ClassData(classes: 2, cellsPerClass: 4, genes: 80, seed: 103);
+        var labels = data.BiologicalConditionPerFile.ToDictionary(kv => kv.Key, kv => kv.Value);
+        var reference = TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, labels));
+        string path = await TestProjects.CreateWithReferenceAsync(reference);
+        await TestProjects.AddRunsAsync(path, data.RawFileNames, "Profile");
+        string gene = TestProjects.Gene(0);
+        var markers = new Dictionary<string, HashSet<string>> { ["C0"] = new([gene]) };
+        var options = Options(new MarkerDeclaration(gene, "C0", MarkerDirection.Low, MarkerStrength.Strong));
+        var excluded = new HashSet<string>(["C1"]);
+
+        var classified = await Task.Run(async () =>
+        {
+            var manager = new CellTypeClassificationManager();
+            await manager.LoadDatabaseAsync(path);
+            return await manager.GetOrComputePredictionsAsync(data, path, importId: 1, keyMarkers: markers, forceRecompute: true,
+                excludedCellTypes: excluded, markerOptions: options);
+        });
+        SqlitePools.Release(path);
+        var reopened = await new CellTypeClassificationService(path).LoadCellTypeClassificationsAsync();
+        SqlitePools.Release(path);
+
+        Assert.Equal(data.RawFileNames.Count, reopened.Count);
+        foreach (var (run, before) in classified)
+        {
+            Assert.Equal("C0", before.TopCellType);
+            var term = Assert.Single(before.MarkerTerms!);
+            Assert.Equal(MarkerOutcome.NotAppliedOneClassScored, term.Outcome);
+            Assert.Equal(MarkerStrength.Strong, term.Marker.Strength);
+            Assert.Equal(MarkerDirection.Low, term.Marker.Direction);
+            Assert.Equal(0.0, term.Contribution);
+            Assert.True(double.IsNaN(term.MarginShare));
+            Assert.Equal(before.MarkerTerms!, reopened[run].MarkerTerms!);
+        }
+    }
+
+    /// <summary>
     /// GroundTruth2, 1 reference cell per class, the benchmark's 200 draws (seed 42), as M11 measures it: VIM declared for
     /// R67 (Normal and Strong) and VIM wrongly declared for HepG2, against the profile alone. R67 and H1975 cells reach
     /// 98.4% with VIM for R67; all classes do not fall below the profile alone; the wrong declaration costs under 1 point.

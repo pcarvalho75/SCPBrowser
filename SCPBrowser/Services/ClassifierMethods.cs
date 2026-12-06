@@ -237,13 +237,17 @@ namespace SCPBrowser.Services
             if (abundances == null || abundances.Count == 0) return result;
 
             var profile = _classifier.Score(abundances, excludedCellTypes);
-            if (profile.TopClass == null) return result;
-
             var markers = (keyMarkers ?? new Dictionary<string, HashSet<string>>())
                 .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .SelectMany(kv => (kv.Value ?? new HashSet<string>()).OrderBy(g => g, StringComparer.Ordinal)
                                                                      .Select(g => Declaration(kv.Key, g)))
                 .ToList();
+            if (profile.TopClass == null)
+            {
+                result.MarkerTerms = NotApplied(markers);
+                return result;
+            }
+
             var look = MarkerEvidence.Evaluate(_classifier, profile, abundances, markers, _secondLook);
 
             string call = look?.Call ?? profile.TopClass;
@@ -272,9 +276,29 @@ namespace SCPBrowser.Services
             result.TopCellType = call;
             result.TopScore = result.Scores[call];
             result.DecisionMargin = look == null ? 0.0 : Math.Abs(look.DecisionValue);
-            if (look != null && markers.Count > 0) result.MarkerTerms = look.Markers;
+            result.MarkerTerms = look != null && markers.Count > 0 ? look.Markers : NotApplied(markers);
             result.Confidence = result.DecisionMargin;
             return result;
+        }
+
+        /// <summary>
+        /// Each declared marker (a repeated gene and class pair once) with the outcome of a cell that has no second look,
+        /// because fewer than two classes could be scored: not applied (or off), no share computed, nothing contributed. Null when no
+        /// marker was declared.
+        /// </summary>
+        private static IReadOnlyList<MarkerTerm> NotApplied(List<MarkerDeclaration> markers)
+        {
+            if (markers.Count == 0) return null;
+            var seen = new HashSet<(string, string)>();
+            var terms = new List<MarkerTerm>();
+            foreach (var marker in markers)
+            {
+                if (marker?.Gene == null || marker.Class == null) continue;
+                if (!seen.Add((marker.Gene.ToUpperInvariant(), marker.Class.ToUpperInvariant()))) continue;
+                var outcome = marker.Strength == MarkerStrength.Off ? MarkerOutcome.Off : MarkerOutcome.NotAppliedOneClassScored;
+                terms.Add(new MarkerTerm(marker, outcome, double.NaN, double.NaN, double.NaN, double.NaN, 0.0));
+            }
+            return terms;
         }
 
         /// <summary>What a class's own markers added in its favour (the second look's terms are signed toward the leader).</summary>

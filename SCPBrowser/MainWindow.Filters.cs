@@ -1,3 +1,4 @@
+using System;
 using System.Threading.Tasks;
 using System.Windows;
 using SCPBrowser.Services;
@@ -16,21 +17,28 @@ namespace SCPBrowser
 
         /// <summary>
         /// Runs one filter pass with the wait screen up, saying what changed. The pass itself runs off the UI thread, so
-        /// the screen keeps moving and the window answers. Passes that overlap share one wait screen, taken down when the
-        /// last ends; a screen another step put up is left to that step.
+        /// the screen keeps moving and the window answers.
         /// </summary>
-        private async Task ApplyFiltersWithWaitScreenAsync(DataFilterService filters, ParquetDataService parquet, string what)
+        private Task ApplyFiltersWithWaitScreenAsync(DataFilterService filters, ParquetDataService parquet, string what) =>
+            WithFilterWaitScreenAsync("Applying filters", $"After a change of {what}...", () => filters.ApplyFiltersAsync(parquet));
+
+        /// <summary>
+        /// Runs <paramref name="work"/> (a filter pass and what goes with it) with the wait screen up. Work that overlaps
+        /// shares one wait screen, taken down when the last of it ends, whichever path started it; a screen another step
+        /// put up (a project load) is left to that step, title included.
+        /// </summary>
+        private async Task WithFilterWaitScreenAsync(string title, string progress, Func<Task> work)
         {
             if (_filterPassesRunning++ == 0 && LoadingOverlay.Visibility != Visibility.Visible)
             {
                 _filterPassShowsWaitScreen = true;
-                LoadingOverlay.SetMessage("Applying filters");
-                LoadingOverlay.SetProgress($"After a change of {what}...");
+                LoadingOverlay.SetMessage(title);
+                LoadingOverlay.SetProgress(progress);
                 LoadingOverlay.Show();
             }
             try
             {
-                await filters.ApplyFiltersAsync(parquet);
+                await work();
             }
             finally
             {

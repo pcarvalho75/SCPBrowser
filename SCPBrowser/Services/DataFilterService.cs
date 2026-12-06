@@ -193,8 +193,14 @@ namespace SCPBrowser.Services
         public void SetOriginalData(ProteomicsData data)
         {
             _originalData = data;
-
+            _dataGeneration++;   // a pass started on the data before publishes nothing
         }
+
+        // Bumped whenever the loaded data is replaced or cleared; a pass publishes only if it is unchanged.
+        private long _dataGeneration;
+
+        // Lets a test change the loaded data at the moment a pass's stages start, on the pass's own thread.
+        private Action _beforeStagesForTest;
 
         /// <summary>
         /// Loads the mapping of raw file names to plate IDs (cached after first load)
@@ -256,36 +262,50 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task ApplyFiltersAsync(ParquetDataService parquetService)
         {
-            if (_originalData == null)
+            var original = _originalData;
+            long generation = _dataGeneration;
+            if (original == null)
             {
 
                 return;
             }
 
+            bool published = false;
             await _filterLock.WaitAsync();
             try
             {
+                // A pass that waited behind another may find the project closed or other data loaded: it does nothing.
+                if (generation != _dataGeneration)
+                    return;
+
                 // The plate map is read from the database on the calling thread, once, before the snapshot.
                 int plateQueries = 0;
                 if (_selectedPlateIds.Count > 0 && (!_plateMappingLoaded || _rawFileToPlateId == null))
                 {
                     await LoadPlateMappingAsync(parquetService);
                     plateQueries = parquetService == null ? 0 : 1;
+                    if (generation != _dataGeneration)
+                        return;
                 }
 
+                // The contaminant ratios and ids are copied here, once: the stages filter by these copies and the copies
+                // they make carry them, whatever the window gives the loaded data while the pass runs.
                 var inputs = new PassInputs(
-                    _originalData,
+                    original,
                     new HashSet<int>(_selectedPlateIds),
                     _rawFileToPlateId == null ? new Dictionary<string, int>() : new Dictionary<string, int>(_rawFileToPlateId),
                     plateQueries,
                     _proteinCutoff,
                     _upperProteinCutoff,
                     _contaminantRatioCutoff,
-                    _originalData.TargetProteinRatioPerFile,
+                    original.TargetProteinRatioPerFile == null
+                        ? new Dictionary<string, double>()
+                        : new Dictionary<string, double>(original.TargetProteinRatioPerFile),
                     _storedExclusions,
-                    _originalData.ContaminantIds == null
-                        ? new HashSet<string>()
-                        : new HashSet<string>(_originalData.ContaminantIds, _originalData.ContaminantIds.Comparer));
+                    original.ContaminantIds == null
+                        ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                        : new HashSet<string>(original.ContaminantIds, original.ContaminantIds.Comparer),
+                    _beforeStagesForTest);
 
                 // Timed from inside the lock, so a pass waiting for the previous one does not count that wait. HVP has
                 // its own line.
@@ -301,12 +321,17 @@ namespace SCPBrowser.Services
                 }
                 var hvp = await Task.Run(() => ComputeHvpResults(result.Filtered));
 
+                // The project was closed, or other data loaded, while the pass ran: its results belong to nothing now.
+                if (generation != _dataGeneration)
+                    return;
+
                 _plateFilteredData = result.Plates;
                 _proteinCutoffFilteredData = result.ProteinCutoff;
                 _filteredData = result.Filtered;
                 ContaminantRatioExcludedRuns = result.ContaminantOut;
                 StoredExclusionExcludedRuns = result.StoredOut;
                 _hvpResults = hvp;
+                published = true;
             }
             finally
             {
@@ -314,7 +339,8 @@ namespace SCPBrowser.Services
             }
 
             // Notify listeners outside the lock to avoid deadlocks with UI handlers
-            FilteredDataChanged?.Invoke(this, EventArgs.Empty);
+            if (published)
+                FilteredDataChanged?.Invoke(this, EventArgs.Empty);
         }
 
         /// <summary>What one filter pass reads, taken when it starts; nothing of the service is read after.</summary>
@@ -328,7 +354,8 @@ namespace SCPBrowser.Services
             double ContaminantCutoff,
             Dictionary<string, double> Ratios,
             Dictionary<string, string> Stored,
-            HashSet<string> Contaminants);
+            HashSet<string> Contaminants,
+            Action BeforeStages);
 
         /// <summary>What the stages of one filter pass give.</summary>
         private sealed record PassResult(
@@ -341,12 +368,16 @@ namespace SCPBrowser.Services
         /// <summary>The stages of a pass, in order, over its inputs alone (so it can run off the calling thread).</summary>
         private static PassResult RunStages(PassInputs inputs)
         {
+            inputs.BeforeStages?.Invoke();
+
             // The runs of each stage are worked out first; then each stage's copy is made once, straight from the loaded
             // data for its runs, never as a copy of a copy. With no plate ticked the later stages copy the empty data, as
             // the plate stage gives it.
             // Step 1: Filter by plates
             var plates = FilterByPlates(inputs);
             var source = inputs.Plates.Count == 0 ? plates : inputs.Original;
+            var ratios = inputs.Plates.Count == 0 ? plates.TargetProteinRatioPerFile : inputs.Ratios;
+            var contaminants = inputs.Plates.Count == 0 ? plates.ContaminantIds : inputs.Contaminants;
 
             // Step 2: Filter by protein cutoff
             var cutoffRuns = ProteinCutoffRuns(plates, inputs.ProteinCutoff, inputs.UpperProteinCutoff);
@@ -367,11 +398,12 @@ namespace SCPBrowser.Services
                         storedOut.Add(run);
 
             // The copies. The filtered data is the protein-cutoff copy itself when neither later stage ran, as before.
-            var proteinCutoff = FilterDataByRawFiles(source, cutoffRuns, peptideFallback: plates);
+            var proteinCutoff = FilterDataByRawFiles(source, cutoffRuns, ratios, contaminants, peptideFallback: plates);
             var filtered = !contaminantStageOn && storedOut.Count == 0
                 ? proteinCutoff
                 : FilterDataByRawFiles(source,
-                    new HashSet<string>(cutoffRuns.Where(r => !contaminantOut.Contains(r) && !storedOut.Contains(r))), peptideFallback: plates);
+                    new HashSet<string>(cutoffRuns.Where(r => !contaminantOut.Contains(r) && !storedOut.Contains(r))),
+                    ratios, contaminants, peptideFallback: plates);
 
             // Step 4: Remove contaminant proteins from both datasets
             ExcludeContaminants(proteinCutoff, inputs.Contaminants);
@@ -466,7 +498,7 @@ namespace SCPBrowser.Services
             }
 
             perf.Detail = $"db-queries={inputs.PlateQueries} runs mapped={mapped} of {inputs.Original.RawFileNames.Count}";
-            return FilterDataByRawFiles(inputs.Original, allRawFilesInPlates);
+            return FilterDataByRawFiles(inputs.Original, allRawFilesInPlates, inputs.Ratios, inputs.Contaminants);
         }
 
         /// <summary>
@@ -487,7 +519,7 @@ namespace SCPBrowser.Services
         /// makes its copy (all proteins of those runs are kept).
         /// </summary>
         public ProteomicsData SubsetRuns(ProteomicsData source, IEnumerable<string> runs) =>
-            FilterDataByRawFiles(source, new HashSet<string>(runs, StringComparer.Ordinal));
+            FilterDataByRawFiles(source, new HashSet<string>(runs, StringComparer.Ordinal), source.TargetProteinRatioPerFile, source.ContaminantIds);
 
         /// <summary>
         /// One line naming the cells the filters keep and why, for reports: for example "filtered cohort: 57 of 113
@@ -523,7 +555,7 @@ namespace SCPBrowser.Services
         /// Filters proteomics data to only include specific raw files
         /// </summary>
         private static ProteomicsData FilterDataByRawFiles(ProteomicsData source, HashSet<string> allowedRawFiles,
-            ProteomicsData peptideFallback = null)
+            Dictionary<string, double> ratios, HashSet<string> contaminants, ProteomicsData peptideFallback = null)
         {
             // Each map is copied in the source's order with room for the runs kept, so a copy never grows and rehashes.
             int kept = source.RawFileNames.Count(allowedRawFiles.Contains);
@@ -542,11 +574,11 @@ namespace SCPBrowser.Services
                 ProteinCountPerFile = Kept(source.ProteinCountPerFile),
                 PeptideCountPerFile = Kept(source.PeptideCountPerFile),
                 TotalIonCurrentPerFile = Kept(source.TotalIonCurrentPerFile),
-                TargetProteinRatioPerFile = Kept(source.TargetProteinRatioPerFile),
+                TargetProteinRatioPerFile = Kept(ratios),
                 BiologicalConditionPerFile = Kept(source.BiologicalConditionPerFile),
                 ProteinToGeneMap = new Dictionary<string, string>(source.ProteinToGeneMap),
                 ProteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>(source.ProteinQuantMatrix.Count),
-                ContaminantIds = new HashSet<string>(source.ContaminantIds, StringComparer.OrdinalIgnoreCase),
+                ContaminantIds = new HashSet<string>(contaminants, StringComparer.OrdinalIgnoreCase),
                 IsGeneMatrix = source.IsGeneMatrix, // preserve the gene-matrix flag through filtering (drives the axis relabel)
                 // The per-run identification lists (shared arrays, not copies), so the filtered data can still report
                 // distinct counts over its own runs, also after a second filter stage.
@@ -601,6 +633,7 @@ namespace SCPBrowser.Services
         public void Clear()
         {
             _originalData = null;
+            _dataGeneration++;   // a pass still running or waiting publishes nothing
             _plateFilteredData = null;
             _proteinCutoffFilteredData = null;
             _filteredData = null;

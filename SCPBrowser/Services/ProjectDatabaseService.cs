@@ -208,6 +208,9 @@ namespace SCPBrowser.Services
             // saved (made before them) keeps the older defaults when it is opened.
             await BackgroundRemovalService.SaveNewProjectSettingsAsync(this);
             await DimensionReductionSettings.NewProjectDefaults().SaveAsync(this);
+            // A new project classifies with the Profile method; a project made before keeps the method of its
+            // classifications (ProjectClassificationMethod).
+            await SetSettingAsync(ProjectClassificationMethod.Setting, ProjectClassificationMethod.Default);
         }
 
         /// <summary>

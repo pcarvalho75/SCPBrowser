@@ -154,19 +154,27 @@ namespace SCPBrowser
         }
 
         /// <summary>The proteins of one run as the analyses see them (the applied negative controls, if any).</summary>
-        private void ShowRunProteins(string run, bool removedPart)
+        private void ShowRunProteins(string run, bool removedPart) => CreateRunProteinsWindow(run, removedPart)?.Show();
+
+        /// <summary>
+        /// The window listing one run's proteins as the analyses see them, not shown yet. It stays current while the
+        /// loaded data and the applied removal are the ones it was made from; a new removal applied, new data or a closed
+        /// project make it out of date. Null when no data is loaded.
+        /// </summary>
+        public RunProteinsWindow? CreateRunProteinsWindow(string run, bool removedPart)
         {
             var data = LoadedDataSource?.Invoke();
             if (data == null)
-                return;
+                return null;
             var applied = AppliedRemovalSource?.Invoke();
             var plan = applied?.Plan ?? BackgroundRemovalService.BuildPlan(data, new NegativeControlSettings(), null, null);
             string note = applied == null ? "No negative control is applied."
                 : applied.Plan.Settings.RemovesBackground ? "As applied to the analyses." : "Background removal is not switched on.";
-            new RunProteinsWindow(run, BackgroundRemovalService.DescribeRun(data, plan, run), removedPart, note)
+            return new RunProteinsWindow(run, BackgroundRemovalService.DescribeRun(data, plan, run), removedPart, note,
+                stillCurrent: () => ReferenceEquals(LoadedDataSource?.Invoke(), data) && ReferenceEquals(AppliedRemovalSource?.Invoke(), applied))
             {
                 Owner = Window.GetWindow(this)
-            }.Show();
+            };
         }
 
         /// <summary>The applied negative controls as the plot shows them: blanks, blanks left out, and counts after removal.</summary>

@@ -708,7 +708,7 @@ namespace SCPBrowser
                 if (s is ComboBox combo && combo.SelectedItem is ComboBoxItem selected && selected.Tag is string tag)
                     _classificationMethod = tag;
             };
-            _methodSelector.ToolTip = "Profile: the Spearman correlation of each cell with each class profile, then, for the two closest classes, your key markers counted again. Priors do not apply to it yet; the confidence threshold does not apply to it until it is on the margin scale.\n" +
+            _methodSelector.ToolTip = "Profile: the Spearman correlation of each cell with each class profile, then, for the two closest classes, your key markers counted again. Priors do not apply to it yet. It has a confidence threshold of its own, on the margin percentile (the Explorer's Min margin percentile slider), saved with the project and off (0) by default.\n" +
                                       "QScore: a quantitative classifier using margin-based specificity, rank enrichment (AUROC) and detection likelihood, fused as a product of experts.\n" +
                                       "Standard: Spearman + specificity + marker enrichment + coverage, averaged (what SCPBrowser has always shipped).\n" +
                                       "Key markers and exclusions apply to all three; priors to QScore and Standard. Click Reclassify to apply a change.";

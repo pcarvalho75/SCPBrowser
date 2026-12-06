@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SCPBrowser.Services
 {
@@ -8,6 +9,9 @@ namespace SCPBrowser.Services
     /// and whose confidence is below it is shown as <see cref="Undetermined"/>; every other result is shown with its
     /// stored top class. Because the stored results are left as they are, raising the threshold and lowering it again
     /// gives every label back exactly, whatever order a result's scores happen to be kept in.
+    /// <para>A Profile cell stored as Unassigned (unlike its reference's cells) is shown with the class it resembles most
+    /// and marked (<see cref="Marked"/>, <see cref="IsMarked"/>), unless the project shows such cells as Unassigned
+    /// (<see cref="ConfidenceThresholds.ShowUnassigned"/>). The threshold then acts on it as on any call.</para>
     /// </summary>
     public static class ConfidenceThresholdView
     {
@@ -27,10 +31,52 @@ namespace SCPBrowser.Services
                 return null;
 
             var shown = new Dictionary<string, CellTypePredictionResult>(stored.Count, stored.Comparer);
-            foreach (var (run, result) in stored)
+            foreach (var (run, saved) in stored)
+            {
+                // A cell unlike the reference first keeps its best class, marked, unless the project shows it Unassigned;
+                // the threshold then acts on it as on any call.
+                var result = saved == null || thresholds.ShowUnassigned ? saved : Marked(saved);
                 shown[run] = result != null && IsBelow(result, thresholds.For(result)) ? Relabelled(result, Undetermined) : result!;
+            }
             return shown;
         }
+
+        /// <summary>
+        /// A Profile result stored as Unassigned (unlike its reference's cells) shown with the class it resembles most,
+        /// listed first in its scores: a copy with that class and <see cref="CellTypePredictionResult.NotInReference"/> set.
+        /// Every other result is returned as it is: a Profile Unassigned with no class kept, and the marker panels'
+        /// Unassigned, which means that no panel matched.
+        /// </summary>
+        public static CellTypePredictionResult Marked(CellTypePredictionResult result)
+        {
+            if (!IsNotInReferenceOutcome(result))
+                return result!;
+            var best = result.Scores?.FirstOrDefault(kv => kv.Key != null && kv.Value != null && !IsOutcomeLabel(kv.Key));
+            if (best?.Key == null)
+                return result;
+            var copy = Relabelled(result, best.Value.Key);
+            copy.TopScore = best.Value.Value;
+            copy.NotInReference = true;
+            return copy;
+        }
+
+        /// <summary>
+        /// True when the not-in-reference rank flags the result, whichever way it is shown: marked with its best class, or
+        /// labelled Unassigned.
+        /// </summary>
+        public static bool IsMarked(CellTypePredictionResult? result) =>
+            result != null && (result.NotInReference || IsNotInReferenceOutcome(result));
+
+        /// <summary>One of the two outcome labels, which name no class.</summary>
+        private static bool IsOutcomeLabel(string label) =>
+            string.Equals(label, CellTypePredictionResult.Unassigned, System.StringComparison.OrdinalIgnoreCase)
+            || string.Equals(label, Undetermined, System.StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>A Profile result labelled Unassigned: the outcome of the not-in-reference rank.</summary>
+        private static bool IsNotInReferenceOutcome(CellTypePredictionResult? result) =>
+            result != null
+            && string.Equals(result.TopCellType, CellTypePredictionResult.Unassigned, System.StringComparison.OrdinalIgnoreCase)
+            && ClassifierMethods.Normalize(result.ScorerMethod, null) == ClassifierMethods.Profile;
 
         /// <summary>
         /// The labels shown at the share threshold <paramref name="threshold"/>, with the margin-percentile threshold of
@@ -58,6 +104,9 @@ namespace SCPBrowser.Services
             MarkerTerms = result.MarkerTerms,
             DecisionMargin = result.DecisionMargin,
             MarginPercentile = result.MarginPercentile,
+            NotInReference = result.NotInReference,
+            UnlikeReferenceRank = result.UnlikeReferenceRank,
+            UnlikeReferenceOf = result.UnlikeReferenceOf,
         };
     }
 }

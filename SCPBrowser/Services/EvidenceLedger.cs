@@ -188,6 +188,22 @@ namespace SCPBrowser.Services
             return [Cell(ledger.ProfileMargin), Cell(ledger.MarkerEvidence), "", ledger.OneLine()];
         }
 
+        /// <summary>
+        /// The hover's line for a cell the not-in-reference rank flags (<see cref="ConfidenceThresholdView.IsMarked"/>),
+        /// whether it is shown with its best class or as Unassigned: "Unlike the reference: its correlation with C ranks r
+        /// of N among the reference's own C cells", r being 1 plus the number of C's held-out correlations at or below it
+        /// and N their number plus 1. Without the rank (no scale) the line names the class only. Empty for any other result.
+        /// </summary>
+        public static string DescribeNotInReference(CellTypePredictionResult result)
+        {
+            if (!ConfidenceThresholdView.IsMarked(result)) return "";
+            string best = ClassifierMethods.BestClass(result).Class;
+            if (best == null) return "\nUnlike the reference";
+            return result.UnlikeReferenceOf > 0
+                ? $"\nUnlike the reference: its correlation with {best} ranks {result.UnlikeReferenceRank} of {result.UnlikeReferenceOf} among the reference's own {best} cells"
+                : $"\nUnlike the reference: its correlation with {best} is at or below the reference's own {best} cells";
+        }
+
         /// <summary>The value written to the export for a number of the ledger: invariant, round-trip.</summary>
         public static string Number(double value) => value.ToString("R", Inv);
 

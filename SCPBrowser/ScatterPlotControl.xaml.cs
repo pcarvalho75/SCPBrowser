@@ -1771,6 +1771,7 @@ namespace SCPBrowser
                     : "";
                 tooltipText += $"\nCell Type: {point.PredictedCellType}{confidenceStr}";
                 tooltipText += EvidenceLedger.Describe(point.FullPrediction);
+                tooltipText += EvidenceLedger.DescribeNotInReference(point.FullPrediction);
                 
                 // Show scores and marker details for all cell types if available
                 if (point.FullPrediction?.Scores != null)

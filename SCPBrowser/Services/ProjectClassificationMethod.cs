@@ -38,17 +38,28 @@ namespace SCPBrowser.Services
         /// </summary>
         public static async Task<string> FromStoredAsync(string projectPath)
         {
-            var (any, method) = await StoredScorerMethodAsync(projectPath);
+            var (any, stored) = await StoredScorerMethodAsync(projectPath);
             if (!any)
                 return Default;
-            if (string.IsNullOrEmpty(method))
-                return UnnamedStoredMethod;
+            string method = StoredRowMethod(stored)!;
             // Marker assignments come from MarkerClassificationService's gene panels and carry none of the metrics a
             // profile method computes: adopting their tag would serve them as classifier output.
             if (string.Equals(method, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase))
                 return Default;
             return method;
         }
+
+        /// <summary>
+        /// The method a stored classification row names, read as every reader reads it: a blank name is QScore (the
+        /// default before Profile), a known name in any case or with surrounding spaces is that method, and any other
+        /// text (the marker tag) is kept as it is. Null for null (no rows). The classifier's check that stored rows were
+        /// made by the active method compares this, so a project is never classified again at open for how its method
+        /// was spelled.
+        /// </summary>
+        public static string? StoredRowMethod(string? stored) =>
+            stored == null ? null
+            : string.IsNullOrWhiteSpace(stored) ? UnnamedStoredMethod
+            : ClassifierMethods.Normalize(stored, stored);
 
         /// <summary>Whether the project holds classifications, and the method the first of them names.</summary>
         private static async Task<(bool Any, string? Method)> StoredScorerMethodAsync(string projectPath)

@@ -58,9 +58,7 @@ public sealed class CoveragePanTests
         var result = typeof(ProteinCoverageControl).GetField("_currentResult", Private)!;
         var before = result.GetValue(control);
         typeof(ProteinCoverageControl).GetMethod("LoadCoverage", Private)!.Invoke(control, null);
-        for (int i = 0; i < 200 && ReferenceEquals(result.GetValue(control), before); i++)
-            await Task.Delay(25);
-        Assert.NotSame(before, result.GetValue(control));
+        Assert.True(await LoadProject.UntilAsync(() => !ReferenceEquals(result.GetValue(control), before)), "The coverage was not computed.");
         // Drawn again once laid out, as the control does when it gets its size on the screen.
         LayOut(control);
         typeof(ProteinCoverageControl).GetMethod("RedrawAll", Private)!.Invoke(control, null);

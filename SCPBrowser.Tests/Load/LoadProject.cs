@@ -169,6 +169,30 @@ internal static class LoadProject
             throw new InvalidOperationException("The open raised: " + string.Join(" | ", problems.Select(m => $"{m.Caption}: {m.Text}")));
     }
 
+    /// <summary>
+    /// The longest any wait of these tests lasts: far beyond what machine load stretches a step to, so only a condition
+    /// that never comes reaches it. A wait leaves as soon as its condition holds, so a passing test is no slower.
+    /// </summary>
+    public static readonly TimeSpan Ceiling = TimeSpan.FromMinutes(5);
+
+    /// <summary>Polls <paramref name="condition"/> until it holds or <see cref="Ceiling"/> passes; returns whether it holds.</summary>
+    public static async Task<bool> UntilAsync(Func<bool> condition)
+    {
+        var limit = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && limit.Elapsed < Ceiling)
+            await Task.Delay(20);
+        return condition();
+    }
+
+    /// <summary>As <see cref="UntilAsync(Func{bool})"/> for a condition that is read asynchronously.</summary>
+    public static async Task<bool> UntilAsync(Func<Task<bool>> condition)
+    {
+        var limit = System.Diagnostics.Stopwatch.StartNew();
+        while (!await condition() && limit.Elapsed < Ceiling)
+            await Task.Delay(20);
+        return await condition();
+    }
+
     /// <summary>The window's filter service.</summary>
     public static DataFilterService Filters(MainWindow window) => ProjectWindow.Field<DataFilterService>(window, "_dataFilterService");
 
@@ -188,14 +212,14 @@ internal static class LoadProject
 
         button.IsChecked = ticked;
 
-        var limit = System.Diagnostics.Stopwatch.StartNew();
-        while (ReferenceEquals(filters.PlateFilteredData, before) && limit.Elapsed < TimeSpan.FromSeconds(60))
-            await Task.Delay(20);
-        if (ReferenceEquals(filters.PlateFilteredData, before))
+        if (!await UntilAsync(() => !ReferenceEquals(filters.PlateFilteredData, before)))
             throw new TimeoutException($"No filter pass ran after setting plate '{plateName}' to {ticked}.");
-        // The handler raises the Explorer's refresh after the pass; give it the dispatcher, then wait for the drawing.
-        await Task.Delay(100);
-        await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
+        // After the pass the window hands the Explorer its data (the protein-cutoff copy, or the filtered data): wait
+        // until the Explorer holds that data, then for the drawing it started.
+        var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
+        if (!await UntilAsync(() => ReferenceEquals(explorer.GetCurrentData(), filters.ProteinCutoffFilteredData ?? filters.FilteredData)))
+            throw new TimeoutException($"The Explorer was not given the filter pass's data after setting plate '{plateName}' to {ticked}.");
+        await explorer.WhenChartIdleAsync();
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

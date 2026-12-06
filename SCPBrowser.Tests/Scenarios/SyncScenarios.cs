@@ -12,7 +12,7 @@ namespace SCPBrowser.Tests.Scenarios;
 /// <summary>The scenario file: user switches, each followed by a dump, and the equalities checked on that dump.</summary>
 public sealed class SyncScenarioFile
 {
-    public double TimeLimitMinutes { get; set; } = 10;
+    public double TimeLimitMinutes { get; set; } = 40;
     public ScenarioProjects Projects { get; set; } = new();
     public List<SyncScenario> Scenarios { get; set; } = new();
     /// <summary>

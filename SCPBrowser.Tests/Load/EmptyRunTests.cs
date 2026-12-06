@@ -86,8 +86,7 @@ public sealed class EmptyRunTests
         {
             var dialog = new ImportParquetDialog(new ParquetDataService(project), new PlateService(project), folder);
             dialog.ShowMessage = (_, _, _, _) => MessageBoxResult.OK;
-            for (int i = 0; i < 100 && dialog.SelectedPlate == null; i++)
-                await Task.Delay(20);
+            Assert.True(await LoadProject.UntilAsync(() => dialog.SelectedPlate != null), "The import dialog's plates did not load.");
             // What Browse runs once a report is picked.
             var pick = typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;

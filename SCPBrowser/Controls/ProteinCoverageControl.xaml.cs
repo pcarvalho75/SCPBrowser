@@ -155,6 +155,7 @@ namespace SCPBrowser.Controls
             _loadedCellCount = null;
             _loadedAnnotation = string.Empty;
             _loadGeneration++;
+            _coverageService.ForgetIndexes();
             if (CoveragePanel != null) CoveragePanel.Visibility = Visibility.Collapsed;
             UpdateStaleNote();
 
@@ -488,10 +489,22 @@ namespace SCPBrowser.Controls
             if (_currentResult == null || _currentResult.SequenceLength == 0)
                 return;
 
+            RedrawView();
+            DrawSequenceText();
+        }
+
+        /// <summary>
+        /// Draws what follows the view range: the coverage bar, the peptide bars, the intensity profile and the domains.
+        /// The sequence text shows the whole sequence whatever the range, so panning and zooming leave it as it is.
+        /// </summary>
+        private void RedrawView()
+        {
+            if (_currentResult == null || _currentResult.SequenceLength == 0)
+                return;
+
             DrawCoverageBar();
             DrawPeptideBars();
             DrawIntensityProfile();
-            DrawSequenceText();
 
             if (_currentFeatures != null)
                 DrawDomains();
@@ -1225,7 +1238,7 @@ namespace SCPBrowser.Controls
             _viewStart = 0;
             _viewEnd = _currentResult.SequenceLength;
             UpdateZoomInfo();
-            RedrawAll();
+            RedrawView();
         }
 
         private void SyncedCanvas_MouseWheel(object sender, MouseWheelEventArgs e)
@@ -1260,7 +1273,7 @@ namespace SCPBrowser.Controls
             _viewStart = newStart;
             _viewEnd = newEnd;
             UpdateZoomInfo();
-            RedrawAll();
+            RedrawView();
             e.Handled = true;
         }
 
@@ -1317,7 +1330,7 @@ namespace SCPBrowser.Controls
             _viewStart = newStart;
             _viewEnd = newEnd;
             UpdateZoomInfo();
-            RedrawAll();
+            RedrawView();
         }
 
         private void UpdateZoomInfo()

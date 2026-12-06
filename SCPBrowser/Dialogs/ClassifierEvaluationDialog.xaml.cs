@@ -118,8 +118,6 @@ namespace SCPBrowser
             }
 
             int folds = int.TryParse(FoldsBox.Text, out var f) && f >= 2 ? f : 5;
-            int repeats = int.TryParse(RepeatsBox.Text, out var r) && r >= 1 ? r : 10;
-
             int smallest = _conditions.Where(c => c.IsIncluded).Min(c => c.Count);
             if (smallest < folds)
             {
@@ -129,6 +127,20 @@ namespace SCPBrowser
                     "Evaluate Classifier", MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (proceed != MessageBoxResult.Yes) return;
             }
+
+            await RunBenchmarkAsync();
+        }
+
+        /// <summary>
+        /// Runs the benchmark on the ticked conditions with the dialog's settings and shows the result, as the Run button
+        /// does once its checks have passed. It shows no dialog: a problem ends up in the results box.
+        /// </summary>
+        public async System.Threading.Tasks.Task RunBenchmarkAsync()
+        {
+            var chosen = _conditions.Where(c => c.IsIncluded).Select(c => c.Name).ToList();
+            int folds = int.TryParse(FoldsBox.Text, out var f) && f >= 2 ? f : 5;
+            int repeats = int.TryParse(RepeatsBox.Text, out var r) && r >= 1 ? r : 10;
+            int smallest = chosen.Count == 0 ? 0 : _conditions.Where(c => c.IsIncluded).Min(c => c.Count);
 
             var options = new ClassifierEvaluationService.Options
             {

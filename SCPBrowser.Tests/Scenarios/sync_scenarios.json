@@ -90,32 +90,6 @@
     }
   ],
   "redList": [
-    "Explorer to PCA | included | Protein Groups vs Explorer",
-    "Explorer to PCA | included | Protein Matrix vs Explorer",
-    "Explorer to UMAP coloured by condition | included | Protein Groups vs Explorer",
-    "Explorer to UMAP coloured by condition | included | Protein Matrix vs Explorer",
-    "colour by plate | included | Protein Groups vs Explorer",
-    "colour by plate | included | Protein Matrix vs Explorer",
-    "contaminant cutoff 30% | included | Protein Groups vs Explorer",
-    "contaminant cutoff 30% | included | Protein Matrix vs Explorer",
-    "exclude a run in the Explorer grid | included | Protein Groups vs Explorer",
-    "exclude a run in the Explorer grid | included | Protein Matrix vs Explorer",
-    "exclude a run in the histogram | included | Protein Groups vs Explorer",
-    "exclude a run in the histogram | included | Protein Matrix vs Explorer",
-    "open the Project Browser and the export panel | included | Protein Groups vs Explorer",
-    "open the Project Browser and the export panel | included | Protein Matrix vs Explorer",
-    "protein cutoff 1500 | included | Protein Matrix vs Explorer",
-    "restore the histogram run | included | Protein Groups vs Explorer",
-    "restore the histogram run | included | Protein Matrix vs Explorer",
-    "show the Protein Matrix after the contaminant cutoff | included | Protein Groups vs Explorer",
-    "show the Protein Matrix after the contaminant cutoff | included | Protein Matrix vs Explorer",
-    "show the Protein Matrix after the plate is ticked again | included | Protein Groups vs Explorer",
-    "show the Protein Matrix after the plate is ticked again | included | Protein Matrix vs Explorer",
-    "show the Protein Matrix with no plate ticked | included | Protein Matrix vs Explorer",
-    "tick the plate again | included | Protein Groups vs Explorer",
-    "tick the plate again | included | Protein Matrix vs Explorer",
-    "untick the plate | included | Protein Matrix vs Explorer",
-    "untick the plate | selection | Explorer",
-    "upper protein cutoff 2600 | included | Protein Matrix vs Explorer"
+    "untick the plate | selection | Explorer"
   ]
 }

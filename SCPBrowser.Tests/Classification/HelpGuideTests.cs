@@ -64,7 +64,9 @@ public class HelpGuideTests
         string html = Guide();
         string text = Text(Sections(html));
 
+        Assert.Contains("equivalent to checking Show cells unlike the reference as Unassigned", text);
         Assert.Contains("9 of 79 held-out cells that had a class label", text);
+        Assert.Contains("The other 11 of the 90 held-out cells were Unassigned", text);
         Assert.Contains("1 of 90 cells scored against a reference they contributed to", text);
         Assert.Contains("confidence is the margin percentile", text);
         Assert.Contains("marker-panel scores. Profile uses the project's separate margin-percentile threshold", Text(html));
@@ -82,18 +84,20 @@ public class HelpGuideTests
         Assert.Contains("Show cells unlike the reference as Unassigned", text);
         Assert.Contains("off by default, shows marked cells as Unassigned instead", text);
         Assert.Contains("Turn it on when the sample may hold cell types the reference does not", text);
-        // The measured rates, with what GroundTruth2 could not test.
-        Assert.Contains("one plate and one date, so no true plate or day batch could be tested", text);
-        Assert.Contains("marked 10% of the time", text);
-        Assert.Contains("53% of the time (24 of 45", text);
-        Assert.Contains("5 of the 6 hand-prepared", text);
-        Assert.Contains("Every marked call had the right class", text);
+        // Keep the tested cohorts and the hand-prepared cells' unknown truth explicit.
+        Assert.Contains("GroundTruth2 has one plate and one date", text);
+        Assert.Contains("898 of 9,000 held-out predictions (10.0%) across 100 random half-splits", text);
+        Assert.Contains("24 of 45 shallower cells (53%)", text);
+        Assert.Contains("2 of 45 deeper cells (4%)", text);
+        Assert.Contains("5 of 6 hand-prepared cells", text);
+        Assert.Contains("The flagged benchmark cells had correct best-class labels", text);
+        Assert.Contains("Their true class is unconfirmed", text);
         // Where the setting is, the hover line in a form true for every n, and the advice the depth result gives.
         Assert.Contains("in the Explorer's confidence panel beside the slider", text);
         Assert.Contains("ranks r of N among the reference's own class cells", text);
         Assert.DoesNotContain("than any of them", text);
-        Assert.Contains("build the reference from cells that span the depths of the cells to be classified", text);
-        Assert.Contains("against 10% for a reference drawn across depths and 4% the other way round", text);
+        Assert.Contains("Check that the reference covers the measurement depths of the cells to be classified", text);
+        Assert.DoesNotContain("10% for a reference drawn across depths", text);
     }
 
     [Fact]

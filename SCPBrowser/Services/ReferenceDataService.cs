@@ -573,6 +573,11 @@ namespace SCPBrowser.Services
             {
                 await connection.OpenAsync();
 
+                // One read transaction for every part: profiles, metadata, scales and held-out cells come from one
+                // snapshot, so a reference another window writes meanwhile is read whole or not at all. The commands
+                // below are created after it begins and are enlisted in it.
+                using var snapshot = connection.BeginTransaction(deferred: true);
+
                 // Load cell type metadata first
                 progress?.ReportMessage("Loading cell type metadata...");
                 using (var command = connection.CreateCommand())
@@ -672,6 +677,7 @@ namespace SCPBrowser.Services
                     }
                 }
 
+                progress?.ReportMessage("Loading the reference's scales...");
                 await ReadReferenceScalesAsync(connection, database);
                 database.HeldOutCells = await ReadHeldOutCellsAsync(connection);
 

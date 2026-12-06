@@ -96,6 +96,60 @@ public class ReferenceSourceRunsTests
         Assert.Null(withoutScale!.HeldOutCells);
     }
 
+    /// <summary>Runs <paramref name="between"/> once, when the load reports that it goes on from the profiles to the scales.</summary>
+    private sealed class BetweenProfilesAndScales(Action between) : IProgressReporter
+    {
+        public bool Ran { get; private set; }
+        public void ReportMessage(string message)
+        {
+            if (Ran || !message.StartsWith("Loading the reference's scales", StringComparison.Ordinal)) return;
+            Ran = true;
+            between();
+        }
+        public void ReportProgress(string progressDetail) { }
+    }
+
+    [Fact]
+    public async Task AReferenceWrittenWhileOneIsLoadedIsNotMixedIntoIt()
+    {
+        var (data, labels) = Runs();
+        string path = await NewProjectAsync();
+        var service = new ReferenceDataService();
+        var first = service.BuildProteomicReferenceWithScale(data, labels);
+        await service.WriteTranscriptomicDataAsync(path, first, clearExistingData: true);
+
+        // Another reference, of other classes (D0 and D1) and other values, as another window would write it.
+        var otherData = TestProjects.ClassData(classes: 2, cellsPerClass: 6, genes: 120, seed: 52);
+        var otherLabels = otherData.BiologicalConditionPerFile.ToDictionary(kv => kv.Key, kv => "D" + kv.Value[1..]);
+        var second = service.BuildProteomicReferenceWithScale(otherData, otherLabels);
+
+        // The other reference is written after the profiles are read and before the scales and held-out cells are. A
+        // load without one snapshot lets that write commit in between (it takes well under the wait); with one, the
+        // write waits for the load or is not seen by it.
+        Task? writer = null;
+        var hook = new BetweenProfilesAndScales(() =>
+        {
+            writer = Task.Run(() => new ReferenceDataService().WriteTranscriptomicDataAsync(path, second, clearExistingData: true));
+            writer.Wait(TimeSpan.FromSeconds(2));
+        });
+        var loaded = await service.LoadTranscriptomicDataAsync(path, hook);
+        Assert.True(hook.Ran);
+        await writer!;
+
+        // Read whole: the first reference, every part of it.
+        Assert.Equal(["C0", "C1", "C2"], loaded!.CellTypeProfiles.Keys.Order());
+        Assert.Equal(["C0", "C1", "C2"], loaded.CellTypeMetadata.Keys.Order());
+        Assert.Equal(labels.OrderBy(kv => kv.Key), loaded.SourceRuns!.OrderBy(kv => kv.Key));
+        SameCells(first.HeldOutCells!, loaded.HeldOutCells!);
+
+        // The write did land: the next load reads the other reference, whole.
+        var next = await service.LoadTranscriptomicDataAsync(path);
+        SqlitePools.Release(path);
+        Assert.Equal(["D0", "D1"], next!.CellTypeProfiles.Keys.Order());
+        Assert.Equal(otherLabels.OrderBy(kv => kv.Key), next.SourceRuns!.OrderBy(kv => kv.Key));
+        SameCells(second.HeldOutCells!, next.HeldOutCells!);
+    }
+
     [Fact]
     public void TheManagersScaleComesFromTheKeptCellsOncePerReference()
     {

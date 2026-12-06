@@ -12,6 +12,7 @@ namespace SCPBrowser.Tests.State;
 /// What a filter pass gives, pinned to the values the pass gave before it moved to a background task: every stage's
 /// runs and values, the runs each cutoff left out, and the highly variable proteins.
 /// </summary>
+[Collection(RunsAloneCollection.Name)] // one test measures whether the window's thread stays free
 public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposable
 {
     private readonly string _folder = TestData.NewScratchFolder("filterpass");
@@ -80,9 +81,36 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
     }
 
     /// <summary>
-    /// A pass over a large synthetic matrix (1,200 cells by 2,000 proteins) on a window's thread: the thread keeps
-    /// running its timer while the pass runs (no gap near the pass's length), and the pass's results appear all at once
-    /// when it ends (while it runs, the previous, empty state is what a view reads).
+    /// Runs <paramref name="work"/> on a window thread of its own (an STA thread with its own dispatcher), so what it
+    /// measures of that thread is not what the other tests of the process do on the thread they share (see <see cref="Sta"/>).
+    /// </summary>
+    private static Task OnOwnWindowThreadAsync(Func<Task> work)
+    {
+        var done = new TaskCompletionSource();
+        var thread = new Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(dispatcher));
+            dispatcher.InvokeAsync(async () =>
+            {
+                try { await work(); done.SetResult(); }
+                catch (Exception ex) { done.SetException(ex); }
+                finally { dispatcher.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Background); }
+            });
+            System.Windows.Threading.Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        return done.Task;
+    }
+
+    /// <summary>
+    /// A pass over a large synthetic matrix (1,200 cells by 2,000 proteins) started on a window thread of its own: that
+    /// thread keeps running its timer while the pass runs (no gap near the pass's length), and the pass's results appear
+    /// all at once when it ends (while it runs, the previous, empty state is what a view reads). Meanwhile the window
+    /// thread the other tests share is held for a second, as another test opening a project on it would: the measure
+    /// must not see it.
     /// </summary>
     [Fact]
     public async Task APassLeavesTheWindowThreadFreeAndReplacesItsResultsAtOnce()
@@ -94,11 +122,25 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
         typeof(DataFilterService).GetField("_rawFileToPlateId", flags)!.SetValue(filter, data.RawFileNames.ToDictionary(r => r, _ => 1));
         typeof(DataFilterService).GetField("_plateMappingLoaded", flags)!.SetValue(filter, true);
 
-        TimeSpan passTime = default, longestGap = default;
+        TimeSpan passTime = default, longestGap = default, sharedHeld = default;
         bool sawHalfResult = false;
         int ticks = 0;
-        await Sta.RunAsync(async () =>
+        using var holding = new ManualResetEventSlim();
+        Task? blocker = null;
+        // The pass's stages start only once the shared window thread is held, so the second it is held falls inside the
+        // pass whichever thread the measure runs on.
+        typeof(DataFilterService).GetField("_beforeStagesForTest", flags)!.SetValue(filter,
+            new Action(() => holding.Wait(TimeSpan.FromSeconds(30))));
+        await OnOwnWindowThreadAsync(async () =>
         {
+            blocker = Task.Run(() => Sta.Run(() =>
+            {
+                var held = System.Diagnostics.Stopwatch.StartNew();
+                holding.Set();
+                Thread.Sleep(1000);
+                sharedHeld = held.Elapsed;
+            }));
+
             var clock = System.Diagnostics.Stopwatch.StartNew();
             TimeSpan last = clock.Elapsed;
             var timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal)
@@ -123,8 +165,10 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
             timer.Stop();
             if (clock.Elapsed - last > longestGap) longestGap = clock.Elapsed - last;   // the stretch after the last tick
         });
+        await blocker!;
 
-        output.WriteLine($"pass {passTime.TotalMilliseconds:F0} ms, longest gap {longestGap.TotalMilliseconds:F0} ms, {ticks} ticks");
+        output.WriteLine($"pass {passTime.TotalMilliseconds:F0} ms, longest gap {longestGap.TotalMilliseconds:F0} ms, {ticks} ticks; shared thread held {sharedHeld.TotalMilliseconds:F0} ms");
+        Assert.True(sharedHeld >= TimeSpan.FromMilliseconds(900), "the shared window thread was not held, so the test proves nothing about it");
         Assert.True(passTime > TimeSpan.FromMilliseconds(300), $"the pass took {passTime.TotalMilliseconds:F0} ms, too short to show anything");
         Assert.True(longestGap < TimeSpan.FromMilliseconds(250) && longestGap < passTime / 2,
             $"the window's thread stopped for {longestGap.TotalMilliseconds:F0} ms of a {passTime.TotalMilliseconds:F0} ms pass");

@@ -81,6 +81,19 @@ namespace SCPBrowser.Tests.Plot
         }
 
         [Fact]
+        public void ACompletedFirstPcaDrawWithoutPoints_TellsAnEmptySelection()
+        {
+            var data = SyntheticProject.Create(2, 8, seed: 395);
+            var (plot, told) = NewPlot();
+
+            Sta.Run(() => plot.UpdatePlot(data, new ScatterPlotOptions { UsePcaView = true }));
+            Sta.WaitForIdle();
+
+            Assert.Empty(Sta.Run(() => plot.DataPoints.ToArray()));
+            Assert.Empty(Assert.Single(told));
+        }
+
+        [Fact]
         public void ADrawSkippedForWantOfSize_TellsNothing_SoTheSelectionStands()
         {
             var data = SyntheticProject.Create(12, 8, seed: 393);
@@ -252,7 +265,8 @@ namespace SCPBrowser.Tests.Plot
             return opened;
         }
 
-        [DataFact]
+        [BenchmarkFact]
+        [Trait(TestCategory.Name, TestCategory.Slow)]
         public async Task UntickTheOnlyPlate_NothingIsSelected_AndNoRunIsHandedOn()
         {
             (int Selected, int Shown) unticked = default;
@@ -276,7 +290,8 @@ namespace SCPBrowser.Tests.Plot
             Assert.Empty(exported);
         }
 
-        [DataFact]
+        [BenchmarkFact]
+        [Trait(TestCategory.Name, TestCategory.Slow)]
         public async Task TickThePlateAgain_TheSelectionIsBack()
         {
             (int Selected, int Shown) ticked = default;
@@ -292,7 +307,8 @@ namespace SCPBrowser.Tests.Plot
             Assert.Equal(opened, ticked);
         }
 
-        [DataFact]
+        [BenchmarkFact]
+        [Trait(TestCategory.Name, TestCategory.Slow)]
         public async Task EveryConditionUnticked_WithRunsShown_TheExportPanelExportsNoRun()
         {
             (int Selected, int Shown) unticked = default;

@@ -252,6 +252,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 - A test that starts a memory sampler thread must stop and join it in finally; otherwise an exception in the measured call leaves the sampler running.
 - An always-on timing test must not require real work to last a minimum time: an idle machine does it faster (a 1,200-cell filter pass took 200 ms against a 300 ms floor). Make the work last on its own thread (DataFilterService._beforeStagesForTest waits before the stages) and assert only on the thread under test.
 - A guard that puts shared state back after each test must put back one baseline taken before the first test, not each test's own snapshot: a test that snapshots while a neighbour's write is in place writes it back after the neighbour has restored (Tests/Infrastructure/UserSettingsKeptPerTest.cs).
+- A wall-clock limit that only ends a hung test (a child process, a wait for a hook or a redraw) belongs far above what a saturated machine needs: minutes, not seconds; a healthy 3,000-line child took more than a minute under five parallel test runs and failed a 60 s limit. Only the measured claim itself keeps a tight bound.
 
 ### Code health
 

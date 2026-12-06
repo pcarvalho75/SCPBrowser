@@ -48,7 +48,7 @@ public sealed class BusyGateTests : IDisposable
                 // plates and the import list, so wait until no load has run for two seconds in a row.
                 var quiet = System.Diagnostics.Stopwatch.StartNew();
                 var limit = System.Diagnostics.Stopwatch.StartNew();
-                while (quiet.Elapsed < TimeSpan.FromSeconds(2) && limit.Elapsed < TimeSpan.FromSeconds(90))
+                while (quiet.Elapsed < TimeSpan.FromSeconds(2) && limit.Elapsed < TimeSpan.FromMinutes(10))
                 {
                     if (window.IsLoadingProjectData)
                         quiet.Restart();
@@ -64,7 +64,7 @@ public sealed class BusyGateTests : IDisposable
                 ProjectWindow.PressKey(window, Key.F5);
                 keyStartedReload = window.IsBusy;
                 var limitAfter = System.Diagnostics.Stopwatch.StartNew();
-                while (window.IsBusy && limitAfter.Elapsed < TimeSpan.FromSeconds(90))
+                while (window.IsBusy && limitAfter.Elapsed < TimeSpan.FromMinutes(10))
                     await Task.Delay(20);
             }
             finally

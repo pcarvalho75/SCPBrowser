@@ -43,10 +43,12 @@ public sealed class SavedViewTests : IDisposable
             finally
             {
                 window.Close();
+                // A change of either list writes it to the project from the window thread without being awaited; once
+                // that thread has run everything queued on it, such a write has landed.
+                await System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeAsync(static () => { },
+                    System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             }
         });
-        // A change of either list writes it to the project without being awaited; let such a write land.
-        await Task.Delay(300);
         SqlitePools.Release(project);
         var db = new ProjectDatabaseService(project);
         return (view, colour, await db.GetSettingAsync("ViewMode"), await db.GetSettingAsync("ColorMode"));

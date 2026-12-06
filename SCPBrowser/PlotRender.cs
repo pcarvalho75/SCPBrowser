@@ -19,7 +19,6 @@ namespace SCPBrowser
         private const double PlotMarginTop = 20;
         private const double PlotMarginBottom = 60;
 
-        private const double MarkerSize = 10;
         private const int NumTicksX = 5;
         private const int NumTicksY = 5;
 
@@ -275,44 +274,6 @@ namespace SCPBrowser
             Canvas.SetLeft(yLabel, 15);
             Canvas.SetTop(yLabel, PlotMarginTop + plotHeight / 2 + yLabel.DesiredSize.Width / 2);
             canvas.Children.Add(yLabel);
-        }
-
-        /// <summary>The Peptide/TIC points coloured by contaminant ratio, placed through the view's transform.</summary>
-        public List<DataPoint> BuildDataPoints(PlotTransform transform, List<string> rawFiles, List<int> peptideCounts,
-            List<double> ticValues, List<int> proteinCounts, List<double> contaminantRatios)
-        {
-            var dataPoints = new List<DataPoint>();
-            double maxRatio = contaminantRatios.Max();
-            if (maxRatio < 0.01) maxRatio = 0.05;
-
-            for (int i = 0; i < rawFiles.Count; i++)
-            {
-                if (ticValues[i] <= 0)
-                    continue;
-
-                Point screenPos = transform.DataToScreen(peptideCounts[i], ticValues[i]);
-
-                double normalizedRatio = contaminantRatios[i] / maxRatio;
-                Color markerColor = ColorMapper.GetViridisColor(normalizedRatio);
-
-                dataPoints.Add(new DataPoint
-                {
-                    RunName = rawFiles[i],
-                    PeptideCount = peptideCounts[i],
-                    TicValue = ticValues[i],
-                    ProteinCount = proteinCounts[i],
-                    ContaminantRatio = contaminantRatios[i],
-                    XScreen = screenPos.X,
-                    YScreen = screenPos.Y,
-                    FillColor = markerColor,
-                    StrokeColor = PointLayer.Outline,
-                    Diameter = MarkerSize,
-                    BaseColor = markerColor,
-                    IsSelected = true
-                });
-            }
-
-            return dataPoints;
         }
     }
 

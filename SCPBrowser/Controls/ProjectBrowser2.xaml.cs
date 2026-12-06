@@ -103,6 +103,68 @@ namespace SCPBrowser
 
             // Bubble the Marker Classes "classified" event up to MainWindow so it can colour the scatter.
             MarkerClassesBrowser.CellsClassified += (s, e) => MarkerCellsClassified?.Invoke(this, e);
+
+            _sessionSync = new SessionViewSync(this, SessionChange.Data, StartReload);
+        }
+
+        // The browser follows the open project's session: after a filter pass (a cutoff, a plate, a run excluded by hand)
+        // its Plate Data and Conditions tabs read their runs and the runs excluded by hand again, at once if it is open,
+        // otherwise when it is next opened. Opening it loads every tab. Loads run one at a time; a change during one runs
+        // one more after it.
+        private readonly SessionViewSync _sessionSync;
+        private Task _reload = Task.CompletedTask;
+        private bool _reloadAgain;
+        private bool _loadEveryTabNext;
+
+        /// <summary>
+        /// Follows <paramref name="session"/>: when its data change, the Plate Data and Conditions tabs are read again,
+        /// now if the browser is open, otherwise when it is next opened.
+        /// </summary>
+        public void FollowSession(ProjectSession? session)
+        {
+            _sessionSync.Follow(session);
+            _sessionSync.SyncIfShown();
+        }
+
+        /// <summary>True when the session followed changed since the browser last read it.</summary>
+        public bool IsBehindSession => _sessionSync.IsBehind;
+
+        /// <summary>True while the browser reads its tabs.</summary>
+        public bool IsReloading => !_reload.IsCompleted;
+
+        private void StartReload()
+        {
+            if (string.IsNullOrEmpty(_databasePath))
+                return;
+            if (!_reload.IsCompleted)
+            {
+                _reloadAgain = true;
+                return;
+            }
+            _reload = ReloadAsync();
+        }
+
+        private async Task ReloadAsync()
+        {
+            do
+            {
+                _reloadAgain = false;
+                string? databasePath = _databasePath;
+                if (string.IsNullOrEmpty(databasePath))
+                    return;
+                if (_loadEveryTabNext)
+                {
+                    _loadEveryTabNext = false;
+                    await LoadAllChildControlsAsync(databasePath);
+                }
+                else
+                {
+                    // A negative-control change not applied yet stays: the Conditions tab keeps its draft.
+                    await PlateBrowser.ReloadKeepingSelectionAsync();
+                    await ConditionsBrowser.ReloadRunsKeepingSelectionAsync();
+                }
+            }
+            while (_reloadAgain);
         }
 
         private async void ConditionsBrowser_ConditionDeleted(object? sender, ConditionDeletedEventArgs e)
@@ -175,6 +237,9 @@ namespace SCPBrowser
         /// </summary>
         public void ResetForProjectSwitch()
         {
+            _sessionSync.Follow(null);
+            _reloadAgain = false;
+            _loadEveryTabNext = false;
             Visibility = Visibility.Collapsed;
             if (ConditionsBrowser.HasPendingNegativeControlChanges)
                 ConditionsBrowser.DiscardNegativeControlChanges();
@@ -190,9 +255,15 @@ namespace SCPBrowser
             _databasePath = databasePath;
             _projectDbService = new ProjectDatabaseService(databasePath);
 
+            // Every tab is loaded, through the sync when the session changed since the last load, so that opening the
+            // browser below does not read it a second time.
+            _loadEveryTabNext = true;
+            if (_sessionSync.IsBehind)
+                _sessionSync.Sync();
+            else
+                StartReload();
             this.Visibility = Visibility.Visible;
-
-            await LoadAllChildControlsAsync(databasePath);
+            await _reload;
         }
 
         /// <summary>
@@ -208,7 +279,10 @@ namespace SCPBrowser
             // Re-create the service so any DB schema migrations or in-process state
             // is fresh, mirroring what ShowWithDatabaseAsync does.
             _projectDbService = new ProjectDatabaseService(_databasePath);
-            await LoadAllChildControlsAsync(_databasePath);
+            // After the loads the sync may have started: one load at a time.
+            _loadEveryTabNext = true;
+            StartReload();
+            await _reload;
         }
 
         /// <summary>
@@ -222,6 +296,7 @@ namespace SCPBrowser
             var listed = PlateBrowser.ListedRuns;
             var state = new Models.ViewState { View = "Project Browser", HasData = listed.Count > 0 };
             state.Facts["open"] = (Visibility == Visibility.Visible).ToString();
+            state.Facts["behind"] = _sessionSync.IsBehind ? "true" : "false";
             state.Facts["plates"] = PlateBrowser.ListedPlates.Count.ToString(inv);
             if (listed.Count == 0)
                 return state;

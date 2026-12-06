@@ -27,6 +27,26 @@ namespace SCPBrowser
         public double BarWidth { get; set; }
     }
 
+    /// <summary>
+    /// What the export panel is built from: the data the analyses use now and what goes with it, read by the window from
+    /// the open project (see <see cref="ExportPLPControl.FollowSession"/>).
+    /// </summary>
+    public sealed record ExportPanelContent(
+        ProteomicsData Data,
+        HashSet<string> ExcludedRunNames,
+        Dictionary<string, CellTypePredictionResult> CellTypePredictions,
+        Dictionary<string, int> RawFileToPlateId,
+        Dictionary<int, string> PlateIdToName,
+        Dictionary<string, FastaParserService.ProteinAnnotation> FastaAnnotations,
+        HashSet<string> CheckedBioConditions,
+        HashSet<string> CheckedCellTypes,
+        HashSet<string> CheckedPlates,
+        List<string> SelectedRunNames,
+        Dictionary<string, string> KMeansLabels,
+        BackgroundRemovalResult BackgroundRemoval,
+        Models.AnalysisCohort? Cohort,
+        ConfidenceThresholds? Thresholds = null);
+
     public partial class ExportPLPControl : UserControl
     {
         // Data references set by MainWindow
@@ -65,6 +85,126 @@ namespace SCPBrowser
         public ExportPLPControl()
         {
             InitializeComponent();
+            _sessionSync = new SessionViewSync(this, SessionChange.Data | SessionChange.Predictions | SessionChange.Selection, StartRebuild);
+        }
+
+        // The panel follows the open project's session: when the data, the labels or the Explorer's selection change, it
+        // is built again from _content, at once if it is open, otherwise when it is next opened. Rebuilds run one at a
+        // time; a change during one runs one more after it. _generation tells a rebuild started for a project that went.
+        private readonly SessionViewSync _sessionSync;
+        private Func<Task<ExportPanelContent>> _content;
+        private Task<bool> _rebuild = Task.FromResult(false);
+        private bool _rebuildAgain;
+        private int _generation;
+
+        /// <summary>
+        /// Follows <paramref name="session"/>: the panel is built from <paramref name="content"/> (null: no data), now if
+        /// it is open, and again whenever the session's data, labels or selection change while it is open, or when it
+        /// is next opened after such a change. A closed panel costs nothing.
+        /// </summary>
+        public void FollowSession(ProjectSession session, Func<Task<ExportPanelContent>> content)
+        {
+            _content = content;
+            _generation++;
+            _sessionSync.Follow(session);
+            _sessionSync.SyncIfShown();
+        }
+
+        /// <summary>True when the session followed changed since the panel was last built.</summary>
+        public bool IsBehindSession => _sessionSync.IsBehind;
+
+        /// <summary>True while the panel is being built again.</summary>
+        public bool IsRebuilding => !_rebuild.IsCompleted;
+
+        /// <summary>
+        /// Builds the panel from the session's content now, behind or not (it also holds what the session does not
+        /// count, such as k-means labels), and opens it if there is data. False when there is none.
+        /// </summary>
+        public async Task<bool> OpenAsync()
+        {
+            if (!await RebuildNowAsync())
+                return false;
+            Show();
+            return true;
+        }
+
+        /// <summary>Builds the panel from the session's content now, behind or not, open or not. False when there is no data.</summary>
+        public Task<bool> RebuildNowAsync()
+        {
+            if (_sessionSync.IsBehind)
+                _sessionSync.Sync();   // rebuilds and records the versions it was built from
+            else
+                StartRebuild();
+            return _rebuild;
+        }
+
+        /// <summary>
+        /// Waits until the panel holds the session's current content: for a rebuild under way, or for one started now
+        /// when the session changed since the last. An export calls this first, so it never writes the earlier content
+        /// as if it were current. False when there is no data.
+        /// </summary>
+        public async Task<bool> WhenUpToDateAsync()
+        {
+            while (true)
+            {
+                if (_sessionSync.IsBehind)
+                    _sessionSync.Sync();
+                bool hasData = await _rebuild;
+                if (!_sessionSync.IsBehind && _rebuild.IsCompleted)
+                    return hasData && _isInitialized && _data != null;
+            }
+        }
+
+        private void StartRebuild()
+        {
+            if (!_rebuild.IsCompleted)
+            {
+                _rebuildAgain = true;
+                return;
+            }
+            _rebuild = RebuildAsync(_generation);
+        }
+
+        private async Task<bool> RebuildAsync(int generation)
+        {
+            bool hasData = false;
+            do
+            {
+                _rebuildAgain = false;
+                if (_content == null)
+                    return false;
+                ExportButton.IsEnabled = false;
+                StatusText.Text = "Updating to the project's current data...";
+                ExportPanelContent content;
+                try
+                {
+                    content = await _content();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[ExportPLPControl] rebuild: {ex}");
+                    content = null;
+                }
+                if (generation != _generation)
+                    return false;   // the project went while its content was read
+                hasData = content != null;
+                if (hasData)
+                    Initialize(content);
+                else
+                    StatusText.Text = "No data loaded. Import omic data first.";
+            }
+            while (_rebuildAgain && generation == _generation);
+            return hasData;
+        }
+
+        /// <summary>Takes <paramref name="content"/> as the panel's data, as <see cref="Initialize"/> does.</summary>
+        private void Initialize(ExportPanelContent content)
+        {
+            Initialize(content.Data, content.ExcludedRunNames, content.CellTypePredictions, content.RawFileToPlateId,
+                content.PlateIdToName, content.FastaAnnotations, content.CheckedBioConditions, content.CheckedCellTypes,
+                content.CheckedPlates, content.SelectedRunNames, content.KMeansLabels, content.BackgroundRemoval);
+            Cohort = content.Cohort;
+            Thresholds = content.Thresholds;
         }
 
         private BackgroundRemovalResult _backgroundRemoval;
@@ -154,7 +294,7 @@ namespace SCPBrowser
 
             item.IsEnabled = available;
             // Tag drives ParseLabelMode, so annotating Content is safe.
-            item.Content = available ? modeName : $"{modeName} — {requirement}";
+            item.Content = available ? modeName : $"{modeName} ({requirement})";
         }
 
         /// <summary>
@@ -179,6 +319,10 @@ namespace SCPBrowser
         /// </summary>
         public void ResetForProjectSwitch()
         {
+            _sessionSync.Follow(null);
+            _content = null;
+            _generation++;
+            _rebuildAgain = false;
             Visibility = Visibility.Collapsed;
             _isInitialized = false;
             _data = null;
@@ -205,6 +349,7 @@ namespace SCPBrowser
             var inv = CultureInfo.InvariantCulture;
             var state = new Models.ViewState { View = "Export", HasData = _isInitialized && _data != null };
             state.Facts["open"] = (Visibility == Visibility.Visible).ToString();
+            state.Facts["behind"] = _sessionSync.IsBehind ? "true" : "false";
             state.Facts["predictions"] = (_cellTypePredictions?.Count ?? 0).ToString(inv);
             if (!state.HasData)
                 return state;
@@ -502,6 +647,13 @@ namespace SCPBrowser
         {
             try
             {
+                // A rebuild under way, or a change the panel has not taken yet: export the current content, not the last.
+                if (!await WhenUpToDateAsync())
+                {
+                    MessageBox.Show("The export panel has no data to export. Import omic data first.", "Export",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
                 var options = BuildOptions();
                 var selectedRuns = GetSelectedRuns();
 
@@ -603,7 +755,7 @@ namespace SCPBrowser
 
         private async void ExportReportButton_Click(object sender, RoutedEventArgs e)
         {
-            if (!_isInitialized || _data == null)
+            if (!await WhenUpToDateAsync() || !_isInitialized || _data == null)
             {
                 MessageBox.Show("Load a project with omic data before writing an analysis report.",
                     "Analysis Report", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -886,7 +1038,7 @@ namespace SCPBrowser
                     : "legacy managed UMAP"));
                 sb.AppendLine();
                 sb.AppendLine("    These are the values currently stored in the project. If they were changed after");
-                sb.AppendLine("    the embedding on screen was computed, the plot still reflects the earlier values —");
+                sb.AppendLine("    the embedding on screen was computed, the plot still reflects the earlier values;");
                 sb.AppendLine("    re-run the embedding to make the two agree.");
             }
             else

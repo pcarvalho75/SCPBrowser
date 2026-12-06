@@ -612,6 +612,20 @@ namespace SCPBrowser
                 double[,] matrix = new double[nSamples, nProteins];
                 bool[,] observed = new bool[nSamples, nProteins];
 
+                // Each kept protein's quantities are read from its own row of the data, one lookup in the cohort's run
+                // index per stored value, instead of two dictionary lookups for every cell and protein; a value of a run
+                // outside the cohort is skipped, and a run listed twice fills both of its matrix rows. Nothing larger
+                // than the matrix is allocated, and each cell's values are taken in protein order as before, so the
+                // input is the same to the bit.
+                var rowOfRun = new Dictionary<string, int>(nSamples, StringComparer.Ordinal);
+                var nextRowOfRun = new int[nSamples];
+                for (int i = nSamples - 1; i >= 0; i--)
+                {
+                    nextRowOfRun[i] = rowOfRun.TryGetValue(rawFiles[i], out int later) ? later : -1;
+                    rowOfRun[rawFiles[i]] = i;
+                }
+                var proteinRows = proteins.Select(pr => data.ProteinQuantMatrix[pr]).ToArray();
+
                 // Optional per-cell scaling BEFORE the log: equalises how much material each cell contributed, so
                 // that input amount / cell size / depth does not masquerade as biology in the embedding.
                 var cellScale = new double[nSamples];
@@ -619,33 +633,26 @@ namespace SCPBrowser
                 if (settings?.Normalization == Models.CellNormalization.TotalIntensity)
                 {
                     var totals = new double[nSamples];
-                    for (int i = 0; i < nSamples; i++)
-                        for (int j = 0; j < nProteins; j++)
-                            if (data.ProteinQuantMatrix[proteins[j]].TryGetValue(rawFiles[i], out double v) && v > 0)
-                                totals[i] += v;
+                    for (int j = 0; j < nProteins; j++)
+                        foreach (var (run, v) in proteinRows[j])
+                            if (v > 0 && rowOfRun.TryGetValue(run, out int first))
+                                for (int i = first; i >= 0; i = nextRowOfRun[i])
+                                    totals[i] += v;
                     var positive = totals.Where(t => t > 0).ToList();
                     double reference = positive.Count > 0 ? positive.Average() : 0;
                     for (int i = 0; i < nSamples; i++)
                         cellScale[i] = (totals[i] > 0 && reference > 0) ? reference / totals[i] : 1.0;
                 }
 
-                for (int i = 0; i < nSamples; i++)
-                {
-                    string rawFile = rawFiles[i];
-                    for (int j = 0; j < nProteins; j++)
-                    {
-                        string protein = proteins[j];
-                        if (data.ProteinQuantMatrix[protein].TryGetValue(rawFile, out double value) && value > 0)
-                        {
-                            matrix[i, j] = Math.Log2(value * cellScale[i] + 1);
-                            observed[i, j] = true;
-                        }
-                        else
-                        {
-                            matrix[i, j] = 0;      // provisional; replaced below unless MissingValues == Zero
-                        }
-                    }
-                }
+                // Entries left unset stay 0 and unobserved: provisional, replaced below unless MissingValues == Zero.
+                for (int j = 0; j < nProteins; j++)
+                    foreach (var (run, value) in proteinRows[j])
+                        if (value > 0 && rowOfRun.TryGetValue(run, out int first))
+                            for (int i = first; i >= 0; i = nextRowOfRun[i])
+                            {
+                                matrix[i, j] = Math.Log2(value * cellScale[i] + 1);
+                                observed[i, j] = true;
+                            }
 
                 // Median-centre each cell over its OBSERVED proteins. Robust to missingness, and the standard
                 // single-cell choice: it removes the per-cell offset without letting undetected proteins vote.
@@ -856,16 +863,17 @@ namespace SCPBrowser
             /// <summary>
             /// Batch correction on the measured values (<see cref="ComBatService.ApplyOnObserved"/>), with the biological
             /// condition protected when it can be, then the missing values filled from the corrected ones: each protein's
-            /// mean over the cells where it was measured, or 0 with <see cref="Models.MissingValueMode.Zero"/>. Writes
-            /// the corrected matrix into <paramref name="matrix"/> and any fallback or skipped protein into the warning.
+            /// mean over the cells where it was measured, or 0 with <see cref="Models.MissingValueMode.Zero"/>. Corrects
+            /// <paramref name="matrix"/> in place (a failed attempt writes nothing, so the fallback starts from the same
+            /// values) and writes any fallback or skipped protein into the warning.
             /// </summary>
             private void CorrectMeasuredBatches(double[,] matrix, bool[,] observed, List<int> batchLabels, List<int> covariate,
                 Models.MissingValueMode missingValues)
             {
                 var combat = new ComBatService();
                 var result = covariate != null
-                    ? combat.ApplyOnObserved(matrix, observed, batchLabels, covariate)
-                    : combat.ApplyOnObserved(matrix, observed, batchLabels);
+                    ? combat.CorrectObservedInPlace(matrix, observed, batchLabels, covariate)
+                    : combat.CorrectObservedInPlace(matrix, observed, batchLabels);
                 if (result.Success)
                 {
                     if (covariate == null)
@@ -873,7 +881,7 @@ namespace SCPBrowser
                 }
                 else if (covariate != null)
                 {
-                    result = combat.ApplyOnObserved(matrix, observed, batchLabels);
+                    result = combat.CorrectObservedInPlace(matrix, observed, batchLabels);
                     _batchCorrectionWarning = result.Success
                         ? "Batch correction: biological condition is confounded with plate, corrected for plate only; condition differences that align with plates may be removed."
                         : "Batch correction failed (" + result.ErrorMessage + "), showing uncorrected data.";
@@ -888,17 +896,16 @@ namespace SCPBrowser
                     _batchCorrectionWarning = (_batchCorrectionWarning == null ? "" : _batchCorrectionWarning + " ") +
                         $"Batch correction: {result.FeaturesNotCorrected} protein(s) measured in only one plate, or whose cells cannot separate condition from plate, were left uncorrected.";
 
-                var corrected = result.CorrectedData;
                 int nSamples = matrix.GetLength(0), nProteins = matrix.GetLength(1);
                 for (int j = 0; j < nProteins; j++)
                 {
                     double sum = 0;
                     int n = 0;
                     for (int i = 0; i < nSamples; i++)
-                        if (observed[i, j]) { sum += corrected[i, j]; n++; }
+                        if (observed[i, j]) { sum += matrix[i, j]; n++; }
                     double fill = missingValues == Models.MissingValueMode.ProteinMean && n > 0 ? sum / n : 0;
                     for (int i = 0; i < nSamples; i++)
-                        matrix[i, j] = observed[i, j] ? corrected[i, j] : fill;
+                        if (!observed[i, j]) matrix[i, j] = fill;
                 }
             }
 

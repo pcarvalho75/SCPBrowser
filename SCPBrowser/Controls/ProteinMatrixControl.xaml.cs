@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace SCPBrowser
 {
@@ -65,7 +66,23 @@ namespace SCPBrowser
             InitializeComponent();
             AddBulkContaminantMenuItems();
             _sessionSync = new SessionViewSync(this, SessionChange.Data, RefreshFromSession);
+            _searchTimer.Tick += (_, _) => ApplySearchNow();
         }
+
+        // Typing in the search box filters the rows once the typing pauses, not at every keystroke: each filter pass
+        // walks every row of the table and redraws the grid.
+        private readonly DispatcherTimer _searchTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
+
+        // Bumped by every build that takes new data; a table built off the UI thread goes into the grid only if no build
+        // started after it.
+        private int _buildGeneration;
+        private Task _lastBuild = Task.CompletedTask;
+
+        /// <summary>
+        /// Completes when the latest build of the matrix is in the grid. A build after a filter pass runs off the UI
+        /// thread: until it is done the grid keeps showing the table it had.
+        /// </summary>
+        public Task WhenBuilt => _lastBuild;
 
         // The matrix follows the open project's session: after a filter pass it is built again from _sessionContent,
         // at once if it is shown, otherwise when it is next shown.
@@ -81,11 +98,20 @@ namespace SCPBrowser
         {
             _sessionContent = content;
             _sessionSync.Follow(session);
-            _sessionSync.Sync();
+            // The first build is part of opening the project, which waits for it, as it always has; the builds after
+            // a filter pass run off the UI thread.
+            _buildOnThisThread = true;
+            try { _sessionSync.Sync(); }
+            finally { _buildOnThisThread = false; }
         }
 
-        /// <summary>True when the session followed has new data the matrix has not been built from yet.</summary>
-        public bool IsBehindSession => _sessionSync.IsBehind;
+        private bool _buildOnThisThread;
+
+        /// <summary>
+        /// True when the session followed has new data the matrix does not show yet: not built from it, or a build from
+        /// it still running off the UI thread.
+        /// </summary>
+        public bool IsBehindSession => _sessionSync.IsBehind || !_lastBuild.IsCompleted;
 
         /// <summary>
         /// Builds the matrix again now from the content it follows (the same data and rows as every other build), for a
@@ -98,8 +124,33 @@ namespace SCPBrowser
             if (_sessionContent == null)
                 return;
             var (data, hvp) = _sessionContent();
-            if (data != null)
+            if (data == null)
+                return;
+            if (_buildOnThisThread)
                 UpdateMatrix(data, hvp!);   // null HVP results are taken (no Var_Std column)
+            else
+                _lastBuild = UpdateMatrixAsync(data, hvp);
+        }
+
+        /// <summary>
+        /// As <see cref="UpdateMatrix(ProteomicsData, List{HvpResult})"/>, with the table built off the UI thread. The
+        /// inputs (HVP scores, header colours, contaminant marks, annotations, the order of the rows) are taken here, on
+        /// the UI thread; the new data is adopted and the table put in the grid when it is built, unless a later build
+        /// started meanwhile.
+        /// </summary>
+        private async Task UpdateMatrixAsync(ProteomicsData data, List<HvpResult>? hvpResults)
+        {
+            int generation = ++_buildGeneration;
+            var hvpLookup = HvpLookup(hvpResults);
+            var headerColours = GenerateBioConditionHeaderColors(data);
+            var contaminants = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
+            var annotations = _proteinAnnotations;
+            var rowOrder = StringComparer.Create(CultureInfo.CurrentCulture, ignoreCase: false);
+            var table = await Task.Run(() => BuildTable(data, hvpLookup, contaminants, annotations, rowOrder));
+            if (generation != _buildGeneration)
+                return;
+            Adopt(data, hvpResults, hvpLookup, headerColours);
+            InstallTable(table, contaminants);
         }
 
         /// <summary>
@@ -144,6 +195,20 @@ namespace SCPBrowser
         /// </summary>
         public void UpdateMatrix(ProteomicsData data, List<HvpResult> hvpResults)
         {
+            _buildGeneration++;   // a build still running off the UI thread is older than this one
+            var hvpLookup = HvpLookup(hvpResults);
+            Adopt(data, hvpResults, hvpLookup, GenerateBioConditionHeaderColors(data));
+            RefreshMatrix();
+        }
+
+        /// <summary>The HVP score of each protein of <paramref name="hvpResults"/> (empty without results).</summary>
+        private static Dictionary<string, double> HvpLookup(List<HvpResult>? hvpResults) =>
+            hvpResults?.ToDictionary(h => h.ProteinId, h => h.VarianceStandardized) ?? new Dictionary<string, double>();
+
+        /// <summary>Takes <paramref name="data"/> as the matrix's data, with its HVP results and header colours.</summary>
+        private void Adopt(ProteomicsData data, List<HvpResult>? hvpResults, Dictionary<string, double> hvpLookup,
+            Dictionary<string, Color> headerColours)
+        {
             _currentData = data;
             _hvpResults = hvpResults;
 
@@ -153,14 +218,9 @@ namespace SCPBrowser
                 _currentData.ContaminantIds = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
             }
 
-            // Build HVP lookup dictionary for fast access
-            _hvpLookup = hvpResults?.ToDictionary(h => h.ProteinId, h => h.VarianceStandardized)
-                         ?? new Dictionary<string, double>();
-
-            // Generate header colors from biological conditions
-            _bioConditionHeaderColors = GenerateBioConditionHeaderColors(data);
-
-            RefreshMatrix();
+            _hvpLookup = hvpLookup;
+            _bioConditionHeaderColors = headerColours;
+            _conditionHeaderStyles.Clear();
         }
 
         /// <summary>
@@ -196,7 +256,7 @@ namespace SCPBrowser
         {
             var inv = CultureInfo.InvariantCulture;
             var state = new Models.ViewState { View = "Protein Matrix", HasData = _currentData != null };
-            state.Facts["behind"] = _sessionSync.IsBehind ? "true" : "false";
+            state.Facts["behind"] = IsBehindSession ? "true" : "false";
             state.Facts["proteinRows"] = (_fullDataTable?.Rows.Count ?? 0).ToString(inv);
             state.Facts["contaminantsMarked"] = _contaminantIds.Count.ToString(inv);
             state.Facts["selectedRows"] = (ProteinMatrixGrid?.SelectedItems.Count ?? 0).ToString(inv);
@@ -279,9 +339,14 @@ namespace SCPBrowser
             return colorMap;
         }
 
-        private FastaParserService.ProteinAnnotation GetBestAnnotation(string proteinGroup)
+        private FastaParserService.ProteinAnnotation GetBestAnnotation(string proteinGroup) =>
+            BestAnnotation(_proteinAnnotations, proteinGroup);
+
+        /// <summary>The SwissProt annotation of an accession of the group if there is one, else the first annotated.</summary>
+        private static FastaParserService.ProteinAnnotation BestAnnotation(
+            Dictionary<string, FastaParserService.ProteinAnnotation> annotations, string proteinGroup)
         {
-            if (string.IsNullOrEmpty(proteinGroup) || _proteinAnnotations == null || _proteinAnnotations.Count == 0)
+            if (string.IsNullOrEmpty(proteinGroup) || annotations == null || annotations.Count == 0)
                 return null;
 
             var accessions = proteinGroup.Split(';').Select(a => a.Trim()).Where(a => !string.IsNullOrEmpty(a)).ToArray();
@@ -290,7 +355,7 @@ namespace SCPBrowser
 
             foreach (var accession in accessions)
             {
-                if (_proteinAnnotations.TryGetValue(accession, out var annotation))
+                if (annotations.TryGetValue(accession, out var annotation))
                 {
                     if (string.Equals(annotation.Source, "sp", StringComparison.OrdinalIgnoreCase))
                     {
@@ -306,9 +371,8 @@ namespace SCPBrowser
             return bestAnnotation;
         }
 
-        private string GetProteinDescription(string proteinGroup)
+        private static string Description(FastaParserService.ProteinAnnotation best)
         {
-            var best = GetBestAnnotation(proteinGroup);
             if (best == null)
                 return "";
 
@@ -320,15 +384,74 @@ namespace SCPBrowser
             return string.Join(" ", parts);
         }
 
-        private string GetProteinGene(string proteinGroup)
-        {
-            var best = GetBestAnnotation(proteinGroup);
-            return best?.GeneName ?? "";
-        }
 
+        /// <summary>Builds the table of the matrix's data again and puts it in the grid (same data, new marks or annotations).</summary>
         private void RefreshMatrix()
         {
-            if (_currentData == null || _currentData.ProteinQuantMatrix.Count == 0 || _currentData.RawFileNames.Count == 0)
+            var contaminants = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
+            InstallTable(BuildTable(_currentData, _hvpLookup ?? new Dictionary<string, double>(), contaminants, _proteinAnnotations,
+                StringComparer.Create(CultureInfo.CurrentCulture, ignoreCase: false)), contaminants);
+        }
+
+        /// <summary>
+        /// The table of the matrix: a contaminant tick, the protein group, its description and gene from the FASTA
+        /// annotations, the HVP score when there are scores, and one column per run, one row per protein in
+        /// <paramref name="rowOrder"/>. Null when there is nothing to show (no protein or no run). Reads only its
+        /// arguments, so it runs on any thread; the rows are loaded from arrays in one pass.
+        /// </summary>
+        private static DataTable BuildTable(ProteomicsData data, Dictionary<string, double> hvpLookup, HashSet<string> contaminants,
+            Dictionary<string, FastaParserService.ProteinAnnotation> annotations, StringComparer rowOrder)
+        {
+            if (data == null || data.ProteinQuantMatrix.Count == 0 || data.RawFileNames.Count == 0)
+                return null;
+
+            var table = new DataTable();
+            table.Columns.Add("Contaminant", typeof(bool));
+            table.Columns.Add("Protein Group", typeof(string));
+            table.Columns.Add("Description", typeof(string));   // from FASTA annotations
+            table.Columns.Add("Gene", typeof(string));          // from FASTA annotations, SwissProt first
+
+            // Variance standardized (HVP score), only with HVP data. "Var_Std", not "Var. Std.": dots in a column name
+            // break WPF binding paths.
+            bool hasHvpData = hvpLookup.Count > 0;
+            if (hasHvpData)
+                table.Columns.Add("Var_Std", typeof(double));
+
+            var runs = data.RawFileNames;
+            foreach (var rawFile in runs)
+                table.Columns.Add(rawFile, typeof(double));
+
+            int firstRun = hasHvpData ? 5 : 4;
+            var values = new object[firstRun + runs.Count];
+            table.BeginLoadData();
+            foreach (var protein in data.ProteinQuantMatrix.Keys.OrderBy(p => p, rowOrder))
+            {
+                var best = BestAnnotation(annotations, protein);
+                values[0] = contaminants.Contains(protein);
+                values[1] = protein;
+                values[2] = Description(best);
+                values[3] = best?.GeneName ?? "";
+                if (hasHvpData)
+                    values[4] = hvpLookup.TryGetValue(protein, out double varStd) ? varStd : DBNull.Value;
+
+                // Abundances; a run without a value is DBNull, not 0.
+                var perRun = data.ProteinQuantMatrix[protein];
+                for (int i = 0; i < runs.Count; i++)
+                    values[firstRun + i] = perRun.TryGetValue(runs[i], out double abundance) ? abundance : DBNull.Value;
+
+                table.LoadDataRow(values, fAcceptChanges: false);
+            }
+            table.EndLoadData();
+            return table;
+        }
+
+        /// <summary>
+        /// Puts <paramref name="table"/> in the grid, or clears the grid when it is null. Contaminants marked since the
+        /// table was built from <paramref name="contaminantsBuiltWith"/> are ticked in it first.
+        /// </summary>
+        private void InstallTable(DataTable table, HashSet<string> contaminantsBuiltWith)
+        {
+            if (table == null)
             {
                 // Nothing to show (no run passes the filters, or no data): the rows and run columns of the data shown
                 // before go too, so neither the grid nor an export can show runs the data no longer has.
@@ -340,79 +463,17 @@ namespace SCPBrowser
                 return;
             }
 
-            _fullDataTable = new DataTable();
+            if (!contaminantsBuiltWith.SetEquals(_contaminantIds))
+                foreach (DataRow row in table.Rows)
+                    row["Contaminant"] = _contaminantIds.Contains((string)row["Protein Group"]);
 
-            // Column 1: Contaminant checkbox
-            _fullDataTable.Columns.Add("Contaminant", typeof(bool));
-
-            // Column 2: Protein Group
-            _fullDataTable.Columns.Add("Protein Group", typeof(string));
-
-            // Column 3: Description (from FASTA annotations)
-            _fullDataTable.Columns.Add("Description", typeof(string));
-
-            // Column 4: Gene (from FASTA annotations, prioritizing SwissProt)
-            _fullDataTable.Columns.Add("Gene", typeof(string));
-
-            // Column 3: Variance Standardized (HVP score) - only if we have HVP data
-            // FIX: Changed "Var. Std." to "Var_Std" because dots in column names break WPF binding paths
-            bool hasHvpData = _hvpLookup != null && _hvpLookup.Count > 0;
-            if (hasHvpData)
-            {
-                _fullDataTable.Columns.Add("Var_Std", typeof(double));
-            }
-
-            // Remaining columns: Raw files
-            foreach (var rawFile in _currentData.RawFileNames)
-            {
-                _fullDataTable.Columns.Add(rawFile, typeof(double));
-            }
-
-            // Populate rows
-            foreach (var protein in _currentData.ProteinQuantMatrix.Keys.OrderBy(p => p))
-            {
-                var row = _fullDataTable.NewRow();
-                row["Contaminant"] = _contaminantIds.Contains(protein);
-                row["Protein Group"] = protein;
-                row["Description"] = GetProteinDescription(protein);
-                row["Gene"] = GetProteinGene(protein);
-
-                // Add HVP score if available
-                if (hasHvpData)
-                {
-                    if (_hvpLookup.TryGetValue(protein, out double varStd))
-                    {
-                        row["Var_Std"] = varStd;
-                    }
-                    else
-                    {
-                        row["Var_Std"] = DBNull.Value;
-                    }
-                }
-
-                // Add abundances
-                foreach (var rawFile in _currentData.RawFileNames)
-                {
-                    if (_currentData.ProteinQuantMatrix[protein].ContainsKey(rawFile))
-                    {
-                        row[rawFile] = _currentData.ProteinQuantMatrix[protein][rawFile];
-                    }
-                    else
-                    {
-                        row[rawFile] = DBNull.Value; // Use DBNull instead of 0 for missing values
-                    }
-                }
-
-                _fullDataTable.Rows.Add(row);
-            }
+            _fullDataTable = table;
 
             // The search typed before the rebuild still applies to the new rows, in the grid and in an export.
             ApplySearchFilter();
             ProteinMatrixGrid.Columns.Clear();
             ProteinMatrixGrid.ItemsSource = _fullDataTable.DefaultView;
 
-            int hvpCount = _hvpResults?.Count(h => h.IsHighlyVariable) ?? 0;
-            string hvpInfo = hasHvpData ? $" | {hvpCount} HVPs" : "";
             UpdateContaminantStatusText();
             ExportButton.IsEnabled = true;
         }
@@ -538,19 +599,39 @@ namespace SCPBrowser
                         !string.IsNullOrEmpty(bioCondition) &&
                         _bioConditionHeaderColors.TryGetValue(bioCondition, out Color headerColor))
                     {
-                        var headerStyle = new Style(typeof(DataGridColumnHeader));
-                        headerStyle.Setters.Add(new Setter(DataGridColumnHeader.BackgroundProperty,
-                            new SolidColorBrush(headerColor)));
-                        headerStyle.Setters.Add(new Setter(DataGridColumnHeader.FontWeightProperty, FontWeights.SemiBold));
-                        headerStyle.Setters.Add(new Setter(DataGridColumnHeader.PaddingProperty, new Thickness(8, 5, 8, 5)));
-                        headerStyle.Setters.Add(new Setter(DataGridColumnHeader.BorderBrushProperty,
-                            new SolidColorBrush(Color.FromRgb(203, 213, 225))));
-                        headerStyle.Setters.Add(new Setter(DataGridColumnHeader.BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
-                        headerStyle.Setters.Add(new Setter(DataGridColumnHeader.ToolTipProperty, bioCondition));
-                        e.Column.HeaderStyle = headerStyle;
+                        e.Column.HeaderStyle = ConditionHeaderStyle(bioCondition, headerColor);
                     }
                 }
             }
+        }
+
+        // One header style per condition, shared by all of its run columns (a matrix of a thousand runs made a thousand
+        // styles and brushes); cleared when new data brings new colours.
+        private readonly Dictionary<string, Style> _conditionHeaderStyles = new(StringComparer.Ordinal);
+
+        private static readonly Brush HeaderBorderBrush = Frozen(new SolidColorBrush(Color.FromRgb(203, 213, 225)));
+
+        private static Brush Frozen(Brush brush)
+        {
+            brush.Freeze();
+            return brush;
+        }
+
+        /// <summary>The sealed header style of <paramref name="condition"/>'s run columns, with frozen brushes.</summary>
+        private Style ConditionHeaderStyle(string condition, Color colour)
+        {
+            if (_conditionHeaderStyles.TryGetValue(condition, out var style))
+                return style;
+            style = new Style(typeof(DataGridColumnHeader));
+            style.Setters.Add(new Setter(DataGridColumnHeader.BackgroundProperty, Frozen(new SolidColorBrush(colour))));
+            style.Setters.Add(new Setter(DataGridColumnHeader.FontWeightProperty, FontWeights.SemiBold));
+            style.Setters.Add(new Setter(DataGridColumnHeader.PaddingProperty, new Thickness(8, 5, 8, 5)));
+            style.Setters.Add(new Setter(DataGridColumnHeader.BorderBrushProperty, HeaderBorderBrush));
+            style.Setters.Add(new Setter(DataGridColumnHeader.BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
+            style.Setters.Add(new Setter(DataGridColumnHeader.ToolTipProperty, condition));
+            style.Seal();
+            _conditionHeaderStyles[condition] = style;
+            return style;
         }
 
         private void ProteinCell_Loaded(object sender, RoutedEventArgs e)
@@ -1018,6 +1099,18 @@ namespace SCPBrowser
             if (_fullDataTable == null)
                 return;
 
+            // Filtered when the typing pauses (see _searchTimer).
+            _searchTimer.Stop();
+            _searchTimer.Start();
+        }
+
+        /// <summary>Filters the rows by the search box now and redraws the grid.</summary>
+        private void ApplySearchNow()
+        {
+            _searchTimer.Stop();
+            if (_fullDataTable == null)
+                return;
+
             ApplySearchFilter();
 
             // Force all rows to re-render so LoadingRow fires and contaminant highlighting is correct
@@ -1028,6 +1121,7 @@ namespace SCPBrowser
         private void ClearSearchButton_Click(object sender, RoutedEventArgs e)
         {
             SearchTextBox.Text = string.Empty;
+            ApplySearchNow();
         }
 
         private void ExportButton_Click(object sender, RoutedEventArgs e)

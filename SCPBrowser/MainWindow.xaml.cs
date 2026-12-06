@@ -751,37 +751,32 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                // Restoring the saved cutoff at project open fires this from the debounce timer in the middle of the
-                // load, whose wait screen is already up (and held): leave its title and progress alone.
-                if (!IsLoadingProjectData)
+                // One wait screen with the other filter paths, for the save and the pass: a pass of the upper cutoff that
+                // overlaps this one keeps it up until both end. Restoring the saved cutoff at project open fires this from
+                // the debounce timer in the middle of the load, whose wait screen is already up (and held): the shared
+                // screen leaves its title and progress alone.
+                await WithFilterWaitScreenAsync("Applying Filter", "Filtering by protein count...", async () =>
                 {
-                    LoadingOverlay.SetMessage("Applying Filter");
-                    LoadingOverlay.SetProgress("Filtering by protein count...");
-                    LoadingOverlay.Show();
-                }
+                    // Allow UI to render the overlay
+                    await Task.Delay(50);
 
-                // Allow UI to render the overlay
-                await Task.Delay(50);
+                    // Save to database
+                    if (_projectDatabaseService != null)
+                    {
+                        await _projectDatabaseService.SetSettingAsync(SETTING_PROTEIN_CUTOFF, newCutoff.ToString());
+                    }
 
-                // Save to database
-                if (_projectDatabaseService != null)
-                {
-                    await _projectDatabaseService.SetSettingAsync(SETTING_PROTEIN_CUTOFF, newCutoff.ToString());
-                }
-
-                // Apply filters via service. A load in progress runs its own one pass with the cutoffs the controls
-                // show; this one would be a second.
-                if (_dataFilterService.OriginalData != null && !IsLoadingProjectData)
-                {
-                    _dataFilterService.ProteinCutoff = newCutoff;
-                    await _dataFilterService.ApplyFiltersAsync(_parquetService);
-                }
-
-                LoadingOverlay.Hide();
+                    // Apply filters via service. A load in progress runs its own one pass with the cutoffs the controls
+                    // show; this one would be a second.
+                    if (_dataFilterService.OriginalData != null && !IsLoadingProjectData)
+                    {
+                        _dataFilterService.ProteinCutoff = newCutoff;
+                        await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                    }
+                });
             }
             catch (Exception ex)
             {
-                LoadingOverlay.Hide();
                 System.Diagnostics.Debug.WriteLine($"[ApplyProteinCutoffAsync] {ex}");
                 MessageBox.Show($"Error applying protein cutoff:\n\n{ex.Message}", "Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
@@ -811,7 +806,7 @@ namespace SCPBrowser
                 if (!IsLoadingProjectData)
                 {
                     _dataFilterService.UpperProteinCutoff = newUpperCutoff;
-                    await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                    await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the upper protein cutoff");
                 }
             }
             catch (Exception ex)
@@ -881,7 +876,7 @@ namespace SCPBrowser
                 }
 
                 _dataFilterService.SelectedPlateIds = e.SelectedPlateIds;
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the plate bar");
             }
             catch (Exception ex)
             {
@@ -2842,7 +2837,7 @@ namespace SCPBrowser
             SetContaminantRatios(originalData);
 
             // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants
-            await _dataFilterService.ApplyFiltersAsync(_parquetService);
+            await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the contaminant list");
 
             // Refresh the Explorer chart with updated ratios (excluded runs stay in it, drawn grey)
             PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
@@ -3494,7 +3489,7 @@ namespace SCPBrowser
                 if (_projectDatabaseService != null)
                     await _projectDatabaseService.SetSettingAsync("ContaminantRatioCutoff",
                         cutoff.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
-                await _dataFilterService.ApplyFiltersAsync(_parquetService);
+                await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the contaminant ratio cutoff");
             }
             catch (Exception ex)
             {

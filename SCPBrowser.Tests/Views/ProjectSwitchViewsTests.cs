@@ -48,7 +48,7 @@ public class ProjectSwitchViewsTests
 
                 // A's views hold A: the export panel opened on it, and one protein of A's matrix ticked as a
                 // contaminant but not applied.
-                await (Task<bool>)typeof(MainWindow).GetMethod("InitializeExportPanelAsync", Instance)!.Invoke(window, null)!;
+                await export.RebuildNowAsync();
                 var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
                 ((DataRowView)grid.Items[0]).Row["Contaminant"] = true;
                 var before = window.DescribeViews().ToDictionary(v => v.View, v => v.RunsShown.Count);

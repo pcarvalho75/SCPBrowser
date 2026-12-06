@@ -43,9 +43,7 @@ public sealed class DescribeStateTests(ITestOutputHelper output) : IDisposable
                 // The two snapshot views are filled when the user opens them.
                 var browser = ProjectWindow.Field<ProjectBrowser2>(window, "ProjectBrowserDialog");
                 await browser.ShowWithDatabaseAsync(project);
-                bool exportReady = await (Task<bool>)typeof(MainWindow).GetMethod("InitializeExportPanelAsync", Private)!.Invoke(window, null)!;
-                Assert.True(exportReady);
-                ProjectWindow.Field<ExportPLPControl>(window, "ExportPLPControl").Show();
+                Assert.True(await ProjectWindow.Field<ExportPLPControl>(window, "ExportPLPControl").OpenAsync());
 
                 states = window.DescribeViews();
                 firstJson = System.Text.Json.JsonSerializer.Serialize(states);

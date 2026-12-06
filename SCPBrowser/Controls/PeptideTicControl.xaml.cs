@@ -736,11 +736,17 @@ namespace SCPBrowser
                 {
                     var confStr = await db.GetSettingAsync("ClassificationConfidenceThreshold");
                     double percentile = await ConfidenceThresholds.ReadPercentileAsync(db);
+                    bool showUnassigned = await ConfidenceThresholds.ReadShowUnassignedAsync(db);
                     if (!ReferenceEquals(_databaseService, db))
                         return;
                     double share = confStr != null && PersistedNumber.TryRead(confStr, out double conf) ? conf : _thresholds.Share;
-                    _thresholds = new ConfidenceThresholds(share, percentile);
+                    bool choiceChanged = _thresholds.ShowUnassigned != showUnassigned;
+                    _thresholds = new ConfidenceThresholds(share, percentile, showUnassigned);
+                    ShowUnassignedChoice(showUnassigned);
                     ShowThresholdScale(_storedPredictions);
+                    // Labels already on screen when the project's choice arrives are shown again under it.
+                    if (choiceChanged && _storedPredictions is { Count: > 0 })
+                        ApplyConfidenceThreshold(ConfidenceThresholdSlider.Value);
 
                     // Load any persisted k-means classification so the Selected Points "Cluster" column is populated
                     // on reopen, before the user re-runs k-means.
@@ -776,26 +782,6 @@ namespace SCPBrowser
                 _currentData,
                 annotations,
                 () => GetSelectedRunNames());
-        }
-
-        /// <summary>
-        /// Refreshes the protein coverage panel when selection changes.
-        /// Only repopulates if the control is visible to avoid unnecessary work.
-        /// </summary>
-        private void RefreshProteinCoverageList()
-        {
-            if (ProteinCoveragePanel.IsVisible)
-                ProteinCoveragePanel.RefreshForSelection();
-        }
-
-        private void BottomTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (e.Source != BottomTabControl)
-                return;
-
-            // Refresh protein list when switching to the coverage tab
-            if (BottomTabControl.SelectedIndex == 2 && _currentData != null)
-                ProteinCoveragePanel.RefreshForSelection();
         }
 
         private void ApplySettingsToUI(DimensionReductionSettings s)
@@ -1025,6 +1011,7 @@ namespace SCPBrowser
             ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             _currentSelectedPoints = null;
+            ProteinCoveragePanel.ResetForProjectSwitch();
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
 
@@ -1052,6 +1039,7 @@ namespace SCPBrowser
             // settings arrive with its database.
             _confidenceSliderDebounce?.Cancel();
             _thresholds = ConfidenceThresholds.WithShare(Settings.Default.ClassificationConfidenceThreshold);
+            ShowUnassignedChoice(false);
             _sliderOnPercentile = false;
             ConfidenceThresholdSlider.IsEnabled = true;
             ConfidenceThresholdCaption.Text = ConfidenceThresholds.Caption(false);
@@ -1244,6 +1232,33 @@ namespace SCPBrowser
             ApplyConfidenceThreshold(threshold);
         }
 
+        /// <summary>Shows the project's choice in its check box, set from code: nothing is saved and nothing is applied.</summary>
+        private void ShowUnassignedChoice(bool showUnassigned)
+        {
+            _suppressSettingsSave = true;
+            try { ShowUnassignedCheckBox.IsChecked = showUnassigned; }
+            finally { _suppressSettingsSave = false; }
+        }
+
+        /// <summary>
+        /// The user's choice of how the cells unlike the reference are shown: Unassigned when checked, otherwise with their
+        /// best class and marked. Saved with the project, then applied as the threshold slider applies its value.
+        /// </summary>
+        private void ShowUnassignedCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_isInitialized || _suppressSettingsSave)
+                return;
+            bool showUnassigned = ShowUnassignedCheckBox.IsChecked == true;
+            if (_thresholds.ShowUnassigned == showUnassigned)
+                return;
+            _thresholds = _thresholds with { ShowUnassigned = showUnassigned };
+            if (_databaseService != null)
+                _ = _databaseService.SetSettingAsync(ConfidenceThresholds.ShowUnassignedKey, showUnassigned ? "1" : "0");
+            if (_storedPredictions == null || _storedPredictions.Count == 0)
+                return;
+            ApplyConfidenceThreshold(ConfidenceThresholdSlider.Value);
+        }
+
         public void ApplyConfidenceThresholdFromSettings()
         {
             // The Settings dialog sets the share threshold; the slider shows it only when the labels are on that scale.
@@ -1278,6 +1293,8 @@ namespace SCPBrowser
             ConfidenceThresholdLabel.Text = profileWithoutScale ? "Unavailable" : ConfidenceThresholds.Format(value, _sliderOnPercentile);
         }
 
+        public event EventHandler ConfidenceLabelsChanged;
+
         private void ApplyConfidenceThreshold(double threshold)
         {
             // The slider's value is the threshold of the scale it shows.
@@ -1285,6 +1302,7 @@ namespace SCPBrowser
             // A view derived from the stored labels: the stored results are never relabelled, so a later, lower threshold
             // shows every cell with its classified type again.
             ShowLabels();
+            ConfidenceLabelsChanged?.Invoke(this, EventArgs.Empty);
 
             var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
             if (selectedItem?.Tag?.ToString() == "CellType")
@@ -1581,8 +1599,9 @@ namespace SCPBrowser
 
             var result = await System.Threading.Tasks.Task.Run(
                 () => KMeansClusteringService.Fit(coords, fitMask, k, seed: 42));
-            if (!ReferenceEquals(database, _databaseService) || !ReferenceEquals(pts, ScatterPlot.DataPoints))
+            if (!ReferenceEquals(database, _databaseService))
                 return;
+            if (!ReferenceEquals(pts, ScatterPlot.DataPoints)) { _kmeansRerunRequested = true; return; }
 
             var runToCluster = new Dictionary<string, int>();
             for (int i = 0; i < n; i++)
@@ -2619,6 +2638,16 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The runs of the data on screen whose shown result the not-in-reference rank flags, marked or Unassigned
+        /// (<see cref="ConfidenceThresholdView.IsMarked"/>).
+        /// </summary>
+        public int NotInReferenceCount() =>
+            _currentData == null || _cellTypePredictions == null
+                ? 0
+                : _currentData.PeptideCountPerFile.Keys.Count(run => _cellTypePredictions.TryGetValue(run, out var prediction)
+                    && ConfidenceThresholdView.IsMarked(prediction));
+
+        /// <summary>
         /// Writes the Peptide/TIC header again after the selection changed in place (a lasso, a legend tick, a clear), so
         /// its selected count stays the pie's. The embedding views state no such count.
         /// </summary>
@@ -2651,7 +2680,9 @@ namespace SCPBrowser
             else if (options.UseCellTypeColoring && _cellTypePredictions != null)
             {
                 var counts = ExplorerCounts();
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({counts.Selected} selected), {counts.WithPredictions} with cell type predictions)";
+                int notInReference = NotInReferenceCount();
+                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({counts.Selected} selected), {counts.WithPredictions} with cell type predictions"
+                    + (notInReference > 0 ? $", {notInReference} unlike the reference)" : ")");
             }
             else if (options.UseBioConditionColoring && _currentData.BiologicalConditionPerFile.Count > 0)
             {
@@ -3130,9 +3161,6 @@ namespace SCPBrowser
 
             // Keep excluded runs grid in sync after any selection change
             UpdateExcludedRunsGrid();
-
-            // Refresh protein coverage list for the new selection
-            RefreshProteinCoverageList();
 
             // Notify MainWindow for BioTessera update
             SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);

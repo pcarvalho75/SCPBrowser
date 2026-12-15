@@ -12,31 +12,6 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class ProteomicsDataConverter
     {
-        public static string[]? GetSubsetEnrichmentBackground(ProteomicsData project,
-            ProteomicsData mappedData, HashSet<string>? selectedRuns, Func<Protein, string?>? resolveGene = null)
-        {
-            var mappedRuns = mappedData.RawFileNames
-                .Where(run => selectedRuns is not { Count: > 0 } || selectedRuns.Contains(run))
-                .ToHashSet(StringComparer.Ordinal);
-            if (project.RawFileNames.All(mappedRuns.Contains))
-                return null;
-
-            return GetProjectEnrichmentGenes(project, resolveGene);
-        }
-
-        public static string[] GetProjectEnrichmentGenes(ProteomicsData project, Func<Protein, string?>? resolveGene = null)
-        {
-            return project.ProteinQuantMatrix.Keys.Select(proteinId =>
-                {
-                    string? gene = GetGeneName(project, proteinId);
-                    return resolveGene == null ? gene : resolveGene(new Protein(proteinId) { GeneName = gene });
-                })
-                .Where(gene => !string.IsNullOrWhiteSpace(gene))
-                .Select(gene => gene!)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-        }
-
         public static IReadOnlyList<RunMetadata> GetRunMetadata(ProteomicsData data,
             IReadOnlyDictionary<string, string> populations, HashSet<string>? selectedRuns = null)
             => CreateRunMetadata(BuildConditionToRunsMap(data, selectedRuns), populations);

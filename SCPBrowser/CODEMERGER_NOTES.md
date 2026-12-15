@@ -144,6 +144,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 
 ### Plots and views
 
+- Never hand BioTessera the project's own proteins as the enrichment background of a subset of runs (any unticked class, plate or cutoff): sample and background are then nearly the same list, nothing is enriched and the map is one grey tile. Set no host background: the map of everything measured is tested against every annotated gene of the species, a comparison (lasso included) against the proteins quantified in both groups.
 - Every class colour map (profile classes and marker classes) must use the one palette, CellTypeClassificationManager.CellTypePalette; a separate fixed list of ten colours repeated from class 11 and included a yellow.
 - In a virtualized list, bind each row's check box to its own item (CellTypeMetadata.IsIncluded) and record a change only when the set really changes, so a recycled row cannot write its state onto another item.
 - When an embedding cannot be computed, draw an empty frame with the reason and return; never fall through to the QC scatter under a PCA or UMAP header. Keep the base exception text and clear stale reasons on each compute.

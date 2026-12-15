@@ -1009,11 +1009,6 @@ namespace SCPBrowser
                 }
 
                 BioTesseraTab.LoadProteins(proteins);
-                var resolveGene = BioTesseraTab.GoDataProvider?.GeneResolver(BioTesseraTab.SelectedTaxonId);
-                var background = hasLasso
-                    ? ProteomicsDataConverter.GetProjectEnrichmentGenes(project, resolveGene)
-                    : ProteomicsDataConverter.GetSubsetEnrichmentBackground(project, data, selectedRuns, resolveGene);
-                BioTesseraTab.SetEnrichmentBackground(background, "SCPBrowser project background");
                 BioTesseraTab.Engine.SetRunMetadata(runs);
                 await BioTesseraTab.GenerateAsync();
             }

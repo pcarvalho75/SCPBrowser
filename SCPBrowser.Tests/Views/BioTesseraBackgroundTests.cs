@@ -56,6 +56,9 @@ public sealed class BioTesseraBackgroundTests : IDisposable
         Assert.Equal(allTerms, subsetTerms);
         Assert.Contains(SpeciesBackground, all);
         Assert.Contains(SpeciesBackground, subset);
+        // The status line counts the runs ticked, not the runs of the condition the map selects by default.
+        Assert.Contains($" tiles covering {LoadProject.Runs} runs in ", all);
+        Assert.Contains($" tiles covering {LoadProject.Runs / 2} runs in ", subset);
     }
 
     [Fact]

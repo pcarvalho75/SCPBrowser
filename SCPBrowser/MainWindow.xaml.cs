@@ -131,6 +131,7 @@ namespace SCPBrowser
             InitializeComponent();
             RegisterProjectReset("Explorer", PeptideTicTab.ResetForNewProject);
             _defaultBioTesseraSettings = BioTesseraTab.CaptureSettings();
+            BioTesseraTab.Engine.HostProgram = ProgramName.WithBuild();
             BioTesseraTab.SettingsChanged += BioTesseraTab_SettingsChanged;
 
             // Migrate settings from previous version after ClickOnce update

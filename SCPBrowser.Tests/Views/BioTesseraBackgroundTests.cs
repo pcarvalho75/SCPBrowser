@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using BioTessera;
 using BioTessera.Core.Enums;
+using BioTessera.Core.Generation;
 using BioTessera.GO;
+using BioTessera.Publication;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Classification;
 using SCPBrowser.Tests.Infrastructure;
@@ -40,16 +42,19 @@ public sealed class BioTesseraBackgroundTests : IDisposable
     [Fact]
     public async Task ASubsetOfTheRunsGivesTheSameTermsAndBackgroundAsAllOfThem()
     {
-        string all = "", subset = "";
+        string all = "", subset = "", methods = "";
         string[] allTerms = [], subsetTerms = [];
+        GenerationResult? last = null;
         await WithProjectAsync(async (window, map) =>
         {
+            map.GenerationCompleted += (_, result) => last = result;
             await DrawMapAsync(window);
             (all, allTerms) = (Status(map), Terms(map));
 
             await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "untickPlate", Plate = LoadProject.SecondPlate });
             await DrawMapAsync(window);
             (subset, subsetTerms) = (Status(map), Terms(map));
+            methods = MethodsText.Create(last!.RunRecord!);
         });
 
         Assert.All(Processes, process => Assert.Contains(process, allTerms));
@@ -59,7 +64,18 @@ public sealed class BioTesseraBackgroundTests : IDisposable
         // The status line counts the runs ticked, not the runs of the condition the map selects by default.
         Assert.Contains($" tiles covering {LoadProject.Runs} runs in ", all);
         Assert.Contains($" tiles covering {LoadProject.Runs / 2} runs in ", subset);
+        // The text for a paper names the runs each display used, counts as the status line does, and the exact build.
+        Assert.Contains($"out of all {LoadProject.Runs / 2} runs.", methods);
+        Assert.Contains("contained 1,500 genes in biological process", methods);
+        Assert.Matches("^BioTessera build [0-9a-f]{7}, in an unreleased SCPBrowser \\(build [0-9a-f]{7}\\), generated the mosaic for Human ", methods);
+        Assert.DoesNotContain(last!.Warnings, warning => warning.Contains("GO"));
     }
+
+    [Theory]
+    [InlineData("1.0.0.22", "^SCPBrowser 1\\.0\\.0\\.22 \\(build [0-9a-f]{7}\\)$")]
+    [InlineData("", "^an unreleased SCPBrowser \\(build [0-9a-f]{7}\\)$")]
+    public void TheProgramNamesItsReleaseAndBuild(string release, string expected) =>
+        Assert.Matches(expected, ProgramName.WithBuild(release));
 
     [Fact]
     public async Task ALassoIsTestedAgainstTheProteinsQuantifiedInBothGroups()

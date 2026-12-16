@@ -173,6 +173,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 
 ### Export and copied output
 
+- Assembly versions are 1.0.0.0 in every build of SCPBrowser and BioTessera; a text meant for a paper names the release (ClickOnce_CurrentVersion, set only in an installed copy) and the commit each build records (BuildIdentity, ProgramName). Build releases from a clean checkout: uncommitted changes are not marked in that commit.
 - A report states the threshold that made the labels it exports, with its scale, taken from the same snapshot that made those labels (ExportPLPControl.Thresholds beside them); printing a saved setting names the wrong threshold once a method has one of its own.
 - Exports that pair predictions with measurements (diagnostics, gene presence) must read the dataset the cells were classified on, not the Explorer's filtered copy, or classified runs print 0 proteins and 0 genes.
 - Print a filter cutoff in report text with invariant exact formatting, never cut to two decimals: the filter compares the full slider value, so a header saying 0.50 hides that 0.504 kept a 0.503 run.

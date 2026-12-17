@@ -283,42 +283,6 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Gets annotation for a protein accession.
-        /// </summary>
-        public async Task<ProteinAnnotation> GetAnnotationAsync(string accession)
-        {
-            if (string.IsNullOrWhiteSpace(accession))
-                return null;
-
-            string firstAccession = accession.Split(';')[0].Trim();
-
-            var results = await QueryAsync(@"
-                SELECT accession, entry_name, protein_name, gene_name, organism, full_header, source
-                FROM protein_annotations WHERE accession = @acc",
-                reader => new ProteinAnnotation
-                {
-                    Accession = reader.IsDBNull(0) ? null : reader.GetString(0),
-                    EntryName = reader.IsDBNull(1) ? null : reader.GetString(1),
-                    ProteinName = reader.IsDBNull(2) ? null : reader.GetString(2),
-                    GeneName = reader.IsDBNull(3) ? null : reader.GetString(3),
-                    Organism = reader.IsDBNull(4) ? null : reader.GetString(4),
-                    FullHeader = reader.IsDBNull(5) ? null : reader.GetString(5),
-                    Source = reader.IsDBNull(6) ? null : reader.GetString(6)
-                },
-                cmd => cmd.Parameters.AddWithValue("@acc", firstAccession));
-
-            return results.FirstOrDefault();
-        }
-
-        /// <summary>
-        /// Gets the count of stored annotations.
-        /// </summary>
-        public async Task<int> GetAnnotationCountAsync()
-        {
-            return await ExecuteScalarAsync<int>("SELECT COUNT(*) FROM protein_annotations");
-        }
-
-        /// <summary>
         /// Loads all annotations into a dictionary for fast lookup.
         /// </summary>
         public async Task<Dictionary<string, ProteinAnnotation>> GetAllAnnotationsAsync()

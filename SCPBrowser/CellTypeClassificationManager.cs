@@ -206,6 +206,10 @@ namespace SCPBrowser
         /// </summary>
         /// <param name="forceRecompute">If true, ignores cached/DB results and recomputes with current key markers</param>
         /// <param name="excludedCellTypes">Cell types to exclude from classification</param>
+        /// <param name="loadedRuns">Every run the open loaded, classified or not (a negative control left out of the
+        /// analysis was loaded). A stored label of a project run outside it belongs to an import that was not loaded,
+        /// its file missing: that label is neither served nor erased, so it is there again when the file is back. Null:
+        /// every stored run counts as loaded.</param>
         public async Task<Dictionary<string, CellTypePredictionResult>> GetOrComputePredictionsAsync(
             ProteomicsData proteomicsData,
             string projectDatabasePath,
@@ -215,10 +219,13 @@ namespace SCPBrowser
             bool forceRecompute = false,
             HashSet<string> excludedCellTypes = null,
             Dictionary<string, double> priorWeights = null,
-            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null,
+            IEnumerable<string> loadedRuns = null)
         {
             if (proteomicsData == null)
                 throw new ArgumentNullException(nameof(proteomicsData));
+            var requestedRuns = new HashSet<string>(proteomicsData.RawFileNames, StringComparer.Ordinal);
+            var loaded = loadedRuns == null ? null : new HashSet<string>(loadedRuns, StringComparer.Ordinal);
 
             // 0. Resolve the active classification method from the project. An explicit setting always wins; with no
             //    setting, a project that ALREADY has classifications keeps the method that produced them (opening it
@@ -247,6 +254,7 @@ namespace SCPBrowser
             // 1. Check if already in memory cache — but ONLY if it was computed for THIS import and the active method.
             if (!forceRecompute && _cachedPredictions != null && _cachedPredictions.Count > 0
                 && _cachedImportId == importId
+                && requestedRuns.SetEquals(_cachedPredictions.Keys)
                 && string.Equals(_cachedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase)
                 // import_id is per-database, so it repeats across projects; without the project path a cache built
                 // for project A would be served for project B's import of the same number.
@@ -270,17 +278,20 @@ namespace SCPBrowser
                 var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
                 var existingPredictions = await cellTypeService.LoadCellTypeClassificationsAsync();
 
-                // Only serve stored rows if they were produced by the ACTIVE method — otherwise a method switch would
-                // silently display the other classifier's results. On a method mismatch, fall through and recompute.
-                string storedMethod = Services.ProjectClassificationMethod.StoredRowMethod(await cellTypeService.GetStoredScorerMethodAsync()) ?? "Standard";
-                bool methodMatches = string.Equals(storedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase);
-
-                if (methodMatches && existingPredictions.Count > 0 && existingPredictions.Count == proteomicsData.TotalRawFiles)
+                // Check the method of each result we would serve, even if the first stored row was not loaded.
+                if (existingPredictions.Count > 0 && StoredLabelsCover(existingPredictions.Keys, requestedRuns, loaded)
+                    && requestedRuns.All(run => string.Equals(
+                        Services.ProjectClassificationMethod.StoredRowMethod(existingPredictions[run].ScorerMethod) ?? "Standard",
+                        ClassificationMethod, StringComparison.OrdinalIgnoreCase)))
                 {
-                    // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
-                    RankAgainstReference(existingPredictions, ReferenceScaleOf(_database));
+                    var served = existingPredictions.Count == requestedRuns.Count
+                        ? existingPredictions
+                        : existingPredictions.Where(kv => requestedRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
-                    _cachedPredictions = existingPredictions;
+                    // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
+                    RankAgainstReference(served, ReferenceScaleOf(_database));
+
+                    _cachedPredictions = served;
                     _cachedImportId = importId;
                     _cachedMethod = ClassificationMethod;
                     _cachedProjectPath = projectDatabasePath;
@@ -311,6 +322,11 @@ namespace SCPBrowser
             var classifier = ClassifierMethods.WithMarkerOptions(_classifier, markerOptions);
             var reference = _database;
             string method = classifier?.MethodName ?? ClassificationMethod;
+            // A method change while an import is missing is refused before the pass, not after it: the missing runs keep
+            // labels of another method, which only a pass over their files can replace (KeptLabels says so).
+            if (loaded != null)
+                KeptLabels(await new CellTypeClassificationService(projectDatabasePath).GetStoredRunMethodsAsync(),
+                    method, proteomicsData.RawFileNames, loaded);
             string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);
             long pass = Interlocked.Increment(ref _passVersion);
             var predictions = await Task.Run(() =>
@@ -333,10 +349,13 @@ namespace SCPBrowser
                 progressReporter?.ReportMessage("Saving classifications to database...");
 
                 var saveCellTypeService = new CellTypeClassificationService(projectDatabasePath);
-                // Always clear before saving: a method switch replaces the other classifier's rows wholesale so the
-                // table never mixes methods (the table is single-method-at-a-time by design).
-                await saveCellTypeService.DeleteAllCellTypeClassificationsAsync();
-                await saveCellTypeService.SaveCellTypeClassificationsAsync(predictions, method, parameters);
+                // One replacement: the labels of unloaded runs are retained (if they used another method, the files are
+                // required before switching), every other stored label goes, and if the save fails the previous labels
+                // stay as they were.
+                var kept = loaded == null
+                    ? new List<string>()
+                    : KeptLabels(await saveCellTypeService.GetStoredRunMethodsAsync(), method, proteomicsData.RawFileNames, loaded);
+                await saveCellTypeService.ReplaceCellTypeClassificationsAsync(predictions, method, parameters, kept);
 
                 // 6. Store in cache (keyed to this project + import + method) and return
                 _cachedPredictions = predictions;
@@ -349,6 +368,45 @@ namespace SCPBrowser
             {
                 _storeGate.Release();
             }
+        }
+
+        /// <summary>
+        /// Whether the stored labels (<paramref name="storedRuns"/>) can be served for a classification of
+        /// <paramref name="passRuns"/>: every run of the pass has one, and every other stored label is of a run the open
+        /// did not load (outside <paramref name="loadedRuns"/>; with null, every stored run counts as loaded). A stored
+        /// label of a loaded run left out of the pass (a negative control, say) is stale, so the runs are classified
+        /// again and that label goes.
+        /// </summary>
+        public static bool StoredLabelsCover(IEnumerable<string> storedRuns, IEnumerable<string> passRuns,
+            IReadOnlySet<string> loadedRuns)
+        {
+            var stored = storedRuns as IReadOnlySet<string> ?? new HashSet<string>(storedRuns, StringComparer.Ordinal);
+            var pass = new HashSet<string>(passRuns, StringComparer.Ordinal);
+            return pass.All(stored.Contains)
+                && stored.All(run => pass.Contains(run) || (loadedRuns != null && !loadedRuns.Contains(run)));
+        }
+
+        /// <summary>
+        /// Why a pass is refused when the runs of a missing import keep labels of another method: the table holds one
+        /// method, and their labels can be replaced only from their files.
+        /// </summary>
+        public const string MissingImportMethodChange =
+            "Some runs whose import file is missing keep labels made with another classification method, so the cells were " +
+            "not classified again and every stored label is kept. Restore the missing import files before changing the classification method.";
+
+        /// <summary>
+        /// Retains labels of unloaded runs. A method change needs those runs available so it can replace all labels.
+        /// </summary>
+        public static List<string> KeptLabels(IEnumerable<KeyValuePair<string, string>> storedMethods, string method,
+            IEnumerable<string> passRuns, IReadOnlySet<string> loadedRuns)
+        {
+            // One pair per stored row: an older project can hold two rows for one run name, and each is checked.
+            var pass = new HashSet<string>(passRuns, StringComparer.Ordinal);
+            var kept = storedMethods.Where(kv => !pass.Contains(kv.Key) && !loadedRuns.Contains(kv.Key)).ToList();
+            if (kept.Any(kv => !string.Equals(Services.ProjectClassificationMethod.StoredRowMethod(kv.Value) ?? "Standard",
+                                             method, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(MissingImportMethodChange);
+            return kept.Select(kv => kv.Key).Distinct(StringComparer.Ordinal).ToList();
         }
 
         /// <summary>

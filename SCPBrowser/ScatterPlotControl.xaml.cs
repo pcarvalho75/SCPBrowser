@@ -1188,8 +1188,8 @@ namespace SCPBrowser
 
             var rawFiles = data.PeptideCountPerFile.Keys.ToList();
 
-            // PCA mode
-            if (options.UsePcaView && StoredPca != null)
+            // PCA mode: PC1 against PC2, so only a PCA with two components (else the frame below says why).
+            if (options.UsePcaView && EmbeddingEngine.ComponentCount(StoredPca) >= 2)
             {
                 var pcaRawFiles = StoredRawFiles ?? rawFiles;
                 DrawPcaChart(data, options, pcaRawFiles, canvasWidth, canvasHeight);

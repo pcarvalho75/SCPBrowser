@@ -479,8 +479,8 @@ namespace SCPBrowser.Services
                 var results = InParallel(cells.Count, i =>
                 {
                     string run = cells[i];
-                    var testRuns = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { run };
-                    var trainMap = labelMap.Where(kv => !string.Equals(kv.Key, run, StringComparison.OrdinalIgnoreCase))
+                    var testRuns = new HashSet<string>(RunIdentity.Comparer) { run };
+                    var trainMap = labelMap.Where(kv => !string.Equals(kv.Key, run, RunIdentity.Comparison))
                                            .ToDictionary(kv => kv.Key, kv => kv.Value);
                     return ScoreCells(cache, trainMap, testRuns, labelMap, -1, -1, options.MinPercentExpressing, options);
                 });
@@ -556,8 +556,8 @@ namespace SCPBrowser.Services
         private static (Dictionary<string, string> train, HashSet<string> test) DrawReference(
             Dictionary<string, List<string>> byClass, int perClass, Random rng)
         {
-            var trainMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var testRuns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var trainMap = new Dictionary<string, string>(RunIdentity.Comparer);
+            var testRuns = new HashSet<string>(RunIdentity.Comparer);
             foreach (var c in byClass)
             {
                 var shuffled = c.Value.OrderBy(_ => rng.Next()).ToList();
@@ -569,7 +569,7 @@ namespace SCPBrowser.Services
 
         private static Dictionary<string, string> BuildLabelMap(ProteomicsData data, HashSet<string> include)
         {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var map = new Dictionary<string, string>(RunIdentity.Comparer);
             foreach (var kv in data.BiologicalConditionPerFile)
             {
                 if (string.IsNullOrWhiteSpace(kv.Value)) continue;
@@ -583,7 +583,7 @@ namespace SCPBrowser.Services
             Dictionary<string, List<string>> byClass, int folds, Random rng)
         {
             var result = new List<HashSet<string>>();
-            for (int i = 0; i < folds; i++) result.Add(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            for (int i = 0; i < folds; i++) result.Add(new HashSet<string>(RunIdentity.Comparer));
 
             // Round-robin each class's shuffled cells across folds → near-equal class balance in every fold.
             foreach (var c in byClass.OrderBy(c => c.Key, StringComparer.Ordinal))
@@ -666,7 +666,7 @@ namespace SCPBrowser.Services
             progress?.Report($"Leave one plate out: {plates.Count} plates...");
             var results = InParallel(plates.Count, i =>
             {
-                var test = new HashSet<string>(labelMap.Keys.Where(r => PlateOf(r) == plates[i]), StringComparer.OrdinalIgnoreCase);
+                var test = new HashSet<string>(labelMap.Keys.Where(r => PlateOf(r) == plates[i]), RunIdentity.Comparer);
                 var train = labelMap.Where(kv => !test.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
                 return ScoreCells(cache, train, test, labelMap, -3, i, options.MinPercentExpressing, options);
             });
@@ -911,13 +911,13 @@ namespace SCPBrowser.Services
             {
                 string left = classes[ci];
                 var kept = labelMap.Where(kv => !string.Equals(kv.Value, left, StringComparison.OrdinalIgnoreCase))
-                                   .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
-                jobs.Add((ci, left, kept, new HashSet<string>(byClass[left], StringComparer.OrdinalIgnoreCase), false));
+                                   .ToDictionary(kv => kv.Key, kv => kv.Value, RunIdentity.Comparer);
+                jobs.Add((ci, left, kept, new HashSet<string>(byClass[left], RunIdentity.Comparer), false));
                 foreach (var run in kept.Keys.OrderBy(r => r, StringComparer.Ordinal))
                 {
-                    var train = kept.Where(kv => !string.Equals(kv.Key, run, StringComparison.OrdinalIgnoreCase))
-                                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
-                    jobs.Add((ci, left, train, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { run }, true));
+                    var train = kept.Where(kv => !string.Equals(kv.Key, run, RunIdentity.Comparison))
+                                    .ToDictionary(kv => kv.Key, kv => kv.Value, RunIdentity.Comparer);
+                    jobs.Add((ci, left, train, new HashSet<string>(RunIdentity.Comparer) { run }, true));
                 }
             }
 
@@ -1005,7 +1005,7 @@ namespace SCPBrowser.Services
             for (int i = 0; i < labels.Count; i++) idx[labels[i]] = i;
 
             report.PredictionsTotal = all.Count;
-            report.EvaluatedCells = all.Select(p => p.RunName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            report.EvaluatedCells = all.Select(p => p.RunName).Distinct(RunIdentity.Comparer).Count();
 
             // Confusion POOLED over every repeat. Using repeat 0 alone would rest claims about the error structure
             // on a handful of errors; pooling uses all of them. It counts predictions (cells x repeats), so the
@@ -1096,7 +1096,7 @@ namespace SCPBrowser.Services
 
             // One leak-free stratified split (fold 0 of a fresh partition) so the reference never sees the test cells.
             var folds = StratifiedFolds(byClass, options.Folds, new Random(options.Seed));
-            var perRunCalls = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            var perRunCalls = new Dictionary<string, List<string>>(RunIdentity.Comparer);
 
             for (int f = 0; f < folds.Count; f++)
             {

@@ -31,9 +31,11 @@ namespace SCPBrowser
             _uniProtService = new UniProtService();
 
             // Display variance explained
-            VarianceText.Text = $"Variance explained: PC1 = {varianceExplained[0]:P1}, PC2 = {varianceExplained[1]:P1}";
+            VarianceText.Text = VarianceLine(varianceExplained, Components(loadings, varianceExplained));
             Pc1Header.Text = $"PC1 Loadings ({varianceExplained[0]:P1})";
-            Pc2Header.Text = $"PC2 Loadings ({varianceExplained[1]:P1})";
+            Pc2Header.Text = Components(loadings, varianceExplained) >= 2
+                ? $"PC2 Loadings ({varianceExplained[1]:P1})"
+                : NoSecondComponent;
 
             UpdateLoadingsDisplay(10);
         }
@@ -46,33 +48,43 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>Said in place of the PC2 loadings when the PCA has one component (two proteins give one).</summary>
+        public const string NoSecondComponent = "No PC2: the PCA has one component";
+
+        /// <summary>The components the loadings can show: as many as both the loadings and the variances hold.</summary>
+        public static int Components(double[,] loadings, double[] varianceExplained) =>
+            Math.Min(loadings?.GetLength(1) ?? 0, varianceExplained?.Length ?? 0);
+
+        /// <summary>The variance explained by PC1 and PC2, or by PC1 alone when there is no second component.</summary>
+        public static string VarianceLine(double[] varianceExplained, int components) => components >= 2
+            ? $"Variance explained: PC1 = {varianceExplained[0]:P1}, PC2 = {varianceExplained[1]:P1}"
+            : $"Variance explained: PC1 = {varianceExplained[0]:P1}; no PC2 (the PCA has one component)";
+
+        /// <summary>
+        /// The <paramref name="topN"/> proteins with the largest absolute loading on <paramref name="component"/> (0 for
+        /// PC1), largest first; empty when the loadings have no such component.
+        /// </summary>
+        public static List<(string Protein, double Loading)> TopLoadings(
+            List<string> proteinNames, double[,] loadings, int component, int topN)
+        {
+            if (loadings == null || proteinNames == null || component >= loadings.GetLength(1))
+                return new List<(string Protein, double Loading)>();
+            var all = new List<(string Protein, double Loading)>();
+            for (int i = 0; i < loadings.GetLength(0); i++)
+                all.Add((proteinNames[i], loadings[i, component]));
+            return all.OrderByDescending(x => Math.Abs(x.Loading)).Take(topN).ToList();
+        }
+
         private void UpdateLoadingsDisplay(int topN)
         {
             if (_loadings == null || _proteinNames == null)
                 return;
 
-            int nProteins = _loadings.GetLength(0);
-
-            // Build list of (protein, loading) for PC1 and PC2
-            var pc1Loadings = new List<(string Protein, double Loading)>();
-            var pc2Loadings = new List<(string Protein, double Loading)>();
-
-            for (int i = 0; i < nProteins; i++)
-            {
-                pc1Loadings.Add((_proteinNames[i], _loadings[i, 0]));
-                pc2Loadings.Add((_proteinNames[i], _loadings[i, 1]));
-            }
-
-            // Sort by absolute value and take top N
-            var topPc1 = pc1Loadings
-                .OrderByDescending(x => Math.Abs(x.Loading))
-                .Take(topN)
-                .ToList();
-
-            var topPc2 = pc2Loadings
-                .OrderByDescending(x => Math.Abs(x.Loading))
-                .Take(topN)
-                .ToList();
+            // The top N of PC1 and of PC2 by absolute loading (none for PC2 when the PCA has one component).
+            var topPc1 = TopLoadings(_proteinNames, _loadings, 0, topN);
+            var topPc2 = Components(_loadings, _varianceExplained) >= 2
+                ? TopLoadings(_proteinNames, _loadings, 1, topN)
+                : new List<(string Protein, double Loading)>();
 
             // Find max absolute loading for scaling bars
             double maxPc1 = topPc1.Count > 0 ? topPc1.Max(x => Math.Abs(x.Loading)) : 1;
@@ -155,27 +167,18 @@ namespace SCPBrowser
         {
             if (TopNComboBox.SelectedItem is ComboBoxItem item && int.TryParse(item.Content.ToString(), out int topN))
             {
+                int components = Components(_loadings, _varianceExplained);
                 var lines = new List<string>
                 {
                     $"PCA Loadings Analysis - Top {topN} proteins",
-                    $"Variance explained: PC1 = {_varianceExplained[0]:P1}, PC2 = {_varianceExplained[1]:P1}",
+                    VarianceLine(_varianceExplained, components),
                     "",
                     "PC1 Loadings:",
                     "Protein\tGene\tLoading\tDescription"
                 };
 
-                int nProteins = _loadings.GetLength(0);
-                var pc1Loadings = new List<(string Protein, double Loading)>();
-                var pc2Loadings = new List<(string Protein, double Loading)>();
-
-                for (int i = 0; i < nProteins; i++)
-                {
-                    pc1Loadings.Add((_proteinNames[i], _loadings[i, 0]));
-                    pc2Loadings.Add((_proteinNames[i], _loadings[i, 1]));
-                }
-
-                var topPc1 = pc1Loadings.OrderByDescending(x => Math.Abs(x.Loading)).Take(topN);
-                var topPc2 = pc2Loadings.OrderByDescending(x => Math.Abs(x.Loading)).Take(topN);
+                var topPc1 = TopLoadings(_proteinNames, _loadings, 0, topN);
+                var topPc2 = components >= 2 ? TopLoadings(_proteinNames, _loadings, 1, topN) : new List<(string Protein, double Loading)>();
 
                 foreach (var p in topPc1)
                 {
@@ -184,7 +187,7 @@ namespace SCPBrowser
                 }
 
                 lines.Add("");
-                lines.Add("PC2 Loadings:");
+                lines.Add(components >= 2 ? "PC2 Loadings:" : NoSecondComponent);
                 lines.Add("Protein\tGene\tLoading\tDescription");
 
                 foreach (var p in topPc2)

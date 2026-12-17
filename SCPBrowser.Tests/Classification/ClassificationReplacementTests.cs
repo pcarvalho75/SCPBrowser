@@ -179,7 +179,7 @@ public sealed class ClassificationReplacementTests
     /// A project of <see cref="Runs"/> runs with per-run protein intensities and gene names, and two marker classes:
     /// "Alpha" on genes 0 to 3, high in the even runs, and "Beta" on genes 4 to 7, high in the odd runs.
     /// </summary>
-    private static async Task<string> MarkerProjectAsync()
+    internal static async Task<string> MarkerProjectAsync()
     {
         string path = Path.Combine(TestData.NewScratchFolder("markerreplace"), "project.db");
         await new ProjectDatabaseService(path).CreateProjectAsync("marker test", "");

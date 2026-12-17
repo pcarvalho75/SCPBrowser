@@ -183,6 +183,19 @@ namespace SCPBrowser.Services
         public string ProteinGroupColumn { get; set; } = string.Empty;
         public string PeptideColumn { get; set; } = string.Empty;
         public string TotalIonCurrentColumn { get; set; } = string.Empty;
+
+        /// <summary>
+        /// The columns of a DIA-NN report that the program reads: Run, Protein.Group, <see cref="DefaultPeptideColumn"/>
+        /// and <see cref="DefaultQuantityColumn"/>. The one mapping of the import, its preview, the project load and the
+        /// parquet reference; a new object each call.
+        /// </summary>
+        public static ColumnMapping CreateDiannDefault() => new ColumnMapping
+        {
+            RawFileColumn = "Run",
+            ProteinGroupColumn = "Protein.Group",
+            PeptideColumn = DefaultPeptideColumn,
+            TotalIonCurrentColumn = DefaultQuantityColumn,
+        };
     }
 
     /// <summary>
@@ -998,7 +1011,7 @@ namespace SCPBrowser.Services
             int? replacedImportId, Func<Task> beforeCommit = null, IProgress<string> progress = null)
         {
             progress?.Report("Loading parquet file...");
-            var data = await LoadParquetFileAsync(parquetPath, ReportColumnMapping());
+            var data = await LoadParquetFileAsync(parquetPath, ColumnMapping.CreateDiannDefault());
             CheckRunsAreTheReports(rawFiles, data, parquetPath);
 
             return await WithConnectionAsync(async connection =>
@@ -1392,15 +1405,6 @@ namespace SCPBrowser.Services
             return await ExecuteScalarAsync<string>(
                 "SELECT file_name FROM parquet_imports ORDER BY import_timestamp DESC LIMIT 1");
         }
-
-        /// <summary>The columns of a DIA-NN report that an import reads.</summary>
-        private static ColumnMapping ReportColumnMapping() => new ColumnMapping
-        {
-            RawFileColumn = "Run",
-            ProteinGroupColumn = "Protein.Group",
-            PeptideColumn = ColumnMapping.DefaultPeptideColumn,
-            TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
-        };
 
         /// <summary>
         /// The protein quantification summary rows of a loaded report for the stored runs <paramref name="rawFiles"/>:

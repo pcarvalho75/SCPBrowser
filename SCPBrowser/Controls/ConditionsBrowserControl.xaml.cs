@@ -1334,10 +1334,13 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>Asks the user to confirm a condition delete, showing what goes and where the backup will be.</summary>
-        private bool ConfirmConditionDelete(string condition, ConditionStats stats, string backupPath, long projectSize)
+        /// <summary>
+        /// Asks the user to confirm a condition delete, showing the project it is deleted from, what goes and where the
+        /// backup will be.
+        /// </summary>
+        private bool ConfirmConditionDelete(string condition, string projectDbPath, ConditionStats stats, string backupPath, long projectSize)
         {
-            var dialog = new DeleteConditionConfirmationDialog(condition, stats, backupPath, projectSize)
+            var dialog = new DeleteConditionConfirmationDialog(condition, projectDbPath, stats, backupPath, projectSize)
             {
                 Owner = Window.GetWindow(this)
             };
@@ -1348,18 +1351,22 @@ namespace SCPBrowser
         /// Deletes <paramref name="condition"/> with everything that hangs on it, from the project the browser shows when
         /// this starts, after a backup of that same project. The database, its service and its path are taken once, here,
         /// and every step uses them: the backup can take minutes, and the browser may be bound to another project by the
-        /// time it ends, which must neither lose the condition nor have it deleted without a backup. From the
-        /// confirmation to the end of the delete the hosting window is held (<see cref="HoldProjectForChange"/>), so no
-        /// project can be opened or closed meanwhile. The view is refreshed and <see cref="ConditionDeleted"/> raised
-        /// only while the browser still shows that project. <paramref name="confirm"/> receives the condition, its
-        /// counts, the backup folder and the project's size, and returns whether to go on.
+        /// time it ends, which must neither lose the condition nor have it deleted without a backup. From here to the end
+        /// of the delete, the confirmation included, the hosting window is held (<see cref="HoldProjectForChange"/>), so
+        /// no project can be opened or closed meanwhile. The view is refreshed and <see cref="ConditionDeleted"/> raised
+        /// only while the browser still shows that project. <paramref name="confirm"/> receives the condition, the
+        /// project's database path, its counts, the backup folder and the project's size, and returns whether to go on.
         /// </summary>
-        public async Task DeleteConditionAsync(string condition, Func<string, ConditionStats, string, long, bool> confirm)
+        public async Task DeleteConditionAsync(string condition, Func<string, string, ConditionStats, string, long, bool> confirm)
         {
             var parquet = _parquetService;
             string databasePath = _databasePath;
             if (parquet == null || string.IsNullOrEmpty(databasePath))
                 return;
+
+            // Held from the start: sizing the project for the confirmation yields too, and the project must not
+            // change before the user has confirmed which one loses the condition.
+            using var hold = HoldProjectForChange?.Invoke();
 
             // Re-fetch stats fresh so the dialog never shows stale numbers.
             var stats = await parquet.GetConditionStatsAsync(condition);
@@ -1381,10 +1388,8 @@ namespace SCPBrowser
             string backupPath = backupService.BuildBackupPath(databasePath, reason);
             long projectSize = await backupService.EstimateProjectSizeAsync(databasePath);
 
-            if (!confirm(condition, stats, backupPath, projectSize))
+            if (!confirm(condition, databasePath, stats, backupPath, projectSize))
                 return;
-
-            using var hold = HoldProjectForChange?.Invoke();
 
             // 1. Backup first. Abort the whole flow if backup fails.
             DeleteConditionButton.IsEnabled = false;

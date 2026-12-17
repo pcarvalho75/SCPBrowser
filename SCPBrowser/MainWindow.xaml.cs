@@ -947,14 +947,14 @@ namespace SCPBrowser
             }
         }
 
-        private void PlateFilterControl_PlateColorChanged(object? sender, PlateColorChangedEventArgs e)
+        private async void PlateFilterControl_PlateColorChanged(object? sender, PlateColorChangedEventArgs e)
         {
             if (!_hasOpenProject) return;
 
 
 
-            // Propagate updated color map to PeptideTicControl and refresh its chart
-            PeptideTicTab.UpdatePlateColors(e.FullColorMap);
+            // Propagate updated color map to PeptideTicControl and refresh its chart (drawn at once; its save ends below)
+            var explorerColoursSaved = PeptideTicTab.UpdatePlateColors(e.FullColorMap);
 
             // Propagate updated color map to histogram/distribution via MainControl
             MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
@@ -965,6 +965,7 @@ namespace SCPBrowser
                 var dataForBarChart = _dataFilterService.PlateFilteredData ?? _dataFilterService.FilteredData;
                 MainControlTab.UpdateChart(dataForBarChart, _dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
             }
+            await explorerColoursSaved;
         }
 
         private async Task RefreshAllTabsWithFilteredDataAsync()
@@ -1652,7 +1653,7 @@ namespace SCPBrowser
                 // newest acquisition date - typically NOT the late-arriving run imported here - and its Apply
                 // clears that other run's links before writing, discarding existing (possibly hand-made) matches.
                 if (answer == MessageBoxResult.Yes)
-                    OpenReconcileDialog(runId);
+                    await OpenReconcileDialogAsync(runId);
             }
             catch (Exception ex)
             {
@@ -1998,7 +1999,7 @@ namespace SCPBrowser
 
         // ==================== EXISTING MENU HANDLERS ====================
 
-        private void CellViewer_Click(object sender, RoutedEventArgs e)
+        private async void CellViewer_Click(object sender, RoutedEventArgs e)
         {
             if (!_hasOpenProject || _currentProjectPath == null)
             {
@@ -2017,7 +2018,8 @@ namespace SCPBrowser
                 Owner = this,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
-            viewer.Initialize(_currentProjectPath);
+            // The viewer loads its first run while its window opens; the load reports its own failures in the viewer.
+            var loading = viewer.Initialize(_currentProjectPath);
             string viewerProject = _currentProjectPath;
             viewer.RunsExcluded += async (s, args) =>
             {
@@ -2029,6 +2031,7 @@ namespace SCPBrowser
             window.Closed += (_, _) => { if (ReferenceEquals(_cellPlateViewerWindow, window)) _cellPlateViewerWindow = null; };
             _cellPlateViewerWindow = window;
             window.Show();
+            await loading;
         }
 
         // The Cell Plate Viewer window open on the current project, if any; it closes when the project goes.
@@ -2042,7 +2045,7 @@ namespace SCPBrowser
             window?.Close();
         }
 
-        private void ReconcileCells_Click(object sender, RoutedEventArgs e)
+        private async void ReconcileCells_Click(object sender, RoutedEventArgs e)
         {
             if (!_hasOpenProject || _currentProjectPath == null)
             {
@@ -2050,7 +2053,7 @@ namespace SCPBrowser
                 return;
             }
 
-            OpenReconcileDialog();
+            await OpenReconcileDialogAsync();
         }
 
         /// <summary>
@@ -2058,11 +2061,13 @@ namespace SCPBrowser
         /// cellenONE import: the dialog otherwise defaults to the newest-acquired run, and its Apply clears the
         /// selected run's links before writing.
         /// </summary>
-        private void OpenReconcileDialog(int? preselectRunId = null)
+        private async Task OpenReconcileDialogAsync(int? preselectRunId = null)
         {
             var dlg = new ReconcileCellsDialog { Owner = this };
-            dlg.Initialize(_currentProjectPath, preselectRunId);
+            // The dialog loads its run while it is shown; the load reports its own failures in the dialog.
+            var loading = dlg.Initialize(_currentProjectPath, preselectRunId);
             dlg.ShowDialog();
+            await loading;
         }
 
         private void GoDatabase_Click(object sender, RoutedEventArgs e)

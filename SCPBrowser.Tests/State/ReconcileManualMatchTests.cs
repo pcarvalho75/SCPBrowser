@@ -65,7 +65,7 @@ public sealed class ReconcileManualMatchTests : IDisposable
     private static async Task<ReconcileCellsDialog> DialogAsync(string projectPath)
     {
         var dialog = new ReconcileCellsDialog();
-        dialog.Initialize(projectPath);
+        await dialog.Initialize(projectPath);
         Assert.True(await LoadProject.UntilAsync(() => dialog.Rows.Count == 2), "The dialog did not load its run.");
         return dialog;
     }

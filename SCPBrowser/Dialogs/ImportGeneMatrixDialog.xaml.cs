@@ -28,7 +28,6 @@ namespace SCPBrowser
         private readonly ObservableCollection<RawFileInfo> _rawFiles = new();
         private readonly ObservableCollection<PlateInfo> _plates = new();
 
-        public bool ImportSuccessful { get; private set; }
 
         public ImportGeneMatrixDialog(ParquetDataService parquetService, PlateService plateService, string projectDirectory)
         {
@@ -142,7 +141,6 @@ namespace SCPBrowser
                 await GeneMatrixImport.ImportAsync(_parquetService, _projectDirectory, _selectedFilePath, _parsedData,
                     _rawFiles.ToList(), plateId);
 
-                ImportSuccessful = true;
                 DialogResult = true;
             }
             catch (Exception ex)

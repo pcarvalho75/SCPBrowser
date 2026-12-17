@@ -184,8 +184,8 @@
                 </Border>
 
                 <Button Grid.Row="0" Grid.Column="2"
+                        x:Name="BrowseButton"
                         Content="Browse..."
-     
                         Click="BrowseFile_Click"
                         Padding="12,6"
                         Height="28"

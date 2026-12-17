@@ -40,6 +40,17 @@ namespace SCPBrowser
         // Distinct protein groups in the previewed file, for the import record (every run of the file is imported).
         private int _previewProteinGroups;
 
+        // The runs of the report the grid shows, as its preview parsed them. Import checks the grid against it.
+        private HashSet<string> _previewRunNames;
+
+        // Counts the picks: a pick whose preview ends after a later pick (or after Import began) publishes nothing.
+        private int _previewGeneration;
+
+        // Tests only: runs once a pick's preview is parsed, before it is published; and inside the import's write,
+        // just before it commits.
+        private Func<string, System.Threading.Tasks.Task> _afterPreviewParsedForTest;
+        private Action _beforeImportCommitForTest;
+
         // The earlier import of the picked file that the user chose to replace, and its runs. Import removes it in the
         // transaction that writes the new import, so it goes only when the new import is completely written; picking a
         // file and closing the dialog never touches it.
@@ -100,7 +111,6 @@ namespace SCPBrowser
         }
 
         public PlateInfo SelectedPlate { get; private set; }
-        public bool ImportSuccessful { get; private set; }
 
         public event PropertyChangedEventHandler PropertyChanged;
 
@@ -171,33 +181,6 @@ namespace SCPBrowser
             }
         }
 
-        private async void LoadPlatesAsync()
-        {
-            try
-            {
-                var plates = await _plateService.GetPlatesAsync().ConfigureAwait(true);
-                Plates.Clear();
-                foreach (var plate in plates)
-                {
-                    Plates.Add(plate);
-                }
-
-                if (Plates.Count > 0)
-                {
-                    PlateComboBox.SelectedIndex = 0;
-                }
-            }
-            catch (Exception ex)
-            {
-
-                ShowMessage(
-                    $"Error loading plates:\n\n{ex.Message}",
-                    "Error",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
-            }
-        }
-
         private async void BrowseFile_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog
@@ -212,8 +195,20 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>
+        /// Takes a picked report: checks it against the project (asking what to do with a file of the same name or the
+        /// same contents), parses its preview, and only when all of that has succeeded publishes the file, the import
+        /// it replaces and its runs in the grid together. A pick overtaken by a later one, or by Import, publishes
+        /// nothing; a pick while Import writes is ignored. A preview that fails clears the file, the replacement and
+        /// the grid, so nothing is left that Import could write under the wrong file.
+        /// </summary>
         private async System.Threading.Tasks.Task ValidateAndLoadParquetFileAsync(string filePath)
         {
+            // Browse is off while Import writes; a pick arriving then would change what the write reads.
+            if (_importing)
+                return;
+            int generation = ++_previewGeneration;
+
             // The import this file would replace. Kept apart until the file is taken, so a pick abandoned half-way
             // leaves the earlier file and the import it replaces as they were.
             int? replacedImportId = null;
@@ -325,6 +320,29 @@ namespace SCPBrowser
                         replacedRunNames = await _parquetService.GetRawFileNamesOfImportAsync(replacedImportId.Value);
                 }
 
+                // The preview is built aside; nothing on screen or in the fields changes until it is whole.
+                ParquetPreview preview;
+                try
+                {
+                    preview = await BuildParquetPreviewAsync(filePath);
+                    if (_afterPreviewParsedForTest != null)
+                        await _afterPreviewParsedForTest(filePath);
+                }
+                catch (Exception previewEx)
+                {
+                    if (generation != _previewGeneration)
+                        return;   // overtaken by a later pick, which says what it needs to
+                    ClearPick();
+                    ShowMessage(
+                        $"Error loading parquet file preview:\n\n{previewEx.Message}",
+                        "Preview Error",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                    return;
+                }
+                if (generation != _previewGeneration || _importing)
+                    return;   // a later pick or Import began meanwhile: this preview is stale
+
                 _selectedParquetPath = filePath;
                 _importTargetPath = expectedPath;
                 _replacedImportId = replacedImportId;
@@ -334,9 +352,8 @@ namespace SCPBrowser
                     _replacedRunNames.UnionWith(replacedRunNames);
                 FilePathTextBox.Text = filePath;
                 FileValidationText.Visibility = Visibility.Collapsed;
+                PublishPreview(preview);
 
-                // Load parquet preview
-                await LoadParquetPreviewAsync(filePath);
                 await RefreshRunNameConflictsAsync();
                 ValidateImportButton();
             }
@@ -418,59 +435,72 @@ namespace SCPBrowser
 
         }
 
-        private async System.Threading.Tasks.Task LoadParquetPreviewAsync(string filePath)
+        /// <summary>A report's preview as one value: its runs for the grid, their names, and its protein groups.</summary>
+        private sealed record ParquetPreview(List<RawFileInfo> Rows, HashSet<string> RunNames, int ProteinGroups);
+
+        /// <summary>Parses <paramref name="filePath"/> into a preview; throws when it cannot be read as a report.</summary>
+        private async System.Threading.Tasks.Task<ParquetPreview> BuildParquetPreviewAsync(string filePath)
         {
-            try
+            var parquetService = new ParquetDataService();
+            var mapping = new ColumnMapping
             {
-                var parquetService = new ParquetDataService();
+                RawFileColumn = "Run",
+                ProteinGroupColumn = "Protein.Group",
+                PeptideColumn = ColumnMapping.DefaultPeptideColumn,
+                TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
+            };
 
-                // Get column names to determine mapping
-                var columns = await parquetService.GetColumnNamesAsync(filePath);
+            // Load data to extract raw file names
+            var data = await parquetService.LoadParquetFileAsync(filePath, mapping);
 
-                var mapping = new ColumnMapping
-                {
-                    RawFileColumn = "Run",
-                    ProteinGroupColumn = "Protein.Group",
-                    PeptideColumn = ColumnMapping.DefaultPeptideColumn,
-                    TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
-                };
-
-                // Load data to extract raw file names
-                var data = await parquetService.LoadParquetFileAsync(filePath, mapping);
-                _previewProteinGroups = data.TotalProteinGroups;
-
-                // Clear and populate raw files
-                RawFiles.Clear();
-                foreach (var rawFileName in data.RawFileNames.OrderBy(x => x))
-                {
-                    RawFiles.Add(new RawFileInfo
-                    {
-                        RawFileName = rawFileName,
-                        BiologicalCondition = "", // User will assign
-                        PlateId = SelectedPlate?.PlateId, // default; each row can be re-pointed in the grid
-                        ProteinCount = data.ProteinCountPerFile.ContainsKey(rawFileName)
-                            ? data.ProteinCountPerFile[rawFileName]
-                            : 0,
-                        PeptideCount = data.PeptideCountPerFile.ContainsKey(rawFileName)
-                            ? data.PeptideCountPerFile[rawFileName]
-                            : 0,
-                        TotalIonCurrent = data.TotalIonCurrentPerFile.ContainsKey(rawFileName)
-                            ? data.TotalIonCurrentPerFile[rawFileName]
-                            : 0.0
-                    });
-                }
-
-                ApplyFilter();
-                ValidateImportButton();
-            }
-            catch (Exception ex)
+            var rows = new List<RawFileInfo>();
+            foreach (var rawFileName in data.RawFileNames.OrderBy(x => x))
             {
-                ShowMessage(
-                    $"Error loading parquet file preview:\n\n{ex.Message}",
-                    "Preview Error",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                rows.Add(new RawFileInfo
+                {
+                    RawFileName = rawFileName,
+                    BiologicalCondition = "", // User will assign
+                    PlateId = SelectedPlate?.PlateId, // default; each row can be re-pointed in the grid
+                    ProteinCount = data.ProteinCountPerFile.ContainsKey(rawFileName)
+                        ? data.ProteinCountPerFile[rawFileName]
+                        : 0,
+                    PeptideCount = data.PeptideCountPerFile.ContainsKey(rawFileName)
+                        ? data.PeptideCountPerFile[rawFileName]
+                        : 0,
+                    TotalIonCurrent = data.TotalIonCurrentPerFile.ContainsKey(rawFileName)
+                        ? data.TotalIonCurrentPerFile[rawFileName]
+                        : 0.0
+                });
             }
+            return new ParquetPreview(rows, new HashSet<string>(data.RawFileNames, StringComparer.Ordinal), data.TotalProteinGroups);
+        }
+
+        /// <summary>Puts a preview's runs in the grid and remembers its run set and protein groups.</summary>
+        private void PublishPreview(ParquetPreview preview)
+        {
+            _previewProteinGroups = preview.ProteinGroups;
+            _previewRunNames = preview.RunNames;
+            RawFiles.Clear();
+            foreach (var row in preview.Rows)
+                RawFiles.Add(row);
+            ApplyFilter();
+        }
+
+        /// <summary>Forgets the picked file: its path, the import it would replace, its preview and the grid.</summary>
+        private void ClearPick()
+        {
+            _selectedParquetPath = null;
+            _importTargetPath = null;
+            _replacedImportId = null;
+            _replacedImportName = null;
+            _replacedRunNames.Clear();
+            _previewRunNames = null;
+            _previewProteinGroups = 0;
+            _conflictingRunNames.Clear();
+            FilePathTextBox.Text = string.Empty;
+            RawFiles.Clear();
+            ApplyFilter();
+            ValidateImportButton();
         }
 
         // Plate creation moved to the dedicated "Import Plate Metadata" entry on the Import menu;
@@ -867,6 +897,16 @@ namespace SCPBrowser
 
         private async void Import_Click(object sender, RoutedEventArgs e)
         {
+            if (await ImportAsync())
+                DialogResult = true;
+        }
+
+        /// <summary>
+        /// The import the Import button runs: checks every run has a condition and a plate, then writes the import with
+        /// the file, Browse, the plate and the grid off. True when the import is written.
+        /// </summary>
+        private async System.Threading.Tasks.Task<bool> ImportAsync()
+        {
             // Hoisted above the try: several branches leave the method early from inside it, and the
             // finally has to be able to put the title and cursor back on every one of those paths.
             // Previously an early return left the window reading "Importing... Please wait" forever.
@@ -903,7 +943,7 @@ namespace SCPBrowser
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
 
-                    return; // Block the import
+                    return false; // Block the import
                 }
 
                 // Every raw_files row needs a plate: the column is declared NOT NULL, and the plate is
@@ -921,7 +961,7 @@ namespace SCPBrowser
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
 
-                    return; // Block the import
+                    return false; // Block the import
                 }
 
                 // Get unique conditions
@@ -940,9 +980,12 @@ namespace SCPBrowser
                     }
                 }
 
-                // Disable UI during import
+                // Disable UI during import. A preview still being parsed is dropped, and Browse is off, so nothing can
+                // change the file, the replacement or the runs while they are written.
                 _importing = true;
+                _previewGeneration++;
                 ImportButton.IsEnabled = false;
+                BrowseButton.IsEnabled = false;
                 PlateComboBox.IsEnabled = false;
                 RawFilesDataGrid.IsEnabled = false;
                 this.Cursor = System.Windows.Input.Cursors.Wait;
@@ -952,11 +995,10 @@ namespace SCPBrowser
 
                 // Writes the import, or undoes what it wrote and says why; nothing is left half-written either way.
                 if (!await WriteImportAsync())
-                    return;
+                    return false;
 
-                ImportSuccessful = true;
                 _importing = false; // the write is done; closing is allowed again
-                DialogResult = true;
+                return true;
             }
             catch (Exception ex)
             {
@@ -975,10 +1017,12 @@ namespace SCPBrowser
                 // so no exit route can leave the dialog stuck showing "Importing... Please wait".
                 this.Title = originalTitle;
                 this.Cursor = System.Windows.Input.Cursors.Arrow;
+                BrowseButton.IsEnabled = true;
                 PlateComboBox.IsEnabled = true;
                 RawFilesDataGrid.IsEnabled = true;
                 ValidateImportButton();
             }
+            return false;
         }
 
         /// <summary>
@@ -1007,6 +1051,19 @@ namespace SCPBrowser
 
             try
             {
+                // The grid must hold exactly the runs of the report it was parsed from: those are what the write reads.
+                var gridRuns = RawFiles.Select(rf => rf.RawFileName).ToList();
+                if (_previewRunNames == null || gridRuns.Count != _previewRunNames.Count || !_previewRunNames.SetEquals(gridRuns))
+                {
+                    ShowMessage(
+                        "The list of runs no longer matches the report it was read from. Nothing was written.\n\n" +
+                        "Pick the file again with Browse.",
+                        "Runs Do Not Match The Report",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    return false;
+                }
+
                 string fileHash = await System.Threading.Tasks.Task.Run(
                     () => _parquetService.CalculateFileHash(source));
 
@@ -1101,6 +1158,7 @@ namespace SCPBrowser
                 await _parquetService.WriteImportAsync(importInfo, RawFiles.ToList(), readFrom, _replacedImportId,
                     beforeCommit: () =>
                     {
+                        _beforeImportCommitForTest?.Invoke();
                         if (staged != null)
                         {
                             if (File.Exists(target))

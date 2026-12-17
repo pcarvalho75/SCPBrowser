@@ -414,9 +414,7 @@ namespace SCPBrowser.Services
                     thr[kv.Key] = double.NegativeInfinity; // sparse / specific marker → trust detection, no rank-cut
                     continue;
                 }
-                var s = kv.Value; s.Sort();
-                int idx = (int)Math.Floor((1.0 - topFraction) * (s.Count - 1));
-                thr[kv.Key] = s[Math.Clamp(idx, 0, s.Count - 1)];
+                thr[kv.Key] = TopFractionCut(kv.Value, topFraction);
             }
             var result = new Dictionary<string, HashSet<string>>(levels.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (cell, gl) in levels)
@@ -427,6 +425,21 @@ namespace SCPBrowser.Services
                 result[cell] = hi;
             }
             return result;
+        }
+
+        /// <summary>
+        /// The intensity a cell needs to be in the top <paramref name="topFraction"/> of <paramref name="values"/> (the
+        /// cells expressing a marker): the number of cells kept is that fraction of them rounded up, at least one, and
+        /// every cell tied with the last one kept is kept too, so the cut never splits equal values. With four distinct
+        /// values and 50%, two cells are kept; with two, one. The list is sorted in place.
+        /// </summary>
+        public static double TopFractionCut(List<double> values, double topFraction)
+        {
+            if (values.Count == 0) return double.PositiveInfinity;
+            values.Sort();
+            // A small allowance, so that a fraction meant exactly (0.5 of 4) is not rounded up by floating-point error.
+            int keep = Math.Clamp((int)Math.Ceiling(topFraction * values.Count - 1e-9), 1, values.Count);
+            return values[values.Count - keep];
         }
 
         /// <summary>

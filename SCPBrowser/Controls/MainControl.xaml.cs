@@ -458,10 +458,13 @@ namespace SCPBrowser
                                 + $"runs={_currentData?.RawFileNames.Count ?? 0} proteins={_currentData?.ProteinQuantMatrix.Count ?? 0}";
                 }
 
-                // Populate biological conditions from database if available
+                // The project's runs are the ones its database registers: a run a file still holds after its condition was
+                // deleted (the file is shared with the runs left) reaches neither the analyses, the cards nor the
+                // classification. Then the conditions the database records are put on the runs.
                 if (!string.IsNullOrEmpty(_projectDatabasePath))
                 {
                     var dataServiceWithDb = new ParquetDataService(_projectDatabasePath);
+                    RegisteredRuns.KeepOnly(_currentData, await dataServiceWithDb.GetAllRawFileNamesAsync());
                     await dataServiceWithDb.PopulateBiologicalConditionsAsync(_currentData);
                 }
                 _loadedData = _currentData;

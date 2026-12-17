@@ -401,13 +401,7 @@ namespace SCPBrowser
                 // Stripped.Sequence, so the analysis matrix, the stored quant, and any parquet-derived reference
                 // were three different quantities carrying the same labels - and the profile classifier and the
                 // marker classifier scored cells on different ones.
-                var mapping = new ColumnMapping
-                {
-                    RawFileColumn = "Run",
-                    ProteinGroupColumn = "Protein.Group",
-                    PeptideColumn = ColumnMapping.DefaultPeptideColumn,
-                    TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn,
-                };
+                var mapping = ColumnMapping.CreateDiannDefault();
 
                 if (mainWindow != null)
                 {

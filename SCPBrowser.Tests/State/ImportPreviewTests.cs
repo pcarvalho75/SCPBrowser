@@ -105,12 +105,15 @@ public sealed class ImportPreviewTests : IDisposable
     }
 
     /// <summary>Report a is picked, then a file that is not a report: the pick and the grid are cleared, Import is off.</summary>
-    [Fact]
-    public async Task AFailedPreviewClearsThePickAndTheGrid()
+    [Theory]
+    [InlineData(true, "Preview Error")]
+    [InlineData(false, "Validation Error")]
+    public async Task AFailedPreviewClearsThePickAndTheGrid(bool fileExists, string expectedCaption)
     {
         var (a, _) = await ProjectAsync();
         string broken = Path.Combine(Imports, "broken.parquet");
-        File.WriteAllText(broken, "this is not a parquet file");
+        if (fileExists)
+            File.WriteAllText(broken, "this is not a parquet file");
         List<string> captions = [];
         string? picked = "unset", shownPath = "unset";
         string[] gridBefore = [], gridAfter = [];
@@ -131,7 +134,7 @@ public sealed class ImportPreviewTests : IDisposable
         });
 
         Assert.Equal(["a1", "a2"], gridBefore);
-        Assert.Contains("Preview Error", captions);
+        Assert.Contains(expectedCaption, captions);
         Assert.Null(picked);
         Assert.Equal(string.Empty, shownPath);
         Assert.Empty(gridAfter);
@@ -147,6 +150,7 @@ public sealed class ImportPreviewTests : IDisposable
     {
         var (a, b) = await ProjectAsync();
         bool written = false, browseOnDuringWrite = true, browseOnAfter = false;
+        bool batchConditionOnDuringWrite = true, batchPlateOnDuringWrite = true;
         string? pickedAfter = null;
         string[] gridAfter = [];
 
@@ -160,6 +164,8 @@ public sealed class ImportPreviewTests : IDisposable
             typeof(ImportParquetDialog).GetField("_beforeImportCommitForTest", Private)!.SetValue(dialog, new Action(() =>
             {
                 browseOnDuringWrite = ((Button)dialog.FindName("BrowseButton")).IsEnabled;
+                batchConditionOnDuringWrite = ((ComboBox)dialog.FindName("BatchConditionComboBox")).IsEnabled;
+                batchPlateOnDuringWrite = ((ComboBox)dialog.FindName("BatchPlateComboBox")).IsEnabled;
                 lateBrowse = PickAsync(dialog, b);
             }));
             written = await (Task<bool>)typeof(ImportParquetDialog).GetMethod("ImportAsync", Private)!.Invoke(dialog, [])!;
@@ -174,6 +180,8 @@ public sealed class ImportPreviewTests : IDisposable
 
         Assert.True(written);
         Assert.False(browseOnDuringWrite);
+        Assert.False(batchConditionOnDuringWrite);
+        Assert.False(batchPlateOnDuringWrite);
         Assert.True(browseOnAfter);
         Assert.Equal(a, pickedAfter);
         Assert.Equal(["a1", "a2"], gridAfter);
@@ -204,6 +212,52 @@ public sealed class ImportPreviewTests : IDisposable
         Assert.Contains("a.parquet", refused.Message);
         Assert.Empty(StoredRuns());
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM parquet_imports"));
+    }
+
+    [Fact]
+    public async Task AReportRegeneratedWithTheSameRunsRequiresANewPreview()
+    {
+        var (a, _) = await ProjectAsync();
+        await Sta.RunAsync(async () =>
+        {
+            var (dialog, captions) = await DialogAsync();
+            await PickAsync(dialog, a);
+            foreach (var run in dialog.RawFiles)
+                run.BiologicalCondition = "A";
+
+            await SyntheticReport.WriteAsync(a,
+                [new("a1", "P2", "PEPTIDEB", 100), new("a2", "P1", "PEPTIDEA", 200)]);
+            bool written = await (Task<bool>)typeof(ImportParquetDialog).GetMethod("ImportAsync", Private)!.Invoke(dialog, [])!;
+
+            Assert.False(written);
+            Assert.Contains("Report Changed", captions);
+            Assert.Empty(GridRuns(dialog));
+            dialog.Close();
+        });
+        SqlitePools.Release(ProjectPath);
+        Assert.Empty(StoredRuns());
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM parquet_imports"));
+    }
+
+    [Fact]
+    public async Task APreviewThatFailsAfterCloseDoesNotShowAMessage()
+    {
+        var (a, _) = await ProjectAsync();
+        await Sta.RunAsync(async () =>
+        {
+            var (dialog, captions) = await DialogAsync();
+            typeof(ImportParquetDialog).GetField("_afterPreviewParsedForTest", Private)!.SetValue(dialog,
+                new Func<string, Task>(_ =>
+                {
+                    dialog.Close();
+                    return Task.FromException(new IOException("Late preview error"));
+                }));
+
+            await PickAsync(dialog, a);
+
+            Assert.Empty(captions);
+            Assert.Empty(GridRuns(dialog));
+        });
     }
 
     private string[] StoredRuns()

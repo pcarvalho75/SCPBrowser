@@ -21,6 +21,7 @@ namespace SCPBrowser
         // The report picked (read for the preview and the checks) and where the project keeps it, imports/<name>. The
         // two differ for a file picked outside the imports folder: it is copied there by Import, never at pick time.
         private string _selectedParquetPath;
+        private string _previewFileHash;
         private string _importTargetPath;
         private string _currentFilter = string.Empty;
 
@@ -45,6 +46,8 @@ namespace SCPBrowser
 
         // Counts the picks: a pick whose preview ends after a later pick (or after Import began) publishes nothing.
         private int _previewGeneration;
+
+        private bool IsCurrentPick(int generation) => generation == _previewGeneration && !_importing;
 
         // Tests only: runs once a pick's preview is parsed, before it is published; and inside the import's write,
         // just before it commits.
@@ -272,6 +275,9 @@ namespace SCPBrowser
                             MessageBoxButton.YesNo,
                             MessageBoxImage.Question);
 
+                        if (!IsCurrentPick(generation))
+                            return;
+
                         // Yes: Import copies the file there; until then it is read from where it is.
                         if (result != MessageBoxResult.Yes)
                         {
@@ -288,6 +294,11 @@ namespace SCPBrowser
                 // name check is kept as a fallback for rows written before hashes were recorded.
                 // Off the UI thread: a DIA-NN report is large enough that hashing it inline would
                 // freeze the dialog while the user is still just picking a file.
+                if (!IsCurrentPick(generation))
+                    return;
+
+                // Keep the checked file stable until the preview has been parsed.
+                using var previewSource = await System.Threading.Tasks.Task.Run(() => File.OpenRead(filePath));
                 string fileHash = await System.Threading.Tasks.Task.Run(
                     () => _parquetService.CalculateFileHash(filePath));
                 string existingImportName = await _parquetService.GetImportedFileNameByHashAsync(fileHash);
@@ -295,6 +306,9 @@ namespace SCPBrowser
                 {
                     existingImportName = fileName;
                 }
+
+                if (!IsCurrentPick(generation))
+                    return;
 
                 if (existingImportName != null)
                 {
@@ -310,7 +324,7 @@ namespace SCPBrowser
                         MessageBoxButton.YesNo,
                         MessageBoxImage.Warning);
 
-                    if (result != MessageBoxResult.Yes)
+                    if (result != MessageBoxResult.Yes || !IsCurrentPick(generation))
                         return;
 
                     // Remembered, not deleted: Import removes it just before writing the new rows.
@@ -321,16 +335,23 @@ namespace SCPBrowser
                 }
 
                 // The preview is built aside; nothing on screen or in the fields changes until it is whole.
+                if (!IsCurrentPick(generation))
+                    return;
+
                 ParquetPreview preview;
+                List<string> conflicts;
                 try
                 {
                     preview = await BuildParquetPreviewAsync(filePath);
                     if (_afterPreviewParsedForTest != null)
                         await _afterPreviewParsedForTest(filePath);
+                    if (!IsCurrentPick(generation))
+                        return;
+                    conflicts = await FindRunNameConflictsAsync(preview.Rows, replacedImportId);
                 }
                 catch (Exception previewEx)
                 {
-                    if (generation != _previewGeneration)
+                    if (!IsCurrentPick(generation))
                         return;   // overtaken by a later pick, which says what it needs to
                     ClearPick();
                     ShowMessage(
@@ -340,10 +361,11 @@ namespace SCPBrowser
                         MessageBoxImage.Error);
                     return;
                 }
-                if (generation != _previewGeneration || _importing)
+                if (!IsCurrentPick(generation))
                     return;   // a later pick or Import began meanwhile: this preview is stale
 
                 _selectedParquetPath = filePath;
+                _previewFileHash = fileHash;
                 _importTargetPath = expectedPath;
                 _replacedImportId = replacedImportId;
                 _replacedImportName = replacedImportName;
@@ -352,13 +374,16 @@ namespace SCPBrowser
                     _replacedRunNames.UnionWith(replacedRunNames);
                 FilePathTextBox.Text = filePath;
                 FileValidationText.Visibility = Visibility.Collapsed;
+                _conflictingRunNames.Clear();
+                _conflictingRunNames.AddRange(conflicts);
                 PublishPreview(preview);
-
-                await RefreshRunNameConflictsAsync();
                 ValidateImportButton();
             }
             catch (IOException ioEx) when (ioEx.Message.Contains("already exists"))
             {
+                if (!IsCurrentPick(generation))
+                    return;
+                ClearPick();
                 ShowMessage(
                     $"Error: A file with the same name already exists in the imports folder.\n\n{ioEx.Message}",
                     "File Already Exists",
@@ -367,6 +392,9 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                if (!IsCurrentPick(generation))
+                    return;
+                ClearPick();
                 ShowMessage(
                     $"Error validating file:\n\n{ex.Message}",
                     "Validation Error",
@@ -490,6 +518,7 @@ namespace SCPBrowser
         private void ClearPick()
         {
             _selectedParquetPath = null;
+            _previewFileHash = null;
             _importTargetPath = null;
             _replacedImportId = null;
             _replacedImportName = null;
@@ -498,6 +527,7 @@ namespace SCPBrowser
             _previewProteinGroups = 0;
             _conflictingRunNames.Clear();
             FilePathTextBox.Text = string.Empty;
+            FileValidationText.Visibility = Visibility.Collapsed;
             RawFiles.Clear();
             ApplyFilter();
             ValidateImportButton();
@@ -530,26 +560,15 @@ namespace SCPBrowser
         /// such a run creates a second row with the same name, which the project-load pipeline cannot
         /// resolve to one cell.
         /// </summary>
-        private async System.Threading.Tasks.Task RefreshRunNameConflictsAsync()
+        private async System.Threading.Tasks.Task<List<string>> FindRunNameConflictsAsync(
+            IEnumerable<RawFileInfo> rows, int? replacedImportId)
         {
-            _conflictingRunNames.Clear();
+            // The runs of the import this one replaces are removed before the write.
+            var otherImportsNames = replacedImportId.HasValue
+                ? await _parquetService.GetAllRawFileNamesAsync(exceptImportId: replacedImportId.Value)
+                : await _parquetService.GetAllRawFileNamesAsync();
 
-            if (RawFiles == null || RawFiles.Count == 0)
-                return;
-
-            var existingNames = await _parquetService.GetAllRawFileNamesAsync();
-
-            // The runs of the import this one replaces are removed before the write, so they are no clash. A run
-            // name the earlier import shares with another import still is.
-            var otherImportsNames = _replacedImportId.HasValue
-                ? await _parquetService.GetAllRawFileNamesAsync(exceptImportId: _replacedImportId.Value)
-                : existingNames;
-
-            foreach (var rawFile in RawFiles)
-            {
-                if (otherImportsNames.Contains(rawFile.RawFileName))
-                    _conflictingRunNames.Add(rawFile.RawFileName);
-            }
+            return rows.Select(row => row.RawFileName).Where(otherImportsNames.Contains).ToList();
         }
 
         private void FilterTextBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -701,7 +720,9 @@ namespace SCPBrowser
 
             // Show preview
 
-            if (ShowBatchAssignmentPreview(filteredList, selectedCondition))
+            var runNames = _previewRunNames;
+            if (ShowBatchAssignmentPreview(filteredList, selectedCondition) &&
+                ReferenceEquals(runNames, _previewRunNames) && !_importing)
             {
 
                 int assignmentCount = 0;
@@ -772,13 +793,14 @@ namespace SCPBrowser
                 return;
             }
 
+            var runNames = _previewRunNames;
             var confirm = ShowMessage(
                 $"Assign plate '{selectedPlate.PlateName}' to the {filteredList.Count} run(s) currently shown?",
                 "Preview Batch Assignment",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
 
-            if (confirm != MessageBoxResult.Yes)
+            if (confirm != MessageBoxResult.Yes || !ReferenceEquals(runNames, _previewRunNames) || _importing)
                 return;
 
             foreach (var rawFile in filteredList)
@@ -986,6 +1008,7 @@ namespace SCPBrowser
                 _previewGeneration++;
                 ImportButton.IsEnabled = false;
                 BrowseButton.IsEnabled = false;
+                BatchAssignmentControls.IsEnabled = false;
                 PlateComboBox.IsEnabled = false;
                 RawFilesDataGrid.IsEnabled = false;
                 this.Cursor = System.Windows.Input.Cursors.Wait;
@@ -1018,6 +1041,7 @@ namespace SCPBrowser
                 this.Title = originalTitle;
                 this.Cursor = System.Windows.Input.Cursors.Arrow;
                 BrowseButton.IsEnabled = true;
+                BatchAssignmentControls.IsEnabled = true;
                 PlateComboBox.IsEnabled = true;
                 RawFilesDataGrid.IsEnabled = true;
                 ValidateImportButton();
@@ -1064,8 +1088,20 @@ namespace SCPBrowser
                     return false;
                 }
 
+                // The quantities and their displayed QC values must come from the same version of the report.
+                using var importSource = await System.Threading.Tasks.Task.Run(() => File.OpenRead(source));
                 string fileHash = await System.Threading.Tasks.Task.Run(
                     () => _parquetService.CalculateFileHash(source));
+                if (!string.Equals(fileHash, _previewFileHash, StringComparison.Ordinal))
+                {
+                    ClearPick();
+                    ShowMessage(
+                        "The report changed after its preview was loaded. Pick the file again with Browse.",
+                        "Report Changed",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    return false;
+                }
 
                 // Re-check identity against the database immediately before writing. The checks in
                 // ValidateAndLoadParquetFileAsync ran when the file was picked, and nothing in the schema
@@ -1086,7 +1122,8 @@ namespace SCPBrowser
                     return false;
                 }
 
-                await RefreshRunNameConflictsAsync();
+                _conflictingRunNames.Clear();
+                _conflictingRunNames.AddRange(await FindRunNameConflictsAsync(RawFiles, _replacedImportId));
                 if (_conflictingRunNames.Count > 0)
                 {
                     ShowMessage(
@@ -1207,11 +1244,7 @@ namespace SCPBrowser
                     // one is checked against what the project holds now.
                     outcome = "Nothing was imported and the project is unchanged. Pick the file again to see what the " +
                               "project now holds.";
-                    _selectedParquetPath = null;
-                    FilePathTextBox.Text = string.Empty;
-                    _replacedImportId = null;
-                    _replacedImportName = null;
-                    _replacedRunNames.Clear();
+                    ClearPick();
                 }
                 else if (fileRestored)
                 {
@@ -1270,6 +1303,8 @@ namespace SCPBrowser
             }
 
             base.OnClosing(e);
+            if (!e.Cancel)
+                _previewGeneration++;
         }
 
         protected void OnPropertyChanged(string propertyName)

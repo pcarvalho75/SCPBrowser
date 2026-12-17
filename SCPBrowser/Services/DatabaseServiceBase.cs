@@ -115,5 +115,37 @@ namespace SCPBrowser.Services
                 return await action(connection);
             }
         }
+
+        /// <summary>
+        /// The column names of <paramref name="table"/> on <paramref name="connection"/>, compared without case as SQLite
+        /// compares them; empty when the table does not exist. An error reading the schema reaches the caller.
+        /// </summary>
+        protected static async Task<HashSet<string>> TableColumnsAsync(SqliteConnection connection, string table)
+        {
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using var command = connection.CreateCommand();
+            command.CommandText = $"PRAGMA table_info({table})";
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                columns.Add(reader.GetString(1));
+            return columns;
+        }
+
+        /// <summary>
+        /// Adds <paramref name="column"/>, declared as <paramref name="declaration"/> (for example "REAL" or
+        /// "INTEGER NOT NULL DEFAULT 1"), to <paramref name="table"/> when the table does not have it; a table that has it
+        /// is left alone and nothing is written. The schema is read first, so a failure (a read-only or locked database,
+        /// a full disk) is never taken for a column that is already there: it reaches the caller. Returns whether the
+        /// column was added.
+        /// </summary>
+        protected static async Task<bool> EnsureColumnAsync(SqliteConnection connection, string table, string column, string declaration)
+        {
+            if ((await TableColumnsAsync(connection, table)).Contains(column))
+                return false;
+            using var alter = connection.CreateCommand();
+            alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {declaration}";
+            await alter.ExecuteNonQueryAsync();
+            return true;
+        }
     }
 }

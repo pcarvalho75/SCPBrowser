@@ -1305,10 +1305,7 @@ namespace SCPBrowser
 
         private static string WrapReportInHtml(string reportText)
         {
-            string escaped = (reportText ?? "")
-                .Replace("&", "&amp;")
-                .Replace("<", "&lt;")
-                .Replace(">", "&gt;");
+            string escaped = TextEscape.Markup(reportText);
 
             var sb = new StringBuilder();
             sb.AppendLine("<!DOCTYPE html>");

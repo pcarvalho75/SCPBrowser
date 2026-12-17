@@ -343,7 +343,7 @@ internal static class Program
             var rf = runs[i];
             var m = meta[rf];
             w.WriteLine(string.Join(",",
-                Csv(rf), Csv(m.Condition), Csv(m.Plate), Csv(m.CellType),
+                TextEscape.CsvField(rf), TextEscape.CsvField(m.Condition), TextEscape.CsvField(m.Plate), TextEscape.CsvField(m.CellType),
                 (data.ProteinCountPerFile.TryGetValue(rf, out int pc) ? pc : 0).ToString(Inv),
                 (data.PeptideCountPerFile.TryGetValue(rf, out int pe) ? pe : 0).ToString(Inv),
                 e[i][0].ToString("R", Inv), e[i][1].ToString("R", Inv)));
@@ -360,7 +360,7 @@ internal static class Program
         w.WriteLine("run," + string.Join(",", Enumerable.Range(1, components).Select(c => $"pc{c}")));
         w.WriteLine("variance_explained," + string.Join(",", Enumerable.Range(0, components).Select(c => pca.VarianceExplained[c].ToString("R", Inv))));
         for (int i = 0; i < runs.Count; i++)
-            w.WriteLine(Csv(runs[i]) + "," + string.Join(",", Enumerable.Range(0, components).Select(c => pca.Scores[i, c].ToString("R", Inv))));
+            w.WriteLine(TextEscape.CsvField(runs[i]) + "," + string.Join(",", Enumerable.Range(0, components).Select(c => pca.Scores[i, c].ToString("R", Inv))));
     }
 
     // ---------------- project reads ----------------
@@ -430,10 +430,4 @@ internal static class Program
 
     private static double OptDouble(string[] args, string flag, double fallback) =>
         double.TryParse(OptStr(args, flag, null), NumberStyles.Float, Inv, out double v) ? v : fallback;
-
-    private static string Csv(string s)
-    {
-        s ??= "";
-        return s.Contains(',') || s.Contains('"') ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
-    }
 }

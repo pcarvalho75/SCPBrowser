@@ -1213,7 +1213,7 @@ namespace SCPBrowser
                 throw new InvalidOperationException("The Protein Matrix shows no data to export.");
             using var writer = new StreamWriter(path);
             var columnNames = _fullDataTable.Columns.Cast<DataColumn>()
-                .Select(column => EscapeCsvField(column.ColumnName));
+                .Select(column => TextEscape.CsvField(column.ColumnName));
             writer.WriteLine(string.Join(",", columnNames));
 
             foreach (DataRowView rowView in _fullDataTable.DefaultView)
@@ -1227,24 +1227,11 @@ namespace SCPBrowser
                     // cell into two fields and shifts every column right of it. "R" round-trips the
                     // stored value exactly, matching ClassifierEvaluationService.WritePerCellCsv.
                     if (field is double doubleValue)
-                        return EscapeCsvField(doubleValue.ToString("R", CultureInfo.InvariantCulture));
-                    return EscapeCsvField(field.ToString());
+                        return TextEscape.CsvField(doubleValue.ToString("R", CultureInfo.InvariantCulture));
+                    return TextEscape.CsvField(field.ToString());
                 });
                 writer.WriteLine(string.Join(",", fields));
             }
-        }
-
-        private string EscapeCsvField(string field)
-        {
-            if (string.IsNullOrEmpty(field))
-                return string.Empty;
-
-            if (field.Contains(",") || field.Contains("\"") || field.Contains("\n"))
-            {
-                return "\"" + field.Replace("\"", "\"\"") + "\"";
-            }
-
-            return field;
         }
 
         private void ProteinMatrixGrid_LoadingRow(object sender, DataGridRowEventArgs e)

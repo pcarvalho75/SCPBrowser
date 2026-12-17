@@ -233,12 +233,11 @@ namespace SCPBrowser
             if (!CheckStillCurrent())
                 return false;
             var inv = CultureInfo.InvariantCulture;
-            string Q(string s) => s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
             string N(double? v) => v.HasValue ? v.Value.ToString("R", inv) : "";
             var sb = new StringBuilder();
             sb.AppendLine("run,protein,genes,removed,status,intensity,blank_level,run_to_blank,blank_detections,selected_blanks");
             foreach (var r in _rows)
-                sb.AppendLine(string.Join(",", Q(_run), Q(r.Protein), Q(r.Genes), r.Removed ? "yes" : "no", Q(r.Status),
+                sb.AppendLine(string.Join(",", TextEscape.CsvField(_run), TextEscape.CsvField(r.Protein), TextEscape.CsvField(r.Genes), r.Removed ? "yes" : "no", TextEscape.CsvField(r.Status),
                     N(r.Intensity), N(r.BlankLevel), N(r.RunToBlank), r.BlankDetections.ToString(inv), r.SelectedBlanks.ToString(inv)));
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
             return true;

@@ -57,7 +57,7 @@ namespace SCPBrowser.Services
             return $@"<!doctype html>
 <html lang=""en""><head><meta charset=""utf-8"">
 <meta name=""viewport"" content=""width=device-width, initial-scale=1"">
-<title>Classifier cross-validation — {Esc(dataset ?? "SCPBrowser")}</title>
+<title>Classifier cross-validation — {TextEscape.Markup(dataset ?? "SCPBrowser")}</title>
 <style>
   /* Fixed white-background light theme — exported for white-page manuscripts (no dark variant). */
   :root {{
@@ -98,8 +98,8 @@ namespace SCPBrowser.Services
   text {{ font-family: inherit; }}
 </style></head><body><div class=""wrap"">
 <h1>Cell-type classification — cross-validated benchmark</h1>
-<p class=""sub"">{Esc(dataset ?? "")}{(dataset == null ? "" : " · ")}{r.TotalCells} cells · {r.Labels.Count} classes ·
-scorer: {Esc(r.ScorerName)}</p>";
+<p class=""sub"">{TextEscape.Markup(dataset ?? "")}{(dataset == null ? "" : " · ")}{r.TotalCells} cells · {r.Labels.Count} classes ·
+scorer: {TextEscape.Markup(r.ScorerName)}</p>";
         }
 
         private static string HeroStats(ClassifierEvaluationService.Report r)
@@ -124,7 +124,7 @@ scorer: {Esc(r.ScorerName)}</p>";
         }
 
         private static string Tile(string k, string v, string n) =>
-            $@"<div class=""tile""><div class=""k"">{Esc(k)}</div><div class=""v"">{Esc(v)}</div><div class=""n"">{Esc(n)}</div></div>";
+            $@"<div class=""tile""><div class=""k"">{TextEscape.Markup(k)}</div><div class=""v"">{TextEscape.Markup(v)}</div><div class=""n"">{TextEscape.Markup(n)}</div></div>";
 
         // ---- Plain-language summary of the headline result ------------------------------------------------------
 
@@ -144,7 +144,7 @@ scorer: {Esc(r.ScorerName)}</p>";
                             if (r.Confusion[i, j] > worst.v) worst = (i, j, r.Confusion[i, j]);
                         }
                 if (totalErr > 0)
-                    errStory = $"the errors are dominated by <strong>{Esc(r.Labels[worst.i])} → {Esc(r.Labels[worst.j])}</strong> " +
+                    errStory = $"the errors are dominated by <strong>{TextEscape.Markup(r.Labels[worst.i])} → {TextEscape.Markup(r.Labels[worst.j])}</strong> " +
                                $"({worst.v} of {totalErr} misclassifications)";
             }
 
@@ -176,13 +176,13 @@ and how stable each call is to the proteins measured.</div>
 
             sb.Append($@"<text x=""{padL + n * cell / 2}"" y=""22"" text-anchor=""middle"" font-size=""12"" font-weight=""600"" fill=""var(--text-secondary)"">predicted</text>");
             for (int j = 0; j < n; j++)
-                sb.Append($@"<text x=""{padL + j * cell + cell / 2}"" y=""{padT - 10}"" text-anchor=""middle"" font-size=""11.5"" fill=""var(--text-secondary)"">{Esc(r.Labels[j])}</text>");
+                sb.Append($@"<text x=""{padL + j * cell + cell / 2}"" y=""{padT - 10}"" text-anchor=""middle"" font-size=""11.5"" fill=""var(--text-secondary)"">{TextEscape.Markup(r.Labels[j])}</text>");
 
             for (int i = 0; i < n; i++)
             {
                 int rowSum = 0;
                 for (int j = 0; j < n; j++) rowSum += r.Confusion[i, j];
-                sb.Append($@"<text x=""{padL - 12}"" y=""{padT + i * cell + cell / 2 + 4}"" text-anchor=""end"" font-size=""11.5"" fill=""var(--text-secondary)"">{Esc(r.Labels[i])}</text>");
+                sb.Append($@"<text x=""{padL - 12}"" y=""{padT + i * cell + cell / 2 + 4}"" text-anchor=""end"" font-size=""11.5"" fill=""var(--text-secondary)"">{TextEscape.Markup(r.Labels[i])}</text>");
 
                 for (int j = 0; j < n; j++)
                 {
@@ -207,7 +207,7 @@ and how stable each call is to the proteins measured.</div>
                     if (i != j && r.Confusion[i, j] > 0)
                         offDiag.Add($"{r.Labels[i]}→{r.Labels[j]} ({r.Confusion[i, j]})");
             sb.Append($@"<p class=""cap"">{(offDiag.Count == 0 ? "No off-diagonal predictions: every cell was assigned to its true condition."
-                : "Off-diagonal: " + Esc(string.Join(", ", offDiag)) + ".")}</p>");
+                : "Off-diagonal: " + TextEscape.Markup(string.Join(", ", offDiag)) + ".")}</p>");
             sb.Append("</div>");
             return sb.ToString();
         }
@@ -242,14 +242,14 @@ and how stable each call is to the proteins measured.</div>
             int y = padT;
             foreach (var c in cls)
             {
-                sb.Append($@"<text x=""{padL - 12}"" y=""{N(y + rowH * 1.5 + 4)}"" text-anchor=""end"" font-size=""12.5"" font-weight=""600"" fill=""var(--text-primary)"">{Esc(c.Label)}</text>");
+                sb.Append($@"<text x=""{padL - 12}"" y=""{N(y + rowH * 1.5 + 4)}"" text-anchor=""end"" font-size=""12.5"" font-weight=""600"" fill=""var(--text-primary)"">{TextEscape.Markup(c.Label)}</text>");
                 sb.Append(Bar(padL, y, barMax, rowH, c.Precision, S1));
                 sb.Append(Bar(padL, y + rowH, barMax, rowH, c.Recall, S2));
                 sb.Append(Bar(padL, y + rowH * 2, barMax, rowH, c.F1, S3));
                 y += rowH * 3 + groupGap;
             }
             sb.Append("</svg></div>");
-            sb.Append($@"<p class=""cap"">Support: {string.Join(" · ", cls.Select(c => $"{Esc(c.Label)} {c.Support}"))}.</p>");
+            sb.Append($@"<p class=""cap"">Support: {string.Join(" · ", cls.Select(c => $"{TextEscape.Markup(c.Label)} {c.Support}"))}.</p>");
             sb.Append("</div>");
             return sb.ToString();
         }
@@ -299,7 +299,7 @@ and how stable each call is to the proteins measured.</div>
             foreach (var s in stats)
             {
                 bool dead = s.MeanSpread < 0.01;
-                sb.Append($@"<text x=""{padL - 12}"" y=""{y + 21}"" text-anchor=""end"" font-size=""12.5"" font-weight=""600"" fill=""var(--text-primary)"">{Esc(s.Name)}</text>");
+                sb.Append($@"<text x=""{padL - 12}"" y=""{y + 21}"" text-anchor=""end"" font-size=""12.5"" font-weight=""600"" fill=""var(--text-primary)"">{TextEscape.Markup(s.Name)}</text>");
                 sb.Append(Bar(padL, y, barMax, rowH - 4, s.StandaloneAccuracy, dead ? Critical : S1));
                 string tag = dead
                     ? $@"<tspan fill=""{Critical}"" font-weight=""600"">inert</tspan> · spread {N4(s.MeanSpread)}"
@@ -311,7 +311,7 @@ and how stable each call is to the proteins measured.</div>
 
             var deadOnes = stats.Where(s => s.MeanSpread < 0.01).ToList();
             if (deadOnes.Count > 0)
-                sb.Append($@"<p class=""cap"" style=""color:{Critical}"">{Esc(string.Join(", ", deadOnes.Select(d => d.Name)))} is uniform in {deadOnes[0].FlatCells}/{deadOnes[0].TotalCells} cells — it contributes a constant to every class and cannot affect which class wins.</p>");
+                sb.Append($@"<p class=""cap"" style=""color:{Critical}"">{TextEscape.Markup(string.Join(", ", deadOnes.Select(d => d.Name)))} is uniform in {deadOnes[0].FlatCells}/{deadOnes[0].TotalCells} cells — it contributes a constant to every class and cannot affect which class wins.</p>");
             sb.Append(@"<p class=""reads"">How to read: a tall standalone-accuracy bar means the metric classifies well on its own; a near-zero spread means it emits the same value for every class, so it carries no information regardless of its accuracy.</p>");
             sb.Append("</div>");
             return sb.ToString();
@@ -349,7 +349,7 @@ and how stable each call is to the proteins measured.</div>
                 int bw = Math.Max(2, (int)Math.Round(barMax * (c.Accuracy - minAcc) / (1.0 - minAcc)));
                 string fill = c.IsFullSet ? S3 : (c.ChannelCount == 1 ? "#9ec5f4" : S1);
                 string label = c.IsFullSet ? c.Channels + "  (full set)" : c.Channels;
-                sb.Append($@"<text x=""{padL - 10}"" y=""{y + rowH / 2 + 4}"" text-anchor=""end"" font-size=""11"" fill=""var(--text-secondary)"" font-weight=""{(c.IsFullSet ? "700" : "400")}"">{Esc(label)}</text>");
+                sb.Append($@"<text x=""{padL - 10}"" y=""{y + rowH / 2 + 4}"" text-anchor=""end"" font-size=""11"" fill=""var(--text-secondary)"" font-weight=""{(c.IsFullSet ? "700" : "400")}"">{TextEscape.Markup(label)}</text>");
                 sb.Append($@"<rect x=""{padL}"" y=""{y + 3}"" width=""{bw}"" height=""{rowH - 6}"" rx=""3"" fill=""{fill}""/>");
                 sb.Append($@"<text x=""{padL + bw + 7}"" y=""{y + rowH / 2 + 4}"" font-size=""10.5"" fill=""var(--text-secondary)"">{Pct(c.Accuracy, 1)}</text>");
                 y += rowH;
@@ -447,10 +447,10 @@ and how stable each call is to the proteins measured.</div>
             sb.Append("Confidence intervals are Wilson score intervals on independent cells from a single pass — not on the repeats, which re-score the same cells and would understate uncertainty. ");
             if (r.RepeatAccuracies.Count > 1)
                 sb.Append($"Across-repeat spread (fold-partition variability, not sampling uncertainty) was {Pct(r.FoldPartitionSd, 2)}. ");
-            sb.Append($"Scored without key markers, priors or cell-type exclusions, i.e. the unaided classifier. Scorer: {Esc(r.ScorerName)}.");
+            sb.Append($"Scored without key markers, priors or cell-type exclusions, i.e. the unaided classifier. Scorer: {TextEscape.Markup(r.ScorerName)}.");
             if (r.SkippedNGreaterThanN > 0)
                 sb.Append($" {r.SkippedNGreaterThanN} prediction(s) were skipped (detected genes exceeded the reference universe).");
-            foreach (var wn in r.Warnings) sb.Append($"<br><strong>Warning.</strong> {Esc(wn)}");
+            foreach (var wn in r.Warnings) sb.Append($"<br><strong>Warning.</strong> {TextEscape.Markup(wn)}");
             sb.Append("</div>");
             return sb.ToString();
         }
@@ -463,8 +463,5 @@ and how stable each call is to the proteins measured.</div>
         private static string N(double v) => v.ToString("F1", CultureInfo.InvariantCulture);
         private static string N3(double v) => v.ToString("F3", CultureInfo.InvariantCulture);
         private static string N4(double v) => v.ToString("F4", CultureInfo.InvariantCulture);
-
-        private static string Esc(string s) => (s ?? "")
-            .Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
     }
 }

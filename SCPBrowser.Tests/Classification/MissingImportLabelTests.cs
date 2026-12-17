@@ -48,7 +48,7 @@ public sealed class MissingImportLabelTests : IDisposable
     }
 
     /// <summary>A project of <see cref="Runs"/> runs with a two-class reference and its method set, every run classified and stored.</summary>
-    private static async Task<(string Path, ProteomicsData All)> ClassifiedProjectAsync(string method)
+    internal static async Task<(string Path, ProteomicsData All)> ClassifiedProjectAsync(string method)
     {
         var features = Enumerable.Range(0, Genes).Select(TestProjects.Gene).ToList();
         string path = await TestProjects.CreateWithReferenceAsync(TestProjects.Reference(features));

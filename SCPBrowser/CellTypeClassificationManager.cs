@@ -349,12 +349,13 @@ namespace SCPBrowser
                 progressReporter?.ReportMessage("Saving classifications to database...");
 
                 var saveCellTypeService = new CellTypeClassificationService(projectDatabasePath);
-                // Retain the labels of unloaded runs. If they used another method, require the files before switching.
+                // One replacement: the labels of unloaded runs are retained (if they used another method, the files are
+                // required before switching), every other stored label goes, and if the save fails the previous labels
+                // stay as they were.
                 var kept = loaded == null
                     ? new List<string>()
                     : KeptLabels(await saveCellTypeService.GetStoredRunMethodsAsync(), method, proteomicsData.RawFileNames, loaded);
-                await saveCellTypeService.DeleteCellTypeClassificationsExceptAsync(kept);
-                await saveCellTypeService.SaveCellTypeClassificationsAsync(predictions, method, parameters);
+                await saveCellTypeService.ReplaceCellTypeClassificationsAsync(predictions, method, parameters, kept);
 
                 // 6. Store in cache (keyed to this project + import + method) and return
                 _cachedPredictions = predictions;
@@ -396,15 +397,16 @@ namespace SCPBrowser
         /// <summary>
         /// Retains labels of unloaded runs. A method change needs those runs available so it can replace all labels.
         /// </summary>
-        public static List<string> KeptLabels(IReadOnlyDictionary<string, string> storedMethods, string method,
+        public static List<string> KeptLabels(IEnumerable<KeyValuePair<string, string>> storedMethods, string method,
             IEnumerable<string> passRuns, IReadOnlySet<string> loadedRuns)
         {
+            // One pair per stored row: an older project can hold two rows for one run name, and each is checked.
             var pass = new HashSet<string>(passRuns, StringComparer.Ordinal);
             var kept = storedMethods.Where(kv => !pass.Contains(kv.Key) && !loadedRuns.Contains(kv.Key)).ToList();
             if (kept.Any(kv => !string.Equals(Services.ProjectClassificationMethod.StoredRowMethod(kv.Value) ?? "Standard",
                                              method, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException(MissingImportMethodChange);
-            return kept.Select(kv => kv.Key).ToList();
+            return kept.Select(kv => kv.Key).Distinct(StringComparer.Ordinal).ToList();
         }
 
         /// <summary>

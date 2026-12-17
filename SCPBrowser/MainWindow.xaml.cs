@@ -1824,10 +1824,10 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The data the classifier benchmark runs on, and the name its report carries. The cells are those the filters
-        /// keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the Explorer's embedding;
-        /// the proteins are all those the classifier sees, so the analysis data is cut to those runs. The main tab's
-        /// own copy ignored every filter but the plates, so moving a cutoff did not change the benchmark.
+        /// The data the classifier benchmark and the confidence map run on, and the name their reports carry. The cells
+        /// are those the filters keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the
+        /// Explorer's embedding; the proteins are all those the classifier sees, so the analysis data is cut to those
+        /// runs. The main tab's own copy ignored every filter but the plates, so moving a cutoff did not change either.
         /// </summary>
         private (ProteomicsData? Data, string? DatasetName) EvaluationInput()
         {
@@ -1847,20 +1847,39 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The confidence map of the cells the classifier benchmark runs on (<see cref="EvaluationInput"/>), scored with
+        /// the project's classifier and classification settings, and the name its report carries; null when no data is
+        /// loaded. The map once took the main tab's copy, which ignored every filter but the plates, so runs below the
+        /// protein cutoff, above the contaminant ratio or excluded by hand built its reference.
+        /// </summary>
+        private async Task<(Services.ConfidenceMapBuilder.Result Result, string? DatasetName)?> BuildConfidenceMapAsync()
+        {
+            var (data, datasetName) = EvaluationInput();
+            if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
+                return null;
+
+            // The method the classifier uses, so the figure matches what the app actually classifies with.
+            string method = await ProjectClassificationMethodAsync();
+
+            // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
+            // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
+            var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+            var keyMarkers = classification.MarkersToApply;
+            var excludedCellTypes = classification.ExcludedCellTypes;
+            var priorWeights = classification.PriorWeights;
+
+            var result = await System.Threading.Tasks.Task.Run(() =>
+                Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
+            return (result, datasetName);
+        }
+
+        /// <summary>
         /// Generates the Classification Confidence figure (Mode B) for the loaded dataset using the project's
         /// selected classifier, writes a self-contained HTML report + a standalone SVG, and opens the report.
         /// Read-only: builds references in memory, persists nothing.
         /// </summary>
         private async void ConfidenceMap_Click(object sender, RoutedEventArgs e)
         {
-            var data = MainControlTab?.GetCurrentData();
-            if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
-            {
-                MessageBox.Show("Load a project with imported data first.", "Classification Confidence Map",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
             try
             {
                 System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
@@ -1868,21 +1887,18 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Scoring cells and running held-out validation…");
                 LoadingOverlay.Show();
 
-                // The method the classifier uses, so the figure matches what the app actually classifies with.
-                string method = await ProjectClassificationMethodAsync();
-
-                // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
-                // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
-                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
-                var keyMarkers = classification.MarkersToApply;
-                var excludedCellTypes = classification.ExcludedCellTypes;
-                var priorWeights = classification.PriorWeights;
-
-                var result = await System.Threading.Tasks.Task.Run(() =>
-                    Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
+                var map = await BuildConfidenceMapAsync();
 
                 LoadingOverlay.Hide();
                 System.Windows.Input.Mouse.OverrideCursor = null;
+
+                if (map == null)
+                {
+                    MessageBox.Show("Load a project with imported data first.", "Classification Confidence Map",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                var result = map.Value.Result;
 
                 var dlg = new Microsoft.Win32.SaveFileDialog
                 {
@@ -1892,10 +1908,8 @@ namespace SCPBrowser
                 };
                 if (dlg.ShowDialog() != true) return;
 
-                string confidenceNote = MainControlTab.BackgroundRemoval?.ShortNote() ?? string.Empty;
-                string html = Services.ConfidenceMapBuilder.BuildHtml(result,
-                    System.IO.Path.GetFileNameWithoutExtension(_currentProjectPath)
-                    + (confidenceNote.Length > 0 ? " (" + confidenceNote + ")" : ""));
+                // The name carries the cohort and the negative controls, as the benchmark report's does.
+                string html = Services.ConfidenceMapBuilder.BuildHtml(result, map.Value.DatasetName);
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
                 // Sibling standalone SVG of the heatmap for vector editing / PNG conversion.

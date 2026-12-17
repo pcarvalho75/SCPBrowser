@@ -224,6 +224,7 @@ namespace SCPBrowser
         {
             if (proteomicsData == null)
                 throw new ArgumentNullException(nameof(proteomicsData));
+            var requestedRuns = new HashSet<string>(proteomicsData.RawFileNames, StringComparer.Ordinal);
             var loaded = loadedRuns == null ? null : new HashSet<string>(loadedRuns, StringComparer.Ordinal);
 
             // 0. Resolve the active classification method from the project. An explicit setting always wins; with no
@@ -253,6 +254,7 @@ namespace SCPBrowser
             // 1. Check if already in memory cache — but ONLY if it was computed for THIS import and the active method.
             if (!forceRecompute && _cachedPredictions != null && _cachedPredictions.Count > 0
                 && _cachedImportId == importId
+                && requestedRuns.SetEquals(_cachedPredictions.Keys)
                 && string.Equals(_cachedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase)
                 // import_id is per-database, so it repeats across projects; without the project path a cache built
                 // for project A would be served for project B's import of the same number.
@@ -276,19 +278,15 @@ namespace SCPBrowser
                 var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
                 var existingPredictions = await cellTypeService.LoadCellTypeClassificationsAsync();
 
-                // Only serve stored rows if they were produced by the ACTIVE method — otherwise a method switch would
-                // silently display the other classifier's results. On a method mismatch, fall through and recompute.
-                string storedMethod = Services.ProjectClassificationMethod.StoredRowMethod(await cellTypeService.GetStoredScorerMethodAsync()) ?? "Standard";
-                bool methodMatches = string.Equals(storedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase);
-
-                if (methodMatches && existingPredictions.Count > 0
-                    && StoredLabelsCover(existingPredictions.Keys, proteomicsData.RawFileNames, loaded))
+                // Check the method of each result we would serve, even if the first stored row was not loaded.
+                if (existingPredictions.Count > 0 && StoredLabelsCover(existingPredictions.Keys, requestedRuns, loaded)
+                    && requestedRuns.All(run => string.Equals(
+                        Services.ProjectClassificationMethod.StoredRowMethod(existingPredictions[run].ScorerMethod) ?? "Standard",
+                        ClassificationMethod, StringComparison.OrdinalIgnoreCase)))
                 {
-                    // Only the runs being classified are served; the labels of an import that was not loaded stay stored.
-                    var passRuns = new HashSet<string>(proteomicsData.RawFileNames, StringComparer.Ordinal);
-                    var served = existingPredictions.Count == passRuns.Count
+                    var served = existingPredictions.Count == requestedRuns.Count
                         ? existingPredictions
-                        : existingPredictions.Where(kv => passRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                        : existingPredictions.Where(kv => requestedRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
                     // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
                     RankAgainstReference(served, ReferenceScaleOf(_database));
@@ -324,6 +322,11 @@ namespace SCPBrowser
             var classifier = ClassifierMethods.WithMarkerOptions(_classifier, markerOptions);
             var reference = _database;
             string method = classifier?.MethodName ?? ClassificationMethod;
+            // A method change while an import is missing is refused before the pass, not after it: the missing runs keep
+            // labels of another method, which only a pass over their files can replace (KeptLabels says so).
+            if (loaded != null)
+                KeptLabels(await new CellTypeClassificationService(projectDatabasePath).GetStoredRunMethodsAsync(),
+                    method, proteomicsData.RawFileNames, loaded);
             string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);
             long pass = Interlocked.Increment(ref _passVersion);
             var predictions = await Task.Run(() =>
@@ -346,9 +349,7 @@ namespace SCPBrowser
                 progressReporter?.ReportMessage("Saving classifications to database...");
 
                 var saveCellTypeService = new CellTypeClassificationService(projectDatabasePath);
-                // Clear before saving: every stored label goes but the labels this method made for runs the open did not
-                // load (an import whose file is missing). A method switch still replaces the other classifier's rows
-                // wholesale, so the table never mixes methods (it is single-method-at-a-time by design).
+                // Retain the labels of unloaded runs. If they used another method, require the files before switching.
                 var kept = loaded == null
                     ? new List<string>()
                     : KeptLabels(await saveCellTypeService.GetStoredRunMethodsAsync(), method, proteomicsData.RawFileNames, loaded);
@@ -385,20 +386,25 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The stored labels a pass of <paramref name="method"/> over <paramref name="passRuns"/> keeps: those of runs
-        /// the open did not load (outside <paramref name="loadedRuns"/>) that the same method made, so the table still
-        /// holds one method. <paramref name="storedMethods"/> is the method each stored label names, by run.
+        /// Why a pass is refused when the runs of a missing import keep labels of another method: the table holds one
+        /// method, and their labels can be replaced only from their files.
+        /// </summary>
+        public const string MissingImportMethodChange =
+            "Some runs whose import file is missing keep labels made with another classification method, so the cells were " +
+            "not classified again and every stored label is kept. Restore the missing import files before changing the classification method.";
+
+        /// <summary>
+        /// Retains labels of unloaded runs. A method change needs those runs available so it can replace all labels.
         /// </summary>
         public static List<string> KeptLabels(IReadOnlyDictionary<string, string> storedMethods, string method,
             IEnumerable<string> passRuns, IReadOnlySet<string> loadedRuns)
         {
             var pass = new HashSet<string>(passRuns, StringComparer.Ordinal);
-            return storedMethods
-                .Where(kv => !pass.Contains(kv.Key) && !loadedRuns.Contains(kv.Key)
-                             && string.Equals(Services.ProjectClassificationMethod.StoredRowMethod(kv.Value) ?? "Standard", method,
-                                 StringComparison.OrdinalIgnoreCase))
-                .Select(kv => kv.Key)
-                .ToList();
+            var kept = storedMethods.Where(kv => !pass.Contains(kv.Key) && !loadedRuns.Contains(kv.Key)).ToList();
+            if (kept.Any(kv => !string.Equals(Services.ProjectClassificationMethod.StoredRowMethod(kv.Value) ?? "Standard",
+                                             method, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(MissingImportMethodChange);
+            return kept.Select(kv => kv.Key).ToList();
         }
 
         /// <summary>

@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Controls;
 using SCPBrowser.Models;
@@ -124,20 +125,37 @@ public sealed class MissingImportLabelTests : IDisposable
     }
 
     [Fact]
-    public async Task AnotherMethodsLabelsOfAnImportNotLoadedGoSoTheTableHoldsOneMethod()
+    public async Task AMethodChangePreservesAllStoredLabelsWhenAnImportIsMissing()
     {
         var (path, all) = await ClassifiedProjectAsync("Standard");
+        var before = StoredRows(path);
         await new ProjectDatabaseService(path).SetSettingAsync("classification_method", "Quantitative");
         SqlitePools.Release(path);
 
         var manager = new CellTypeClassificationManager();
         await manager.LoadDatabaseAsync(path);
-        await manager.GetOrComputePredictionsAsync(Subset(all, LoadedHalf), path, importId: 1, loadedRuns: LoadedHalf);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            manager.GetOrComputePredictionsAsync(Subset(all, LoadedHalf), path, importId: 1, loadedRuns: LoadedHalf));
         SqlitePools.Release(path);
-        var after = StoredRows(path);
 
-        Assert.Equal(LoadedHalf.Order(), after.Keys.Order());
-        Assert.All(after.Values, row => Assert.Equal("Quantitative", row.Split('|')[1]));
+        Assert.Contains("Restore the missing import files", error.Message);
+        Assert.Equal(before, StoredRows(path));
+    }
+
+    [Fact]
+    public async Task ACacheHitRequiresTheSameRuns()
+    {
+        var (path, all) = await ClassifiedProjectAsync("Standard");
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+        await manager.GetOrComputePredictionsAsync(all, path, importId: 1, loadedRuns: all.RawFileNames);
+
+        var subset = await manager.GetOrComputePredictionsAsync(Subset(all, LoadedHalf), path,
+            importId: 1, loadedRuns: LoadedHalf);
+        SqlitePools.Release(path);
+
+        Assert.Equal(LoadedHalf.Order(), subset.Keys.Order());
+        Assert.Equal(Runs, StoredRows(path).Count);
     }
 
     [Theory]
@@ -168,7 +186,7 @@ public sealed class MissingImportLabelTests : IDisposable
         Assert.False(CellTypeClassificationManager.StoredLabelsCover(["a", "b", "x"], pass, null));
         Assert.True(CellTypeClassificationManager.StoredLabelsCover(["a", "b"], pass, null));
 
-        var methods = new Dictionary<string, string> { ["a"] = "Profile", ["c"] = "Profile", ["x"] = " profile ", ["y"] = "Standard" };
+        var methods = new Dictionary<string, string> { ["a"] = "Profile", ["c"] = "Profile", ["x"] = " profile " };
         Assert.Equal(["x"], CellTypeClassificationManager.KeptLabels(methods, "Profile", pass, loaded));
     }
 
@@ -193,14 +211,27 @@ public sealed class MissingImportOpenTests : IDisposable
         try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    [Fact]
-    public async Task OpeningAProjectWithAMissingImportKeepsTheStoredLabelsOfItsRuns()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpeningAProjectWithAMissingImportKeepsTheStoredLabelsOfItsRuns(bool aLoadedRunNeedsClassification)
     {
         string project = await TwoImportProjectAsync(_folder);
         var first = await OpenAsync(project);
         var stored = MissingImportLabelTests.StoredRows(project);
         Assert.Equal(Runs, stored.Count);
         Assert.Equal(Runs, first.Count);
+
+        if (aLoadedRunNeedsClassification)
+        {
+            using var connection = new SqliteConnection($"Data Source={project};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"DELETE FROM raw_file_cell_type_classifications WHERE raw_file_id =
+                                    (SELECT raw_file_id FROM raw_files WHERE raw_file_name = @run)";
+            command.Parameters.AddWithValue("@run", LoadedHalf[0]);
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
 
         File.Delete(Path.Combine(_folder, "imports", "second.parquet"));
         var second = await OpenAsync(project);
@@ -210,6 +241,7 @@ public sealed class MissingImportOpenTests : IDisposable
             $"{run}: stored {stored[run]}, now {(after.TryGetValue(run, out var now) ? now : "erased")}"));
         Assert.Equal(LoadedHalf.Order(), second.Keys.Order());
         Assert.All(LoadedHalf, run => Assert.Equal(stored[run].Split('|')[0], second[run]));
+        Assert.All(LoadedHalf, run => Assert.Equal(second[run], after[run].Split('|')[0]));
     }
 
     /// <summary>
@@ -255,6 +287,118 @@ public sealed class MissingImportOpenTests : IDisposable
     }
 
     /// <summary>Opens the project in a hidden window and returns the labels the session holds once the open has classified.</summary>
+    private const string Refusal = "Restore the missing import files before changing the classification method.";
+
+    /// <summary>Messages the program recorded (tests show none) since <paramref name="before"/> that carry the refusal.</summary>
+    private static List<AppMessage> Refusals(int before) =>
+        AppMessageBox.RecordedMessages.Skip(before).Where(m => m.Text.Contains(Refusal, StringComparison.Ordinal)).ToList();
+
+    private static string? Setting(string project) =>
+        new ProjectDatabaseService(project).GetSettingAsync(ProjectClassificationMethod.Setting, null).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// A reclassify that would change the method while an import is missing is refused: the user is told why, the
+    /// project's method stays the one its stored labels were made with, every stored label is kept, and the labels
+    /// on screen stay.
+    /// </summary>
+    [Fact]
+    public async Task AReclassifyWithAnotherMethodWhileAnImportIsMissingIsRefusedAndKeepsEverything()
+    {
+        string project = await TwoImportProjectAsync(_folder);
+        await OpenAsync(project);
+        var stored = MissingImportLabelTests.StoredRows(project);
+        string? method = Setting(project);
+        SqlitePools.Release(project);
+        Assert.Equal(ClassifierMethods.Profile, method);
+        File.Delete(Path.Combine(_folder, "imports", "second.parquet"));
+
+        List<AppMessage> refusals = [];
+        Dictionary<string, string> held = new();
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
+                var session = ProjectWindow.Field<ProjectSession>(window, "_session");
+                Assert.True(await LoadProject.UntilAsync(() => session.Predictions is { Count: > 0 }), "the open classified nothing");
+                int before = AppMessageBox.RecordedMessages.Count;
+
+                // What the Project Browser sends when another method is chosen and Reclassify is pressed.
+                typeof(MainWindow).GetMethod("ProjectBrowserDialog_ReclassifyRequested", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(window, [null, new ReclassifyRequestedEventArgs { ApplyKeyMarkers = false, ClassificationMethod = ClassifierMethods.QScore }]);
+                Assert.True(await LoadProject.UntilAsync(() => Refusals(before).Count > 0), "the reclassify ended without saying why");
+                refusals = Refusals(before);
+                held = session.Predictions!.ToDictionary(kv => kv.Key, kv => kv.Value.TopCellType);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+        SqlitePools.Release(project);
+
+        var refusal = Assert.Single(refusals);
+        Assert.True(refusal.IsProblem);
+        Assert.Equal(method, Setting(project));
+        SqlitePools.Release(project);
+        Assert.Equal(stored, MissingImportLabelTests.StoredRows(project));
+        Assert.Equal(LoadedHalf.Order(), held.Keys.Order());
+        Assert.All(LoadedHalf, run => Assert.Equal(stored[run].Split('|')[0], held[run]));
+    }
+
+    /// <summary>
+    /// A project whose method no longer names the labels of a missing import (an earlier version left the setting
+    /// changed when such a pass failed): the open says why in the Explorer's header, and colouring by Cell Type says why
+    /// in a message. Neither classifies, both keep every stored label, and the window carries on.
+    /// </summary>
+    [Fact]
+    public async Task TheOpenAndCellTypeColouringSayWhyAndKeepTheStoredLabels()
+    {
+        string project = await TwoImportProjectAsync(_folder);
+        await OpenAsync(project);
+        var stored = MissingImportLabelTests.StoredRows(project);
+        await new ProjectDatabaseService(project).SetSettingAsync(ProjectClassificationMethod.Setting, ClassifierMethods.QScore);
+        SqlitePools.Release(project);
+        File.Delete(Path.Combine(_folder, "imports", "second.parquet"));
+
+        string? header = null;
+        List<AppMessage> refusals = [], atOpen = [];
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                int opening = AppMessageBox.RecordedMessages.Count;
+                await ProjectWindow.OpenAsync(window, project);
+                var explorer = ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
+                await explorer.WhenChartIdleAsync();
+                Assert.True(await LoadProject.UntilAsync(() => ProjectWindow.Field<string>(explorer, "_classificationFailure") != null),
+                    "the open did not say why it classified nothing");
+                header = ProjectWindow.Field<string>(explorer, "_classificationFailure");
+                atOpen = Refusals(opening);
+
+                // The user colours by condition, then by Cell Type again: with no labels shown, that asks for them.
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "setColour", Mode = "BioCondition" });
+                int before = AppMessageBox.RecordedMessages.Count;
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "setColour", Mode = "CellType" });
+                Assert.True(await LoadProject.UntilAsync(() => Refusals(before).Count > 0), "Cell Type colouring ended without saying why");
+                refusals = Refusals(before);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+        SqlitePools.Release(project);
+
+        Assert.Contains(Refusal, header);
+        Assert.Empty(atOpen);   // the open says it in the header, not in a message
+        Assert.True(Assert.Single(refusals).IsProblem);
+        Assert.Equal(stored, MissingImportLabelTests.StoredRows(project));
+    }
+
     private static async Task<Dictionary<string, string>> OpenAsync(string project)
     {
         Dictionary<string, string> labels = new();

@@ -3416,7 +3416,10 @@ namespace SCPBrowser
         /// <summary>
         /// Shows the labels a marker classification stored for the project's runs: they become the session's predictions
         /// and the Explorer's, coloured by marker class, and Cell Type colouring becomes available. With
-        /// <paramref name="selectCellTypeMode"/> the Explorer turns to it. False when no labels are stored.
+        /// <paramref name="selectCellTypeMode"/> the Explorer turns to it. False when no labels are stored. Labels made
+        /// from another input than the panels' current one (a class or marker switched off, a setting or the data
+        /// changed) are never shown: the cells are classified on the current panels first, and when that stores nothing
+        /// (no class left to score) nothing is shown.
         /// </summary>
         private async Task<bool> ShowStoredMarkerLabelsAsync(bool selectCellTypeMode)
         {
@@ -3425,6 +3428,15 @@ namespace SCPBrowser
 
             int? importId = await session.Parquet.GetMostRecentImportIdAsync();
             if (!importId.HasValue || !IsCurrent(session)) return false;
+
+            var markers = new MarkerClassificationService(session.ReferenceDatabasePath) { BackgroundRemoval = MainControlTab.BackgroundRemoval };
+            if (!await markers.StoredLabelsMatchCurrentInputAsync())
+            {
+                if (!IsCurrent(session)) return false;
+                await markers.ClassifyAndStoreAsync();
+                if (!IsCurrent(session) || !await markers.StoredLabelsMatchCurrentInputAsync()) return false;
+            }
+            if (!IsCurrent(session)) return false;
 
             var predictions = await new CellTypeClassificationService(session.ReferenceDatabasePath)
                 .LoadCellTypeClassificationsAsync();

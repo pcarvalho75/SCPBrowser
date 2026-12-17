@@ -653,6 +653,13 @@ namespace SCPBrowser
         public string TopCellType { get; set; }
         public CellTypeScore TopScore { get; set; }
 
+        /// <summary>
+        /// The fingerprint of what this call was made from (the run's values, the reference, the method and its
+        /// settings; Services.ClassificationInputs). A stored call is served again only for the same fingerprint. Null
+        /// for a call stored before calls carried one, and for the marker panels' calls.
+        /// </summary>
+        public string InputFingerprint { get; set; }
+
         /// <summary>Which classifier produced this result ("Standard" / "Quantitative"). Gates method-specific display
         /// so the redesign — which has no specificity/hypergeometric/coverage — never renders those as fake zeros.</summary>
         public string ScorerMethod { get; set; } = "Standard";

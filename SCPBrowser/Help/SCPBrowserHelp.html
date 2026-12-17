@@ -739,7 +739,9 @@ one you left.</div>
 <h3>K-means</h3>
 <p>Colour by <b>K-means</b> to cluster on the currently displayed axes. The basis (for example
 <code>UMAP axes, k=5</code>) is shown next to the control and stored with the assignments, so a saved
-clustering always records what it was computed on. Clusters are data-driven groupings, not cell-type calls.</p>
+clustering always records what it was computed on. Clusters are data-driven groupings, not cell-type calls.
+Runs excluded by hand or over the contaminant cutoff take no part in the fit; each is then given the nearest of the
+clusters fitted without it. When every run is excluded, no clusters are made and the line next to the control says so.</p>
 
 <!-- ───────────────────────────── GO ───────────────────────────── -->
 <h2 id="go">GO enrichment</h2>

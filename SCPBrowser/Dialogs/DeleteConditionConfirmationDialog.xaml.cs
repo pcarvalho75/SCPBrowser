@@ -15,6 +15,7 @@ namespace SCPBrowser
 
         public DeleteConditionConfirmationDialog(
             string conditionName,
+            string projectDbPath,
             ConditionStats stats,
             string backupDestinationPath,
             long projectSizeBytes)
@@ -23,8 +24,11 @@ namespace SCPBrowser
 
             _conditionName = conditionName ?? string.Empty;
 
+            // The project is named: the delete goes to the project this was asked for, whatever is opened later.
+            string projectFolder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(projectDbPath ?? string.Empty) ?? string.Empty);
             ConditionLine.Text =
-                $"You are about to permanently remove the biological condition '{_conditionName}' and every row of data attached to its raw files.";
+                $"You are about to permanently remove the biological condition '{_conditionName}' from the project " +
+                $"'{projectFolder}' ({projectDbPath}), with every row of data attached to its raw files.";
 
             RawFilesValue.Text = stats.RawFileCount.ToString("N0");
             PlatesValue.Text = stats.PlateCount.ToString("N0");

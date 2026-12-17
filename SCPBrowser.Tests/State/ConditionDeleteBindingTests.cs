@@ -71,15 +71,16 @@ public sealed class ConditionDeleteBindingTests : IDisposable
 
     /// <summary>
     /// A delete of Control starts on project A. When A's backup ends the browser has been opened on project B, which
-    /// has a Control too. A loses Control, B keeps it, only A is backed up, and the window is held from the backup to
-    /// the end of the delete.
+    /// has a Control too. A loses Control, B keeps it, only A is backed up, the confirmation names A, and the window is
+    /// held from before the confirmation to the end of the delete.
     /// </summary>
     [Fact]
     public async Task ADeleteGoesToTheProjectItStartedOnWhenTheBrowserMovesToAnotherDuringTheBackup()
     {
         string a = await SmallProjectAsync("A");
         string b = await SmallProjectAsync("B");
-        int held = 0, heldWhenTheBackupEnded = -1, confirmedRuns = -1;
+        int held = 0, heldWhenTheBackupEnded = -1, heldWhenConfirmAsked = -1, confirmedRuns = -1;
+        string? confirmedProject = null;
 
         await Sta.RunAsync(async () =>
         {
@@ -96,8 +97,10 @@ public sealed class ConditionDeleteBindingTests : IDisposable
                 await browser.LoadDataAsync(b);   // the Project Browser opened on project B meanwhile
             }));
 
-            await browser.DeleteConditionAsync("Control", (_, stats, _, _) =>
+            await browser.DeleteConditionAsync("Control", (_, project, stats, _, _) =>
             {
+                heldWhenConfirmAsked = held;
+                confirmedProject = project;
                 confirmedRuns = stats.RawFileCount;
                 return true;
             });
@@ -106,6 +109,8 @@ public sealed class ConditionDeleteBindingTests : IDisposable
         SqlitePools.Release(b);
 
         Assert.Equal(2, confirmedRuns);
+        Assert.Equal(a, confirmedProject);
+        Assert.Equal(1, heldWhenConfirmAsked);
         Assert.Equal(new Dictionary<string, long> { ["Other"] = 1 }, Conditions(a));
         Assert.Equal(new Dictionary<string, long> { ["Control"] = 2, ["Other"] = 1 }, Conditions(b));
         Assert.Single(Directory.GetDirectories(_folder, "A_backup_*"));

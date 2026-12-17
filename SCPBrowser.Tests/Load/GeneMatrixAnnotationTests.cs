@@ -16,7 +16,7 @@ public sealed class GeneMatrixAnnotationTests
     /// Writes the smallest workbook the reader accepts: one worksheet, text cells inline, numbers as numbers. A null
     /// value leaves the cell empty.
     /// </summary>
-    private static void WriteMatrix(string path, IReadOnlyList<IReadOnlyList<object?>> rows)
+    internal static void WriteMatrix(string path, IReadOnlyList<IReadOnlyList<object?>> rows)
     {
         var sheet = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
         for (int r = 0; r < rows.Count; r++)

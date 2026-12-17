@@ -230,7 +230,7 @@ namespace SCPBrowser.Services
                     var imageFile = ExtractHyperlink(Get(cols, 15));
                     if (!string.IsNullOrEmpty(imageFile))
                     {
-                        var resolved = Path.Combine(runDir, imageFile);
+                        var resolved = ResolveInsideRun(runDir, imageFile, run);
                         if (channel.Equals("Blue", StringComparison.OrdinalIgnoreCase))
                             cell.BlueImagePath = resolved;
                         else
@@ -243,7 +243,7 @@ namespace SCPBrowser.Services
                     if (run.BackgroundImagePath == null)
                     {
                         var bg = ExtractHyperlink(Get(cols, 16));
-                        if (!string.IsNullOrEmpty(bg)) run.BackgroundImagePath = Path.Combine(runDir, bg);
+                        if (!string.IsNullOrEmpty(bg)) run.BackgroundImagePath = ResolveInsideRun(runDir, bg, run);
                     }
 
                     // Run-level zone boundaries (cols EjBound=17, SedBound=18; constant across rows). Fallback only —
@@ -382,6 +382,39 @@ namespace SCPBrowser.Services
 
         private static bool TryParseDropNo(string s, out int dropNo)
             => int.TryParse(s.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out dropNo);
+
+        /// <summary>
+        /// The full path of a file the isolation sheet names, when it lies inside <paramref name="runDir"/>. A name that
+        /// is absolute or leads out of the run folder (a "..") is not followed: it gives null, and a warning naming it is
+        /// added to the run, so no file elsewhere on the machine is read into the project.
+        /// </summary>
+        internal static string? ResolveInsideRun(string runDir, string name, CellenOneRun run)
+        {
+            string? resolved = null;
+            try
+            {
+                if (!Path.IsPathRooted(name))
+                {
+                    string full = Path.GetFullPath(Path.Combine(runDir, name));
+                    if (IsInside(runDir, full))
+                        resolved = full;
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // A name that is no valid path is not followed either.
+            }
+            if (resolved == null)
+                run.Warnings.Add($"The isolation sheet names the file '{name}', which is not inside the run folder; it was not read.");
+            return resolved;
+        }
+
+        /// <summary>True when <paramref name="path"/>, made full, lies inside the folder <paramref name="dir"/>.</summary>
+        internal static bool IsInside(string dir, string path)
+        {
+            string root = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>Pulls the filename out of an Excel =HYPERLINK("name") cell; returns the raw value if not a hyperlink.</summary>
         private static string ExtractHyperlink(string cell)

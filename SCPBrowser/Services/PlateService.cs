@@ -20,36 +20,44 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<int> CreatePlateAsync(PlateInfo plate)
         {
-            return await WithConnectionAsync(async connection =>
-            {
-                int projectId = 1;
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = "SELECT project_id FROM project_info LIMIT 1";
-                    var result = await command.ExecuteScalarAsync();
-                    if (result != null)
-                        projectId = Convert.ToInt32(result);
-                }
+            return await WithConnectionAsync(connection => InsertPlateRowAsync(connection, null, plate));
+        }
 
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = @"
+        /// <summary>
+        /// Inserts a plate of the project on <paramref name="connection"/>, in <paramref name="transaction"/> if one is
+        /// open, and returns its plate_id.
+        /// </summary>
+        internal static async Task<int> InsertPlateRowAsync(SqliteConnection connection, SqliteTransaction? transaction, PlateInfo plate)
+        {
+            int projectId = 1;
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "SELECT project_id FROM project_info LIMIT 1";
+                var result = await command.ExecuteScalarAsync();
+                if (result != null)
+                    projectId = Convert.ToInt32(result);
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = @"
                 INSERT INTO plates (project_id, plate_name, run_date, 
                                   description, instrument_name, operator_name)
                 VALUES (@projectId, @plateName, @runDate, 
                         @description, @instrument, @operator);
                 SELECT last_insert_rowid();";
-                    command.Parameters.AddWithValue("@projectId", projectId);
-                    command.Parameters.AddWithValue("@plateName", plate.PlateName);
-                    command.Parameters.AddWithValue("@runDate", plate.RunDate ?? "");
-                    command.Parameters.AddWithValue("@description", plate.Description ?? "");
-                    command.Parameters.AddWithValue("@instrument", plate.InstrumentName ?? "");
-                    command.Parameters.AddWithValue("@operator", plate.OperatorName ?? "");
+                command.Parameters.AddWithValue("@projectId", projectId);
+                command.Parameters.AddWithValue("@plateName", plate.PlateName);
+                command.Parameters.AddWithValue("@runDate", plate.RunDate ?? "");
+                command.Parameters.AddWithValue("@description", plate.Description ?? "");
+                command.Parameters.AddWithValue("@instrument", plate.InstrumentName ?? "");
+                command.Parameters.AddWithValue("@operator", plate.OperatorName ?? "");
 
-                    var result = await command.ExecuteScalarAsync();
-                    return Convert.ToInt32(result);
-                }
-            });
+                var result = await command.ExecuteScalarAsync();
+                return Convert.ToInt32(result);
+            }
         }
 
         /// <summary>

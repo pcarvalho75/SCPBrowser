@@ -1037,6 +1037,48 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// Writes an Excel gene-matrix import in one transaction: the plate it makes when <paramref name="newPlate"/> is
+        /// given (otherwise the runs go to the plate of <paramref name="importInfo"/>), the import record, its runs and
+        /// their quantities from <paramref name="data"/>. No other import may name the import's file. If any of it fails,
+        /// nothing is committed: no plate, import record, run or quantity of it is left, and no other import is touched.
+        /// Returns the new import's id.
+        /// </summary>
+        public async Task<int> WriteGeneMatrixImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
+            ProteomicsData data, PlateInfo? newPlate)
+        {
+            return await WithConnectionAsync(async connection =>
+            {
+                using (var transaction = connection.BeginTransaction())
+                {
+                    try
+                    {
+                        if (await AnotherImportNamesFileAsync(connection, transaction, importInfo.FileName, null))
+                            throw new InvalidOperationException(
+                                $"Another import in the project names the file '{importInfo.FileName}'.");
+
+                        if (newPlate != null)
+                            importInfo.PlateId = await PlateService.InsertPlateRowAsync(connection, transaction, newPlate);
+                        foreach (var rawFile in rawFiles)
+                            rawFile.PlateId = importInfo.PlateId;
+
+                        int importId = await InsertParquetImportRowAsync(connection, transaction, importInfo);
+                        var insertedRawFiles = await InsertRawFileRowsAsync(connection, transaction, importId, rawFiles);
+                        await InsertProteinQuantRowsAsync(connection, transaction, GeneMatrixQuantRows(data, insertedRawFiles));
+
+                        await transaction.CommitAsync();
+                        return importId;
+                    }
+                    catch
+                    {
+                        // Closing the connection rolls back whatever a failed rollback leaves; the first error is the one to report.
+                        try { await transaction.RollbackAsync(); } catch { }
+                        throw;
+                    }
+                }
+            });
+        }
+
+        /// <summary>
         /// Gets all raw files, optionally filtered by plate or condition
         /// </summary>
         public async Task<List<RawFileInfo>> GetRawFilesAsync(int? plateId = null, string biologicalCondition = null)
@@ -1192,24 +1234,11 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Deletes an existing parquet import and all associated raw files
-        /// </summary>
-        public async Task DeleteParquetImportAsync(string fileName)
-        {
-            await DeleteParquetImportCoreAsync(fileName, null);
-        }
-
-        /// <summary>
         /// Deletes one specific import by its id. An importer rolling back its own failed write must
         /// target the row it just created: file_name is not unique in parquet_imports, so undoing by
         /// name could take out an unrelated import that happens to share the name.
         /// </summary>
         public async Task DeleteParquetImportByIdAsync(int importId)
-        {
-            await DeleteParquetImportCoreAsync(null, importId);
-        }
-
-        private async Task DeleteParquetImportCoreAsync(string fileName, int? explicitImportId)
         {
             await WithConnectionAsync(async connection =>
             {
@@ -1217,22 +1246,6 @@ namespace SCPBrowser.Services
                 {
                     try
                     {
-                        int importId;
-                        if (explicitImportId.HasValue)
-                        {
-                            importId = explicitImportId.Value;
-                        }
-                        else
-                        {
-                            using (var command = connection.CreateCommand())
-                            {
-                                command.CommandText = "SELECT import_id FROM parquet_imports WHERE file_name = @fileName";
-                                command.Parameters.AddWithValue("@fileName", fileName);
-                                var result = await command.ExecuteScalarAsync();
-                                if (result == null || !int.TryParse(result.ToString(), out importId)) return;
-                            }
-                        }
-
                         await DeleteImportRowsAsync(connection, transaction, importId);
 
                         await transaction.CommitAsync();
@@ -1401,13 +1414,10 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Stores protein_quant_summary rows straight from an already-parsed ProteomicsData (no re-parse). Used by the
-        /// Excel gene-matrix importer, where the matrix is keyed by gene symbol. Mirrors ProteinQuantRows.
+        /// The protein quantification rows of a gene-matrix import, from the already parsed matrix keyed by gene symbol: one
+        /// per gene and run with a value above 0, its value as both median and mean, a detection count of 1.
         /// </summary>
-        public async Task StoreProteinQuantMatrixAsync(
-            ProteomicsData data,
-            List<RawFileInfo> rawFiles,
-            IProgress<string> progress = null)
+        private static List<ProteinQuantSummary> GeneMatrixQuantRows(ProteomicsData data, List<RawFileInfo> rawFiles)
         {
             var rawFileIdMap = rawFiles.ToDictionary(rf => rf.RawFileName, rf => rf.RawFileId);
             var proteinStats = new List<ProteinQuantSummary>();
@@ -1431,8 +1441,7 @@ namespace SCPBrowser.Services
                 }
             }
 
-            progress?.Report($"Storing {proteinStats.Count} protein quantification records...");
-            await BulkInsertProteinQuantAsync(proteinStats);
+            return proteinStats;
         }
 
         /// <summary>
@@ -1457,32 +1466,6 @@ namespace SCPBrowser.Services
             }
 
 
-        }
-
-        /// <summary>
-        /// Bulk inserts protein quantification summary records
-        /// </summary>
-        private async Task BulkInsertProteinQuantAsync(List<ProteinQuantSummary> proteinStats)
-        {
-            if (proteinStats == null || proteinStats.Count == 0)
-                return;
-
-            await WithConnectionAsync(async connection =>
-            {
-                using (var transaction = connection.BeginTransaction())
-                {
-                    try
-                    {
-                        await InsertProteinQuantRowsAsync(connection, transaction, proteinStats).ConfigureAwait(false);
-                        await transaction.CommitAsync().ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                        await transaction.RollbackAsync().ConfigureAwait(false);
-                        throw;
-                    }
-                }
-            });
         }
 
         /// <summary>Inserts protein quantification summary rows on <paramref name="connection"/>, in <paramref name="transaction"/>.</summary>

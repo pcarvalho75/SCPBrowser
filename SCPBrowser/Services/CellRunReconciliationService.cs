@@ -15,7 +15,8 @@ namespace SCPBrowser.Services
         public string? TargetWell { get; set; }
         public int? RawFileId { get; set; }
         public string? RawFileName { get; set; }
-        public double Confidence { get; set; }
+        /// <summary>How sure the matcher is; none for a match made by hand (<see cref="CellRunReconciliationService.ManualMethod"/>).</summary>
+        public double? Confidence { get; set; }
         public string Method { get; set; } = "";
     }
 
@@ -34,6 +35,9 @@ namespace SCPBrowser.Services
 
         /// <summary>The method of a cell left unassigned because the name does not single out one raw file for it.</summary>
         public const string AmbiguousMethod = "ambiguous";
+
+        /// <summary>The method of a link the user chose by hand. It has no confidence: no matcher made it.</summary>
+        public const string ManualMethod = "manual";
 
         /// <summary>
         /// Match by name. A raw file name is read once into the wells it names and the numbers it holds as drop ids:
@@ -230,7 +234,7 @@ namespace SCPBrowser.Services
                             WHERE cell_id = @cell";
                         cmd.Parameters.AddWithValue("@rf", link.RawFileId);
                         cmd.Parameters.AddWithValue("@m", (object?)link.Method ?? DBNull.Value);
-                        cmd.Parameters.AddWithValue("@c", link.Confidence);
+                        cmd.Parameters.AddWithValue("@c", (object?)link.Confidence ?? DBNull.Value);
                         cmd.Parameters.AddWithValue("@cell", link.CellId);
                         n += await cmd.ExecuteNonQueryAsync();
                     }

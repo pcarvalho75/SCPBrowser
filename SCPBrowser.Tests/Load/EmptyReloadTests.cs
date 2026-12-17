@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Controls;
 using SCPBrowser.Services;
@@ -57,16 +59,44 @@ public sealed class EmptyReloadTests : IDisposable
         if (ProjectWindow.Field<ProjectSession>(window, "_session").Predictions != null) held.Add("session labels");
         if (ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab").DescribeState().HasData) held.Add("Protein Matrix");
         if (ProjectWindow.Field<ExportPLPControl>(window, "ExportPLPControl").DescribeState().HasData) held.Add("export panel");
+        if (BrowserPlotsHoldData(window)) held.Add("Project Browser plots");
         return held;
     }
 
-    /// <summary>Opens the project with the export panel built, and checks that every view holds its runs.</summary>
-    private static async Task OpenWithEveryViewFilledAsync(MainWindow window, string project)
+    /// <summary>
+    /// Whether a plot of the Project Browser (identifications per run, on its Plate Data and Conditions tabs) holds loaded
+    /// data. The browser's run lists are the project's database, not the loaded data.
+    /// </summary>
+    private static bool BrowserPlotsHoldData(MainWindow window)
+    {
+        var browser = ProjectWindow.Field<ProjectBrowser2>(window, "ProjectBrowserDialog");
+        var data = typeof(IdentificationsPanel).GetField("_data", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        return data.GetValue(ProjectWindow.Field<IdentificationsPanel>(ProjectWindow.Field<PlateBrowserControl>(browser, "PlateBrowser"), "IdentificationsPlot")) != null
+            || data.GetValue(ProjectWindow.Field<IdentificationsPanel>(ProjectWindow.Field<ConditionsBrowserControl>(browser, "ConditionsBrowser"), "IdentificationsPlot")) != null;
+    }
+
+    /// <summary>
+    /// Opens the project with the export panel built and, unless asked not to, the Project Browser open, and checks that
+    /// every view holds its runs.
+    /// </summary>
+    private static async Task OpenWithEveryViewFilledAsync(MainWindow window, string project, bool openBrowser = true)
     {
         await LoadProject.OpenAsync(window, project);
         await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
         Assert.True(await ProjectWindow.Field<ExportPLPControl>(window, "ExportPLPControl").RebuildNowAsync(), "The export panel found no data.");
-        Assert.Equal(11, ViewsHoldingRuns(window).Count);   // every view checked holds the runs
+        if (openBrowser)
+        {
+            await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "openProjectBrowser" });
+            Assert.True(await LoadProject.UntilAsync(() => BrowserPlotsHoldData(window)), "The Project Browser did not show the loaded data.");
+        }
+        Assert.Equal(openBrowser ? 12 : 11, ViewsHoldingRuns(window).Count);   // every view checked holds the runs
+    }
+
+    /// <summary>Waits until no view holds a run (the Project Browser reads again after the data changed); returns those that still do.</summary>
+    private static async Task<List<string>> ViewsHoldingRunsOnceSettledAsync(MainWindow window)
+    {
+        await LoadProject.UntilAsync(() => ViewsHoldingRuns(window).Count == 0);
+        return ViewsHoldingRuns(window);
     }
 
     [Fact]
@@ -87,9 +117,11 @@ public sealed class EmptyReloadTests : IDisposable
                 await parquet.DeleteConditionCascadeAsync("B");
                 await window.ReloadProjectDataAsync();
 
-                held = ViewsHoldingRuns(window);
+                held = await ViewsHoldingRunsOnceSettledAsync(window);
                 Assert.False(await ProjectWindow.Field<ExportPLPControl>(window, "ExportPLPControl").RebuildNowAsync(),
                     "The export panel still has data to export.");
+                Assert.True(await LoadProject.UntilAsync(() => !ProjectWindow.Field<ProjectBrowser2>(window, "ProjectBrowserDialog").DescribeState().HasData),
+                    "The Project Browser still lists runs the project no longer has.");
             }
             finally
             {
@@ -107,6 +139,8 @@ public sealed class EmptyReloadTests : IDisposable
         List<string> held = [];
         Exception? failure = null;
         int messages = -1;
+        bool browserOpen = false, browserEnabled = false;
+        int browserRuns = -1;
         await Sta.RunAsync(async () =>
         {
             MainWindow window = ProjectWindow.Create();
@@ -119,7 +153,12 @@ public sealed class EmptyReloadTests : IDisposable
                 failure = await Record.ExceptionAsync(() => window.ReloadProjectDataAsync());
                 // The reload's caller tells the user, once: the reload itself shows nothing.
                 messages = AppMessageBox.RecordedMessages.Count - before;
-                held = ViewsHoldingRuns(window);
+                held = await ViewsHoldingRunsOnceSettledAsync(window);
+                // The project's runs are still registered: the browser lists them, so the import can be deleted or replaced.
+                var browser = ProjectWindow.Field<ProjectBrowser2>(window, "ProjectBrowserDialog");
+                browserOpen = browser.Visibility == Visibility.Visible;
+                browserEnabled = ProjectWindow.Field<MenuItem>(window, "ProjectBrowserMenuItem").IsEnabled;
+                browserRuns = browser.DescribeState().RunsShown.Count;
             }
             finally
             {
@@ -131,6 +170,8 @@ public sealed class EmptyReloadTests : IDisposable
         Assert.Contains("could not be read", failure!.Message);
         Assert.Equal(0, messages);
         Assert.Empty(held);
+        Assert.True(browserOpen && browserEnabled, "The Project Browser, the way to delete the import, is no longer reachable.");
+        Assert.Equal(LoadProject.Runs, browserRuns);
     }
 
     [Fact]
@@ -143,7 +184,8 @@ public sealed class EmptyReloadTests : IDisposable
             MainWindow window = ProjectWindow.Create();
             try
             {
-                await OpenWithEveryViewFilledAsync(window, project);
+                // The Project Browser stays closed: this test takes away the plates table it reads.
+                await OpenWithEveryViewFilledAsync(window, project, openBrowser: false);
 
                 // The rebuild reads the project's plates; without them it fails after the data is in memory.
                 using (var connection = new SqliteConnection($"Data Source={project};Pooling=False"))

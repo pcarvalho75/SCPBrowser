@@ -2569,7 +2569,9 @@ namespace SCPBrowser
         /// coverage panel, the Protein Matrix, the export panel and the BioTessera map's proteins are emptied together,
         /// so none keeps the data of an earlier load. The views that follow the session are let go first: emptying the
         /// filter service tells the session its data changed. The project stays open with its settings, exclusions and
-        /// plates; the next load fills every view again.
+        /// plates; the next load fills every view again. The Project Browser stays open and follows the session: it lists
+        /// the runs the project registers, so that an import or condition whose file cannot be read can be deleted or
+        /// replaced from it, and its plots read the loaded data, which is now none.
         /// </summary>
         private void ShowNoProjectData()
         {

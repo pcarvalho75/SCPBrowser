@@ -823,7 +823,7 @@ namespace SCPBrowser
 
             if (data == null)
             {
-                NcIntroText.Text = "Negative controls are available once the project data has finished loading.";
+                NcIntroText.Text = "Negative controls are available when the project data is loaded.";
                 return;
             }
             if (_draft.Conditions.Count == 0)

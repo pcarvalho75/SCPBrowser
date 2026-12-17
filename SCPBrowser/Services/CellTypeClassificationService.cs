@@ -510,6 +510,61 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// Deletes every stored classification of the project, with its per-class values and marker terms, except those
+        /// of <paramref name="keptRuns"/> (run names; a name the project does not hold keeps nothing). With no kept run
+        /// it is <see cref="DeleteAllCellTypeClassificationsAsync"/>.
+        /// </summary>
+        public async Task DeleteCellTypeClassificationsExceptAsync(IReadOnlyCollection<string> keptRuns)
+        {
+            if (keptRuns == null || keptRuns.Count == 0)
+            {
+                await DeleteAllCellTypeClassificationsAsync();
+                return;
+            }
+            await WithConnectionAsync(async connection =>
+            {
+                await EnsureStoredResultSchemaAsync(connection);
+                using var transaction = connection.BeginTransaction();
+                var keptIds = new List<long>();
+                using (var ids = connection.CreateCommand())
+                {
+                    ids.Transaction = transaction;
+                    ids.CommandText = "SELECT raw_file_id, raw_file_name FROM raw_files";
+                    var kept = new HashSet<string>(keptRuns, StringComparer.Ordinal);
+                    using var reader = await ids.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                        if (kept.Contains(reader.GetString(1)))
+                            keptIds.Add(reader.GetInt64(0));
+                }
+                // Integer ids only, so they are written into the statement as they are.
+                string notKept = keptIds.Count == 0
+                    ? ""
+                    : $" WHERE raw_file_id NOT IN ({string.Join(",", keptIds.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)))})";
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = $"DELETE FROM {ClassScoresTable}{notKept}; DELETE FROM {MarkerTermsTable}{notKept}; " +
+                                          $"DELETE FROM raw_file_cell_type_classifications{notKept};";
+                    await command.ExecuteNonQueryAsync();
+                }
+                transaction.Commit();
+            });
+        }
+
+        /// <summary>The method each stored classification row names, by run, as written (null for a NULL column).</summary>
+        public async Task<Dictionary<string, string>> GetStoredRunMethodsAsync()
+        {
+            var rows = await QueryAsync(
+                @"SELECT rf.raw_file_name, c.scorer_method FROM raw_file_cell_type_classifications c
+                  JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id",
+                reader => (Run: reader.GetString(0), Method: reader.IsDBNull(1) ? null : reader.GetString(1)));
+            var methods = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (run, method) in rows)
+                methods[run] = method;
+            return methods;
+        }
+
+        /// <summary>
         /// The classifier method that produced the stored rows ("Standard"/"Quantitative"), or null if none exist.
         /// Legacy rows predate the column and read back as "Standard" via the column default.
         /// </summary>

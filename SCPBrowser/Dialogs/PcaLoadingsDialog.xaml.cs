@@ -21,6 +21,9 @@ namespace SCPBrowser
         private readonly UniProtService _uniProtService;
         private Dictionary<string, UniProtEntry> _proteinInfo = new();
 
+        // Cancelled when the dialog closes, so no lookup goes on for a window that is gone.
+        private readonly System.Threading.CancellationTokenSource _closing = new();
+
         public PcaLoadingsDialog(List<string> proteinNames, double[,] loadings, double[] varianceExplained)
         {
             InitializeComponent();
@@ -29,6 +32,7 @@ namespace SCPBrowser
             _loadings = loadings;
             _varianceExplained = varianceExplained;
             _uniProtService = new UniProtService();
+            Closed += (_, _) => _closing.Cancel();
 
             // Display variance explained
             VarianceText.Text = VarianceLine(varianceExplained, Components(loadings, varianceExplained));
@@ -114,10 +118,10 @@ namespace SCPBrowser
                     FetchStatusText.Text = $"Fetching protein info: {p.Current}/{p.Total}...";
                 });
 
-                var results = await _uniProtService.GetProteinInfoBatchAsync(proteinIds, progress).ConfigureAwait(true);
+                var results = await _uniProtService.GetProteinInfoBatchAsync(proteinIds, progress, _closing.Token).ConfigureAwait(true);
 
                 // Update cache
-                foreach (var kvp in results)
+                foreach (var kvp in results.Found)
                 {
                     _proteinInfo[kvp.Key] = kvp.Value;
                 }
@@ -135,15 +139,21 @@ namespace SCPBrowser
                 Pc1LoadingsList.Items.Refresh();
                 Pc2LoadingsList.Items.Refresh();
 
-                FetchStatusText.Text = $"Loaded info for {results.Count} proteins";
+                // A failed lookup is said apart from a protein UniProt does not have.
+                FetchStatusText.Text = results.Describe();
+                if (results.Failed.Count > 0)
+                    return;
 
                 // Hide status after 2 seconds
                 await Task.Delay(2000).ConfigureAwait(true);
                 FetchStatusText.Visibility = Visibility.Collapsed;
             }
+            catch (OperationCanceledException) when (_closing.IsCancellationRequested)
+            {
+                // The dialog closed.
+            }
             catch (Exception ex)
             {
-
                 FetchStatusText.Text = $"Error fetching protein info: {ex.Message}";
             }
         }

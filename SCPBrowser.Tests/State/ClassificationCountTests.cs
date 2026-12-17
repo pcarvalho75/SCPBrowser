@@ -36,7 +36,7 @@ public sealed class ClassificationCountTests : IDisposable
                 INSERT INTO parquet_imports (plate_id, file_name, file_hash, import_timestamp, row_count, protein_count, cell_count, column_mapping)
                     VALUES (1, 'report.parquet', 'x', '2026-12-17', 0, 0, 5, '{}');
                 INSERT INTO raw_files (import_id, plate_id, raw_file_name, biological_condition)
-                    VALUES (1, 1, 'run1', 'A'), (1, 1, 'run2', 'A'), (1, 1, 'run3', 'B'), (1, 1, 'run3', 'B'), (1, 1, 'run5', 'B');
+                    VALUES (1, 1, 'run1', 'A'), (1, 1, 'RUN1', 'A'), (1, 1, 'run3', 'B'), (1, 1, 'run3', 'B'), (1, 1, 'run5', 'B');
                 INSERT INTO raw_file_cell_type_classifications
                     (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method)
                     VALUES (1, 'A', 0.9, 0.8, 0, 1, 0.9, 'Profile'), (2, 'A', 0.7, 0.6, 0, 1, 0.7, 'Profile'),
@@ -55,7 +55,7 @@ public sealed class ClassificationCountTests : IDisposable
         int counted = await new ProjectDatabaseService(path).CountClassifiedRunsAsync();
         SqlitePools.Release(path);
 
-        Assert.Equal(3, labels);   // run1, run2 and run3 (two rows of one name); run5 has none
+        Assert.Equal(3, labels);   // run1 and RUN1 differ by case, run3 is counted once, run5 has no stored row
         Assert.Equal(labels, counted);
     }
 
@@ -82,6 +82,22 @@ public sealed class ClassificationCountTests : IDisposable
         SqlitePools.Release(path);
 
         Assert.Equal(3, counted);
+    }
+
+    [Fact]
+    public async Task AFailureInTheJoinStillSurfacesWhenTheClassificationTableExists()
+    {
+        string path = await ProjectAsync();
+        using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "ALTER TABLE raw_files RENAME COLUMN raw_file_name TO unavailable";
+            command.ExecuteNonQuery();
+        }
+
+        await Assert.ThrowsAsync<SqliteException>(() => new ProjectDatabaseService(path).CountClassifiedRunsAsync());
+        SqlitePools.Release(path);
     }
 
     [Fact]

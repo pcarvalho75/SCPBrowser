@@ -883,16 +883,23 @@ namespace SCPBrowser.Services
         {
             using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
             await connection.OpenAsync();
-            using (var exists = connection.CreateCommand())
+            using var count = connection.CreateCommand();
+            count.CommandText = @"SELECT COUNT(DISTINCT rf.raw_file_name COLLATE BINARY)
+                                  FROM raw_file_cell_type_classifications c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id";
+            try
             {
-                exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'raw_file_cell_type_classifications'";
+                return Convert.ToInt32(await count.ExecuteScalarAsync());
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 1) // SQLITE_ERROR includes an absent table.
+            {
+                // Check the schema only on failure. Other SQL errors still reach the status strip's fallback.
+                using var exists = connection.CreateCommand();
+                exists.CommandText = @"SELECT EXISTS (SELECT 1 FROM sqlite_master
+                    WHERE type IN ('table', 'view') AND name = 'raw_file_cell_type_classifications' COLLATE NOCASE)";
                 if (Convert.ToInt64(await exists.ExecuteScalarAsync()) == 0)
                     return 0;
+                throw;
             }
-            using var count = connection.CreateCommand();
-            count.CommandText = @"SELECT COUNT(DISTINCT rf.raw_file_name)
-                                  FROM raw_file_cell_type_classifications c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id";
-            return Convert.ToInt32(await count.ExecuteScalarAsync());
         }
 
         /// <summary>

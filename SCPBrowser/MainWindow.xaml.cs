@@ -636,12 +636,8 @@ namespace SCPBrowser
                 int classifiedCount = _session?.Predictions?.Count ?? 0;
                 try
                 {
-                    if (_projectDatabaseService != null && _parquetService != null)
-                    {
-                        int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                        if (importId.HasValue)
-                            classifiedCount = await _projectDatabaseService.CountClassifiedRunsAsync();
-                    }
+                    if (_projectDatabaseService != null)
+                        classifiedCount = await _projectDatabaseService.CountClassifiedRunsAsync();
                 }
                 catch (Exception ex)
                 {

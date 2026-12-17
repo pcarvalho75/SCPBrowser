@@ -1252,17 +1252,14 @@ namespace SCPBrowser
         /// Deletes the stored cell-type labels and every in-memory copy of them. Returns the text the user is shown
         /// afterwards, or null when the project has no import.
         /// </summary>
-        private async Task<string?> ClearCellTypeClassificationsAsync()
+        /// <summary>
+        /// Takes every label off the screen and out of memory (the manager's cache, the session, the Explorer and what the
+        /// export reads). With a reference loaded, Cell Type stays choosable, because choosing it is how the cells are
+        /// classified again; the Explorer leaves Cell Type colouring, which has nothing left to show. Returns whether a
+        /// reference is loaded.
+        /// </summary>
+        private bool ClearShownLabels()
         {
-            int? importId = await _parquetService.GetMostRecentImportIdAsync();
-            if (!importId.HasValue)
-                return null;
-
-            await _cellTypeService.DeleteAllCellTypeClassificationsAsync();
-
-            // Deleting the rows is only half of it: the classification manager caches predictions in memory for
-            // the session and the plot control holds its own copy, so without this the app carries on
-            // displaying - and exporting - the classifications it just told the user it had cleared.
             MainControlTab.ClearCellTypePredictions();
             ShowPredictions(_session, null, null);
 
@@ -1279,6 +1276,21 @@ namespace SCPBrowser
                 if (ExplorerColourMode() == "CellType")
                     PeptideTicTab.RestoreViewState(null, "Plate");
             }
+            return referenceLoaded;
+        }
+
+        private async Task<string?> ClearCellTypeClassificationsAsync()
+        {
+            int? importId = await _parquetService.GetMostRecentImportIdAsync();
+            if (!importId.HasValue)
+                return null;
+
+            await _cellTypeService.DeleteAllCellTypeClassificationsAsync();
+
+            // Deleting the rows is only half of it: the classification manager caches predictions in memory for
+            // the session and the plot control holds its own copy, so without this the app carries on
+            // displaying - and exporting - the classifications it just told the user it had cleared.
+            bool referenceLoaded = ClearShownLabels();
             await UpdatePipelineStatusAsync();
 
             return referenceLoaded
@@ -1815,6 +1827,18 @@ namespace SCPBrowser
         /// selected classifier, writes a self-contained HTML report + a standalone SVG, and opens the report.
         /// Read-only: builds references in memory, persists nothing.
         /// </summary>
+        /// <summary>
+        /// The data the confidence map classifies: the current data without the protein groups the project marks as
+        /// contaminants, the input both classifiers read. Null without data.
+        /// </summary>
+        private async Task<ProteomicsData?> ConfidenceMapDataAsync()
+        {
+            var data = MainControlTab?.GetCurrentData();
+            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return data;
+            return CellTypeClassificationManager.WithoutProteinGroups(data,
+                await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync());
+        }
+
         private async void ConfidenceMap_Click(object sender, RoutedEventArgs e)
         {
             var data = MainControlTab?.GetCurrentData();
@@ -1842,8 +1866,9 @@ namespace SCPBrowser
                 var excludedCellTypes = classification.ExcludedCellTypes;
                 var priorWeights = classification.PriorWeights;
 
+                var input = await ConfidenceMapDataAsync() ?? data;
                 var result = await System.Threading.Tasks.Task.Run(() =>
-                    Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
+                    Services.ConfidenceMapBuilder.Compute(input, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
 
                 LoadingOverlay.Hide();
                 System.Windows.Input.Mouse.OverrideCursor = null;
@@ -2936,6 +2961,9 @@ namespace SCPBrowser
         {
             var originalData = _dataFilterService?.OriginalData;
             if (originalData == null || !_hasOpenProject) return;
+            var session = _session;
+            bool listChanged = !(originalData.ContaminantIds ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase))
+                .SetEquals(ProteinMatrixTab.ContaminantIds);
 
             SetContaminantRatios(originalData);
 
@@ -2944,6 +2972,24 @@ namespace SCPBrowser
 
             // Refresh the Explorer chart with updated ratios (excluded runs stay in it, drawn grey)
             PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
+
+            // The classifiers read the data without the contaminants, so labels made with the earlier list are stale: they
+            // are no longer shown or exported, and the next classification recomputes them (marker labels at once).
+            if (listChanged && IsCurrent(session))
+                await InvalidateLabelsAfterContaminantsAsync();
+        }
+
+        /// <summary>
+        /// After a new contaminant list: the labels shown were made from the earlier input, so they are cleared, the next
+        /// profile classification recomputes instead of serving stored labels, and marker labels are classified again.
+        /// </summary>
+        private async Task InvalidateLabelsAfterContaminantsAsync()
+        {
+            await SetReclassifyPendingAsync(true);
+            ClearShownLabels();
+            await ReclassifyMarkerCellsAfterNegativeControlsAsync("Applying Contaminants...");
+            LoadingOverlay.Hide();
+            await UpdatePipelineStatusAsync();
         }
 
         /// <summary>
@@ -3377,7 +3423,7 @@ namespace SCPBrowser
         /// Marker-only classifications are stored, not recomputed on load, so after the negative controls change the
         /// data they are classified again from the cleaned data (when the project's classifications are marker-based).
         /// </summary>
-        private async Task ReclassifyMarkerCellsAfterNegativeControlsAsync()
+        private async Task ReclassifyMarkerCellsAfterNegativeControlsAsync(string waitMessage = "Applying Negative Controls...")
         {
             if (string.IsNullOrEmpty(_projectReferenceDatabasePath))
                 return;
@@ -3386,7 +3432,7 @@ namespace SCPBrowser
                 string? method = await new CellTypeClassificationService(_projectReferenceDatabasePath).GetStoredScorerMethodAsync();
                 if (!string.Equals(method, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase))
                     return;
-                LoadingOverlay.SetMessage("Applying Negative Controls...");
+                LoadingOverlay.SetMessage(waitMessage);
                 LoadingOverlay.SetProgress("Classifying cells on their markers again...");
                 LoadingOverlay.Show();
                 var service = new MarkerClassificationService(_projectReferenceDatabasePath) { BackgroundRemoval = MainControlTab.BackgroundRemoval };

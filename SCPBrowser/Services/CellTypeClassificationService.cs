@@ -564,6 +564,23 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// The protein groups the project marks as contaminants (Apply Contaminants), which no classifier reads: the
+        /// profile classifier and the marker panels take their input from the same list. Empty when the project has none,
+        /// or has no contaminant table yet; nothing is written to the file.
+        /// </summary>
+        public async Task<HashSet<string>> GetAppliedContaminantsAsync()
+        {
+            var contaminants = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var tables = await QueryAsync(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'protein_contaminants'",
+                reader => reader.GetInt64(0));
+            if (tables.FirstOrDefault() == 0) return contaminants;
+            foreach (var group in await QueryAsync("SELECT protein_group FROM protein_contaminants", reader => reader.GetString(0)))
+                contaminants.Add(group);
+            return contaminants;
+        }
+
+        /// <summary>
         /// The method each stored classification row names, one pair per row (run name, method as written; null for a
         /// NULL column). An older project can hold two rows for one name (two registered ids): both are listed.
         /// </summary>

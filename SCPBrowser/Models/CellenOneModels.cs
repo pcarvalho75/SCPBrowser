@@ -71,6 +71,12 @@ namespace SCPBrowser.Models
 
         /// <summary>All detected objects across all drops (the geoprops superset). Used for doublet/QC analysis.</summary>
         public List<CellDetection> Detections { get; set; } = new();
+
+        /// <summary>
+        /// One plain sentence per file of the run that was not read: an image the isolation sheet names outside the run
+        /// folder, or a file that is not a PNG image or is too large. The import shows them to the user.
+        /// </summary>
+        public List<string> Warnings { get; set; } = new();
     }
 
     /// <summary>One detected object within a drop's image (a row of the geoprops superset).</summary>

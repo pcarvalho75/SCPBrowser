@@ -1438,14 +1438,15 @@ namespace SCPBrowser
             _cellenOneImportRunning = true;
             ImportPlateMetadataMenuItem.IsEnabled = false;
             ImportCellenOneRunMenuItem.IsEnabled = false;
+            var importer = new CellenOneImportService(projectPath);
+            int runId;
             try
             {
-                var importer = new CellenOneImportService(projectPath);
                 var progress = new Progress<string>(msg => LoadingOverlay.SetProgress(msg));
                 // Run the import (file parse + 800 image decodes/thumbnails + ~65 MB write) on a background
                 // thread so the UI thread stays free to render and animate the overlay. The import's WPF
                 // imaging works on frozen bitmaps, which is safe off the UI thread.
-                return await Task.Run(() => importer.ImportRunAsync(runDir, plateId, progress));
+                runId = await Task.Run(() => importer.ImportRunAsync(runDir, plateId, progress));
             }
             finally
             {
@@ -1454,6 +1455,15 @@ namespace SCPBrowser
                 ImportCellenOneRunMenuItem.IsEnabled = _hasOpenProject;
                 LoadingOverlay.Hide();
             }
+
+            // The files of the run that were not read, one line each (the first 20).
+            var warnings = importer.Warnings;
+            if (warnings.Count > 0)
+                MessageBox.Show(
+                    "Some files of the cellenONE run were not imported:\n\n" + string.Join("\n", warnings.Take(20))
+                    + (warnings.Count > 20 ? $"\n... and {warnings.Count - 20} more." : string.Empty),
+                    "cellenONE import", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return runId;
         }
 
         /// <summary>

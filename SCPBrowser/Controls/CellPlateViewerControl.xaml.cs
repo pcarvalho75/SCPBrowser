@@ -460,10 +460,12 @@ namespace SCPBrowser.Controls
                 int flagged = await Task.Run(async () =>
                 {
                     await _query.ResetDoubletFlagsAsync(run.CellenOneRunId);          // reset this run's flags
+                    // The run's images, read once and decoded once for both analyses.
+                    var images = await CellImageRunInputs.LoadAsync(_projectDbPath, run.CellenOneRunId);
                     int fl = await new CellImageAnalysisService(_projectDbPath)
-                        .AnalyzeRunAsync(run.CellenOneRunId, progress);               // recompute blob_count
+                        .AnalyzeRunAsync(run.CellenOneRunId, progress, default, images); // recompute blob_count
                     await new CellPhenotypeService(_projectDbPath)
-                        .AnalyzeRunAsync(run.CellenOneRunId, progress);               // recompute phenotype features
+                        .AnalyzeRunAsync(run.CellenOneRunId, progress, default, images); // recompute phenotype features
                     return fl;
                 });
                 if (_afterReanalysisWorkForTest != null)

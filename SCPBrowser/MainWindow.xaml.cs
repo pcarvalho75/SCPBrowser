@@ -1301,6 +1301,9 @@ namespace SCPBrowser
             }
         }
 
+        // Tests only: run when a load is about to classify the project with its reference.
+        private Action? _beforeLoadClassificationForTest;
+
         // Tests only: run once a reference import holds the window, before it writes; and answers the offer to
         // reclassify after a reference change in place of the message box.
         private Func<Task>? _beforeReferenceWriteForTest;
@@ -2845,7 +2848,9 @@ namespace SCPBrowser
                 if (saved.ContaminantCutoff is double contaminantCutoff)
                     _dataFilterService.ContaminantRatioCutoff = contaminantCutoff;
                 MainControlTab.SetDatabaseService(_projectDatabaseService);
-                PeptideTicTab.SetDatabaseService(_projectDatabaseService);
+                // The Explorer's embedding settings and confidence thresholds are in place before anything is drawn or
+                // classified with them.
+                await PeptideTicTab.SetDatabaseService(_projectDatabaseService);
 
                 // Load protein annotations (and the contaminants marked in the project) before the pass and the matrix.
                 LoadingOverlay.SetProgress("Loading protein annotations...");
@@ -2901,6 +2906,7 @@ namespace SCPBrowser
                 if (cellTypeAvailable)
                 {
                     LoadingOverlay.SetProgress("Classifying cell types...");
+                    _beforeLoadClassificationForTest?.Invoke();
                     await AutoRunCellTypeClassificationAsync(selectCellTypeMode: false);
                 }
                 else if (await StoredLabelsAreMarkerLabelsAsync())

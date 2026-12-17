@@ -45,8 +45,17 @@ public static class SqlitePools
             if (string.IsNullOrEmpty(databasePath)) continue;
             foreach (string connectionString in ConnectionStrings(databasePath))
             {
-                using var connection = new SqliteConnection(connectionString);
-                SqliteConnection.ClearPool(connection);
+                SqliteConnection connection;
+                try
+                {
+                    connection = new SqliteConnection(connectionString);
+                }
+                catch (ArgumentException)
+                {
+                    continue;   // a path with a semicolon cannot be written plainly; nothing is pooled under that text
+                }
+                using (connection)
+                    SqliteConnection.ClearPool(connection);
             }
         }
     }

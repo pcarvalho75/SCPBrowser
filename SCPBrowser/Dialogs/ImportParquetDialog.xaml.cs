@@ -470,13 +470,7 @@ namespace SCPBrowser
         private async System.Threading.Tasks.Task<ParquetPreview> BuildParquetPreviewAsync(string filePath)
         {
             var parquetService = new ParquetDataService();
-            var mapping = new ColumnMapping
-            {
-                RawFileColumn = "Run",
-                ProteinGroupColumn = "Protein.Group",
-                PeptideColumn = ColumnMapping.DefaultPeptideColumn,
-                TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
-            };
+            var mapping = ColumnMapping.CreateDiannDefault();
 
             // Load data to extract raw file names
             var data = await parquetService.LoadParquetFileAsync(filePath, mapping);
@@ -1140,13 +1134,7 @@ namespace SCPBrowser
                 }
 
                 // Create column mapping JSON
-                var mapping = new ColumnMapping
-                {
-                    RawFileColumn = "Run",
-                    ProteinGroupColumn = "Protein.Group",
-                    PeptideColumn = ColumnMapping.DefaultPeptideColumn,
-                    TotalIonCurrentColumn = ColumnMapping.DefaultQuantityColumn
-                };
+                var mapping = ColumnMapping.CreateDiannDefault();
                 string mappingJson = System.Text.Json.JsonSerializer.Serialize(mapping);
 
                 // The new file goes in beside the one it may replace; the import reads its quantities from there.

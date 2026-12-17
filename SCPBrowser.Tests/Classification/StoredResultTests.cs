@@ -268,16 +268,18 @@ public class StoredResultTests(ITestOutputHelper output)
 
     /// <summary>
     /// Opens the project afresh, as a new session does, and gets its classifications without forcing a recomputation:
-    /// they come from the file.
+    /// they come from the file. A session asks with the project's own key markers and priors, the ones the stored
+    /// classifications were made with (a stored call is served only for the settings it was made with).
     /// </summary>
     private static async Task<(CellTypeClassificationManager manager, Dictionary<string, CellTypePredictionResult> predictions)> ReopenAsync(
-        ProteomicsData data, string path)
+        ProteomicsData data, string path, Dictionary<string, HashSet<string>>? keyMarkers = null, Dictionary<string, double>? priorWeights = null)
     {
         SqlitePools.Release(path);
         var manager = new CellTypeClassificationManager();
         await manager.LoadDatabaseAsync(path);
         var log = new MessageLog();
-        var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, log);
+        var predictions = await manager.GetOrComputePredictionsAsync(data, path, importId: 1, log, keyMarkers: keyMarkers,
+            priorWeights: priorWeights);
         Assert.DoesNotContain(log.Messages, m => m.StartsWith("Computing", StringComparison.Ordinal));
         return (manager, predictions);
     }
@@ -302,7 +304,7 @@ public class StoredResultTests(ITestOutputHelper output)
                                                                   forceRecompute: true, priorWeights: priors);
         byte[] before = await ExportAsync(manager, computed, data);
 
-        var (reopened, loaded) = await ReopenAsync(data, path);
+        var (reopened, loaded) = await ReopenAsync(data, path, markers, priors);
         byte[] after = await ExportAsync(reopened, loaded, data);
 
         Assert.Equal(Encoding.UTF8.GetString(before), Encoding.UTF8.GetString(after));

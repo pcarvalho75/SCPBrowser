@@ -120,7 +120,7 @@ namespace SCPBrowser.Services
             /// of every other cell, and the cells of the classes kept are scored leave-one-out among themselves. This
             /// replaces the k-fold split; LOOCV is not run. Every prediction says whether its true class was in the
             /// reference, the accuracy figures count only the cells whose class was, and the report gives, for each
-            /// class left out, how well the top probability and the best raw correlation tell its cells apart.
+            /// class left out, how well the scorer's confidence and the best raw correlation tell its cells apart.
             /// </summary>
             public bool LeaveOneClassOut { get; set; }
 
@@ -198,14 +198,43 @@ namespace SCPBrowser.Services
             public int Cells { get; set; }
             /// <summary>Class the left-out cells were called, with counts.</summary>
             public Dictionary<string, int> CalledAs { get; set; } = new Dictionary<string, int>();
-            public double MedianTopProbability { get; set; }
-            /// <summary>Share of the left-out cells called with a top probability above 0.9.</summary>
+            /// <summary>What the confidences below are (a probability, a decision margin or a score).</summary>
+            public ConfidenceMeasure Measure { get; set; }
+            public double MedianConfidence { get; set; }
+            /// <summary>Share of the left-out cells called with a top probability above 0.9; NaN when the confidence is not a probability.</summary>
             public double ShareAbove09 { get; set; }
-            /// <summary>Chance that a known cell's top probability exceeds a left-out cell's (ties count half).</summary>
-            public double AurocByTopProbability { get; set; }
+            /// <summary>Chance that a known cell's confidence exceeds a left-out cell's (ties count half).</summary>
+            public double AurocByConfidence { get; set; }
             /// <summary>The same with the best raw correlation (channel 0 over the classes) in place of the probability.</summary>
             public double AurocByBestCorrelation { get; set; }
         }
+
+        /// <summary>What a scorer's confidence in its call is, so that every report and export names it as what it is.</summary>
+        public enum ConfidenceMeasure
+        {
+            /// <summary>The call's share among the classes (QScore, Standard): a probability, from 0 to 1.</summary>
+            Probability,
+            /// <summary>The Profile method's decision margin: how far the call's correlation leads the runner-up's. Not a probability.</summary>
+            DecisionMargin,
+            /// <summary>A candidate scorer's own score of the called class. Not a probability.</summary>
+            AssignmentScore,
+        }
+
+        /// <summary>The name of a confidence measure in a CSV header.</summary>
+        public static string CsvColumn(ConfidenceMeasure measure) => measure switch
+        {
+            ConfidenceMeasure.DecisionMargin => "decision_margin",
+            ConfidenceMeasure.AssignmentScore => "top_assignment_score",
+            _ => "top_probability",
+        };
+
+        /// <summary>The name of a confidence measure in a sentence.</summary>
+        public static string Phrase(ConfidenceMeasure measure) => measure switch
+        {
+            ConfidenceMeasure.DecisionMargin => "decision margin",
+            ConfidenceMeasure.AssignmentScore => "top assignment score",
+            _ => "top probability",
+        };
 
         public sealed class CellPrediction
         {
@@ -214,7 +243,10 @@ namespace SCPBrowser.Services
             public string PredictedLabel { get; set; } = string.Empty;
             public int Repeat { get; set; }
             public int Fold { get; set; }
-            public double TopProbability { get; set; }
+            /// <summary>The scorer's confidence in the call; <see cref="Report.Measure"/> says what it is.</summary>
+            public double Confidence { get; set; }
+            /// <summary>The called class's own score where the confidence is not it (the Profile method's correlation); NaN otherwise.</summary>
+            public double TopScore { get; set; } = double.NaN;
             public int DetectedGenes { get; set; }
             public Dictionary<string, double> ClassScores { get; set; } = new Dictionary<string, double>();
             /// <summary>class -> [spearman, specificity, hypergeometricP, markerCoverage] as returned by the engine.</summary>
@@ -252,6 +284,8 @@ namespace SCPBrowser.Services
             public string[] ChannelNames { get; set; } = { "Spearman", "Specificity", "Enrichment", "Coverage" };
             /// <summary>True when RawMetrics came from the redesign (z-standardised fusion, not engine temperatures).</summary>
             public bool IsQuantitativeScorer { get; set; }
+            /// <summary>What <see cref="CellPrediction.Confidence"/> is for this scorer.</summary>
+            public ConfidenceMeasure Measure { get; set; }
 
             public List<string> Labels { get; set; } = new List<string>();
 
@@ -349,6 +383,9 @@ namespace SCPBrowser.Services
                 Labels = labels,
                 TotalCells = labelMap.Count,
                 IsQuantitativeScorer = options.UseQuantitativeScorer && !options.UseProfileMethod && options.Candidate == CandidateScorer.None,
+                Measure = options.Candidate != CandidateScorer.None ? ConfidenceMeasure.AssignmentScore
+                    : options.UseProfileMethod ? ConfidenceMeasure.DecisionMargin
+                    : ConfidenceMeasure.Probability,
                 ScorerName = options.Candidate == CandidateScorer.PerProteinLog
                     ? "Per-protein log score (Pearson on log2, across-class mean removed per protein; candidate)"
                     : options.Candidate == CandidateScorer.ProfileCorrelationAndPerProteinLog
@@ -431,7 +468,7 @@ namespace SCPBrowser.Services
             // Accuracy figures count only cells whose class was in the reference they were scored against.
             ComputePrimaryMetrics(report, allPredictions.Where(p => p.TrueClassInReference).ToList(), labels, repeats);
             if (options.LeaveOneClassOut)
-                report.OpenSet = OpenSetSummary(allPredictions, labels);
+                report.OpenSet = OpenSetSummary(allPredictions, labels, report.Measure);
 
             // ---- LOOCV (deterministic cross-check) ------------------------------------------------------------
             // Not run under a reduced reference: it would measure the full reference, not the regime under test.
@@ -778,7 +815,7 @@ namespace SCPBrowser.Services
                         PredictedLabel = top.Key,
                         Repeat = repeat,
                         Fold = fold,
-                        TopProbability = top.Value,
+                        Confidence = top.Value,
                         DetectedGenes = abundances.Count
                     };
                     foreach (var kv in scores)
@@ -799,7 +836,8 @@ namespace SCPBrowser.Services
                         PredictedLabel = pr.TopCellType,
                         Repeat = repeat,
                         Fold = fold,
-                        TopProbability = pr.Confidence,
+                        Confidence = pr.Scores.Count >= 2 ? pr.DecisionMargin : double.NaN,
+                        TopScore = pr.TopScore?.CompositeScore ?? double.NaN,
                         DetectedGenes = abundances.Count
                     };
                     foreach (var kv in pr.Scores)
@@ -819,7 +857,7 @@ namespace SCPBrowser.Services
                         PredictedLabel = qr.TopClass,
                         Repeat = repeat,
                         Fold = fold,
-                        TopProbability = qr.Confidence,
+                        Confidence = qr.Confidence,
                         DetectedGenes = abundances.Count
                     };
                     foreach (var kv in qr.Probabilities) cp.ClassScores[kv.Key] = kv.Value;
@@ -837,7 +875,7 @@ namespace SCPBrowser.Services
                         PredictedLabel = prediction.TopCellType,
                         Repeat = repeat,
                         Fold = fold,
-                        TopProbability = prediction.Confidence,
+                        Confidence = prediction.Confidence,
                         DetectedGenes = abundances.Count
                     };
                     foreach (var kv in prediction.Scores)
@@ -896,7 +934,7 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>Per class left out: what its cells were called and how well known cells stand apart from them.</summary>
-        private static List<OpenSetClass> OpenSetSummary(List<CellPrediction> all, List<string> labels)
+        private static List<OpenSetClass> OpenSetSummary(List<CellPrediction> all, List<string> labels, ConfidenceMeasure measure)
         {
             static double BestCorrelation(CellPrediction p) => p.RawMetrics.Count == 0 ? 0 : p.RawMetrics.Values.Max(v => v[0]);
 
@@ -906,6 +944,13 @@ namespace SCPBrowser.Services
                 var unknown = all.Where(p => !p.TrueClassInReference && string.Equals(p.LeftOutClass, left, StringComparison.OrdinalIgnoreCase)).ToList();
                 var known = all.Where(p => p.TrueClassInReference && string.Equals(p.LeftOutClass, left, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (unknown.Count == 0) continue;
+                var unknownConfidence = unknown.Select(p => p.Confidence);
+                var knownConfidence = known.Select(p => p.Confidence);
+                if (measure == ConfidenceMeasure.DecisionMargin)
+                {
+                    unknownConfidence = unknownConfidence.Where(double.IsFinite);
+                    knownConfidence = knownConfidence.Where(double.IsFinite);
+                }
                 result.Add(new OpenSetClass
                 {
                     LeftOut = left,
@@ -913,10 +958,17 @@ namespace SCPBrowser.Services
                     CalledAs = unknown.GroupBy(p => p.PredictedLabel ?? "")
                                       .OrderBy(g => g.Key, StringComparer.Ordinal)
                                       .ToDictionary(g => g.Key, g => g.Count()),
-                    MedianTopProbability = Median(unknown.Select(p => p.TopProbability)),
-                    ShareAbove09 = (double)unknown.Count(p => p.TopProbability > 0.9) / unknown.Count,
-                    AurocByTopProbability = Auroc(known.Select(p => p.TopProbability), unknown.Select(p => p.TopProbability)),
-                    AurocByBestCorrelation = Auroc(known.Select(BestCorrelation), unknown.Select(BestCorrelation))
+                    Measure = measure,
+                    MedianConfidence = Median(unknownConfidence),
+                    // 0.9 is a probability; a margin or a score above it means nothing.
+                    ShareAbove09 = measure == ConfidenceMeasure.Probability
+                        ? (double)unknown.Count(p => p.Confidence > 0.9) / unknown.Count
+                        : double.NaN,
+                    AurocByConfidence = Auroc(knownConfidence, unknownConfidence),
+                    // Candidate channel zero is already the assignment score, not a separate raw correlation.
+                    AurocByBestCorrelation = measure == ConfidenceMeasure.AssignmentScore
+                        ? double.NaN
+                        : Auroc(known.Select(BestCorrelation), unknown.Select(BestCorrelation))
                 });
             }
             return result;
@@ -934,6 +986,11 @@ namespace SCPBrowser.Services
                     wins += a > b ? 1.0 : a == b ? 0.5 : 0.0;
             return wins / ((double)h.Count * l.Count);
         }
+
+        private static string FormatOpenSetConfidence(double value, ConfidenceMeasure measure) =>
+            measure == ConfidenceMeasure.DecisionMargin && double.IsNaN(value)
+                ? "unavailable"
+                : value.ToString("F2", CultureInfo.InvariantCulture);
 
         private static double Median(IEnumerable<double> values)
         {
@@ -1116,7 +1173,12 @@ namespace SCPBrowser.Services
             var sb = new StringBuilder();
             var labels = report.Labels;
 
-            sb.Append("run,true_label,predicted_label,correct,repeat,fold,top_probability,detected_genes,subset_stability,subset_accuracy");
+            // The confidence column is named after what it is: a probability, the Profile method's decision margin (with
+            // the called class's correlation beside it), or a candidate's score; never a margin under a probability's name.
+            bool margin = report.Measure == ConfidenceMeasure.DecisionMargin;
+            sb.Append("run,true_label,predicted_label,correct,repeat,fold,").Append(CsvColumn(report.Measure))
+              .Append(margin ? ",top_assignment_score" : "")
+              .Append(",detected_genes,subset_stability,subset_accuracy");
             foreach (var l in labels) sb.Append(",score_").Append(Sanitize(l));
             sb.AppendLine();
 
@@ -1128,8 +1190,10 @@ namespace SCPBrowser.Services
                   .Append(p.Correct ? "1" : "0").Append(',')
                   .Append(p.Repeat.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(p.Fold.ToString(CultureInfo.InvariantCulture)).Append(',')
-                  .Append(p.TopProbability.ToString("R", CultureInfo.InvariantCulture)).Append(',')
-                  .Append(p.DetectedGenes.ToString(CultureInfo.InvariantCulture)).Append(',')
+                  .Append(margin && double.IsNaN(p.Confidence) ? "" : p.Confidence.ToString("R", CultureInfo.InvariantCulture)).Append(',');
+                if (margin)
+                    sb.Append(double.IsNaN(p.TopScore) ? "" : p.TopScore.ToString("R", CultureInfo.InvariantCulture)).Append(',');
+                sb.Append(p.DetectedGenes.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(report.SubsetStability.TryGetValue(p.RunName ?? "", out var st) ? st.ToString("R", CultureInfo.InvariantCulture) : "")
                   .Append(',')
                   .Append(report.SubsetAccuracy.TryGetValue(p.RunName ?? "", out var sa) ? sa.ToString("R", CultureInfo.InvariantCulture) : "");
@@ -1147,6 +1211,8 @@ namespace SCPBrowser.Services
         {
             var sb = new StringBuilder();
             sb.AppendLine($"Scorer          : {r.ScorerName}");
+            if (r.Measure == ConfidenceMeasure.DecisionMargin)
+                sb.AppendLine("Decision margin is the gap between the two highest correlations. Cells with no runner-up do not enter the margin summaries.");
             if (!string.IsNullOrEmpty(r.StressDescription))
                 sb.AppendLine($"Stress test     : {r.StressDescription}");
             sb.AppendLine("                  (scored WITHOUT key markers, priors or cell-type exclusions — the live app");
@@ -1207,10 +1273,21 @@ namespace SCPBrowser.Services
                 sb.AppendLine("Each class left out of the reference, its cells scored anyway:");
                 sb.AppendLine("  (AUROC = chance a known cell scores above a left-out cell; 0.5 = no separation)");
                 foreach (var o in r.OpenSet)
+                {
+                    // Only a probability has a share above 0.9.
+                    string above = o.Measure == ConfidenceMeasure.Probability
+                        ? string.Create(CultureInfo.InvariantCulture, $" | above 0.9: {o.ShareAbove09 * 100:F0}%")
+                        : "";
+                    string median = FormatOpenSetConfidence(o.MedianConfidence, o.Measure);
+                    string auroc = FormatOpenSetConfidence(o.AurocByConfidence, o.Measure);
+                    string correlation = o.Measure == ConfidenceMeasure.AssignmentScore
+                        ? ""
+                        : string.Create(CultureInfo.InvariantCulture, $", by best raw correlation {o.AurocByBestCorrelation:F2}");
                     sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
                         $"  {o.LeftOut,-10} {o.Cells,3} cells called {string.Join(", ", o.CalledAs.Select(kv => $"{kv.Key} {kv.Value}"))}" +
-                        $" | median top probability {o.MedianTopProbability:F2} | above 0.9: {o.ShareAbove09 * 100:F0}%" +
-                        $" | AUROC by top probability {o.AurocByTopProbability:F2}, by best raw correlation {o.AurocByBestCorrelation:F2}"));
+                        $" | median {Phrase(o.Measure)} {median}{above}" +
+                        $" | AUROC by {Phrase(o.Measure)} {auroc}{correlation}"));
+                }
                 sb.AppendLine();
             }
 

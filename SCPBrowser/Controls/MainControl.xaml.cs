@@ -296,19 +296,21 @@ namespace SCPBrowser
         }
 
 
-        public async Task LoadDataFromProject(List<string> parquetFilePaths, string databasePath)
+        /// <summary>
+        /// Reads the project's data files and builds the analysis data from them, then raises DataLoaded. Returns how it
+        /// ended: with no file to read, or when reading or building fails, this tab keeps no data of an earlier load
+        /// (see <see cref="ClearLoadedData"/>), DataLoaded is not raised, and the caller publishes the empty state to the
+        /// other views and tells the user of a failure.
+        /// </summary>
+        public async Task<DataLoadResult> LoadDataFromProject(List<string> parquetFilePaths, string databasePath)
         {
             _projectDatabasePath = databasePath; // Store it
             _loadedData = null; // the previous project's data must not stand in for this one's
 
             if (parquetFilePaths == null || parquetFilePaths.Count == 0)
             {
-                // No data has been imported yet
-                StatusPanel.Visibility = Visibility.Collapsed;
-                TotalRunsText.Text = "0";
-                TotalProteinsText.Text = "0";
-                TotalPeptidesText.Text = "0";
-                TotalPlatesText.Text = "0";
+                // No data has been imported yet, or the last of it was deleted: nothing of an earlier load stays.
+                ClearLoadedData();
                 StatusText.Text = "Project open — no data yet. Start with Import ▸ Import Plate Metadata... "
                                 + "(a plate must exist before a parquet file can be imported).";
 
@@ -328,7 +330,7 @@ namespace SCPBrowser
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
 
-                return;
+                return DataLoadResult.NoData;
             }
 
             // Store first file path for reload functionality
@@ -338,7 +340,33 @@ namespace SCPBrowser
             // Store all paths for potential future use
             _allParquetFilePaths = parquetFilePaths;
 
-            await LoadDataAsync();
+            return await LoadDataAsync();
+        }
+
+        /// <summary>
+        /// Drops the data of the last load (as loaded, the analysis data built from it, its background removal, the
+        /// files it came from and its labels) and clears the summary cards and the charts. The project stays open with
+        /// its database and plate colours. What this tab holds when a load found no data or failed.
+        /// </summary>
+        public void ClearLoadedData()
+        {
+            _currentData = null;
+            _loadedData = null;
+            AnalysisData = null;
+            BackgroundRemoval = null;
+            _currentFilePath = null;
+            _currentFileDirectory = null;
+            _allParquetFilePaths = null;
+            _goEnrichmentResults = null;
+            ClearCellTypePredictions();
+            StatusPanel.Visibility = Visibility.Collapsed;
+            TotalRunsText.Text = "0";
+            TotalProteinsText.Text = "0";
+            TotalPeptidesText.Text = "0";
+            TotalPlatesText.Text = "0";
+            PeptidesCaptionText.Text = "Peptides";
+            ProteinHistogram.Clear();
+            ProteinDistribution.Clear();
         }
 
 
@@ -375,7 +403,7 @@ namespace SCPBrowser
             return merged;
         }
 
-        private async System.Threading.Tasks.Task LoadDataAsync()
+        private async System.Threading.Tasks.Task<DataLoadResult> LoadDataAsync()
         {
             try
             {
@@ -450,6 +478,7 @@ namespace SCPBrowser
                 _loadedData = _currentData;
 
                 await CompleteLoadAsync(mainWindow, loadReferences: true);
+                return DataLoadResult.Success;
             }
             catch (Exception ex)
             {
@@ -459,9 +488,10 @@ namespace SCPBrowser
                     mainWindow.LoadingOverlay.Hide();
                 }
 
-                MessageBox.Show($"Error reading file: {ex.Message}", "Error",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                // Neither the earlier load's data nor a part of this one stays: the caller shows the error.
+                ClearLoadedData();
                 StatusText.Text = "Error loading file";
+                return DataLoadResult.Failure(ex.Message);
             }
         }
 
@@ -469,16 +499,27 @@ namespace SCPBrowser
         /// Rebuilds the analysis data from the data already loaded, after the negative controls or their background
         /// removal changed, and raises DataLoaded so every view is rebuilt from it, as after a load. No file is read again.
         /// </summary>
-        public async Task ReapplyNegativeControlsAsync()
+        public async Task<DataLoadResult> ReapplyNegativeControlsAsync()
         {
             if (_loadedData == null)
-                return;
+                return DataLoadResult.NoData;
             var mainWindow = Window.GetWindow(this) as MainWindow;
             mainWindow?.LoadingOverlay.SetMessage("Applying Negative Controls...");
             mainWindow?.LoadingOverlay.SetProgress("Removing background...");
             mainWindow?.LoadingOverlay.Show();
-            _currentData = _loadedData;
-            await CompleteLoadAsync(mainWindow, loadReferences: false);
+            try
+            {
+                _currentData = _loadedData;
+                await CompleteLoadAsync(mainWindow, loadReferences: false);
+                return DataLoadResult.Success;
+            }
+            catch (Exception ex)
+            {
+                // Analysis data built for the earlier settings must not stay under the new ones: the caller shows the error.
+                ClearLoadedData();
+                StatusText.Text = "Error preparing the loaded data";
+                return DataLoadResult.Failure(ex.Message);
+            }
         }
 
         // Background removal from the project's negative controls, on the data as loaded. Returns the data the
@@ -586,12 +627,11 @@ namespace SCPBrowser
 
                 DataLoaded?.Invoke(this, EventArgs.Empty);
             }
-            catch (Exception ex)
+            catch
             {
+                // The caller clears what this load built and reports the error with the load's outcome.
                 mainWindow?.LoadingOverlay.Hide();
-                MessageBox.Show($"Error preparing the loaded data: {ex.Message}", "Error",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-                StatusText.Text = "Error preparing the loaded data";
+                throw;
             }
         }
 

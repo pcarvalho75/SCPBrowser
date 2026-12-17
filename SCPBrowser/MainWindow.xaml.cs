@@ -2681,16 +2681,21 @@ namespace SCPBrowser
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SetReclassifyPendingAsync] {ex.Message}"); }
         }
 
-        private async void ProjectBrowserDialog_NegativeControlsApplied(object? sender, EventArgs e)
+        /// <summary>
+        /// Rebuilds the analyses from the loaded data after the negative controls, or the blanks that estimate their
+        /// background, changed: the stored labels are marked for reclassification, the saved k-means clusters are
+        /// cleared, the analysis data and every view are rebuilt as after a load, and the marker cells are classified
+        /// again. The wait screen is hidden at the end, also when a step fails (the exception reaches the caller).
+        /// </summary>
+        private async Task RebuildAnalysisDataAsync()
         {
-            if (!_hasOpenProject) return;
             try
             {
                 await SetReclassifyPendingAsync(true);
                 MainControlTab.ClearCellTypePredictions();
                 // Saved k-means clusters were found on the earlier data; the reprocess recomputes them in K-means mode.
                 try { await _projectDatabaseService.SaveKMeansAssignmentsAsync(new Dictionary<string, int>(), 0, string.Empty); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[NegativeControlsApplied] k-means labels: {ex.Message}"); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[RebuildAnalysisData] k-means labels: {ex.Message}"); }
                 await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
                 await ReclassifyMarkerCellsAfterNegativeControlsAsync();
                 ProjectBrowserDialog.InvalidateMarkerDiagnostics();
@@ -2699,8 +2704,22 @@ namespace SCPBrowser
                     LoadingOverlay.SetProgress("Refreshing project browser...");
                     await ProjectBrowserDialog.RefreshConditionsAsync();
                 }
+            }
+            catch
+            {
                 LoadingOverlay.Hide();
-                await UpdatePipelineStatusAsync();
+                throw;
+            }
+            LoadingOverlay.Hide();
+            await UpdatePipelineStatusAsync();
+        }
+
+        private async void ProjectBrowserDialog_NegativeControlsApplied(object? sender, EventArgs e)
+        {
+            if (!_hasOpenProject) return;
+            try
+            {
+                await RebuildAnalysisDataAsync();
             }
             catch (Exception ex)
             {

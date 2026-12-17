@@ -294,6 +294,27 @@ namespace SCPBrowser.Services
         public static Task SaveNewProjectSettingsAsync(ProjectDatabaseService db) => NewProjectSettings().SaveAsync(db);
 
         /// <summary>
+        /// True when <paramref name="plan"/> estimates a background from blanks that a plan built with
+        /// <paramref name="excludedRuns"/> as the runs excluded by hand would no longer select, or would select in
+        /// addition: its estimate, and the cleaned data built from it, are then out of date. A plan that removes no
+        /// background (or null, no negative control) never is.
+        /// </summary>
+        public static bool BlankSelectionChanges(BackgroundRemovalPlan? plan, IReadOnlySet<string> excludedRuns)
+        {
+            if (plan == null || !plan.Settings.RemovesBackground)
+                return false;
+            var leftOut = new HashSet<string>(plan.Settings.LeftOutRuns, StringComparer.Ordinal);
+            var selected = new HashSet<string>(plan.SelectedBlanks, StringComparer.Ordinal);
+            foreach (var blank in plan.BlankRuns)
+            {
+                bool wouldSelect = !excludedRuns.Contains(blank) && !leftOut.Contains(blank);
+                if (wouldSelect != selected.Contains(blank))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Works out the blank runs, the selected blanks and the background of every scope.
         /// </summary>
         /// <param name="runToPlate">Plate of each run (runs without a plate use the project's blanks).</param>

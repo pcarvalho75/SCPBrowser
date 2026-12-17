@@ -362,10 +362,31 @@ namespace SCPBrowser
         public string PcaConvergenceWarning => _pcaConvergenceWarning;
 
         /// <summary>
-        /// Why the PCA (or, with <paramref name="umapView"/>, the UMAP) could not be computed, or null when it was or
-        /// was not attempted. A UMAP whose PCA failed fails for the PCA's reason.
+        /// Why the PCA (or, with <paramref name="umapView"/>, the UMAP) could not be computed or drawn, or null when it
+        /// was or was not attempted. A UMAP whose PCA failed fails for the PCA's reason. The PCA view draws the first two
+        /// components, so a PCA with fewer (two proteins give one) cannot be drawn and says so.
         /// </summary>
-        public string EmbeddingFailure(bool umapView) => umapView ? (_pcaFailure ?? _umapFailure) : _pcaFailure;
+        public string EmbeddingFailure(bool umapView) => umapView ? (_pcaFailure ?? _umapFailure) : (_pcaFailure ?? PcaViewFailure());
+
+        /// <summary>
+        /// The components of <paramref name="pca"/> that can be read: the ones it extracted, each with its scores and its
+        /// share of the variance. 0 for no result.
+        /// </summary>
+        public static int ComponentCount(PcaResult pca) =>
+            pca?.Scores == null || pca.VarianceExplained == null ? 0
+                : Math.Min(pca.ExtractedComponents, Math.Min(pca.Scores.GetLength(1), pca.VarianceExplained.Length));
+
+        // Why the PCA view, which draws PC1 against PC2, cannot draw the stored PCA; null when it can (or there is none).
+        private string PcaViewFailure()
+        {
+            if (_pcaResult == null)
+                return null;
+            int components = ComponentCount(_pcaResult);
+            if (components >= 2)
+                return null;
+            int proteins = _pcaProteinNames?.Count ?? 0;
+            return $"The PCA view needs 2 components; {proteins} {(proteins == 1 ? "protein gives" : "proteins give")} {components}";
+        }
 
         /// <summary>
         /// Header note for components that did not converge, e.g. "PCA: PC2 and PC4 did not converge within 500

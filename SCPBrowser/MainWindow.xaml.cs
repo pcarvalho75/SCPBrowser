@@ -437,9 +437,13 @@ namespace SCPBrowser
                 // Load data into MainControlTab
                 // This will trigger the DataLoaded event which populates other tabs
                 await RestoreBioTesseraSettingsAsync(_projectDatabaseService);
-                await LoadProjectDataAsync(parquetPaths);
+                var load = await LoadProjectDataAsync(parquetPaths);
 
                 LoadingOverlay.Hide();
+                // A data file that cannot be read leaves the project open with no data shown, so that its import can be
+                // deleted or replaced from it.
+                if (load.Outcome == DataLoadOutcome.Failed)
+                    MessageBox.Show($"Error reading file: {load.Error}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
 
                 await UpdatePipelineStatusAsync();
 
@@ -1653,8 +1657,10 @@ namespace SCPBrowser
                         if (resolved.Paths.Count > 0)
                         {
                             LoadingOverlay.SetProgress($"Loading {resolved.Paths.Count} parquet file(s)...");
-                            await LoadProjectDataAsync(resolved.Paths);
+                            ThrowIfLoadFailed(await LoadProjectDataAsync(resolved.Paths));
                         }
+                        else
+                            ShowNoProjectData();   // no data file is on disk: nothing of the earlier load stays on screen
                     }
 
                     LoadingOverlay.Hide();
@@ -1872,8 +1878,10 @@ namespace SCPBrowser
                         if (resolved.Paths.Count > 0)
                         {
                             LoadingOverlay.SetProgress($"Loading {resolved.Paths.Count} import(s)...");
-                            await LoadProjectDataAsync(resolved.Paths);
+                            ThrowIfLoadFailed(await LoadProjectDataAsync(resolved.Paths));
                         }
+                        else
+                            ShowNoProjectData();   // no data file is on disk: nothing of the earlier load stays on screen
                     }
 
                     LoadingOverlay.Hide();
@@ -2552,11 +2560,42 @@ namespace SCPBrowser
         /// Loads the given data files and waits for everything the load triggers, under the wait screen. The caller hides
         /// the overlay afterwards.
         /// </summary>
-        private Task LoadProjectDataAsync(List<string> paths) =>
+        private Task<DataLoadResult> LoadProjectDataAsync(List<string> paths) =>
             RunProjectLoadAsync(() => MainControlTab.LoadDataFromProject(paths, _projectReferenceDatabasePath));
 
-        // A load, or a rebuild of the analyses from the loaded data, and everything its DataLoaded triggers.
-        private async Task RunProjectLoadAsync(Func<Task> load)
+        /// <summary>
+        /// What every view holds when a load of the open project found no data or failed: no run anywhere. The analysis
+        /// data, the filter service's stages, the labels (the session's and the Explorer's), the Explorer with its
+        /// coverage panel, the Protein Matrix, the export panel and the BioTessera map's proteins are emptied together,
+        /// so none keeps the data of an earlier load. The views that follow the session are let go first: emptying the
+        /// filter service tells the session its data changed. The project stays open with its settings, exclusions and
+        /// plates; the next load fills every view again.
+        /// </summary>
+        private void ShowNoProjectData()
+        {
+            ProteinMatrixTab.ResetForProjectSwitch();
+            ExportPLPControl.ResetForProjectSwitch();
+            PeptideTicTab.ProteinCoveragePanel.ResetForProjectSwitch();
+            MainControlTab.ClearLoadedData();
+            if (_session != null)
+                ShowPredictions(_session, null, null);
+            _dataFilterService?.ClearData();
+            PeptideTicTab.UpdateChart(null);
+            PeptideTicTab.ShowBioTesseraModuleScores(null, null);
+            BioTesseraTab.LoadProteins(new List<Protein>());
+            _bioTesseraNeedsUpdate = true;
+        }
+
+        /// <summary>Raises the error of a load that failed, for the caller to show; a load that ended any other way passes.</summary>
+        private static void ThrowIfLoadFailed(DataLoadResult load)
+        {
+            if (load.Outcome == DataLoadOutcome.Failed)
+                throw new InvalidOperationException($"The data files could not be read: {load.Error}");
+        }
+
+        // A load, or a rebuild of the analyses from the loaded data, and everything its DataLoaded triggers. A load that
+        // found no data or failed leaves no view holding a run (ShowNoProjectData); its outcome is returned to the caller.
+        private async Task<DataLoadResult> RunProjectLoadAsync(Func<Task<DataLoadResult>> load)
         {
             _postLoadWork = Task.CompletedTask;
             BeginBusy();
@@ -2569,10 +2608,20 @@ namespace SCPBrowser
             using var perf = PerfLog.Stage("load");
             try
             {
-                await load();
-                await _postLoadWork;
+                var result = await load();
+                if (result.Outcome == DataLoadOutcome.Loaded)
+                    await _postLoadWork;
+                else
+                {
+                    ShowNoProjectData();
+                    // As a load with data does: the protein cutoffs restored at open go to the filter service now, and a
+                    // debounced re-apply of them is not left to fire later.
+                    if (_dataFilterService != null)
+                        await TakePendingProteinCutoffsAsync();
+                }
                 perf.Detail = $"runs={MainControlTab.LoadedData?.RawFileNames.Count ?? 0} "
-                            + $"filtered={_dataFilterService?.FilteredData?.RawFileNames.Count ?? 0}";
+                            + $"filtered={_dataFilterService?.FilteredData?.RawFileNames.Count ?? 0} outcome={result.Outcome}";
+                return result;
             }
             finally
             {
@@ -2621,7 +2670,10 @@ namespace SCPBrowser
                 // Saved k-means clusters were found on the earlier data; the reprocess recomputes them in K-means mode.
                 try { await _projectDatabaseService.SaveKMeansAssignmentsAsync(new Dictionary<string, int>(), 0, string.Empty); }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[NegativeControlsApplied] k-means labels: {ex.Message}"); }
-                await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
+                var applied = await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
+                if (applied.Outcome == DataLoadOutcome.Failed)
+                    throw new InvalidOperationException(
+                        $"{applied.Error}\n\nNo data is shown until the project data is reloaded (File, Reload Project Data).");
                 await ReclassifyMarkerCellsAfterNegativeControlsAsync();
                 ProjectBrowserDialog.InvalidateMarkerDiagnostics();
                 if (ProjectBrowserDialog.Visibility == Visibility.Visible)
@@ -2876,10 +2928,12 @@ namespace SCPBrowser
         /// the loaded data, because it is where a contaminant is unmarked: also one that no kept run detects (its runs
         /// filtered out by a plate, a cutoff or the contaminant cutoff itself), with empty cells.
         /// </summary>
-        private ProteomicsData ProteinMatrixData()
+        private ProteomicsData? ProteinMatrixData()
         {
             var filtered = _dataFilterService.FilteredData;
             var loaded = _dataFilterService.OriginalData;
+            if (filtered == null || loaded == null)
+                return null;   // no data loaded: the matrix holds none
             var runs = new HashSet<string>(filtered.RawFileNames, StringComparer.Ordinal);
             var rows = new Dictionary<string, Dictionary<string, double>>(
                 filtered.ProteinQuantMatrix, filtered.ProteinQuantMatrix.Comparer);
@@ -3592,7 +3646,7 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress(expectedImportCount > 0
                     ? $"Reloading data from {parquetPaths.Count} of {expectedImportCount} file(s)..."
                     : "Reloading data from 0 file(s)...");
-                await LoadProjectDataAsync(parquetPaths);
+                var load = await LoadProjectDataAsync(parquetPaths);
 
                 // 4. If the user has the Project Browser dialog open, refresh its inner
                 //    controls (omic / plate / conditions) too. When it's collapsed there's
@@ -3605,6 +3659,8 @@ namespace SCPBrowser
 
                 LoadingOverlay.Hide();
                 await UpdatePipelineStatusAsync();
+                // The reload's callers tell the user; a failure is never passed off as a reload that worked.
+                ThrowIfLoadFailed(load);
             }
             catch
             {

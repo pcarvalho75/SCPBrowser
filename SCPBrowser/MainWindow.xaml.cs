@@ -4142,10 +4142,9 @@ namespace SCPBrowser
                     Dispatcher.Invoke(() => LoadingOverlay.SetProgress(msg));
                 });
 
+                // Records the file as the project's FASTA (the coverage viewer's) with its annotations, together; a
+                // file with no protein entry is refused before anything changes.
                 int count = await fastaService.ImportFastaAsync(fileName, progress);
-
-                // Save FASTA file path for protein coverage viewer
-                await _projectDatabaseService.SetSettingAsync("fasta_path", fileName);
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);

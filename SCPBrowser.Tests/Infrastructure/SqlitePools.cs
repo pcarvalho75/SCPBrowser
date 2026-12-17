@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using SCPBrowser.Services;
 
 namespace SCPBrowser.Tests.Infrastructure;
 
@@ -11,8 +12,9 @@ namespace SCPBrowser.Tests.Infrastructure;
 public static class SqlitePools
 {
     /// <summary>
-    /// The connection strings the application and the tests pool a file under: the plain one and the read-only one,
-    /// each for the path as given and as a full path with either separator.
+    /// The connection strings the application and the tests pool a file under: the plain one and the read-only one as
+    /// the tests write them, and the two the program builds (DatabaseServiceBase.ConnectionStringFor), each for the path
+    /// as given and as a full path with either separator.
     /// </summary>
     private static IEnumerable<string> ConnectionStrings(string databasePath)
     {
@@ -30,6 +32,8 @@ public static class SqlitePools
         {
             yield return $"Data Source={path}";
             yield return $"Data Source={path};Mode=ReadOnly";
+            yield return DatabaseServiceBase.ConnectionStringFor(path);
+            yield return DatabaseServiceBase.ConnectionStringFor(path, SqliteOpenMode.ReadOnly);
         }
     }
 

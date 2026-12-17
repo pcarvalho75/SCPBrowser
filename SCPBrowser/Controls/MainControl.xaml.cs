@@ -652,7 +652,9 @@ namespace SCPBrowser
                     forceRecompute,
                     excludedCellTypes,
                     priorWeights,
-                    markerOptions);
+                    markerOptions,
+                    // Every run the open loaded: the stored labels of an import whose file is missing are kept.
+                    loadedRuns: _loadedData?.RawFileNames);
                 perf.Detail += $" labelled={predictions?.Count ?? 0}";
             }
 
@@ -793,7 +795,7 @@ namespace SCPBrowser
             IProgressReporter progress = null)
         {
             await _cellTypeClassificationManager.ExportClassificationDiagnosticsAsync(
-                outputPath, predictions, proteomicsData, progress);
+                outputPath, predictions, proteomicsData, progress, _projectDatabasePath);
         }
 
         public async Task ExportGenePresenceByCellTypeAsync(
@@ -803,7 +805,7 @@ namespace SCPBrowser
             IProgressReporter progress = null)
         {
             await _cellTypeClassificationManager.ExportGenePresenceByCellTypeAsync(
-                outputPath, predictions, proteomicsData, progress);
+                outputPath, predictions, proteomicsData, progress, _projectDatabasePath);
         }
     }
 }

@@ -1591,9 +1591,9 @@ namespace SCPBrowser
 
             int n = pts.Count;
             var coords = KMeansDisplayedAxes.Coordinates(pts, viewMode, logLog);
-            var fitMask = new bool[n];
-            for (int i = 0; i < n; i++)
-                fitMask[i] = (pts[i].ExclusionReasons & ExclusionReason.ContaminantRatio) == 0;
+            // The fit sees only the runs neither excluded by hand nor over the contaminant cutoff; the others are then
+            // assigned to the nearest of the clusters fitted without them.
+            var fitMask = KMeansDisplayedAxes.FitMask(pts);
 
             mainWindow?.LoadingOverlay.SetProgress($"Running k-means (k={k}) on {n:N0} cells…");
 
@@ -1622,7 +1622,8 @@ namespace SCPBrowser
                 SelectedPointsGridPanel.UpdateGrid(BuildSelectedPointsGrid(_currentSelectedPoints));
 
             string basis = $"{KMeansDisplayedAxes.Basis(viewMode, logLog)}, k={result.K}";
-            if (KMeansStatusLabel != null) KMeansStatusLabel.Text = basis;
+            if (KMeansStatusLabel != null)
+                KMeansStatusLabel.Text = result.K == 0 ? KMeansDisplayedAxes.NoEligibleRuns : basis;
 
             UpdatePieChart("KMeans");
 

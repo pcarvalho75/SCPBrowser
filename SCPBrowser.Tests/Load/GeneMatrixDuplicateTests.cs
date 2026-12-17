@@ -42,6 +42,39 @@ public sealed class GeneMatrixDuplicateTests
     }
 
     [Fact]
+    public void TheTotalUsesTheFinalMatrixValuesAfterCombiningRows()
+    {
+        string path = Path.Combine(TestData.NewScratchFolder("genematrixdigits"), "matrix.xlsx");
+        GeneMatrixAnnotationTests.WriteMatrix(path,
+        [
+            ["Genes", @"C:\data\A549\run1.raw"],
+            ["GENE1", 10000000000000000.0],
+            ["GENE2", 1.0],
+            ["GENE2", 1.0],
+        ]);
+
+        var data = XlsxGeneMatrixParser.Parse(path);
+        Assert.Equal(10000000000000002.0, data.TotalIonCurrentPerFile["run1.raw"]);
+    }
+
+    [Fact]
+    public void AnnotationNumbersDoNotMakeAGeneRepeatInTheSampleMatrix()
+    {
+        string path = Path.Combine(TestData.NewScratchFolder("genematrixannotations"), "matrix.xlsx");
+        GeneMatrixAnnotationTests.WriteMatrix(path,
+        [
+            ["Genes", "N.Sequences", @"C:\data\A549\run1.raw"],
+            ["GENE1", 20.0, null],
+            ["GENE1", 30.0, 10.0],
+        ]);
+
+        var merged = new List<string>();
+        var data = XlsxGeneMatrixParser.Parse(path, merged);
+        Assert.Empty(merged);
+        Assert.Equal(10.0, data.ProteinQuantMatrix["GENE1"]["run1.raw"]);
+    }
+
+    [Fact]
     public void TheImportNamesTheGenesWhoseRowsWereAdded()
     {
         var merged = new List<string>();

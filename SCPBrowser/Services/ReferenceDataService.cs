@@ -222,7 +222,7 @@ namespace SCPBrowser.Services
             if (!File.Exists(databasePath))
                 return;
 
-            var connectionString = $"Data Source={databasePath}";
+            var connectionString = DatabaseServiceBase.ConnectionStringFor(databasePath);
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -410,7 +410,7 @@ namespace SCPBrowser.Services
                     "The reference holds no cell type profile, so nothing was imported: the project's reference and its " +
                     "cell-type labels are unchanged.");
 
-            var connectionString = $"Data Source={databasePath}";
+            var connectionString = DatabaseServiceBase.ConnectionStringFor(databasePath);
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -601,7 +601,7 @@ namespace SCPBrowser.Services
                 throw new FileNotFoundException("Database not found", databasePath);
 
             var database = new TranscriptomicDatabase();
-            var connectionString = $"Data Source={databasePath};Mode=ReadOnly";
+            var connectionString = DatabaseServiceBase.ConnectionStringFor(databasePath, SqliteOpenMode.ReadOnly);
 
             using (var connection = new SqliteConnection(connectionString))
             {

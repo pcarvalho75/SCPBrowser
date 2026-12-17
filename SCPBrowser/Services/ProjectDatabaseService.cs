@@ -172,7 +172,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task CreateSchemaOnlyAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
             using (var connection = new SqliteConnection(connectionString))
             {
                 await connection.OpenAsync();
@@ -182,7 +182,7 @@ namespace SCPBrowser.Services
 
         public async Task CreateProjectAsync(string projectName, string description)
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -218,7 +218,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureProjectSettingsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -252,7 +252,7 @@ namespace SCPBrowser.Services
         /// </summary>
         private async Task<SqliteConnection> OpenSettingsConnectionAsync()
         {
-            var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            var connection = new SqliteConnection(ConnectionString);
             try
             {
                 await connection.OpenAsync();
@@ -621,7 +621,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<ProjectInfo> GetProjectInfoAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -652,7 +652,7 @@ namespace SCPBrowser.Services
 
         public async Task UpdateProjectInfoAsync(string projectName, string description)
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -677,7 +677,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureCellTypeClassificationsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -715,7 +715,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureExcludedRunsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -744,7 +744,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<int> CountClassifiedRunsAsync()
         {
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var count = connection.CreateCommand();
             count.CommandText = @"SELECT COUNT(DISTINCT rf.raw_file_name COLLATE BINARY)
@@ -772,7 +772,7 @@ namespace SCPBrowser.Services
         public async Task<Dictionary<string, string>> LoadExcludedRunsAsync()
         {
             var excluded = new Dictionary<string, string>(StringComparer.Ordinal);
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
 
             bool hasReason = (await TableColumnsAsync(connection, "excluded_runs")).Contains("exclusion_reason");
@@ -793,7 +793,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<bool> ExcludeRunAsync(string runName, string reason)
         {
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
             command.CommandText = @"
@@ -810,7 +810,7 @@ namespace SCPBrowser.Services
         /// <summary>Takes the run named <paramref name="runName"/> out of the excluded runs.</summary>
         public async Task RestoreRunAsync(string runName)
         {
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM excluded_runs WHERE raw_file_id IN (SELECT raw_file_id FROM raw_files WHERE raw_file_name = @run)";
@@ -821,7 +821,7 @@ namespace SCPBrowser.Services
         /// <summary>Removes every excluded run of the project, whatever it was excluded for.</summary>
         public async Task ClearExcludedRunsAsync()
         {
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM excluded_runs";
@@ -833,7 +833,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureProteinAnnotationsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -862,7 +862,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task MigrateProteinAnnotationsAddSourceColumnAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -877,7 +877,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureKeyMarkersTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -905,7 +905,7 @@ namespace SCPBrowser.Services
         {
             await EnsureKeyMarkersTableExistsAsync();
 
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -950,7 +950,7 @@ namespace SCPBrowser.Services
             await EnsureKeyMarkersTableExistsAsync();
 
             var result = new Dictionary<string, HashSet<string>>();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -987,7 +987,7 @@ namespace SCPBrowser.Services
             await EnsureKeyMarkersTableExistsAsync();
 
             var result = new HashSet<string>();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1018,7 +1018,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsurePriorsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1045,7 +1045,7 @@ namespace SCPBrowser.Services
         {
             await EnsurePriorsTableExistsAsync();
 
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1073,7 +1073,7 @@ namespace SCPBrowser.Services
             await EnsurePriorsTableExistsAsync();
 
             var result = new Dictionary<string, double>();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1103,7 +1103,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureProteinContaminantsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1127,7 +1127,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task SaveContaminantsAsync(HashSet<string> contaminantIds)
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1175,7 +1175,7 @@ namespace SCPBrowser.Services
         public async Task<HashSet<string>> LoadContaminantsAsync()
         {
             var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1202,7 +1202,7 @@ namespace SCPBrowser.Services
 
         public async Task EnsureKMeansClustersTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
             using (var connection = new SqliteConnection(connectionString))
             {
                 await connection.OpenAsync();
@@ -1230,7 +1230,7 @@ namespace SCPBrowser.Services
         public async Task SaveKMeansAssignmentsAsync(Dictionary<string, int> runToCluster, int k, string basis)
         {
             await EnsureKMeansClustersTableExistsAsync();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1286,7 +1286,7 @@ namespace SCPBrowser.Services
         public async Task<Dictionary<string, string>> LoadKMeansLabelsAsync()
         {
             var result = new Dictionary<string, string>();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {

@@ -18,7 +18,22 @@ namespace SCPBrowser.Services
             _projectDbPath = projectDbPath;
         }
 
-        protected string ConnectionString => $"Data Source={_projectDbPath}";
+        protected string ConnectionString => ConnectionStringFor(_projectDbPath);
+
+        /// <summary>
+        /// The connection string of the SQLite database at <paramref name="path"/>, built with
+        /// <see cref="SqliteConnectionStringBuilder"/> so that any path a folder can have (a semicolon, an equals sign,
+        /// quotes) is the data source and nothing else. <paramref name="mode"/> and <paramref name="pooling"/> are set
+        /// explicitly: read and write (creating the file when missing) and pooled, unless asked otherwise. The one way the
+        /// program builds a connection string.
+        /// </summary>
+        public static string ConnectionStringFor(string path, SqliteOpenMode mode = SqliteOpenMode.ReadWriteCreate, bool pooling = true) =>
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = mode,
+                Pooling = pooling,
+            }.ToString();
 
         /// <summary>The project database this service reads and writes.</summary>
         public string DatabasePath => _projectDbPath;

@@ -35,13 +35,24 @@ namespace SCPBrowser.Services
     }
 
     /// <summary>
+    /// One PLP class: the pair of labels its runs carry. Two runs share a class only when both labels are equal,
+    /// so (A_B, C) and (A, B_C) stay two classes although their labels joined both read A_B_C.
+    /// </summary>
+    public readonly record struct PLPClassKey(string Primary, string Secondary);
+
+    /// <summary>
     /// Summary information about the PLP export before saving.
     /// </summary>
     public class PLPExportSummary
     {
         public int TotalRuns { get; set; }
         public int TotalProteins { get; set; }
+        /// <summary>Runs per class, keyed by the class name written to the PLP file.</summary>
         public Dictionary<string, int> ClassBreakdown { get; set; } = new();
+        /// <summary>The label pair each class name in <see cref="ClassBreakdown"/> stands for.</summary>
+        public Dictionary<string, PLPClassKey> ClassLabels { get; set; } = new();
+        /// <summary>Why the classes cannot be given names apart; the export is refused while this is set.</summary>
+        public string ClassNameConflict { get; set; }
         public int SkippedRuns { get; set; }
         public string SkipReason { get; set; }
     }
@@ -122,7 +133,7 @@ namespace SCPBrowser.Services
             Dictionary<string, string> kmeansLabels = null)
         {
             var summary = new PLPExportSummary();
-            var classBreakdown = new Dictionary<string, int>();
+            var runsPerClass = new Dictionary<PLPClassKey, int>();
             int skipped = 0;
             int missingPrimary = 0;
             int missingSecondary = 0;
@@ -141,17 +152,20 @@ namespace SCPBrowser.Services
                     continue;
                 }
 
-                string label = primary + "_" + secondary;
+                var key = new PLPClassKey(primary, secondary);
+                runsPerClass[key] = runsPerClass.TryGetValue(key, out int count) ? count + 1 : 1;
+            }
 
-                if (label == null)
+            var classBreakdown = new Dictionary<string, int>();
+            var classLabels = new Dictionary<string, PLPClassKey>();
+            var classNames = NameClasses(runsPerClass.Keys, out string conflict);
+            if (classNames != null)
+            {
+                foreach (var kvp in runsPerClass)
                 {
-                    skipped++;
-                    continue;
+                    classBreakdown[classNames[kvp.Key]] = kvp.Value;
+                    classLabels[classNames[kvp.Key]] = kvp.Key;
                 }
-
-                if (!classBreakdown.ContainsKey(label))
-                    classBreakdown[label] = 0;
-                classBreakdown[label]++;
             }
 
             // Count proteins across selected runs
@@ -174,6 +188,8 @@ namespace SCPBrowser.Services
             summary.TotalRuns = selectedRuns.Count - skipped;
             summary.TotalProteins = proteinIds.Count;
             summary.ClassBreakdown = classBreakdown;
+            summary.ClassLabels = classLabels;
+            summary.ClassNameConflict = conflict;
             summary.SkippedRuns = skipped;
             summary.SkipReason = skipped > 0 ? BuildSkipReason(options, missingPrimary, missingSecondary) : null;
 
@@ -221,6 +237,61 @@ namespace SCPBrowser.Services
                 PLPLabelMode.KMeans => "run k-means first",
                 _ => "set biological conditions first",
             };
+        }
+
+        /// <summary>
+        /// Separators tried, in order, between the two labels of a class name. "_" gives the names exports have
+        /// always had; " / " is used only when "_" would give two classes one name.
+        /// </summary>
+        private static readonly string[] ClassNameSeparators = { "_", " / " };
+
+        /// <summary>
+        /// Characters a class name in a PLP file cannot hold: the file keeps one tab-separated line per class, and
+        /// PatternLab's reader fails on a "|" anywhere in a name.
+        /// </summary>
+        private static readonly char[] UnstorableInClassName = { '\t', '\r', '\n', '|' };
+
+        /// <summary>
+        /// Names each class for the PLP file. Every class of one export joins its labels with the same separator, the
+        /// first that gives every class its own name, so each name stands for one label pair. Returns null and sets
+        /// <paramref name="conflict"/> when no separator keeps the names apart, or when a label holds a character a
+        /// PLP class name cannot hold.
+        /// </summary>
+        public static Dictionary<PLPClassKey, string> NameClasses(IEnumerable<PLPClassKey> classes, out string conflict)
+        {
+            var distinct = classes.Distinct().ToList();
+
+            var unstorable = distinct
+                .SelectMany(c => new[] { c.Primary, c.Secondary })
+                .FirstOrDefault(label => label.IndexOfAny(UnstorableInClassName) >= 0);
+            if (unstorable != null)
+            {
+                conflict = $"The label \"{unstorable.Replace("\t", " ").Replace("\r", " ").Replace("\n", " ")}\" holds a tab, a line break " +
+                           "or a \"|\", which a PLP class name cannot hold. Rename it to export.";
+                return null;
+            }
+
+            List<PLPClassKey> shared = null;
+            string sharedName = null;
+            foreach (var separator in ClassNameSeparators)
+            {
+                var names = distinct.ToDictionary(c => c, c => c.Primary + separator + c.Secondary);
+                var clash = names.GroupBy(kvp => kvp.Value, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1);
+                if (clash == null)
+                {
+                    conflict = null;
+                    return names;
+                }
+                if (shared == null)
+                {
+                    shared = clash.Select(kvp => kvp.Key).ToList();
+                    sharedName = clash.Key;
+                }
+            }
+
+            conflict = $"The label pairs {string.Join(" and ", shared.Select(c => $"({c.Primary}, {c.Secondary})"))} " +
+                       $"would share the class name \"{sharedName}\". Rename one of the labels to export them apart.";
+            return null;
         }
 
         /// <summary>
@@ -323,25 +394,28 @@ namespace SCPBrowser.Services
             }
 
             // --- Step 2: Build label mappings ---
-            var runLabels = new Dictionary<string, string>();
+            // A class is the pair of labels, never their joined text: joining (A_B, C) and (A, B_C) gives one text.
+            var runLabels = new Dictionary<string, PLPClassKey>();
             foreach (var run in selectedRuns)
             {
                 string primary = GetRunLabel(run, options.PrimaryLabelMode, data, cellTypePredictions, rawFileToPlateId, plateIdToName, options.CellTypeMergeMap, kmeansLabels);
                 string secondary = GetRunLabel(run, options.SecondaryLabelMode, data, cellTypePredictions, rawFileToPlateId, plateIdToName, options.CellTypeMergeMap, kmeansLabels);
 
                 if (primary != null && secondary != null)
-                    runLabels[run] = primary + "_" + secondary;
+                    runLabels[run] = new PLPClassKey(primary, secondary);
             }
 
-            var distinctLabels = runLabels.Values.Distinct().OrderBy(l => l, StringComparer.OrdinalIgnoreCase).ToList();
-            var labelToInt = new Dictionary<string, int>();
+            var classNames = NameClasses(runLabels.Values, out string conflict)
+                ?? throw new InvalidOperationException(conflict);
+            var distinctLabels = runLabels.Values.Distinct().OrderBy(c => classNames[c], StringComparer.OrdinalIgnoreCase).ToList();
+            var labelToInt = new Dictionary<PLPClassKey, int>();
             var classDescriptions = new Dictionary<int, string>();
 
             for (int i = 0; i < distinctLabels.Count; i++)
             {
                 int classId = i + 1;
                 labelToInt[distinctLabels[i]] = classId;
-                classDescriptions[classId] = distinctLabels[i];
+                classDescriptions[classId] = classNames[distinctLabels[i]];
             }
 
             // --- Step 3: Build SparseMatrix rows ---

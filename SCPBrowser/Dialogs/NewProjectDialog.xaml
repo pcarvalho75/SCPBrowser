@@ -150,6 +150,7 @@
                      VerticalAlignment="Center"
                      Background="White"/>
             <Button Grid.Column="2" 
+                    x:Name="BrowseButton"
                     Content="Browse..."
                     Click="BrowseLocation_Click"
                     Padding="15,8"

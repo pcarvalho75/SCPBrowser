@@ -128,6 +128,8 @@ namespace SCPBrowser.Services
                 ("parameters", "TEXT"),
                 ("decision_margin", "REAL"),
                 ("margin_percentile", "REAL"),
+                // What the call was made from (ClassificationInputs); NULL on rows saved before it was stored.
+                ("input_fingerprint", "TEXT"),
             })
             {
                 if (columns.Contains(name)) continue;
@@ -216,9 +218,9 @@ namespace SCPBrowser.Services
                             insertCmd.CommandText = @"
                                 INSERT OR REPLACE INTO raw_file_cell_type_classifications
                                 (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method, classified_at,
-                                 marker_coverage, key_marker_adjustment, prior_adjustment, parameters, decision_margin, margin_percentile)
+                                 marker_coverage, key_marker_adjustment, prior_adjustment, parameters, decision_margin, margin_percentile, input_fingerprint)
                                 VALUES (@rawFileId, @cellType, @compositeScore, @spearman, @specificity, @pvalue, @confidence, @scorerMethod, @timestamp,
-                                 @coverage, @markerAdjustment, @priorAdjustment, @parameters, @decisionMargin, @marginPercentile)";
+                                 @coverage, @markerAdjustment, @priorAdjustment, @parameters, @decisionMargin, @marginPercentile, @inputFingerprint)";
 
                             using var clearScores = connection.CreateCommand();
                             clearScores.CommandText = $"DELETE FROM {ClassScoresTable} WHERE raw_file_id = @rawFileId";
@@ -288,6 +290,7 @@ namespace SCPBrowser.Services
                                 insertCmd.Parameters.AddWithValue("@decisionMargin", DbValue(prediction.DecisionMargin));
                                 // Its percentile on the reference's own scale; NULL without one.
                                 insertCmd.Parameters.AddWithValue("@marginPercentile", DbValue(prediction.MarginPercentile));
+                                insertCmd.Parameters.AddWithValue("@inputFingerprint", (object)prediction.InputFingerprint ?? DBNull.Value);
 
                                 await insertCmd.ExecuteNonQueryAsync();
                                 savedCount++;
@@ -372,6 +375,7 @@ namespace SCPBrowser.Services
                 bool hasCallValues = columns.Contains("marker_coverage") && columns.Contains("key_marker_adjustment") && columns.Contains("prior_adjustment");
                 bool hasDecisionMargin = columns.Contains("decision_margin");
                 bool hasMarginPercentile = columns.Contains("margin_percentile");
+                bool hasInputFingerprint = columns.Contains("input_fingerprint");
                 bool hasClassScores;
                 using (var exists = connection.CreateCommand())
                 {
@@ -396,6 +400,7 @@ namespace SCPBrowser.Services
                             {(hasCallValues ? ", c.marker_coverage, c.key_marker_adjustment, c.prior_adjustment" : ", NULL, NULL, NULL")}
                             {(hasDecisionMargin ? ", c.decision_margin" : ", NULL")}
                             {(hasMarginPercentile ? ", c.margin_percentile" : ", NULL")}
+                            {(hasInputFingerprint ? ", c.input_fingerprint" : ", NULL")}
                         FROM raw_file_cell_type_classifications c
                         JOIN raw_files rf ON c.raw_file_id = rf.raw_file_id";
                     using var reader = await command.ExecuteReaderAsync();
@@ -427,6 +432,7 @@ namespace SCPBrowser.Services
                             ScorerMethod = reader.IsDBNull(7) ? "Standard" : reader.GetString(7),
                             DecisionMargin = reader.IsDBNull(12) ? double.NaN : reader.GetDouble(12),
                             MarginPercentile = reader.IsDBNull(13) ? double.NaN : reader.GetDouble(13),
+                            InputFingerprint = reader.IsDBNull(14) ? null : reader.GetString(14),
                             Scores = cellType == null ? new Dictionary<string, CellTypeScore>() : new Dictionary<string, CellTypeScore> { { cellType, topScore } }
                         };
                         runOfId[reader.GetInt64(8)] = run;

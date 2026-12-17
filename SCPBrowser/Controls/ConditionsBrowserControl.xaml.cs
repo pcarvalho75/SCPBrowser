@@ -821,15 +821,15 @@ namespace SCPBrowser
             SuggestOutliersButton.IsEnabled = any;
             UseAllBlanksButton.IsEnabled = any && _plan!.SelectedBlanks.Count < _plan.BlankRuns.Count;
 
-            if (data == null)
+            if (data == null || _draft.Conditions.Count == 0)
             {
-                NcIntroText.Text = "Negative controls are available once the project data has finished loading.";
-                return;
-            }
-            if (_draft.Conditions.Count == 0)
-            {
-                NcIntroText.Text = "No condition is marked as a negative control. Select the condition that holds your blanks " +
-                                   "(runs with no cell) and tick \"Negative control (blanks)\" above. Several conditions can be marked.";
+                // The checklist is built from the loaded protein counts. Drop it here, or the previous load stays on screen.
+                NcIntroText.Text = data == null
+                    ? "Negative controls are available when the project data is loaded."
+                    : "No condition is marked as a negative control. Select the condition that holds your blanks " +
+                      "(runs with no cell) and tick \"Negative control (blanks)\" above. Several conditions can be marked.";
+                BlankRunsPanel.Children.Clear();
+                _blankListShown = "";
                 return;
             }
             NcIntroText.Text = $"Negative controls: {string.Join(", ", _draft.Conditions.OrderBy(c => c, StringComparer.OrdinalIgnoreCase))}. " +

@@ -688,19 +688,13 @@ namespace SCPBrowser
 
                 // Prefer the saved table over the in-memory cache: marker-only classification writes straight to
                 // raw_file_cell_type_classifications without going through MainControl, so the cache alone would
-                // under-report. Failure here must not cost us the rest of the strip.
+                // under-report. Counted by the database: the strip needs the number, not the labels and their class
+                // scores. Failure here must not cost us the rest of the strip.
                 int classifiedCount = _session?.Predictions?.Count ?? 0;
                 try
                 {
-                    if (_cellTypeService != null && _parquetService != null)
-                    {
-                        int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                        if (importId.HasValue)
-                        {
-                            var saved = await _cellTypeService.LoadCellTypeClassificationsAsync();
-                            classifiedCount = saved?.Count ?? 0;
-                        }
-                    }
+                    if (_projectDatabaseService != null)
+                        classifiedCount = await _projectDatabaseService.CountClassifiedRunsAsync();
                 }
                 catch (Exception ex)
                 {
@@ -3222,6 +3216,8 @@ namespace SCPBrowser
         private async void PeptideTicTab_CellTypePredictionsRequested(object? sender, EventArgs e)
         {
             var session = _session;
+            // Asked while a project opens: the open's restore of a saved Cell Type colouring, not a choice of the user.
+            bool duringOpen = _projectLoadInProgress;
             try
             {
 
@@ -3303,6 +3299,13 @@ namespace SCPBrowser
                 if (ex is OperationCanceledException || !IsCurrent(session))
                     return;
                 LoadingOverlay.Hide();
+                if (duringOpen)
+                {
+                    // As for the open's own classification: the Explorer header says why, with no dialog over the
+                    // project being opened.
+                    PeptideTicTab.ShowClassificationFailure(ex.GetBaseException().Message);
+                    return;
+                }
                 MessageBox.Show($"Error computing cell type predictions:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -3792,24 +3795,37 @@ namespace SCPBrowser
             method ??= await ProjectClassificationMethod.ResolveAsync(session.ReferenceDatabasePath);
             if (!IsCurrent(session))
                 return null;
-            await new ProjectDatabaseService(session.ReferenceDatabasePath)
-                .SetSettingAsync(ProjectClassificationMethod.Setting, method);
+            var settings = new ProjectDatabaseService(session.ReferenceDatabasePath);
+            string? previousMethod = await settings.GetSettingAsync(ProjectClassificationMethod.Setting, null);
+            await settings.SetSettingAsync(ProjectClassificationMethod.Setting, method);
             if (!IsCurrent(session))
                 return null;
 
             // The key markers' strengths and directions, from the same settings the caller read the key markers from.
             var markerOptions = keyMarkers == null ? null
                 : (await ClassificationSettingsStore.CurrentAsync(session.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser)).MarkerOptions;
-            var predictions = await MainControlTab.GetCellTypePredictionsAsync(
-                proteomicsData,
-                session.ReferenceDatabasePath,
-                importId.Value,
-                progress,
-                keyMarkers,
-                forceRecompute: true,
-                excludedCellTypes,
-                priorWeights,
-                markerOptions);
+            Dictionary<string, CellTypePredictionResult> predictions;
+            try
+            {
+                predictions = await MainControlTab.GetCellTypePredictionsAsync(
+                    proteomicsData,
+                    session.ReferenceDatabasePath,
+                    importId.Value,
+                    progress,
+                    keyMarkers,
+                    forceRecompute: true,
+                    excludedCellTypes,
+                    priorWeights,
+                    markerOptions);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A pass that failed or was refused stored nothing: the project's method goes back to the one its stored
+                // labels were made with, unless something else has set it since.
+                if (IsCurrent(session) && string.Equals(await settings.GetSettingAsync(ProjectClassificationMethod.Setting, null), method, StringComparison.Ordinal))
+                    await settings.SetSettingAsync(ProjectClassificationMethod.Setting, previousMethod ?? "");
+                throw;
+            }
 
             await ShowPredictionsAsync(session, predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;

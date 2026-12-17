@@ -150,8 +150,23 @@ namespace SCPBrowser.Services
         /// </summary>
         /// <param name="parameters">What the pass was run with (reference classes, the method's settings, key markers,
         /// priors, exclusions), stored on every row; null when unknown.</param>
-        public async Task SaveCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
-            string scorerMethod = "Standard", string parameters = null)
+        public Task SaveCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
+            string scorerMethod = "Standard", string parameters = null) =>
+            WriteCellTypeClassificationsAsync(predictions, scorerMethod, parameters, replace: false, keptRuns: null);
+
+        /// <summary>
+        /// Replaces the stored classifications with <paramref name="predictions"/> in one transaction: every stored
+        /// classification (call, per-class values and marker terms) is deleted except those of <paramref name="keptRuns"/>,
+        /// then the new ones are saved as <see cref="SaveCellTypeClassificationsAsync"/> saves them. If any step fails,
+        /// nothing is changed: the previous classifications stay as they were.
+        /// </summary>
+        /// <param name="keptRuns">Runs whose stored classification stays (null or empty: none).</param>
+        public Task ReplaceCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
+            string scorerMethod, string parameters, IReadOnlyCollection<string> keptRuns = null) =>
+            WriteCellTypeClassificationsAsync(predictions, scorerMethod, parameters, replace: true, keptRuns);
+
+        private async Task WriteCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
+            string scorerMethod, string parameters, bool replace, IReadOnlyCollection<string> keptRuns)
         {
             await WithConnectionAsync(async connection =>
             {
@@ -161,15 +176,38 @@ namespace SCPBrowser.Services
                 {
                     try
                     {
-                        var rawFileMap = new Dictionary<string, int>();
+                        // Every registered id of each run name: an older project can hold more than one for a name (its
+                        // uniqueness index could not be built), and each of them is kept, or written, as the name is.
+                        var idsOfRun = new Dictionary<string, List<int>>();
+                        var keptNames = replace && keptRuns is { Count: > 0 }
+                            ? new HashSet<string>(keptRuns, StringComparer.Ordinal)
+                            : null;
+                        var keptIds = new List<long>();
                         using (var command = connection.CreateCommand())
                         {
                             command.CommandText = "SELECT raw_file_id, raw_file_name FROM raw_files";
                             using (var reader = await command.ExecuteReaderAsync())
                             {
                                 while (await reader.ReadAsync())
-                                    rawFileMap[reader.GetString(1)] = reader.GetInt32(0);
+                                {
+                                    int id = reader.GetInt32(0);
+                                    string run = reader.GetString(1);
+                                    if (!idsOfRun.TryGetValue(run, out var ids))
+                                        idsOfRun[run] = ids = new List<int>();
+                                    ids.Add(id);
+                                    // Older projects can contain more than one ID for a retained run name.
+                                    if (keptNames?.Contains(run) == true)
+                                        keptIds.Add(id);
+                                }
                             }
+                        }
+
+                        if (replace)
+                        {
+                            using var delete = connection.CreateCommand();
+                            delete.Transaction = transaction;
+                            delete.CommandText = DeleteStatement(keptIds);
+                            await delete.ExecuteNonQueryAsync();
                         }
 
                         int savedCount = 0;
@@ -211,16 +249,12 @@ namespace SCPBrowser.Services
                                 VALUES (@rawFileId, @rank, @cellType, @gene, @direction, @strength, @outcome,
                                  @cellPercentile, @declaredPercentile, @otherPercentile, @share, @contribution)";
 
-                            foreach (var kvp in predictions)
+                            // The call of a run name goes to each of its registered ids (a name the project does not hold is skipped).
+                            var calls = predictions.SelectMany(kv => idsOfRun.TryGetValue(kv.Key, out var ids)
+                                ? ids.Select(id => (Prediction: kv.Value, RawFileId: id))
+                                : Enumerable.Empty<(CellTypePredictionResult Prediction, int RawFileId)>());
+                            foreach (var (prediction, rawFileId) in calls)
                             {
-                                string runName = kvp.Key;
-                                var prediction = kvp.Value;
-
-                                if (!rawFileMap.TryGetValue(runName, out int rawFileId))
-                                {
-
-                                    continue;
-                                }
 
                                 // A run with nothing to score has no call. It is stored empty (the column holds no NULL) and
                                 // read back as no call, as the session shows it; never as Undetermined, a label under the
@@ -502,11 +536,38 @@ namespace SCPBrowser.Services
                 using (var command = connection.CreateCommand())
                 {
                     command.Transaction = transaction;
-                    command.CommandText = $"DELETE FROM {ClassScoresTable}; DELETE FROM {MarkerTermsTable}; DELETE FROM raw_file_cell_type_classifications;";
+                    command.CommandText = DeleteStatement(Array.Empty<long>());
                     await command.ExecuteNonQueryAsync();
                 }
                 transaction.Commit();
             });
+        }
+
+        /// <summary>
+        /// The statement that deletes every stored classification (call, per-class values, marker terms) but those of
+        /// the runs <paramref name="keptIds"/> (raw file ids).
+        /// </summary>
+        private static string DeleteStatement(IReadOnlyCollection<long> keptIds)
+        {
+            // Integer ids only, so they are written into the statement as they are.
+            string notKept = keptIds.Count == 0
+                ? ""
+                : $" WHERE raw_file_id NOT IN ({string.Join(",", keptIds.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)))})";
+            return $"DELETE FROM {ClassScoresTable}{notKept}; DELETE FROM {MarkerTermsTable}{notKept}; " +
+                   $"DELETE FROM raw_file_cell_type_classifications{notKept};";
+        }
+
+        /// <summary>
+        /// The method each stored classification row names, one pair per row (run name, method as written; null for a
+        /// NULL column). An older project can hold two rows for one name (two registered ids): both are listed.
+        /// </summary>
+        public async Task<List<KeyValuePair<string, string>>> GetStoredRunMethodsAsync()
+        {
+            var rows = await QueryAsync(
+                @"SELECT rf.raw_file_name, c.scorer_method FROM raw_file_cell_type_classifications c
+                  JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id",
+                reader => new KeyValuePair<string, string>(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+            return rows.ToList();
         }
 
         /// <summary>

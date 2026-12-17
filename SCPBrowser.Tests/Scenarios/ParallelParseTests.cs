@@ -50,10 +50,15 @@ public class ParallelParseTests(ITestOutputHelper output)
         foreach (var (run, list) in d.ProteinsPerFile) Line("proteinsOf", run, string.Join("|", list));
         foreach (var (run, list) in d.PeptidesPerFile) Line("peptidesOf", run, string.Join("|", list));
         foreach (var (run, condition) in d.BiologicalConditionPerFile) Line("condition", run, condition);
-        var groupMaps = d.PeptideProteinGroupsPerFile.Values.Distinct().ToList();
-        foreach (var (run, map) in d.PeptideProteinGroupsPerFile) Line("groupsOf", run, groupMaps.IndexOf(map));
+        var groupMaps = d.PeptideProteinGroupsPerFile.Values.Select(g => g.Report).Distinct().ToList();
+        foreach (var (run, map) in d.PeptideProteinGroupsPerFile) Line("groupsOf", run, groupMaps.IndexOf(map.Report));
         foreach (var map in groupMaps)
             foreach (var (peptide, groups) in map) Line("groups", peptide, string.Join("|", groups));
+        // A run's own groups of the sequences the report identifies under two or more groups: none in a report without
+        // such sequences, whose hash is then what it was before runs kept their own groups.
+        foreach (var (run, map) in d.PeptideProteinGroupsPerFile)
+            foreach (var (peptide, groups) in map.Own ?? new Dictionary<string, string[]>())
+                Line("ownGroups", run, peptide, string.Join("|", groups));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(b.ToString())))[..16];
     }
 

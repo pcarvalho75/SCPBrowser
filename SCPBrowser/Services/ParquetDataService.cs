@@ -96,12 +96,12 @@ namespace SCPBrowser.Services
         public Dictionary<string, string[]> PeptidesPerFile { get; set; } = new();
 
         /// <summary>
-        /// For each run, the protein groups each peptide sequence was identified under, so that removing a protein from
-        /// a run (negative-control background removal) also removes the peptides seen only under it. One map per report
-        /// file, shared by that file's runs, holding every group a sequence was seen under anywhere in the file. Empty
-        /// for a gene matrix.
+        /// For each run, the protein groups each peptide sequence was identified under in that run, so that removing a
+        /// protein from a run (negative-control background removal) also removes the peptides that run saw only under
+        /// it. The report-wide map is one object shared by the report's runs; a sequence the report identifies under
+        /// two or more groups is kept per run (see <see cref="RunPeptideGroups"/>). Empty for a gene matrix.
         /// </summary>
-        public Dictionary<string, Dictionary<string, string[]>> PeptideProteinGroupsPerFile { get; set; } = new();
+        public Dictionary<string, RunPeptideGroups> PeptideProteinGroupsPerFile { get; set; } = new();
 
         /// <summary>
         /// Distinct protein groups and peptides identified across the given runs, each counted once however many of the
@@ -687,6 +687,8 @@ namespace SCPBrowser.Services
             var ticByFile = new Dictionary<string, double>();
             var proteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>();
             var peptideProteinGroups = new Dictionary<string, string[]>(StringComparer.Ordinal);
+            // Per run, its own groups of the sequences the report identifies under two or more groups.
+            var ownPeptideGroups = new Dictionary<string, Dictionary<string, string[]>>(StringComparer.Ordinal);
             long rowsFiltered = 0;
 
             using (Stream fileStream = File.OpenRead(filePath))
@@ -837,7 +839,7 @@ namespace SCPBrowser.Services
                                 if (!string.IsNullOrEmpty(peptide))
                                 {
                                     peptides.Add(peptide);
-                                    filePeptides.Add(peptide);
+                                    bool newInRun = filePeptides.Add(peptide);
 
                                     if (!string.IsNullOrEmpty(protein))
                                     {
@@ -846,7 +848,17 @@ namespace SCPBrowser.Services
                                         if (!seen)
                                             groups = new[] { protein };
                                         else if (Array.IndexOf(groups, protein) < 0)
+                                        {
+                                            // A second group: the runs that had the sequence so far had it under the
+                                            // first one only (this run too, when it had it before this row).
+                                            if (groups.Length == 1)
+                                                foreach (var (run, seenInRun) in peptidesByFile)
+                                                    if (ReferenceEquals(seenInRun, filePeptides) ? !newInRun : seenInRun.Contains(peptide))
+                                                        RunPeptideGroups.AddOwn(ownPeptideGroups, run, peptide, groups[0]);
                                             groups = [.. groups, protein];
+                                        }
+                                        if (groups.Length > 1)
+                                            RunPeptideGroups.AddOwn(ownPeptideGroups, rawFile, peptide, protein);
                                     }
                                 }
 
@@ -878,6 +890,7 @@ namespace SCPBrowser.Services
             data.RawFileNames = rawFiles.OrderBy(rf => rf).ToList();
             data.ProteinQuantMatrix = proteinQuantMatrix;
 
+            var reportGroups = new RunPeptideGroups(peptideProteinGroups);
             foreach (var rawFile in rawFiles)
             {
                 data.ProteinCountPerFile[rawFile] = proteinsByFile[rawFile].Count;
@@ -885,7 +898,9 @@ namespace SCPBrowser.Services
                 data.ProteinsPerFile[rawFile] = proteinsByFile[rawFile].ToArray();
                 data.PeptidesPerFile[rawFile] = peptidesByFile[rawFile].ToArray();
                 data.TotalIonCurrentPerFile[rawFile] = ticByFile[rawFile];
-                data.PeptideProteinGroupsPerFile[rawFile] = peptideProteinGroups;
+                data.PeptideProteinGroupsPerFile[rawFile] = ownPeptideGroups.TryGetValue(rawFile, out var own)
+                    ? new RunPeptideGroups(peptideProteinGroups, own)
+                    : reportGroups;
             }
 
             return data;

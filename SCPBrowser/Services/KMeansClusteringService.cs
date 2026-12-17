@@ -19,7 +19,8 @@ namespace SCPBrowser.Services
         /// <summary>Within-cluster sum of squared distances (in standardized space) over the fitted points.</summary>
         public double Inertia { get; init; }
 
-        /// <summary>The effective number of clusters actually produced (≤ requested k, clamped to the fit size).</summary>
+        /// <summary>The effective number of clusters actually produced (≤ requested k, clamped to the fit size). 0 when no
+        /// point was eligible for the fit: then every assignment is -1 and there are no centroids.</summary>
         public int K { get; init; }
     }
 
@@ -28,7 +29,7 @@ namespace SCPBrowser.Services
     /// deterministic restarts, and per-dimension standardization. No external solver dependency — the "pedigree" is the
     /// seeding algorithm and the multi-restart, not a library.
     ///
-    /// The fit is performed on a subset of points (those flagged in <c>fitMask</c>, e.g. non-contaminant cells) so a few
+    /// The fit is performed on a subset of points (those flagged in <c>fitMask</c>, e.g. the runs not excluded) so a few
     /// outliers don't capture whole clusters; <i>every</i> point is then assigned to its nearest final centroid, so all
     /// cells receive a label. Features are z-scored per dimension using the fit subset's mean/σ, making the result
     /// scale-invariant across axes with wildly different units (peptide count vs TIC).
@@ -36,7 +37,8 @@ namespace SCPBrowser.Services
     public static class KMeansClusteringService
     {
         /// <param name="points">One feature vector per point; all must share the same dimension.</param>
-        /// <param name="fitMask">Per-point flag selecting which points drive the fit. Null ⇒ fit on all finite points.</param>
+        /// <param name="fitMask">Per-point flag selecting which points drive the fit. Null ⇒ fit on all finite points. A
+        /// mask that selects no finite point gives no clusters (K = 0), never a fit on the points it left out.</param>
         /// <param name="k">Requested cluster count (≥1). Clamped to the number of distinct fit points.</param>
         /// <param name="seed">RNG seed for reproducibility.</param>
         /// <param name="restarts">Independent k-means++ restarts; the lowest-inertia solution wins.</param>
@@ -65,11 +67,7 @@ namespace SCPBrowser.Services
                 if (fitMask == null || (i < fitMask.Length && fitMask[i]))
                     fitIdx.Add(i);
             }
-            // Degenerate: nothing to fit on → fall back to all finite points, else single trivial cluster.
-            if (fitIdx.Count == 0)
-            {
-                for (int i = 0; i < n; i++) if (IsFinite(points[i])) fitIdx.Add(i);
-            }
+            // Nothing eligible to fit on: no clusters. The points the mask leaves out never stand in for the fit.
             if (fitIdx.Count == 0)
                 return new KMeansResult { Assignments = Enumerable.Repeat(-1, n).ToArray(), K = 0 };
 
@@ -294,5 +292,22 @@ namespace SCPBrowser.Services
             "UMAP" => "UMAP axes",
             _ => logLog ? "Peptide/TIC axes (log10)" : "Peptide/TIC axes"
         };
+
+        /// <summary>The exclusions that keep a run out of the fit: excluded by hand, or over the contaminant cutoff.</summary>
+        public const ExclusionReason NotFitted = ExclusionReason.ExcludedByHand | ExclusionReason.ContaminantRatio;
+
+        /// <summary>Which points drive the fit, in point order: those carrying none of the <see cref="NotFitted"/>
+        /// exclusions. The other points are still assigned to the nearest fitted cluster.</summary>
+        public static bool[] FitMask(IReadOnlyList<DataPoint> points)
+        {
+            if (points == null) throw new ArgumentNullException(nameof(points));
+            var mask = new bool[points.Count];
+            for (int i = 0; i < points.Count; i++)
+                mask[i] = (points[i].ExclusionReasons & NotFitted) == 0;
+            return mask;
+        }
+
+        /// <summary>Text shown beside the k box when no run is eligible for the fit.</summary>
+        public const string NoEligibleRuns = "No clusters: every run is excluded by hand or over the contaminant cutoff";
     }
 }

@@ -283,14 +283,14 @@ namespace SCPBrowser.Services
             if (importId.HasValue && predictions.Count > 0)
             {
                 var svc = new CellTypeClassificationService(_projectDbPath);
-                // Clear first, exactly as the profile-classifier path does. Without this, a marker run covering a
-                // different raw-file set than a previous run leaves the other method's rows behind (raw_file_id is
-                // UNIQUE, so INSERT OR REPLACE only overwrites the overlap) and the table ends up mixing methods.
-                await svc.DeleteAllCellTypeClassificationsAsync();
+                // Replace every stored row in one transaction, as the profile-classifier path does. Without the
+                // deletion, a marker run covering a different raw-file set than a previous run leaves the other method's
+                // rows behind (raw_file_id is UNIQUE, so INSERT OR REPLACE only overwrites the overlap) and the table ends
+                // up mixing methods; in one transaction, a failed save leaves the previous labels as they were.
                 // Tag explicitly. The parameter defaults to "Standard", which made these rows indistinguishable
                 // from CellTypePredictor output - so on the next project open the manager adopted "Standard",
                 // served the marker rows as profile-classifier results, and exported fabricated metric columns.
-                await svc.SaveCellTypeClassificationsAsync(predictions, MarkerScorerMethod,
+                await svc.ReplaceCellTypeClassificationsAsync(predictions, MarkerScorerMethod,
                     ClassificationParameters.ForMarkerPanels(classes, minMarkers, topPercent, gatePercent));
             }
 

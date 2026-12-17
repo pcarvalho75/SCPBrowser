@@ -1304,111 +1304,24 @@ namespace SCPBrowser
         // Cascade delete
         // ------------------------------------------------------------------------------------------------------------
 
+        /// <summary>
+        /// Takes the hold of the window that hosts the browser for an operation that changes project data across awaits:
+        /// while it is held no project can be opened, closed or reloaded, so the operation ends on the project it began
+        /// on. Disposing it releases the window. Set by that window; null for a browser on its own.
+        /// </summary>
+        public Func<IDisposable>? HoldProjectForChange { get; set; }
+
+        // Run once the backup of a condition delete has ended, before the delete itself; tests only.
+        private Func<Task>? _afterDeleteBackupForTest;
+
         private async void DeleteConditionButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_parquetService == null || string.IsNullOrEmpty(_databasePath))
-                return;
-
             if (ConditionsListBox.SelectedItem is not ConditionListItem selected)
                 return;
 
-            string condition = selected.Name;
-
             try
             {
-                // Re-fetch stats fresh so the dialog never shows stale numbers.
-                var stats = await _parquetService.GetConditionStatsAsync(condition);
-                if (stats.RawFileCount == 0)
-                {
-                    MessageBox.Show(
-                        $"No raw files are currently labeled '{condition}'. Nothing to delete.",
-                        "Nothing To Delete",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
-                    await PopulateConditionsListAsync();
-                    return;
-                }
-
-                var backupService = new ProjectBackupService();
-                string reason = $"before-delete-{condition}";
-                // Build the backup path ONCE so the dialog and the actual backup folder match exactly.
-                string backupPath = backupService.BuildBackupPath(_databasePath, reason);
-                long projectSize = await backupService.EstimateProjectSizeAsync(_databasePath);
-
-                var dialog = new DeleteConditionConfirmationDialog(condition, stats, backupPath, projectSize)
-                {
-                    Owner = Window.GetWindow(this)
-                };
-
-                if (dialog.ShowDialog() != true || !dialog.Confirmed)
-                    return;
-
-                // 1. Backup first. Abort the whole flow if backup fails.
-                DeleteConditionButton.IsEnabled = false;
-                var backupResult = await backupService.CreateProjectBackupAsync(_databasePath, backupPath);
-                if (!backupResult.Success)
-                {
-                    MessageBox.Show(
-                        $"Backup failed; the delete was NOT performed.\n\n{backupResult.ErrorMessage}",
-                        "Backup Failed",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
-                    DeleteConditionButton.IsEnabled = true;
-                    return;
-                }
-
-                // 2. Cascade delete in a transaction.
-                DeleteConditionResult deleteResult;
-                try
-                {
-                    deleteResult = await _parquetService.DeleteConditionCascadeAsync(condition);
-                }
-                catch (Exception delEx)
-                {
-                    MessageBox.Show(
-                        $"Backup succeeded at:\n{backupResult.BackupPath}\n\n" +
-                        $"But the cascade delete failed and was rolled back:\n{delEx.Message}",
-                        "Delete Failed (Backup OK)",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
-                    DeleteConditionButton.IsEnabled = true;
-                    return;
-                }
-
-                // 3. A deleted negative control is no longer one: the reload below must not look for its blanks.
-                if (_savedSettings.IsNegativeControl(condition) || _draft.IsNegativeControl(condition))
-                {
-                    _savedSettings.Conditions.RemoveAll(c => string.Equals(c, condition, StringComparison.Ordinal));
-                    await _savedSettings.SaveAsync(new ProjectDatabaseService(_databasePath));
-                    _draft.Conditions.RemoveAll(c => string.Equals(c, condition, StringComparison.Ordinal));
-                }
-
-                // 4. Refresh local UI.
-                await PopulateConditionsListAsync();
-                ResetDetailsPane();
-
-                // 5. Show summary BEFORE bubbling the event so the user sees confirmation
-                //    before the parent's reload spinner takes over the screen.
-                MessageBox.Show(
-                    $"Condition '{condition}' was deleted.\n\n" +
-                    $"Removed:\n" +
-                    $"  Raw files: {deleteResult.DeletedRawFiles:N0}\n" +
-                    $"  Protein quant rows: {deleteResult.DeletedProteinQuantRows:N0}\n" +
-                    $"  Cell type classifications: {deleteResult.DeletedClassifications:N0}\n" +
-                    $"  Run exclusions: {deleteResult.DeletedExclusions:N0}\n" +
-                    $"  Orphan parquet imports: {deleteResult.DeletedOrphanImports:N0}\n\n" +
-                    $"Backup saved to:\n{backupResult.BackupPath}",
-                    "Delete Complete",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-
-                // 6. Tell parents to refresh their own dependent state (plate browser, analysis tabs).
-                ConditionDeleted?.Invoke(this, new ConditionDeletedEventArgs
-                {
-                    Condition = condition,
-                    DeleteResult = deleteResult,
-                    BackupPath = backupResult.BackupPath
-                });
+                await DeleteConditionAsync(selected.Name, ConfirmConditionDelete);
             }
             catch (Exception ex)
             {
@@ -1420,5 +1333,145 @@ namespace SCPBrowser
                 DeleteConditionButton.IsEnabled = true;
             }
         }
+
+        /// <summary>
+        /// Asks the user to confirm a condition delete, showing the project it is deleted from, what goes and where the
+        /// backup will be.
+        /// </summary>
+        private bool ConfirmConditionDelete(string condition, string projectDbPath, ConditionStats stats, string backupPath, long projectSize)
+        {
+            var dialog = new DeleteConditionConfirmationDialog(condition, projectDbPath, stats, backupPath, projectSize)
+            {
+                Owner = Window.GetWindow(this)
+            };
+            return dialog.ShowDialog() == true && dialog.Confirmed;
+        }
+
+        /// <summary>
+        /// Deletes <paramref name="condition"/> with everything that hangs on it, from the project the browser shows when
+        /// this starts, after a backup of that same project. The database, its service and its path are taken once, here,
+        /// and every step uses them: the backup can take minutes, and the browser may be bound to another project by the
+        /// time it ends, which must neither lose the condition nor have it deleted without a backup. From here to the end
+        /// of the delete, the confirmation included, the hosting window is held (<see cref="HoldProjectForChange"/>), so
+        /// no project can be opened or closed meanwhile. The view is refreshed and <see cref="ConditionDeleted"/> raised
+        /// only while the browser still shows that project. <paramref name="confirm"/> receives the condition, the
+        /// project's database path, its counts, the backup folder and the project's size, and returns whether to go on.
+        /// </summary>
+        public async Task DeleteConditionAsync(string condition, Func<string, string, ConditionStats, string, long, bool> confirm)
+        {
+            var parquet = _parquetService;
+            string databasePath = _databasePath;
+            if (parquet == null || string.IsNullOrEmpty(databasePath))
+                return;
+
+            // Held from the start: sizing the project for the confirmation yields too, and the project must not
+            // change before the user has confirmed which one loses the condition.
+            using var hold = HoldProjectForChange?.Invoke();
+
+            // Re-fetch stats fresh so the dialog never shows stale numbers.
+            var stats = await parquet.GetConditionStatsAsync(condition);
+            if (stats.RawFileCount == 0)
+            {
+                MessageBox.Show(
+                    $"No raw files are currently labeled '{condition}'. Nothing to delete.",
+                    "Nothing To Delete",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                if (Shows(databasePath))
+                    await PopulateConditionsListAsync();
+                return;
+            }
+
+            var backupService = new ProjectBackupService();
+            string reason = $"before-delete-{condition}";
+            // Build the backup path ONCE so the dialog and the actual backup folder match exactly.
+            string backupPath = backupService.BuildBackupPath(databasePath, reason);
+            long projectSize = await backupService.EstimateProjectSizeAsync(databasePath);
+
+            if (!confirm(condition, databasePath, stats, backupPath, projectSize))
+                return;
+
+            // 1. Backup first. Abort the whole flow if backup fails.
+            DeleteConditionButton.IsEnabled = false;
+            var backupResult = await backupService.CreateProjectBackupAsync(databasePath, backupPath);
+            if (!backupResult.Success)
+            {
+                MessageBox.Show(
+                    $"Backup failed; the delete was NOT performed.\n\n{backupResult.ErrorMessage}",
+                    "Backup Failed",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                DeleteConditionButton.IsEnabled = true;
+                return;
+            }
+            if (_afterDeleteBackupForTest != null)
+                await _afterDeleteBackupForTest();
+
+            // 2. Cascade delete in a transaction, in the project that was backed up.
+            DeleteConditionResult deleteResult;
+            try
+            {
+                deleteResult = await parquet.DeleteConditionCascadeAsync(condition);
+            }
+            catch (Exception delEx)
+            {
+                MessageBox.Show(
+                    $"Backup succeeded at:\n{backupResult.BackupPath}\n\n" +
+                    $"But the cascade delete failed and was rolled back:\n{delEx.Message}",
+                    "Delete Failed (Backup OK)",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                DeleteConditionButton.IsEnabled = true;
+                return;
+            }
+
+            // 3. A deleted negative control is no longer one in that project: its reload must not look for its blanks.
+            var projectDatabase = new ProjectDatabaseService(databasePath);
+            var stored = await NegativeControlSettings.LoadAsync(projectDatabase);
+            if (stored.IsNegativeControl(condition))
+            {
+                stored.Conditions.RemoveAll(c => string.Equals(c, condition, StringComparison.Ordinal));
+                await stored.SaveAsync(projectDatabase);
+            }
+
+            bool shown = Shows(databasePath);
+            if (shown)
+            {
+                // 4. Refresh local UI.
+                _savedSettings.Conditions.RemoveAll(c => string.Equals(c, condition, StringComparison.Ordinal));
+                _draft.Conditions.RemoveAll(c => string.Equals(c, condition, StringComparison.Ordinal));
+                await PopulateConditionsListAsync();
+                ResetDetailsPane();
+            }
+
+            // 5. Show summary BEFORE bubbling the event so the user sees confirmation
+            //    before the parent's reload spinner takes over the screen.
+            MessageBox.Show(
+                $"Condition '{condition}' was deleted from the project at:\n{databasePath}\n\n" +
+                $"Removed:\n" +
+                $"  Raw files: {deleteResult.DeletedRawFiles:N0}\n" +
+                $"  Protein quant rows: {deleteResult.DeletedProteinQuantRows:N0}\n" +
+                $"  Cell type classifications: {deleteResult.DeletedClassifications:N0}\n" +
+                $"  Run exclusions: {deleteResult.DeletedExclusions:N0}\n" +
+                $"  Orphan parquet imports: {deleteResult.DeletedOrphanImports:N0}\n\n" +
+                $"Backup saved to:\n{backupResult.BackupPath}",
+                "Delete Complete",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+
+            // 6. Tell parents to refresh their own dependent state (plate browser, analysis tabs), when they still show
+            //    the project the condition was deleted from.
+            if (shown)
+                ConditionDeleted?.Invoke(this, new ConditionDeletedEventArgs
+                {
+                    Condition = condition,
+                    DeleteResult = deleteResult,
+                    BackupPath = backupResult.BackupPath
+                });
+        }
+
+        /// <summary>Whether the browser is bound to the project at <paramref name="databasePath"/> now.</summary>
+        private bool Shows(string databasePath) =>
+            _parquetService != null && string.Equals(_databasePath, databasePath, StringComparison.OrdinalIgnoreCase);
     }
 }

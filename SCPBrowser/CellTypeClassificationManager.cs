@@ -49,6 +49,39 @@ namespace SCPBrowser
 
         public bool IsLoaded => _database != null;
         public TranscriptomicDatabase Database => _database;
+
+        /// <summary>
+        /// The reference whose last load failed, and why, or null when the last load did not fail. A failed load leaves
+        /// no reference loaded, so the classification can say why it cannot run instead of asking for an import.
+        /// </summary>
+        public (string Path, string Reason)? LastLoadFailure { get; private set; }
+
+        /// <summary>Raised by every reference load; a load that ends after a later one began assigns nothing.</summary>
+        private long _loadVersion;
+
+        /// <summary>
+        /// Whether the loaded reference is the one stored in <paramref name="projectDatabasePath"/>: a reference is only
+        /// ever used for the project it was loaded from.
+        /// </summary>
+        public bool HoldsReferenceOf(string projectDatabasePath) =>
+            IsLoaded && SameFile(LoadedReferencePath, projectDatabasePath);
+
+        private const string AnotherProjectsReference =
+            "The loaded reference belongs to another project. Open the project again to load its own reference.";
+
+        /// <summary>Refuses to use the loaded reference for <paramref name="projectDatabasePath"/> when it is another project's (null: no check).</summary>
+        private void ThrowIfAnotherProjectsReference(string projectDatabasePath)
+        {
+            if (projectDatabasePath != null && !HoldsReferenceOf(projectDatabasePath))
+                throw new InvalidOperationException(AnotherProjectsReference);
+        }
+
+        private static bool SameFile(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+            catch (Exception) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+        }
         public bool HasPredictions => _cachedPredictions != null && _cachedPredictions.Count > 0;
         public bool IsReady => IsLoaded && _classifier != null;
 
@@ -105,18 +138,37 @@ namespace SCPBrowser
         /// </summary>
         public async Task LoadDatabaseAsync(string databasePath)
         {
-            if (!File.Exists(databasePath))
-                throw new FileNotFoundException("Reference database not found", databasePath);
-
-            _database = await _referenceService.LoadTranscriptomicDataAsync(databasePath);
+            // The previous reference, its classifier, the cache built against it and any pass still running with it are
+            // dropped before the new one is read, so a load that fails leaves nothing loaded: never the previous
+            // project's reference for the new project. This manager outlives a single project.
+            long load = Interlocked.Increment(ref _loadVersion);
+            _database = null;
+            _classifier = null;
+            LoadedReferencePath = null;
+            LastLoadFailure = null;
             Interlocked.Increment(ref _passVersion);      // a pass still running against the previous reference is overtaken
-
-            // Record WHICH reference is loaded, and drop any cache built against the previous one. Both matter for
-            // the same reason: this manager outlives a single project.
             _cachedPredictions = null;
             _cachedImportId = -1;
             _cachedMethod = null;
             _cachedProjectPath = null;
+
+            TranscriptomicDatabase loaded;
+            try
+            {
+                if (!File.Exists(databasePath))
+                    throw new FileNotFoundException("Reference database not found", databasePath);
+                loaded = await _referenceService.LoadTranscriptomicDataAsync(databasePath);
+            }
+            catch (Exception ex)
+            {
+                if (Interlocked.Read(ref _loadVersion) == load)
+                    LastLoadFailure = (databasePath, ex.Message);
+                throw;
+            }
+            // A later load started while this one read its file: that one decides what is loaded.
+            if (Interlocked.Read(ref _loadVersion) != load)
+                return;
+            _database = loaded;
 
             // Null means the database exists but has no reference profiles imported yet — normal initial state
             if (_database == null)
@@ -206,6 +258,10 @@ namespace SCPBrowser
         /// </summary>
         /// <param name="forceRecompute">If true, ignores cached/DB results and recomputes with current key markers</param>
         /// <param name="excludedCellTypes">Cell types to exclude from classification</param>
+        /// <param name="loadedRuns">Every run the open loaded, classified or not (a negative control left out of the
+        /// analysis was loaded). A stored label of a project run outside it belongs to an import that was not loaded,
+        /// its file missing: that label is neither served nor erased, so it is there again when the file is back. Null:
+        /// every stored run counts as loaded.</param>
         public async Task<Dictionary<string, CellTypePredictionResult>> GetOrComputePredictionsAsync(
             ProteomicsData proteomicsData,
             string projectDatabasePath,
@@ -215,10 +271,13 @@ namespace SCPBrowser
             bool forceRecompute = false,
             HashSet<string> excludedCellTypes = null,
             Dictionary<string, double> priorWeights = null,
-            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
+            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null,
+            IEnumerable<string> loadedRuns = null)
         {
             if (proteomicsData == null)
                 throw new ArgumentNullException(nameof(proteomicsData));
+            var requestedRuns = new HashSet<string>(proteomicsData.RawFileNames, StringComparer.Ordinal);
+            var loaded = loadedRuns == null ? null : new HashSet<string>(loadedRuns, StringComparer.Ordinal);
 
             // 0. Resolve the active classification method from the project. An explicit setting always wins; with no
             //    setting, a project that ALREADY has classifications keeps the method that produced them (opening it
@@ -247,6 +306,7 @@ namespace SCPBrowser
             // 1. Check if already in memory cache — but ONLY if it was computed for THIS import and the active method.
             if (!forceRecompute && _cachedPredictions != null && _cachedPredictions.Count > 0
                 && _cachedImportId == importId
+                && requestedRuns.SetEquals(_cachedPredictions.Keys)
                 && string.Equals(_cachedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase)
                 // import_id is per-database, so it repeats across projects; without the project path a cache built
                 // for project A would be served for project B's import of the same number.
@@ -259,8 +319,13 @@ namespace SCPBrowser
             // 2. Check if transcriptomic database is loaded
             if (!IsLoaded)
             {
-                throw new InvalidOperationException("Reference database is not loaded. Please import omic reference data first.");
+                throw new InvalidOperationException(LastLoadFailure is { } failure && SameFile(failure.Path, projectDatabasePath)
+                    ? $"The reference of this project could not be read, so no cell was classified: {failure.Reason}"
+                    : "Reference database is not loaded. Please import omic reference data first.");
             }
+            // A reference loaded for another project is never used for this one.
+            if (!HoldsReferenceOf(projectDatabasePath))
+                throw new InvalidOperationException(AnotherProjectsReference + " No cell of this project was classified.");
 
             // 3. Try to load from database (skip if forcing recompute)
             if (!forceRecompute)
@@ -270,17 +335,20 @@ namespace SCPBrowser
                 var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
                 var existingPredictions = await cellTypeService.LoadCellTypeClassificationsAsync();
 
-                // Only serve stored rows if they were produced by the ACTIVE method — otherwise a method switch would
-                // silently display the other classifier's results. On a method mismatch, fall through and recompute.
-                string storedMethod = Services.ProjectClassificationMethod.StoredRowMethod(await cellTypeService.GetStoredScorerMethodAsync()) ?? "Standard";
-                bool methodMatches = string.Equals(storedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase);
-
-                if (methodMatches && existingPredictions.Count > 0 && existingPredictions.Count == proteomicsData.TotalRawFiles)
+                // Check the method of each result we would serve, even if the first stored row was not loaded.
+                if (existingPredictions.Count > 0 && StoredLabelsCover(existingPredictions.Keys, requestedRuns, loaded)
+                    && requestedRuns.All(run => string.Equals(
+                        Services.ProjectClassificationMethod.StoredRowMethod(existingPredictions[run].ScorerMethod) ?? "Standard",
+                        ClassificationMethod, StringComparison.OrdinalIgnoreCase)))
                 {
-                    // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
-                    RankAgainstReference(existingPredictions, ReferenceScaleOf(_database));
+                    var served = existingPredictions.Count == requestedRuns.Count
+                        ? existingPredictions
+                        : existingPredictions.Where(kv => requestedRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
-                    _cachedPredictions = existingPredictions;
+                    // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
+                    RankAgainstReference(served, ReferenceScaleOf(_database));
+
+                    _cachedPredictions = served;
                     _cachedImportId = importId;
                     _cachedMethod = ClassificationMethod;
                     _cachedProjectPath = projectDatabasePath;
@@ -311,6 +379,11 @@ namespace SCPBrowser
             var classifier = ClassifierMethods.WithMarkerOptions(_classifier, markerOptions);
             var reference = _database;
             string method = classifier?.MethodName ?? ClassificationMethod;
+            // A method change while an import is missing is refused before the pass, not after it: the missing runs keep
+            // labels of another method, which only a pass over their files can replace (KeptLabels says so).
+            if (loaded != null)
+                KeptLabels(await new CellTypeClassificationService(projectDatabasePath).GetStoredRunMethodsAsync(),
+                    method, proteomicsData.RawFileNames, loaded);
             string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);
             long pass = Interlocked.Increment(ref _passVersion);
             var predictions = await Task.Run(() =>
@@ -333,10 +406,13 @@ namespace SCPBrowser
                 progressReporter?.ReportMessage("Saving classifications to database...");
 
                 var saveCellTypeService = new CellTypeClassificationService(projectDatabasePath);
-                // Always clear before saving: a method switch replaces the other classifier's rows wholesale so the
-                // table never mixes methods (the table is single-method-at-a-time by design).
-                await saveCellTypeService.DeleteAllCellTypeClassificationsAsync();
-                await saveCellTypeService.SaveCellTypeClassificationsAsync(predictions, method, parameters);
+                // One replacement: the labels of unloaded runs are retained (if they used another method, the files are
+                // required before switching), every other stored label goes, and if the save fails the previous labels
+                // stay as they were.
+                var kept = loaded == null
+                    ? new List<string>()
+                    : KeptLabels(await saveCellTypeService.GetStoredRunMethodsAsync(), method, proteomicsData.RawFileNames, loaded);
+                await saveCellTypeService.ReplaceCellTypeClassificationsAsync(predictions, method, parameters, kept);
 
                 // 6. Store in cache (keyed to this project + import + method) and return
                 _cachedPredictions = predictions;
@@ -349,6 +425,45 @@ namespace SCPBrowser
             {
                 _storeGate.Release();
             }
+        }
+
+        /// <summary>
+        /// Whether the stored labels (<paramref name="storedRuns"/>) can be served for a classification of
+        /// <paramref name="passRuns"/>: every run of the pass has one, and every other stored label is of a run the open
+        /// did not load (outside <paramref name="loadedRuns"/>; with null, every stored run counts as loaded). A stored
+        /// label of a loaded run left out of the pass (a negative control, say) is stale, so the runs are classified
+        /// again and that label goes.
+        /// </summary>
+        public static bool StoredLabelsCover(IEnumerable<string> storedRuns, IEnumerable<string> passRuns,
+            IReadOnlySet<string> loadedRuns)
+        {
+            var stored = storedRuns as IReadOnlySet<string> ?? new HashSet<string>(storedRuns, StringComparer.Ordinal);
+            var pass = new HashSet<string>(passRuns, StringComparer.Ordinal);
+            return pass.All(stored.Contains)
+                && stored.All(run => pass.Contains(run) || (loadedRuns != null && !loadedRuns.Contains(run)));
+        }
+
+        /// <summary>
+        /// Why a pass is refused when the runs of a missing import keep labels of another method: the table holds one
+        /// method, and their labels can be replaced only from their files.
+        /// </summary>
+        public const string MissingImportMethodChange =
+            "Some runs whose import file is missing keep labels made with another classification method, so the cells were " +
+            "not classified again and every stored label is kept. Restore the missing import files before changing the classification method.";
+
+        /// <summary>
+        /// Retains labels of unloaded runs. A method change needs those runs available so it can replace all labels.
+        /// </summary>
+        public static List<string> KeptLabels(IEnumerable<KeyValuePair<string, string>> storedMethods, string method,
+            IEnumerable<string> passRuns, IReadOnlySet<string> loadedRuns)
+        {
+            // One pair per stored row: an older project can hold two rows for one run name, and each is checked.
+            var pass = new HashSet<string>(passRuns, StringComparer.Ordinal);
+            var kept = storedMethods.Where(kv => !pass.Contains(kv.Key) && !loadedRuns.Contains(kv.Key)).ToList();
+            if (kept.Any(kv => !string.Equals(Services.ProjectClassificationMethod.StoredRowMethod(kv.Value) ?? "Standard",
+                                             method, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(MissingImportMethodChange);
+            return kept.Select(kv => kv.Key).Distinct(StringComparer.Ordinal).ToList();
         }
 
         /// <summary>
@@ -741,11 +856,14 @@ namespace SCPBrowser
         /// <summary>
         /// Exports detailed classification diagnostics to a TSV file for analysis
         /// </summary>
+        /// <param name="projectDatabasePath">The project the predictions and data are of; when given, the loaded reference
+        /// must be that project's.</param>
         public async Task ExportClassificationDiagnosticsAsync(
             string outputPath,
             Dictionary<string, CellTypePredictionResult> predictions,
             ProteomicsData proteomicsData,
-            IProgressReporter progress = null)
+            IProgressReporter progress = null,
+            string projectDatabasePath = null)
         {
             if (predictions == null || predictions.Count == 0)
             {
@@ -756,6 +874,7 @@ namespace SCPBrowser
             {
                 throw new InvalidOperationException("Reference database not loaded");
             }
+            ThrowIfAnotherProjectsReference(projectDatabasePath);
 
             progress?.ReportMessage("Preparing classification diagnostics export...");
 
@@ -936,16 +1055,20 @@ namespace SCPBrowser
         /// - The transcriptomic median expression per cell type (from reference DB)
         /// This cross-references proteomics detectability with transcriptomic specificity.
         /// </summary>
+        /// <param name="projectDatabasePath">The project the predictions and data are of; when given, the loaded reference
+        /// must be that project's.</param>
         public async Task ExportGenePresenceByCellTypeAsync(
             string outputPath,
             Dictionary<string, CellTypePredictionResult> predictions,
             ProteomicsData proteomicsData,
-            IProgressReporter progress = null)
+            IProgressReporter progress = null,
+            string projectDatabasePath = null)
         {
             if (predictions == null || predictions.Count == 0)
                 throw new InvalidOperationException("No predictions available");
             if (!IsLoaded)
                 throw new InvalidOperationException("Reference database not loaded");
+            ThrowIfAnotherProjectsReference(projectDatabasePath);
 
             progress?.ReportMessage("Building gene presence matrix...");
 

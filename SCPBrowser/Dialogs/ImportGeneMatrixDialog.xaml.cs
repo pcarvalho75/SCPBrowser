@@ -126,10 +126,6 @@ namespace SCPBrowser
                 return;
             }
 
-            // Track what this import has durably created, so a mid-way failure can be fully rolled back (see catch).
-            string copiedFilePath = null;
-            string committedImportName = null;
-
             try
             {
                 ImportButton.IsEnabled = false;
@@ -140,68 +136,18 @@ namespace SCPBrowser
                     if (!string.IsNullOrWhiteSpace(rf.BiologicalCondition))
                         _parsedData.BiologicalConditionPerFile[rf.RawFileName] = rf.BiologicalCondition.Trim();
 
-                // Determine (or create) the plate.
-                int plateId = PlateComboBox.SelectedItem is PlateInfo sel
-                    ? sel.PlateId
-                    : await _plateService.CreatePlateAsync(new PlateInfo
-                    {
-                        PlateName = Path.GetFileNameWithoutExtension(_selectedFilePath),
-                        Description = "Excel gene-matrix import"
-                    });
-
-                // Copy the .xlsx into the project's imports/ folder (unique name).
-                string importsDir = Path.Combine(_projectDirectory, "imports");
-                Directory.CreateDirectory(importsDir);
-                string baseName = Path.GetFileNameWithoutExtension(_selectedFilePath);
-                string destName = baseName + ".xlsx";
-                string destPath = Path.Combine(importsDir, destName);
-                int dedupe = 1;
-                while (File.Exists(destPath))
-                {
-                    destName = $"{baseName}_{dedupe++}.xlsx";
-                    destPath = Path.Combine(importsDir, destName);
-                }
-                File.Copy(_selectedFilePath, destPath);
-                copiedFilePath = destPath;
-
-                // Persist: import record → raw files → protein_quant_summary (reusing the parquet tables).
-                var importInfo = new ParquetImportInfo
-                {
-                    PlateId = plateId,
-                    FileName = destName,
-                    FileHash = string.Empty,
-                    ImportTimestamp = DateTime.Now,
-                    RowCount = _parsedData.ProteinQuantMatrix.Count,
-                    ProteinCount = _parsedData.TotalProteinGroups,
-                    CellCount = _parsedData.TotalRawFiles,
-                    ColumnMappingJson = "{\"source\":\"xlsx-gene-matrix\"}"
-                };
-                int importId = await _parquetService.InsertParquetImportAsync(importInfo);
-                committedImportName = destName; // the parquet_imports row is now durable — must be undone on later failure
-
-                foreach (var rf in _rawFiles) rf.PlateId = plateId;
-                var inserted = await _parquetService.InsertRawFilesAsync(importId, _rawFiles.ToList());
-                await _parquetService.StoreProteinQuantMatrixAsync(_parsedData, inserted);
+                // The chosen plate, or a new one named after the file, made in the import's own transaction: a failed
+                // import leaves neither a plate nor any row of its own, and no other import is touched.
+                int? plateId = PlateComboBox.SelectedItem is PlateInfo sel ? sel.PlateId : null;
+                await GeneMatrixImport.ImportAsync(_parquetService, _projectDirectory, _selectedFilePath, _parsedData,
+                    _rawFiles.ToList(), plateId);
 
                 ImportSuccessful = true;
                 DialogResult = true;
             }
             catch (Exception ex)
             {
-                // The import commits in separate units (import row → raw files → quant matrix). If a later unit
-                // failed, undo the already-committed import row (this cascades raw_files/quant) and delete the
-                // copied file, so a failed import leaves the project exactly as it was. Otherwise an orphan .xlsx
-                // row would permanently block parquet imports via the mixed-format guard AND be unreachable by the
-                // condition-based delete (it has no raw_files to group on).
-                try
-                {
-                    if (committedImportName != null)
-                        await _parquetService.DeleteParquetImportAsync(committedImportName);
-                    if (copiedFilePath != null && File.Exists(copiedFilePath))
-                        File.Delete(copiedFilePath);
-                }
-                catch { /* best-effort rollback; the original failure is reported below */ }
-
+                // Nothing of the failed import is in the project (one transaction) and its copied file is deleted.
                 MessageBox.Show($"Import failed:\n\n{ex.Message}", "Import",
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 ImportButton.IsEnabled = true;

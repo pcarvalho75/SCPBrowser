@@ -92,6 +92,57 @@ namespace SCPBrowser
             DescribeAnalysisCohort().ToViewState(_dataFilterService?.FilteredData),
         };
 
+        /// <summary>
+        /// How many operations that change the open project's data across awaits are running (a condition delete from
+        /// its backup to its end). While it is above zero the window is busy and no project is opened or closed.
+        /// </summary>
+        private int _projectChangesHeld;
+
+        /// <summary>
+        /// Holds the window for an operation that changes the open project's data across awaits: the menu bar, F5 and
+        /// every route that opens a project are disabled, as during a load, and <see cref="OpenProjectAsync"/> and
+        /// Close Project refuse to run, so the operation ends on the project it began on. Disposing the result releases
+        /// the window; a second dispose does nothing.
+        /// </summary>
+        public IDisposable HoldProjectForChange()
+        {
+            _projectChangesHeld++;
+            BeginBusy();
+            return new ProjectChangeHold(this);
+        }
+
+        private sealed class ProjectChangeHold(MainWindow window) : IDisposable
+        {
+            private MainWindow? _window = window;
+
+            public void Dispose()
+            {
+                var held = _window;
+                if (held == null)
+                    return;
+                _window = null;
+                held._projectChangesHeld--;
+                held.EndBusy();
+            }
+        }
+
+        /// <summary>
+        /// Tells the user that a change to the project's data is still running and the project cannot be changed yet;
+        /// true when one is.
+        /// </summary>
+        private bool RefuseWhileProjectChangeHeld(string what)
+        {
+            if (_projectChangesHeld == 0)
+                return false;
+            MessageBox.Show(
+                $"A change to this project's data is still running (a condition being deleted after its backup). " +
+                $"Wait for it to finish before you {what}.",
+                "Project Busy",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return true;
+        }
+
         private void BeginBusy()
         {
             if (_busyDepth++ == 0)
@@ -166,6 +217,8 @@ namespace SCPBrowser
 
             // Subscribe to ProjectBrowser cascade-delete completion so we can reload data
             ProjectBrowserDialog.ConditionDeleted += ProjectBrowserDialog_ConditionDeleted;
+            // A condition delete holds the window from its backup to its end, so the project cannot change under it.
+            ProjectBrowserDialog.ConditionsBrowser.HoldProjectForChange = HoldProjectForChange;
 
             // What these views keep of the open project goes with it (MainWindow.Session.cs).
             RegisterProjectReset("Protein Groups", MainControlTab.ResetForProjectSwitch);
@@ -278,6 +331,10 @@ namespace SCPBrowser
 
         private async Task OpenProjectAsync(string projectDbPath)
         {
+            // A change to the open project's data (a condition delete and its backup) must end on that project.
+            if (RefuseWhileProjectChangeHeld("open another project"))
+                return;
+
             // A load in flight owns every service field; a second one would overwrite them mid-flight and the
             // two loads would then cross-write each other's project database.
             if (_projectLoadInProgress)
@@ -635,19 +692,13 @@ namespace SCPBrowser
 
                 // Prefer the saved table over the in-memory cache: marker-only classification writes straight to
                 // raw_file_cell_type_classifications without going through MainControl, so the cache alone would
-                // under-report. Failure here must not cost us the rest of the strip.
+                // under-report. Counted by the database: the strip needs the number, not the labels and their class
+                // scores. Failure here must not cost us the rest of the strip.
                 int classifiedCount = _session?.Predictions?.Count ?? 0;
                 try
                 {
-                    if (_cellTypeService != null && _parquetService != null)
-                    {
-                        int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                        if (importId.HasValue)
-                        {
-                            var saved = await _cellTypeService.LoadCellTypeClassificationsAsync();
-                            classifiedCount = saved?.Count ?? 0;
-                        }
-                    }
+                    if (_projectDatabaseService != null)
+                        classifiedCount = await _projectDatabaseService.CountClassifiedRunsAsync();
                 }
                 catch (Exception ex)
                 {
@@ -1274,6 +1325,9 @@ namespace SCPBrowser
 
         private void CloseProject_Click(object sender, RoutedEventArgs e)
         {
+            if (RefuseWhileProjectChangeHeld("close the project"))
+                return;
+
             var result = MessageBox.Show(
                 "Are you sure you want to close the current project?",
                 "Close Project",
@@ -1442,14 +1496,15 @@ namespace SCPBrowser
             _cellenOneImportRunning = true;
             ImportPlateMetadataMenuItem.IsEnabled = false;
             ImportCellenOneRunMenuItem.IsEnabled = false;
+            var importer = new CellenOneImportService(projectPath);
+            int runId;
             try
             {
-                var importer = new CellenOneImportService(projectPath);
                 var progress = new Progress<string>(msg => LoadingOverlay.SetProgress(msg));
                 // Run the import (file parse + 800 image decodes/thumbnails + ~65 MB write) on a background
                 // thread so the UI thread stays free to render and animate the overlay. The import's WPF
                 // imaging works on frozen bitmaps, which is safe off the UI thread.
-                return await Task.Run(() => importer.ImportRunAsync(runDir, plateId, progress));
+                runId = await Task.Run(() => importer.ImportRunAsync(runDir, plateId, progress));
             }
             finally
             {
@@ -1458,6 +1513,15 @@ namespace SCPBrowser
                 ImportCellenOneRunMenuItem.IsEnabled = _hasOpenProject;
                 LoadingOverlay.Hide();
             }
+
+            // The files of the run that were not read, one line each (the first 20).
+            var warnings = importer.Warnings;
+            if (warnings.Count > 0)
+                MessageBox.Show(
+                    "Some files of the cellenONE run were not imported:\n\n" + string.Join("\n", warnings.Take(20))
+                    + (warnings.Count > 20 ? $"\n... and {warnings.Count - 20} more." : string.Empty),
+                    "cellenONE import", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return runId;
         }
 
         /// <summary>
@@ -3208,6 +3272,8 @@ namespace SCPBrowser
         private async void PeptideTicTab_CellTypePredictionsRequested(object? sender, EventArgs e)
         {
             var session = _session;
+            // Asked while a project opens: the open's restore of a saved Cell Type colouring, not a choice of the user.
+            bool duringOpen = _projectLoadInProgress;
             try
             {
 
@@ -3289,6 +3355,13 @@ namespace SCPBrowser
                 if (ex is OperationCanceledException || !IsCurrent(session))
                     return;
                 LoadingOverlay.Hide();
+                if (duringOpen)
+                {
+                    // As for the open's own classification: the Explorer header says why, with no dialog over the
+                    // project being opened.
+                    PeptideTicTab.ShowClassificationFailure(ex.GetBaseException().Message);
+                    return;
+                }
                 MessageBox.Show($"Error computing cell type predictions:\n\n{ex.Message}",
                     "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -3780,24 +3853,37 @@ namespace SCPBrowser
             method ??= await ProjectClassificationMethod.ResolveAsync(session.ReferenceDatabasePath);
             if (!IsCurrent(session))
                 return null;
-            await new ProjectDatabaseService(session.ReferenceDatabasePath)
-                .SetSettingAsync(ProjectClassificationMethod.Setting, method);
+            var settings = new ProjectDatabaseService(session.ReferenceDatabasePath);
+            string? previousMethod = await settings.GetSettingAsync(ProjectClassificationMethod.Setting, null);
+            await settings.SetSettingAsync(ProjectClassificationMethod.Setting, method);
             if (!IsCurrent(session))
                 return null;
 
             // The key markers' strengths and directions, from the same settings the caller read the key markers from.
             var markerOptions = keyMarkers == null ? null
                 : (await ClassificationSettingsStore.CurrentAsync(session.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser)).MarkerOptions;
-            var predictions = await MainControlTab.GetCellTypePredictionsAsync(
-                proteomicsData,
-                session.ReferenceDatabasePath,
-                importId.Value,
-                progress,
-                keyMarkers,
-                forceRecompute: true,
-                excludedCellTypes,
-                priorWeights,
-                markerOptions);
+            Dictionary<string, CellTypePredictionResult> predictions;
+            try
+            {
+                predictions = await MainControlTab.GetCellTypePredictionsAsync(
+                    proteomicsData,
+                    session.ReferenceDatabasePath,
+                    importId.Value,
+                    progress,
+                    keyMarkers,
+                    forceRecompute: true,
+                    excludedCellTypes,
+                    priorWeights,
+                    markerOptions);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A pass that failed or was refused stored nothing: the project's method goes back to the one its stored
+                // labels were made with, unless something else has set it since.
+                if (IsCurrent(session) && string.Equals(await settings.GetSettingAsync(ProjectClassificationMethod.Setting, null), method, StringComparison.Ordinal))
+                    await settings.SetSettingAsync(ProjectClassificationMethod.Setting, previousMethod ?? "");
+                throw;
+            }
 
             await ShowPredictionsAsync(session, predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;
@@ -4140,10 +4226,9 @@ namespace SCPBrowser
                     Dispatcher.Invoke(() => LoadingOverlay.SetProgress(msg));
                 });
 
+                // Records the file as the project's FASTA (the coverage viewer's) with its annotations, together; a
+                // file with no protein entry is refused before anything changes.
                 int count = await fastaService.ImportFastaAsync(fileName, progress);
-
-                // Save FASTA file path for protein coverage viewer
-                await _projectDatabaseService.SetSettingAsync("fasta_path", fileName);
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);

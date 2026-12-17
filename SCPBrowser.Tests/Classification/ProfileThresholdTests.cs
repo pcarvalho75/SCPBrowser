@@ -174,7 +174,7 @@ public class ProfileThresholdTests
             control.Measure(new Size(1400, 900));
             control.Arrange(new Rect(0, 0, 1400, 900));
             control.UpdateLayout();
-            control.SetDatabaseService(db);
+            await control.SetDatabaseService(db);
             await UntilAsync(() => control.DescribeState().Facts["confidenceThreshold"] == "0.25");
             control.UpdateChart(cells);
             var slider = (Slider)control.FindName("ConfidenceThresholdSlider");
@@ -264,7 +264,7 @@ public class ProfileThresholdTests
         var reopened = await Sta.RunAsync(async () =>
         {
             var control = new PeptideTicControl();
-            control.SetDatabaseService(db);
+            await control.SetDatabaseService(db);
             await UntilAsync(() => control.DescribeState().Facts["percentileThreshold"] == "0.1");
             return control.DescribeState().Facts["confidenceThreshold"];
         });

@@ -151,6 +151,8 @@ namespace SCPBrowser
             _cachedImportId = -1;
             _cachedMethod = null;
             _cachedProjectPath = null;
+            _cachedData = null;
+            _cachedParameters = null;
 
             TranscriptomicDatabase loaded;
             try
@@ -303,17 +305,31 @@ namespace SCPBrowser
                 if (resolved != null) SetClassificationMethod(resolved);
             }
 
-            // 1. Check if already in memory cache — but ONLY if it was computed for THIS import and the active method.
-            if (!forceRecompute && _cachedPredictions != null && _cachedPredictions.Count > 0
+            // The parameters a pass would run with now (the method and its settings, key markers, priors, exclusions):
+            // a stored or cached call is served only for these.
+            long lookupVersion = Interlocked.Read(ref _passVersion);
+            var lookupReference = _database;
+            string lookupMethod = ClassificationMethod;
+            var cached = _cachedPredictions;
+            string parametersNow = ClassificationParameters.ForProfileMethod(
+                ClassifierMethods.WithMarkerOptions(_classifier, markerOptions), lookupReference, keyMarkers, excludedCellTypes, priorWeights);
+
+            // 1. Check if already in memory cache, but ONLY if it was computed for THIS import and the active method,
+            //    from this very data with these parameters.
+            if (!forceRecompute && cached != null && cached.Count > 0
                 && _cachedImportId == importId
-                && requestedRuns.SetEquals(_cachedPredictions.Keys)
+                && requestedRuns.SetEquals(cached.Keys)
+                && ReferenceEquals(_cachedData, proteomicsData)
+                && string.Equals(_cachedParameters, parametersNow, StringComparison.Ordinal)
                 && string.Equals(_cachedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase)
                 // import_id is per-database, so it repeats across projects; without the project path a cache built
                 // for project A would be served for project B's import of the same number.
                 && string.Equals(_cachedProjectPath, projectDatabasePath, StringComparison.OrdinalIgnoreCase))
             {
-
-                return _cachedPredictions;
+                bool matches = await InputsMatchAsync(cached, requestedRuns, proteomicsData, parametersNow, lookupReference);
+                ThrowIfLookupSuperseded(lookupVersion);
+                if (matches)
+                    return cached;
             }
 
             // 2. Check if transcriptomic database is loaded
@@ -334,24 +350,31 @@ namespace SCPBrowser
 
                 var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
                 var existingPredictions = await cellTypeService.LoadCellTypeClassificationsAsync();
+                ThrowIfLookupSuperseded(lookupVersion);
 
-                // Check the method of each result we would serve, even if the first stored row was not loaded.
-                if (existingPredictions.Count > 0 && StoredLabelsCover(existingPredictions.Keys, requestedRuns, loaded)
+                // Check the method of each result we would serve, even if the first stored row was not loaded, and that
+                // each was made from the input it would be served for. An entirely legacy cohort is served as before.
+                bool matches = existingPredictions.Count > 0 && StoredLabelsCover(existingPredictions.Keys, requestedRuns, loaded)
                     && requestedRuns.All(run => string.Equals(
                         Services.ProjectClassificationMethod.StoredRowMethod(existingPredictions[run].ScorerMethod) ?? "Standard",
-                        ClassificationMethod, StringComparison.OrdinalIgnoreCase)))
+                        lookupMethod, StringComparison.OrdinalIgnoreCase))
+                    && await InputsMatchAsync(existingPredictions, requestedRuns, proteomicsData, parametersNow, lookupReference);
+                ThrowIfLookupSuperseded(lookupVersion);
+                if (matches)
                 {
                     var served = existingPredictions.Count == requestedRuns.Count
                         ? existingPredictions
                         : existingPredictions.Where(kv => requestedRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
                     // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
-                    RankAgainstReference(served, ReferenceScaleOf(_database));
+                    RankAgainstReference(served, ReferenceScaleOf(lookupReference));
 
                     _cachedPredictions = served;
                     _cachedImportId = importId;
-                    _cachedMethod = ClassificationMethod;
+                    _cachedMethod = lookupMethod;
                     _cachedProjectPath = projectDatabasePath;
+                    _cachedData = proteomicsData;
+                    _cachedParameters = parametersNow;
                     return _cachedPredictions;
                 }
             }
@@ -385,10 +408,13 @@ namespace SCPBrowser
                 KeptLabels(await new CellTypeClassificationService(projectDatabasePath).GetStoredRunMethodsAsync(),
                     method, proteomicsData.RawFileNames, loaded);
             string parameters = ClassificationParameters.ForProfileMethod(classifier, reference, markersCopy, excludedCopy, priorsCopy);
+            ThrowIfLookupSuperseded(lookupVersion);
             long pass = Interlocked.Increment(ref _passVersion);
             var predictions = await Task.Run(() =>
             {
-                var results = ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy);
+                string referenceDigest = ReferenceDigestOf(reference);
+                var results = ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy,
+                    (run, values) => ClassificationInputs.RunFingerprint(run, values, parameters, referenceDigest));
                 if (string.Equals(method, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
                     ApplyReferenceScale(results, ReferenceScaleOf(reference));
                 return results;
@@ -414,17 +440,61 @@ namespace SCPBrowser
                     : KeptLabels(await saveCellTypeService.GetStoredRunMethodsAsync(), method, proteomicsData.RawFileNames, loaded);
                 await saveCellTypeService.ReplaceCellTypeClassificationsAsync(predictions, method, parameters, kept);
 
-                // 6. Store in cache (keyed to this project + import + method) and return
+                // 6. Store in cache (keyed to this project + import + method, this data and these parameters) and return
                 _cachedPredictions = predictions;
                 _cachedImportId = importId;
                 _cachedMethod = method;
                 _cachedProjectPath = projectDatabasePath;
+                _cachedData = proteomicsData;
+                _cachedParameters = parameters;
                 return predictions;
             }
             finally
             {
                 _storeGate.Release();
             }
+        }
+
+        /// <summary>The data and the parameters the cached calls were made from or served for.</summary>
+        private ProteomicsData _cachedData;
+        private string _cachedParameters;
+
+        private sealed record ReferenceFingerprint(TranscriptomicDatabase Reference, string Digest);
+        private ReferenceFingerprint _referenceDigest;
+
+        private void ThrowIfLookupSuperseded(long expectedVersion)
+        {
+            if (Interlocked.Read(ref _passVersion) != expectedVersion)
+                throw new ClassificationSupersededException();
+        }
+
+        /// <summary>The digest of <paramref name="reference"/> (ClassificationInputs.ReferenceDigest), made once per reference.</summary>
+        private string ReferenceDigestOf(TranscriptomicDatabase reference)
+        {
+            var cached = Volatile.Read(ref _referenceDigest);
+            if (cached != null && ReferenceEquals(cached.Reference, reference))
+                return cached.Digest;
+            string digest = ClassificationInputs.ReferenceDigest(reference);
+            Volatile.Write(ref _referenceDigest, new ReferenceFingerprint(reference, digest));
+            return digest;
+        }
+
+        /// <summary>
+        /// Whether every stored call to be served for <paramref name="runs"/> was made from the input it would be served
+        /// for: the run's values in <paramref name="data"/>, <paramref name="reference"/> and <paramref name="parameters"/>.
+        /// A wholly legacy cohort keeps its former behaviour. A mixed cohort is recomputed once the files are back.
+        /// </summary>
+        private async Task<bool> InputsMatchAsync(IReadOnlyDictionary<string, CellTypePredictionResult> stored,
+            IReadOnlyCollection<string> runs, ProteomicsData data, string parameters, TranscriptomicDatabase reference)
+        {
+            int fingerprinted = runs.Count(run => stored[run].InputFingerprint != null);
+            if (fingerprinted == 0) return true;
+            if (fingerprinted != runs.Count) return false;
+
+            var current = await Task.Run(() =>
+                ClassificationInputs.RunFingerprints(data, runs, parameters, ReferenceDigestOf(reference)));
+            return runs.All(run => current.TryGetValue(run, out var fingerprint) &&
+                string.Equals(stored[run].InputFingerprint, fingerprint, StringComparison.Ordinal));
         }
 
         /// <summary>
@@ -500,7 +570,8 @@ namespace SCPBrowser
             IProgressReporter progressReporter,
             Dictionary<string, HashSet<string>> keyMarkers,
             HashSet<string> excludedCellTypes,
-            Dictionary<string, double> priorWeights)
+            Dictionary<string, double> priorWeights,
+            Func<string, IReadOnlyDictionary<string, double>, string> fingerprint = null)
         {
             var predictions = new Dictionary<string, CellTypePredictionResult>();
 
@@ -531,9 +602,18 @@ namespace SCPBrowser
                 Parallel.For(start, end, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, i =>
                 {
                     string runName = runs[i];
-                    results[i - start] = !ready || string.IsNullOrEmpty(runName)
-                        ? new CellTypePredictionResult()
-                        : classifier.PredictCellType(abundancesByRun[runName], keyMarkers, excludedCellTypes, priorWeights);
+                    if (!ready || string.IsNullOrEmpty(runName))
+                    {
+                        results[i - start] = new CellTypePredictionResult();
+                    }
+                    else
+                    {
+                        var values = abundancesByRun[runName];
+                        var prediction = classifier.PredictCellType(values, keyMarkers, excludedCellTypes, priorWeights);
+                        if (prediction != null && fingerprint != null)
+                            prediction.InputFingerprint = fingerprint(runName, values);
+                        results[i - start] = prediction;
+                    }
                     int n = Interlocked.Increment(ref done);
                     if (n == runs.Count || n % reportEvery == 0)
                         progressReporter?.ReportProgress($"Classifying run {n} of {totalRuns}");
@@ -835,7 +915,10 @@ namespace SCPBrowser
         /// </summary>
         public void ClearCache()
         {
+            Interlocked.Increment(ref _passVersion);
             _cachedPredictions = null;
+            _cachedData = null;
+            _cachedParameters = null;
 
         }
 
@@ -972,7 +1055,10 @@ namespace SCPBrowser
                     result.ScorerMethod ?? "",
                     // The Profile method's raw decision margin (blank for the others), and the class it separates the call
                     // from with that class's score, so both raw values stand beside the margin.
-                    double.IsNaN(result.DecisionMargin) ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
+                    // A call with fewer than two scored classes has no runner-up, so no margin was measured: blank, not the
+                    // 0 the classifier stores for it.
+                    double.IsNaN(result.DecisionMargin) || (result.DecisionMargin == 0 && (result.Scores?.Count ?? 0) < 2)
+                        ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
                     // The margin's percentile on the reference's own scale (blank without one), and the class the cell
                     // resembles most, which an outcome label (Unassigned, Undetermined) does not name.
                     double.IsNaN(result.MarginPercentile) ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),

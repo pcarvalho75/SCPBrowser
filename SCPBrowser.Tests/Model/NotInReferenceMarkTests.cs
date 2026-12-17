@@ -260,7 +260,7 @@ public class NotInReferenceMarkTests(ITestOutputHelper output)
                 // as soon as it is there; the ceiling is one a loaded machine cannot reach.
                 string savedShare = control.DescribeState().Facts["confidenceThreshold"] == "0.35" ? "0.36" : "0.35";
                 await db.SetSettingAsync(ConfidenceThresholds.ShareKey, savedShare);
-                control.SetDatabaseService(db);
+                await control.SetDatabaseService(db);
                 var limit = System.Diagnostics.Stopwatch.StartNew();
                 while (control.DescribeState().Facts["confidenceThreshold"] != savedShare && limit.Elapsed < TimeSpan.FromMinutes(5))
                     await Task.Delay(20);

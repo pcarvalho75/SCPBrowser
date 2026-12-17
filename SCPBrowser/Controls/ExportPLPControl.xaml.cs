@@ -560,7 +560,9 @@ namespace SCPBrowser
 
             ExportButton.IsEnabled = summary.TotalRuns > 0 && summary.ClassBreakdown.Count > 0;
 
-            if (summary.SkippedRuns > 0)
+            if (summary.ClassNameConflict != null)
+                StatusText.Text = $"⚠ {summary.ClassNameConflict}";
+            else if (summary.SkippedRuns > 0)
                 // SkipReason already carries its own run counts per label mode, and the total sits in the
                 // Skipped Runs row above, so repeating the total here would just read as two numbers.
                 StatusText.Text = $"⚠ {summary.SkipReason}";
@@ -1220,9 +1222,16 @@ namespace SCPBrowser
                     sb.AppendLine($"    {merge.Key} -> {merge.Value}");
             }
 
+            if (summary.ClassNameConflict != null)
+                sb.AppendLine(ReportLine("Class names", summary.ClassNameConflict));
+
+            // Each class name with the label pair it stands for, so a name whose labels hold "_" reads back to one pair.
             sb.AppendLine(ReportLine("Classes", summary.ClassBreakdown.Count.ToString(inv)));
             foreach (var cls in summary.ClassBreakdown.OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase))
-                sb.AppendLine($"    [{cls.Key}]    {cls.Value.ToString(inv)} run(s)");
+            {
+                var labels = summary.ClassLabels[cls.Key];
+                sb.AppendLine($"    [{cls.Key}]    {cls.Value.ToString(inv)} run(s)    primary: {labels.Primary}    secondary: {labels.Secondary}");
+            }
 
             // --- Run list ---
             sb.AppendLine();

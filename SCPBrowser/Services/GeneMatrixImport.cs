@@ -54,7 +54,12 @@ namespace SCPBrowser.Services
         /// <paramref name="data"/>. If anything fails, the copy is deleted, nothing of the import stays in the project
         /// and no other import is touched; the error is raised to the caller. Returns the new import's id.
         /// </summary>
-        public static async Task<int> ImportAsync(ParquetDataService parquet, string projectDirectory, string sourcePath,
+        public static Task<int> ImportAsync(ParquetDataService parquet, string projectDirectory, string sourcePath,
+            ProteomicsData data, List<RawFileInfo> runs, int? plateId) =>
+            // The whole import, the copy of the file included, runs on the thread pool: the screen stays free.
+            Task.Run(() => ImportCoreAsync(parquet, projectDirectory, sourcePath, data, runs, plateId));
+
+        private static async Task<int> ImportCoreAsync(ParquetDataService parquet, string projectDirectory, string sourcePath,
             ProteomicsData data, List<RawFileInfo> runs, int? plateId)
         {
             string importsDir = Path.Combine(projectDirectory, "imports");

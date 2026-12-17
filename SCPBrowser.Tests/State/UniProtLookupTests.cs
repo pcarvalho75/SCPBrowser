@@ -80,6 +80,21 @@ public sealed class UniProtLookupTests
     }
 
     [Fact]
+    public async Task AMalformedSearchResultIsAFailureNotNotFound()
+    {
+        var handler = new Handler(request => request.RequestUri!.AbsolutePath.EndsWith("/search")
+            ? Answer(HttpStatusCode.OK, """{"results":{}}""")
+            : Answer(HttpStatusCode.NotFound));
+        var service = new UniProtService(handler);
+
+        var batch = await service.GetProteinInfoBatchAsync(["NOPE_HUMAN"]);
+
+        Assert.Equal(["NOPE_HUMAN"], batch.Failed.Keys);
+        Assert.Empty(batch.NotFound);
+        Assert.All(handler.Contents, content => Assert.True(content.Disposed));
+    }
+
+    [Fact]
     public async Task AProteinUniProtDoesNotHaveIsNotFoundAndAFoundOneIsRead()
     {
         var handler = new Handler(request => request.RequestUri!.AbsolutePath.EndsWith("/P11111")

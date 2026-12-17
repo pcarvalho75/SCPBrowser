@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -272,11 +272,16 @@ namespace SCPBrowser.Services
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
-            if (root.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array && results.GetArrayLength() > 0)
+            if (root.TryGetProperty("results", out var results))
             {
-                var firstResult = results[0];
-                // Re-parse the first result using the main parser
-                return ParseUniProtResponse(firstResult.GetRawText());
+                if (results.ValueKind != JsonValueKind.Array)
+                    throw new JsonException("The search results are not an array.");
+                if (results.GetArrayLength() > 0)
+                {
+                    var firstResult = results[0];
+                    // Re-parse the first result using the main parser
+                    return ParseUniProtResponse(firstResult.GetRawText());
+                }
             }
 
             return null;

@@ -631,18 +631,16 @@ namespace SCPBrowser
 
                 // Prefer the saved table over the in-memory cache: marker-only classification writes straight to
                 // raw_file_cell_type_classifications without going through MainControl, so the cache alone would
-                // under-report. Failure here must not cost us the rest of the strip.
+                // under-report. Counted by the database: the strip needs the number, not the labels and their class
+                // scores. Failure here must not cost us the rest of the strip.
                 int classifiedCount = _session?.Predictions?.Count ?? 0;
                 try
                 {
-                    if (_cellTypeService != null && _parquetService != null)
+                    if (_projectDatabaseService != null && _parquetService != null)
                     {
                         int? importId = await _parquetService.GetMostRecentImportIdAsync();
                         if (importId.HasValue)
-                        {
-                            var saved = await _cellTypeService.LoadCellTypeClassificationsAsync();
-                            classifiedCount = saved?.Count ?? 0;
-                        }
+                            classifiedCount = await _projectDatabaseService.CountClassifiedRunsAsync();
                     }
                 }
                 catch (Exception ex)

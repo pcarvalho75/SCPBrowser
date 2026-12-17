@@ -874,6 +874,28 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// How many runs have a stored cell-type label: the number of labels CellTypeClassificationService's
+        /// LoadCellTypeClassificationsAsync gives (its rows joined to their runs, one per run name), counted by the
+        /// database without reading the labels, their class scores or their marker terms. Zero when the project has no
+        /// classification table yet.
+        /// </summary>
+        public async Task<int> CountClassifiedRunsAsync()
+        {
+            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            await connection.OpenAsync();
+            using (var exists = connection.CreateCommand())
+            {
+                exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'raw_file_cell_type_classifications'";
+                if (Convert.ToInt64(await exists.ExecuteScalarAsync()) == 0)
+                    return 0;
+            }
+            using var count = connection.CreateCommand();
+            count.CommandText = @"SELECT COUNT(DISTINCT rf.raw_file_name)
+                                  FROM raw_file_cell_type_classifications c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id";
+            return Convert.ToInt32(await count.ExecuteScalarAsync());
+        }
+
+        /// <summary>
         /// The runs excluded in this project, by run name, each with the reason recorded for it (empty when none was).
         /// Reads the reason column only when the table has it (it is added at open on databases made before it).
         /// </summary>

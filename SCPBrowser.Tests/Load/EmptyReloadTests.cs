@@ -99,6 +99,39 @@ public sealed class EmptyReloadTests : IDisposable
         return ViewsHoldingRuns(window);
     }
 
+    /// <summary>Whether <paramref name="element"/> is on screen within <paramref name="root"/>: it and every parent up to the root are visible.</summary>
+    private static bool OnScreen(FrameworkElement element, FrameworkElement root)
+    {
+        for (FrameworkElement? e = element; e != null; e = e.Parent as FrameworkElement)
+        {
+            if (e.Visibility != Visibility.Visible)
+                return false;
+            if (ReferenceEquals(e, root))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Text of the blank-run checklist, including the protein counts drawn inside each checkbox.</summary>
+    private static List<string> BlankRunLines(Panel panel)
+    {
+        var lines = new List<string>();
+        foreach (object child in panel.Children)
+        {
+            if (child is TextBlock block)
+                lines.Add(block.Text);
+            else if (child is CheckBox box && box.Content is TextBlock content)
+            {
+                var text = "";
+                foreach (var inline in content.Inlines)
+                    if (inline is System.Windows.Documents.Run run)
+                        text += run.Text;
+                lines.Add(text);
+            }
+        }
+        return lines;
+    }
+
     [Fact]
     public async Task DeletingTheLastConditionLeavesNoRunInAnyView()
     {
@@ -172,6 +205,58 @@ public sealed class EmptyReloadTests : IDisposable
         Assert.Empty(held);
         Assert.True(browserOpen && browserEnabled, "The Project Browser, the way to delete the import, is no longer reachable.");
         Assert.Equal(LoadProject.Runs, browserRuns);
+    }
+
+    [Fact]
+    public async Task AFailedReloadDropsTheBlankChecklistProteinCounts()
+    {
+        string project = await ProjectWithConditionsAsync();
+        int proteinLines = -1, checks = -1;
+        bool browserOpen = false, browserEnabled = false, overlapGone = false;
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await OpenWithEveryViewFilledAsync(window, project);
+                var browser = ProjectWindow.Field<ProjectBrowser2>(window, "ProjectBrowserDialog");
+                var conditions = ProjectWindow.Field<ConditionsBrowserControl>(browser, "ConditionsBrowser");
+                var list = (ListBox)conditions.FindName("ConditionsListBox");
+                list.SelectedItem = list.Items[0];
+                ((CheckBox)conditions.FindName("NegativeControlCheckBox")).IsChecked = true;
+                var panel = (Panel)conditions.FindName("BlankRunsPanel");
+                Assert.True(await LoadProject.UntilAsync(() => BlankRunLines(panel).Any(t => t.Contains("protein groups"))),
+                    "The blank checklist did not show protein counts from the loaded data.");
+                // The other parts of the tab drawn from the loaded data: the chart of proteins left after removing each
+                // condition, and the selected condition's "proteins after removal" tile.
+                var chart = (FrameworkElement)conditions.FindName("OverlapChartSection");
+                var tile = (TextBlock)conditions.FindName("StatProteinsAfterText");
+                Assert.True(await LoadProject.UntilAsync(() => OnScreen(chart, conditions) && OnScreen(tile, conditions) && tile.Text != "n/a"),
+                    "The Conditions tab did not show the overlap of the loaded data.");
+
+                File.WriteAllBytes(Path.Combine(_folder, "imports", "report.parquet"), "not a report"u8.ToArray());
+                await Record.ExceptionAsync(() => window.ReloadProjectDataAsync());
+                Assert.True(await LoadProject.UntilAsync(() =>
+                        ((TextBlock)conditions.FindName("NcIntroText")).Text ==
+                        "Negative controls are available when the project data is loaded."),
+                    "The blank checklist did not switch to the unloaded state.");
+                var lines = BlankRunLines(panel);
+                proteinLines = lines.Count(t => t.Contains("protein groups"));
+                checks = panel.Children.OfType<CheckBox>().Count();
+                overlapGone = await LoadProject.UntilAsync(() => !OnScreen(chart, conditions) && (!OnScreen(tile, conditions) || tile.Text == "n/a"));
+                browserOpen = browser.Visibility == Visibility.Visible;
+                browserEnabled = ProjectWindow.Field<MenuItem>(window, "ProjectBrowserMenuItem").IsEnabled;
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+        SqlitePools.Release(project);
+        Assert.Equal(0, proteinLines);
+        Assert.Equal(0, checks);
+        Assert.True(overlapGone, "The overlap chart or the proteins-after-removal tile still shows the earlier load.");
+        Assert.True(browserOpen && browserEnabled, "The Project Browser, the way to delete the import, is no longer reachable.");
     }
 
     [Fact]

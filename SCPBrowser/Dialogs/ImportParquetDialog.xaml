@@ -12,8 +12,6 @@
 
     <Window.Resources>
 
-        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
-
         <Style x:Key="LabelText" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="#334155"/>

@@ -29,7 +29,15 @@ namespace SCPBrowser.Services
             "N.Sequences", "N.Proteotypic.Sequences",
         };
 
-        public static ProteomicsData Parse(string filePath)
+        public static ProteomicsData Parse(string filePath) => Parse(filePath, null);
+
+        /// <summary>
+        /// As <see cref="Parse(string)"/>, and the genes that have more than one row with values in the matrix are added to
+        /// <paramref name="mergedGenes"/>, once each, in the order they first repeat. The rows of such a gene are
+        /// combined: a sample with a value in more than one of them gets the sum of those values, in the matrix and in
+        /// the sample's summed intensity alike, and the gene counts once among the sample's detected genes.
+        /// </summary>
+        public static ProteomicsData Parse(string filePath, ICollection<string>? mergedGenes)
         {
             var m = XlsxGeneMatrixReader.Read(filePath);
             int n = m.SampleHeaders.Count;
@@ -74,11 +82,15 @@ namespace SCPBrowser.Services
             }
 
             // Fill the quant matrix (keyed by gene) and per-run detected-count / summed-intensity.
+            var genesWithRows = new HashSet<string>(StringComparer.Ordinal);
+            var genesMerged = new HashSet<string>(StringComparer.Ordinal);
             for (int g = 0; g < m.Genes.Count; g++)
             {
                 var row = m.Rows[g];
                 if (row.Count == 0) continue;
                 string gene = m.Genes[g];
+                if (!genesWithRows.Add(gene) && genesMerged.Add(gene))
+                    mergedGenes?.Add(gene);
 
                 Dictionary<string, double> perRun = null;
                 foreach (var kv in row)
@@ -94,17 +106,13 @@ namespace SCPBrowser.Services
                         data.ProteinQuantMatrix[gene] = perRun;
                     }
 
-                    // Count/sum only the first time a (gene, run) pair is seen, so a duplicate gene row can't inflate
-                    // the per-run detected-gene count or TIC (the matrix keeps the last value either way).
+                    // A gene counts once among a run's detected genes. A second row of the gene adds its value to the
+                    // matrix as it adds it to the run's summed intensity, so the two always agree.
                     if (perRun.TryAdd(run, val))
-                    {
                         data.ProteinCountPerFile[run] += 1;
-                        data.TotalIonCurrentPerFile[run] += val;
-                    }
                     else
-                    {
-                        perRun[run] = val;
-                    }
+                        perRun[run] += val;
+                    data.TotalIonCurrentPerFile[run] += val;
                 }
 
                 if (perRun != null)

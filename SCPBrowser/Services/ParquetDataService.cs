@@ -1567,6 +1567,42 @@ namespace SCPBrowser.Services
         /// can later be told apart from a manual one - otherwise the reason a cell is absent from a figure cannot
         /// be reconstructed. Optional; existing callers keep their previous behaviour.
         /// </param>
+        /// <summary>
+        /// Excludes every run of <paramref name="rawFileIds"/> with <paramref name="reason"/>, in one transaction: all of
+        /// them, or none when any write fails. A run already excluded keeps the reason it has.
+        /// </summary>
+        public async Task ExcludeRunsAsync(IReadOnlyCollection<int> rawFileIds, string reason)
+        {
+            await WithConnectionAsync(async connection =>
+            {
+                using var transaction = connection.BeginTransaction();
+                try
+                {
+                    using var command = connection.CreateCommand();
+                    command.Transaction = transaction;
+                    command.CommandText = @"
+                        INSERT INTO excluded_runs (raw_file_id, excluded_at, exclusion_reason)
+                        VALUES (@rawFileId, @excludedAt, @reason)
+                        ON CONFLICT(raw_file_id) DO UPDATE SET
+                            exclusion_reason = COALESCE(excluded.exclusion_reason, excluded_runs.exclusion_reason)";
+                    var id = command.Parameters.Add("@rawFileId", SqliteType.Integer);
+                    command.Parameters.AddWithValue("@excludedAt", DateTime.Now.ToString("o"));
+                    command.Parameters.AddWithValue("@reason", (object)reason ?? DBNull.Value);
+                    foreach (int rawFileId in rawFileIds)
+                    {
+                        id.Value = rawFileId;
+                        await command.ExecuteNonQueryAsync();
+                    }
+                    await transaction.CommitAsync();
+                }
+                catch
+                {
+                    try { await transaction.RollbackAsync(); } catch { }
+                    throw;
+                }
+            });
+        }
+
         public async Task ExcludeRunAsync(int rawFileId, string reason = null)
         {
             await ExecuteNonQueryAsync(@"

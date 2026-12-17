@@ -335,11 +335,9 @@ namespace SCPBrowser.Services
                                     && double.TryParse(buf.Slice(0, len), styles, culture, out values[i]);
                     return;
                 default:
+                    // Any other column type; a quantity stored as text is read invariantly (MachineText).
                     for (int i = 0; i < n; i++)
-                    {
-                        object v = column.GetValue(i);
-                        parsed[i] = v != null && double.TryParse(v.ToString(), out values[i]);
-                    }
+                        parsed[i] = MachineText.TryParseQuantity(column.GetValue(i), out values[i]);
                     return;
             }
         }

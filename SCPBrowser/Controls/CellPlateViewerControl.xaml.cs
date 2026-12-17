@@ -447,14 +447,15 @@ namespace SCPBrowser.Controls
         {
             if (_projectDbPath == null || _currentRun == null || _query == null) return;
             var run = _currentRun;
-            run.EjectionBound = EjBoundBox.Value;            // reanalyze with exactly the bounds shown on screen
-            run.SedimentationBound = SedBoundBox.Value;
+            int? ejection = EjBoundBox.Value, sedimentation = SedBoundBox.Value;   // reanalyze with exactly the bounds shown
             ReanalyzeButton.IsEnabled = false;
             ReconcileButton.IsEnabled = false;
             RunCombo.IsEnabled = false;                      // another run chosen meanwhile would get this run's tiles
             try
             {
-                await _query.SetRunBoundsAsync(run.CellenOneRunId, run.EjectionBound, run.SedimentationBound);
+                await _query.SetRunBoundsAsync(run.CellenOneRunId, ejection, sedimentation);
+                run.EjectionBound = ejection;                // the run's zones once saved
+                run.SedimentationBound = sedimentation;
                 var progress = new Progress<string>(m => InfoText.Text = m);
                 int flagged = await Task.Run(async () =>
                 {
@@ -620,17 +621,29 @@ namespace SCPBrowser.Controls
             ReviewNoteBox.Text = cell.ReviewNote ?? "";
         }
 
-        /// <summary>Sets (and persists) the selected cell's disposition, then refreshes its tile, the detail panel, and the counts/filter.</summary>
-        private async void SetSelectedReview(string? status)
+        private async void SetSelectedReview(string? status) => await SetSelectedReviewAsync(status);
+
+        /// <summary>
+        /// Saves the selected cell's disposition with the note in the box, and only once the save has succeeded shows it:
+        /// the cell, its tile, the detail panel and the counts. A save that fails changes nothing on screen (the panel is
+        /// shown again as stored) and says so, so no decision is ever shown that the project does not hold.
+        /// </summary>
+        private async Task SetSelectedReviewAsync(string? status)
         {
             if (_selected == null || _query == null) return;
             var cell = _selected;
-            cell.ReviewStatus = status;
             string? note = string.IsNullOrWhiteSpace(ReviewNoteBox.Text) ? null : ReviewNoteBox.Text.Trim();
-            cell.ReviewNote = note;
 
             try { await _query.SetReviewStatusAsync(cell.CellId, status, note); }
-            catch (Exception ex) { InfoText.Text = "Review save failed: " + ex.Message; }
+            catch (Exception ex)
+            {
+                InfoText.Text = "Review save failed; the cell keeps its previous review: " + ex.Message;
+                if (ReferenceEquals(_selected, cell))
+                    UpdateReviewDetail(cell);
+                return;
+            }
+            cell.ReviewStatus = status;
+            cell.ReviewNote = note;
 
             if (_tiles.TryGetValue(cell.CellId, out var tile))
             {
@@ -651,14 +664,29 @@ namespace SCPBrowser.Controls
         private void DiscardBtn_Click(object sender, RoutedEventArgs e) => SetSelectedReview("discard");
         private void ClearReviewBtn_Click(object sender, RoutedEventArgs e) => SetSelectedReview(null);
 
-        private async void ReviewNoteBox_LostFocus(object sender, RoutedEventArgs e)
+        private async void ReviewNoteBox_LostFocus(object sender, RoutedEventArgs e) => await SaveReviewNoteAsync();
+
+        /// <summary>
+        /// Saves the note in the box for the selected cell, and keeps it on the cell only once saved; a save that fails
+        /// puts the stored note back in the box and says so.
+        /// </summary>
+        private async Task SaveReviewNoteAsync()
         {
             if (_selected == null || _query == null) return;
+            var cell = _selected;
             string? note = string.IsNullOrWhiteSpace(ReviewNoteBox.Text) ? null : ReviewNoteBox.Text.Trim();
-            if (note == _selected.ReviewNote) return; // unchanged
-            _selected.ReviewNote = note;
-            try { await _query.SetReviewStatusAsync(_selected.CellId, _selected.ReviewStatus, note); }
-            catch (Exception ex) { InfoText.Text = "Note save failed: " + ex.Message; }
+            if (note == cell.ReviewNote) return; // unchanged
+            try { await _query.SetReviewStatusAsync(cell.CellId, cell.ReviewStatus, note); }
+            catch (Exception ex)
+            {
+                InfoText.Text = "Note save failed; the note was not changed: " + ex.Message;
+                if (ReferenceEquals(_selected, cell))
+                    ReviewNoteBox.Text = cell.ReviewNote ?? "";
+                return;
+            }
+            cell.ReviewNote = note;
+            if (_tiles.TryGetValue(cell.CellId, out var tile))
+                tile.ToolTip = BuildTileTooltip(cell);
         }
 
         /// <summary>
@@ -699,13 +727,13 @@ namespace SCPBrowser.Controls
                         "Apply discards as run exclusions", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                     return;
 
-                foreach (int id in toExclude)
-                    await parquet.ExcludeRunAsync(id, "cellenONE QC: discarded");
+                // All of them in one transaction, or none: the host is told only of exclusions that were all written.
+                await parquet.ExcludeRunsAsync(toExclude, "cellenONE QC: discarded");
                 RunsExcluded?.Invoke(this, EventArgs.Empty);
 
                 InfoText.Text = $"Excluded {fresh} run(s) from discarded cells ({toExclude.Count - fresh} were already excluded).";
             }
-            catch (Exception ex) { InfoText.Text = "Apply discards failed: " + ex.Message; }
+            catch (Exception ex) { InfoText.Text = "Apply discards failed; no run was excluded: " + ex.Message; }
             finally { RefreshFilterAndCounts(); } // restores the button's enabled state from the current counts
         }
 
@@ -811,18 +839,33 @@ namespace SCPBrowser.Controls
             RefreshFilterAndCounts();
         }
 
-        private async void SaveBounds_Click(object sender, RoutedEventArgs e)
+        private async void SaveBounds_Click(object sender, RoutedEventArgs e) => await SaveBoundsAsync();
+
+        /// <summary>
+        /// Saves the zones in the boxes for the selected run, and only once saved makes them the run's (its stripes and
+        /// its outside-the-zone counts follow them). A save that fails puts the stored zones back in the boxes.
+        /// </summary>
+        private async Task SaveBoundsAsync()
         {
             if (_query == null || _currentRun == null) return;
+            var run = _currentRun;
             int? ej = EjBoundBox.Value, sed = SedBoundBox.Value;
-            _currentRun.EjectionBound = ej;
-            _currentRun.SedimentationBound = sed;
             try
             {
-                await _query.SetRunBoundsAsync(_currentRun.CellenOneRunId, ej, sed);
-                InfoText.Text = $"Saved zones for \"{_currentRun.PlateName}\": ejection {ej?.ToString() ?? "—"}, sedimentation {sed?.ToString() ?? "—"} px.";
+                await _query.SetRunBoundsAsync(run.CellenOneRunId, ej, sed);
+                run.EjectionBound = ej;
+                run.SedimentationBound = sed;
+                InfoText.Text = $"Saved zones for \"{run.PlateName}\": ejection {ej?.ToString() ?? "none"}, sedimentation {sed?.ToString() ?? "none"} px.";
             }
-            catch (Exception ex) { InfoText.Text = "Save zones failed: " + ex.Message; }
+            catch (Exception ex)
+            {
+                InfoText.Text = "Save zones failed; the run keeps its saved zones: " + ex.Message;
+                if (ReferenceEquals(run, _currentRun))
+                {
+                    EjBoundBox.Value = run.EjectionBound;
+                    SedBoundBox.Value = run.SedimentationBound;
+                }
+            }
             RefreshDetailImages();
             RefreshFilterAndCounts();
         }

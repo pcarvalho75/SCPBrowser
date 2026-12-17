@@ -769,7 +769,7 @@ namespace SCPBrowser
             IProgressReporter progress = null)
         {
             await _cellTypeClassificationManager.ExportClassificationDiagnosticsAsync(
-                outputPath, predictions, proteomicsData, progress);
+                outputPath, predictions, proteomicsData, progress, _projectDatabasePath);
         }
 
         public async Task ExportGenePresenceByCellTypeAsync(
@@ -779,7 +779,7 @@ namespace SCPBrowser
             IProgressReporter progress = null)
         {
             await _cellTypeClassificationManager.ExportGenePresenceByCellTypeAsync(
-                outputPath, predictions, proteomicsData, progress);
+                outputPath, predictions, proteomicsData, progress, _projectDatabasePath);
         }
     }
 }

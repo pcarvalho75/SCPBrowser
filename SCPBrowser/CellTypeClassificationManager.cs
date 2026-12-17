@@ -49,6 +49,39 @@ namespace SCPBrowser
 
         public bool IsLoaded => _database != null;
         public TranscriptomicDatabase Database => _database;
+
+        /// <summary>
+        /// The reference whose last load failed, and why, or null when the last load did not fail. A failed load leaves
+        /// no reference loaded, so the classification can say why it cannot run instead of asking for an import.
+        /// </summary>
+        public (string Path, string Reason)? LastLoadFailure { get; private set; }
+
+        /// <summary>Raised by every reference load; a load that ends after a later one began assigns nothing.</summary>
+        private long _loadVersion;
+
+        /// <summary>
+        /// Whether the loaded reference is the one stored in <paramref name="projectDatabasePath"/>: a reference is only
+        /// ever used for the project it was loaded from.
+        /// </summary>
+        public bool HoldsReferenceOf(string projectDatabasePath) =>
+            IsLoaded && SameFile(LoadedReferencePath, projectDatabasePath);
+
+        private const string AnotherProjectsReference =
+            "The loaded reference belongs to another project. Open the project again to load its own reference.";
+
+        /// <summary>Refuses to use the loaded reference for <paramref name="projectDatabasePath"/> when it is another project's (null: no check).</summary>
+        private void ThrowIfAnotherProjectsReference(string projectDatabasePath)
+        {
+            if (projectDatabasePath != null && !HoldsReferenceOf(projectDatabasePath))
+                throw new InvalidOperationException(AnotherProjectsReference);
+        }
+
+        private static bool SameFile(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+            catch (Exception) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+        }
         public bool HasPredictions => _cachedPredictions != null && _cachedPredictions.Count > 0;
         public bool IsReady => IsLoaded && _classifier != null;
 
@@ -105,18 +138,37 @@ namespace SCPBrowser
         /// </summary>
         public async Task LoadDatabaseAsync(string databasePath)
         {
-            if (!File.Exists(databasePath))
-                throw new FileNotFoundException("Reference database not found", databasePath);
-
-            _database = await _referenceService.LoadTranscriptomicDataAsync(databasePath);
+            // The previous reference, its classifier, the cache built against it and any pass still running with it are
+            // dropped before the new one is read, so a load that fails leaves nothing loaded: never the previous
+            // project's reference for the new project. This manager outlives a single project.
+            long load = Interlocked.Increment(ref _loadVersion);
+            _database = null;
+            _classifier = null;
+            LoadedReferencePath = null;
+            LastLoadFailure = null;
             Interlocked.Increment(ref _passVersion);      // a pass still running against the previous reference is overtaken
-
-            // Record WHICH reference is loaded, and drop any cache built against the previous one. Both matter for
-            // the same reason: this manager outlives a single project.
             _cachedPredictions = null;
             _cachedImportId = -1;
             _cachedMethod = null;
             _cachedProjectPath = null;
+
+            TranscriptomicDatabase loaded;
+            try
+            {
+                if (!File.Exists(databasePath))
+                    throw new FileNotFoundException("Reference database not found", databasePath);
+                loaded = await _referenceService.LoadTranscriptomicDataAsync(databasePath);
+            }
+            catch (Exception ex)
+            {
+                if (Interlocked.Read(ref _loadVersion) == load)
+                    LastLoadFailure = (databasePath, ex.Message);
+                throw;
+            }
+            // A later load started while this one read its file: that one decides what is loaded.
+            if (Interlocked.Read(ref _loadVersion) != load)
+                return;
+            _database = loaded;
 
             // Null means the database exists but has no reference profiles imported yet — normal initial state
             if (_database == null)
@@ -267,8 +319,13 @@ namespace SCPBrowser
             // 2. Check if transcriptomic database is loaded
             if (!IsLoaded)
             {
-                throw new InvalidOperationException("Reference database is not loaded. Please import omic reference data first.");
+                throw new InvalidOperationException(LastLoadFailure is { } failure && SameFile(failure.Path, projectDatabasePath)
+                    ? $"The reference of this project could not be read, so no cell was classified: {failure.Reason}"
+                    : "Reference database is not loaded. Please import omic reference data first.");
             }
+            // A reference loaded for another project is never used for this one.
+            if (!HoldsReferenceOf(projectDatabasePath))
+                throw new InvalidOperationException(AnotherProjectsReference + " No cell of this project was classified.");
 
             // 3. Try to load from database (skip if forcing recompute)
             if (!forceRecompute)
@@ -799,11 +856,14 @@ namespace SCPBrowser
         /// <summary>
         /// Exports detailed classification diagnostics to a TSV file for analysis
         /// </summary>
+        /// <param name="projectDatabasePath">The project the predictions and data are of; when given, the loaded reference
+        /// must be that project's.</param>
         public async Task ExportClassificationDiagnosticsAsync(
             string outputPath,
             Dictionary<string, CellTypePredictionResult> predictions,
             ProteomicsData proteomicsData,
-            IProgressReporter progress = null)
+            IProgressReporter progress = null,
+            string projectDatabasePath = null)
         {
             if (predictions == null || predictions.Count == 0)
             {
@@ -814,6 +874,7 @@ namespace SCPBrowser
             {
                 throw new InvalidOperationException("Reference database not loaded");
             }
+            ThrowIfAnotherProjectsReference(projectDatabasePath);
 
             progress?.ReportMessage("Preparing classification diagnostics export...");
 
@@ -994,16 +1055,20 @@ namespace SCPBrowser
         /// - The transcriptomic median expression per cell type (from reference DB)
         /// This cross-references proteomics detectability with transcriptomic specificity.
         /// </summary>
+        /// <param name="projectDatabasePath">The project the predictions and data are of; when given, the loaded reference
+        /// must be that project's.</param>
         public async Task ExportGenePresenceByCellTypeAsync(
             string outputPath,
             Dictionary<string, CellTypePredictionResult> predictions,
             ProteomicsData proteomicsData,
-            IProgressReporter progress = null)
+            IProgressReporter progress = null,
+            string projectDatabasePath = null)
         {
             if (predictions == null || predictions.Count == 0)
                 throw new InvalidOperationException("No predictions available");
             if (!IsLoaded)
                 throw new InvalidOperationException("Reference database not loaded");
+            ThrowIfAnotherProjectsReference(projectDatabasePath);
 
             progress?.ReportMessage("Building gene presence matrix...");
 

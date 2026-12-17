@@ -94,7 +94,8 @@ namespace SCPBrowser
 
         /// <summary>
         /// How many operations that change the open project's data across awaits are running (a condition delete from
-        /// its backup to its end). While it is above zero the window is busy and no project is opened or closed.
+        /// its backup to its end, a reference import from its first read to its end). While it is above zero the window
+        /// is busy and no project is opened or closed.
         /// </summary>
         private int _projectChangesHeld;
 
@@ -135,7 +136,7 @@ namespace SCPBrowser
             if (_projectChangesHeld == 0)
                 return false;
             MessageBox.Show(
-                $"A change to this project's data is still running (a condition being deleted after its backup). " +
+                $"A change to this project's data is still running (an import, or a delete with its backup). " +
                 $"Wait for it to finish before you {what}.",
                 "Project Busy",
                 MessageBoxButton.OK,
@@ -1252,33 +1253,6 @@ namespace SCPBrowser
         /// Deletes the stored cell-type labels and every in-memory copy of them. Returns the text the user is shown
         /// afterwards, or null when the project has no import.
         /// </summary>
-        /// <summary>
-        /// Takes every label off the screen and out of memory (the manager's cache, the session, the Explorer and what the
-        /// export reads). With a reference loaded, Cell Type stays choosable, because choosing it is how the cells are
-        /// classified again; the Explorer leaves Cell Type colouring, which has nothing left to show. Returns whether a
-        /// reference is loaded.
-        /// </summary>
-        private bool ClearShownLabels()
-        {
-            MainControlTab.ClearCellTypePredictions();
-            ShowPredictions(_session, null, null);
-
-            // Without labels the Explorer greys out Cell Type as if no reference existed. With a reference loaded it
-            // stays choosable, because choosing it is how the cells are classified again.
-            bool referenceLoaded = MainControlTab.IsTranscriptomicDatabaseLoaded();
-            PeptideTicTab.EnableCellTypeClassification(referenceLoaded);
-
-            // Colouring by cell type has nothing left to show, and choosing the item that is already selected starts
-            // nothing, so the Explorer moves to biological condition, or to plate when the runs carry no condition.
-            if (ExplorerColourMode() == "CellType")
-            {
-                PeptideTicTab.RestoreViewState(null, "BioCondition");
-                if (ExplorerColourMode() == "CellType")
-                    PeptideTicTab.RestoreViewState(null, "Plate");
-            }
-            return referenceLoaded;
-        }
-
         private async Task<string?> ClearCellTypeClassificationsAsync()
         {
             int? importId = await _parquetService.GetMostRecentImportIdAsync();
@@ -1287,10 +1261,9 @@ namespace SCPBrowser
 
             await _cellTypeService.DeleteAllCellTypeClassificationsAsync();
 
-            // Deleting the rows is only half of it: the classification manager caches predictions in memory for
-            // the session and the plot control holds its own copy, so without this the app carries on
-            // displaying - and exporting - the classifications it just told the user it had cleared.
-            bool referenceLoaded = ClearShownLabels();
+            // Deleting the rows is only half of it: every copy in memory goes too.
+            ForgetCellTypeLabels();
+            bool referenceLoaded = MainControlTab.IsTranscriptomicDatabaseLoaded();
             await UpdatePipelineStatusAsync();
 
             return referenceLoaded
@@ -1300,6 +1273,54 @@ namespace SCPBrowser
                 : "Cell type classifications cleared.\n\n" +
                   "No reference profile is loaded. To classify the cells again, import one (Import > Omic Profile...) " +
                   "or run the marker classification again in the Project Browser.";
+        }
+
+        /// <summary>
+        /// Forgets every cell-type label held in memory, once the stored ones are gone: the classification manager's cache
+        /// and the main control's copy, the session's labels with the Explorer's and every view that reads the session
+        /// (the export panel, the Project Browser). Without it the app carries on showing, and exporting, labels the
+        /// project no longer holds. The Explorer keeps Cell Type choosable when a reference is loaded (choosing it
+        /// classifies again) and leaves a Cell Type colouring for biological condition, or plate.
+        /// </summary>
+        private void ForgetCellTypeLabels()
+        {
+            MainControlTab.ClearCellTypePredictions();
+            ShowPredictions(_session, null, null);
+
+            // Without labels the Explorer greys out Cell Type as if no reference existed. With a reference loaded it
+            // stays choosable, because choosing it is how the cells are classified again.
+            PeptideTicTab.EnableCellTypeClassification(MainControlTab.IsTranscriptomicDatabaseLoaded());
+
+            // Colouring by cell type has nothing left to show, and choosing the item that is already selected starts
+            // nothing, so the Explorer moves to biological condition, or to plate when the runs carry no condition.
+            if (ExplorerColourMode() == "CellType")
+            {
+                PeptideTicTab.RestoreViewState(null, "BioCondition");
+                if (ExplorerColourMode() == "CellType")
+                    PeptideTicTab.RestoreViewState(null, "Plate");
+            }
+        }
+
+        // Tests only: run once a reference import holds the window, before it writes; and answers the offer to
+        // reclassify after a reference change in place of the message box.
+        private Func<Task>? _beforeReferenceWriteForTest;
+        private Func<bool>? _reclassifyOfferAnswerForTest;
+
+        /// <summary>
+        /// The end of every reference import (TSV, .pref, a reference built from runs), once the new reference is written
+        /// to the project of <paramref name="session"/>, with the stored labels of the old one removed in that same write.
+        /// Nothing happens when another project is open by now. Otherwise every copy of the old labels held in memory
+        /// goes (<see cref="ForgetCellTypeLabels"/>), the new reference is loaded from that project, and when the project
+        /// had labels the user is offered to classify again.
+        /// </summary>
+        private async Task CompleteReferenceReplacementAsync(ProjectSession session, bool hadLabels)
+        {
+            if (!IsCurrent(session))
+                return;
+            await MainControlTab.ReloadTranscriptomicReferenceAsync(session.ReferenceDatabasePath);
+            ForgetCellTypeLabels();
+            await OfferReclassifyAfterReferenceChangeAsync(hadLabels);
+            await UpdatePipelineStatusAsync();
         }
 
         /// <summary>The Explorer's Color by mode, by its tag ("CellType", "BioCondition", "Plate", ...).</summary>
@@ -1316,13 +1337,13 @@ namespace SCPBrowser
             if (!clearedStaleLabels) return;
             if (!MainControlTab.IsTranscriptomicDatabaseLoaded()) return;
 
-            var answer = MessageBox.Show(
+            bool reclassify = _reclassifyOfferAnswerForTest?.Invoke() ?? MessageBox.Show(
                 "The previous cell-type classifications were produced by the reference you just replaced, so they " +
                 "have been discarded.\n\nReclassify all cells against the new reference now?",
                 "Reference Changed",
-                MessageBoxButton.YesNo, MessageBoxImage.Question);
+                MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
 
-            if (answer != MessageBoxResult.Yes) return;
+            if (!reclassify) return;
 
             try
             {
@@ -2366,13 +2387,19 @@ namespace SCPBrowser
 
             string metadataFilePath = metadataDialog.FileName;
 
+            // The import writes this project's reference and removes its labels: it stays bound to this project, and
+            // no project can be opened or closed until it ends.
+            var session = _session;
+            if (session == null) return;
+            using var hold = HoldProjectForChange();
             try
             {
                 LoadingOverlay.SetMessage("Importing Omic Reference Data");
                 LoadingOverlay.Show();
 
                 var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
-                string referenceDatabasePath = _projectReferenceDatabasePath;
+                string referenceDatabasePath = session.ReferenceDatabasePath;
+                bool hadLabels = await new ProjectDatabaseService(referenceDatabasePath).CountClassifiedRunsAsync() > 0;
 
                 var importSummary = await TranscriptomicConverterUtility.ConvertTsvToSqliteAsync(
                     expressionFilePath,
@@ -2407,11 +2434,7 @@ namespace SCPBrowser
 
 
 
-                // Hot reload: Update MainControl's transcriptomic reference
-                bool clearedStaleLabels = await MainControlTab.ReloadTranscriptomicReferenceAsync();
-                PeptideTicTab.EnableCellTypeClassification(MainControlTab.IsTranscriptomicDatabaseLoaded());
-                await OfferReclassifyAfterReferenceChangeAsync(clearedStaleLabels);
-                await UpdatePipelineStatusAsync();
+                await CompleteReferenceReplacementAsync(session, hadLabels);
             }
             catch (Exception ex)
             {
@@ -2427,13 +2450,20 @@ namespace SCPBrowser
 
         private async Task ImportOmicProfile_FromPref(string prefFilePath)
         {
+            // Bound to this project, and no project can be opened or closed until it ends (see the TSV import).
+            var session = _session;
+            if (session == null) return;
+            using var hold = HoldProjectForChange();
             try
             {
                 LoadingOverlay.SetMessage("Importing Proteomics Reference (.pref)");
                 LoadingOverlay.Show();
 
                 var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
-                string referenceDatabasePath = _projectReferenceDatabasePath;
+                string referenceDatabasePath = session.ReferenceDatabasePath;
+                bool hadLabels = await new ProjectDatabaseService(referenceDatabasePath).CountClassifiedRunsAsync() > 0;
+                if (_beforeReferenceWriteForTest != null)
+                    await _beforeReferenceWriteForTest();
 
                 var referenceService = new ReferenceDataService();
                 await referenceService.WriteProteomicsReferenceAsync(
@@ -2458,10 +2488,7 @@ namespace SCPBrowser
 
 
 
-                bool clearedStaleLabels = await MainControlTab.ReloadTranscriptomicReferenceAsync();
-                PeptideTicTab.EnableCellTypeClassification(MainControlTab.IsTranscriptomicDatabaseLoaded());
-                await OfferReclassifyAfterReferenceChangeAsync(clearedStaleLabels);
-                await UpdatePipelineStatusAsync();
+                await CompleteReferenceReplacementAsync(session, hadLabels);
             }
             catch (Exception ex)
             {
@@ -2547,13 +2574,18 @@ namespace SCPBrowser
             if (dialog.ShowDialog() != true || !dialog.BuildSuccessful)
                 return;
 
+            // Bound to this project, and no project can be opened or closed until it ends (see the TSV import).
+            var session = _session;
+            if (session == null) return;
+            using var hold = HoldProjectForChange();
             try
             {
                 LoadingOverlay.SetMessage("Building Proteomic Reference");
                 LoadingOverlay.Show();
 
                 var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
-                string referenceDatabasePath = _projectReferenceDatabasePath;
+                string referenceDatabasePath = session.ReferenceDatabasePath;
+                bool hadLabels = await new ProjectDatabaseService(referenceDatabasePath).CountClassifiedRunsAsync() > 0;
                 var (parsedData, referenceLabels, removalNote) = await BuildReferenceFromRunsAsync(
                     dialog.LoadedData, dialog.RunCellTypeMap, referenceDatabasePath, progressReporter);
 
@@ -2575,11 +2607,7 @@ namespace SCPBrowser
 
 
 
-                // Hot reload
-                bool clearedStaleLabels = await MainControlTab.ReloadTranscriptomicReferenceAsync();
-                PeptideTicTab.EnableCellTypeClassification(MainControlTab.IsTranscriptomicDatabaseLoaded());
-                await OfferReclassifyAfterReferenceChangeAsync(clearedStaleLabels);
-                await UpdatePipelineStatusAsync();
+                await CompleteReferenceReplacementAsync(session, hadLabels);
             }
             catch (Exception ex)
             {
@@ -2751,16 +2779,21 @@ namespace SCPBrowser
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SetReclassifyPendingAsync] {ex.Message}"); }
         }
 
-        private async void ProjectBrowserDialog_NegativeControlsApplied(object? sender, EventArgs e)
+        /// <summary>
+        /// Rebuilds the analyses from the loaded data after the negative controls, or the blanks that estimate their
+        /// background, changed: the stored labels are marked for reclassification, the saved k-means clusters are
+        /// cleared, the analysis data and every view are rebuilt as after a load, and the marker cells are classified
+        /// again. The wait screen is hidden at the end, also when a step fails (the exception reaches the caller).
+        /// </summary>
+        private async Task RebuildAnalysisDataAsync()
         {
-            if (!_hasOpenProject) return;
             try
             {
                 await SetReclassifyPendingAsync(true);
                 MainControlTab.ClearCellTypePredictions();
                 // Saved k-means clusters were found on the earlier data; the reprocess recomputes them in K-means mode.
                 try { await _projectDatabaseService.SaveKMeansAssignmentsAsync(new Dictionary<string, int>(), 0, string.Empty); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[NegativeControlsApplied] k-means labels: {ex.Message}"); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[RebuildAnalysisData] k-means labels: {ex.Message}"); }
                 var applied = await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
                 if (applied.Outcome == DataLoadOutcome.Failed)
                     throw new InvalidOperationException(
@@ -2772,8 +2805,22 @@ namespace SCPBrowser
                     LoadingOverlay.SetProgress("Refreshing project browser...");
                     await ProjectBrowserDialog.RefreshConditionsAsync();
                 }
+            }
+            catch
+            {
                 LoadingOverlay.Hide();
-                await UpdatePipelineStatusAsync();
+                throw;
+            }
+            LoadingOverlay.Hide();
+            await UpdatePipelineStatusAsync();
+        }
+
+        private async void ProjectBrowserDialog_NegativeControlsApplied(object? sender, EventArgs e)
+        {
+            if (!_hasOpenProject) return;
+            try
+            {
+                await RebuildAnalysisDataAsync();
             }
             catch (Exception ex)
             {
@@ -2986,7 +3033,7 @@ namespace SCPBrowser
         private async Task InvalidateLabelsAfterContaminantsAsync()
         {
             await SetReclassifyPendingAsync(true);
-            ClearShownLabels();
+            ForgetCellTypeLabels();
             await ReclassifyMarkerCellsAfterNegativeControlsAsync("Applying Contaminants...");
             LoadingOverlay.Hide();
             await UpdatePipelineStatusAsync();

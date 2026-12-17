@@ -21,6 +21,15 @@ namespace SCPBrowser.Services
     {
         private const int ThumbMaxDim = 256;
 
+        /// <summary>The largest image file of a run that is read into the project.</summary>
+        public const long MaxImageBytes = 64L * 1024 * 1024;
+
+        /// <summary>
+        /// What the last import did not read, one plain sentence per file (see <see cref="CellenOneRun.Warnings"/>): images
+        /// named outside the run folder, files that are not PNG images, files over <see cref="MaxImageBytes"/>.
+        /// </summary>
+        public System.Collections.Generic.IReadOnlyList<string> Warnings { get; private set; } = Array.Empty<string>();
+
         public CellenOneImportService(string projectDbPath) : base(projectDbPath)
         {
         }
@@ -48,6 +57,7 @@ namespace SCPBrowser.Services
 
             run.PlateId = plateId;
             run.FileHash ??= run.SourceDir != null ? ComputeCanonicalHash(run.SourceDir) : null;
+            Warnings = run.Warnings;
 
             // Idempotency: skip if this exact run is already imported for this plate.
             if (!string.IsNullOrEmpty(run.FileHash))
@@ -63,7 +73,7 @@ namespace SCPBrowser.Services
                 }
             }
 
-            byte[]? background = ReadFileOrNull(run.BackgroundImagePath);
+            byte[]? background = ReadRunImageOrNull(run, run.BackgroundImagePath);
 
             int newRunId = await WithConnectionAsync(async connection =>
             {
@@ -79,8 +89,8 @@ namespace SCPBrowser.Services
                         var cell = run.Cells[i];
 
                         int cellId = await InsertCellAsync(connection, transaction, runId, plateId, cell);
-                        await InsertImageAsync(connection, transaction, cellId, "Trans", cell.TransImagePath, cell.ImageX, cell.ImageY, cell.Diameter);
-                        await InsertImageAsync(connection, transaction, cellId, "Blue", cell.BlueImagePath, cell.ImageX, cell.ImageY, cell.Diameter);
+                        await InsertImageAsync(connection, transaction, cellId, "Trans", ReadRunImageOrNull(run, cell.TransImagePath), cell.ImageX, cell.ImageY, cell.Diameter);
+                        await InsertImageAsync(connection, transaction, cellId, "Blue", ReadRunImageOrNull(run, cell.BlueImagePath), cell.ImageX, cell.ImageY, cell.Diameter);
 
                         if (i % 20 == 0 || i == n - 1)
                             progress?.Report($"Importing cells... {i + 1}/{n}");
@@ -201,9 +211,8 @@ namespace SCPBrowser.Services
             return Convert.ToInt32(result);
         }
 
-        private static async Task InsertImageAsync(SqliteConnection connection, SqliteTransaction transaction, int cellId, string channel, string? imagePath, double? cx, double? cy, double? diameter)
+        private static async Task InsertImageAsync(SqliteConnection connection, SqliteTransaction transaction, int cellId, string channel, byte[]? full, double? cx, double? cy, double? diameter)
         {
-            var full = ReadFileOrNull(imagePath);
             if (full == null) return; // no image for this channel - skip the row
 
             byte[]? thumb = null;
@@ -274,8 +283,41 @@ namespace SCPBrowser.Services
         private static void AddParam(SqliteCommand cmd, string name, object? value)
             => cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
 
-        private static byte[]? ReadFileOrNull(string? path)
-            => !string.IsNullOrEmpty(path) && File.Exists(path) ? File.ReadAllBytes(path) : null;
+        private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+
+        /// <summary>
+        /// The bytes of an image of <paramref name="run"/>, or null when there is none to read. A file is read only when it
+        /// lies inside the run folder, is no larger than <see cref="MaxImageBytes"/> and starts as a PNG image does (the
+        /// format the images are stored as); otherwise a warning naming it is added to the run and nothing is read.
+        /// </summary>
+        private static byte[]? ReadRunImageOrNull(CellenOneRun run, string? path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return null;
+            string name = Path.GetFileName(path);
+            if (run.SourceDir == null || !CellenOneParser.IsInside(run.SourceDir, path))
+            {
+                run.Warnings.Add($"The image '{path}' is not inside the run folder; it was not read.");
+                return null;
+            }
+            long length = new FileInfo(path).Length;
+            if (length > MaxImageBytes)
+            {
+                run.Warnings.Add($"The image '{name}' is larger than {MaxImageBytes / (1024 * 1024)} MB; it was not read.");
+                return null;
+            }
+            using (var stream = File.OpenRead(path))
+            {
+                var head = new byte[PngSignature.Length];
+                int read = stream.Read(head, 0, head.Length);
+                if (read < head.Length || !head.AsSpan().SequenceEqual(PngSignature))
+                {
+                    run.Warnings.Add($"The file '{name}' is not a PNG image; it was not read.");
+                    return null;
+                }
+            }
+            return File.ReadAllBytes(path);
+        }
 
         /// <summary>SHA256 of the canonical run file (isolated.xls for isolation runs, logfile otherwise), as lowercase hex.</summary>
         private static string? ComputeCanonicalHash(string runDir)

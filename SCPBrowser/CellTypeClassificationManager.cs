@@ -1055,7 +1055,10 @@ namespace SCPBrowser
                     result.ScorerMethod ?? "",
                     // The Profile method's raw decision margin (blank for the others), and the class it separates the call
                     // from with that class's score, so both raw values stand beside the margin.
-                    double.IsNaN(result.DecisionMargin) ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
+                    // A call with fewer than two scored classes has no runner-up, so no margin was measured: blank, not the
+                    // 0 the classifier stores for it.
+                    double.IsNaN(result.DecisionMargin) || (result.DecisionMargin == 0 && (result.Scores?.Count ?? 0) < 2)
+                        ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
                     // The margin's percentile on the reference's own scale (blank without one), and the class the cell
                     // resembles most, which an outcome label (Unassigned, Undetermined) does not name.
                     double.IsNaN(result.MarginPercentile) ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),

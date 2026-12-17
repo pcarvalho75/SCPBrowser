@@ -61,7 +61,7 @@ public class GoldenNumbersTests(ITestOutputHelper output)
             .OrderBy(p => p.RunName, StringComparer.Ordinal)
             .Select(p => string.Join('\t',
                 p.RunName, p.TrueLabel, p.PredictedLabel,
-                p.TopProbability.ToString("F9", CultureInfo.InvariantCulture)))
+                p.Confidence.ToString("F9", CultureInfo.InvariantCulture)))
             .ToList();
         Assert.Equal(90, lines.Count);
 

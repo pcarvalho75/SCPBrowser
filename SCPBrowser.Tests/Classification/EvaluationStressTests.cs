@@ -95,7 +95,7 @@ public class EvaluationStressTests
         options.QueryCut = QueryCutMode.Random;
         options.QueryFraction = 0.3;
 
-        string Calls(Report r) => string.Join(";", r.PerCell.OrderBy(p => p.RunName).Select(p => $"{p.RunName}={p.PredictedLabel}:{p.TopProbability:R}:{p.DetectedGenes}"));
+        string Calls(Report r) => string.Join(";", r.PerCell.OrderBy(p => p.RunName).Select(p => $"{p.RunName}={p.PredictedLabel}:{p.Confidence:R}:{p.DetectedGenes}"));
         Assert.Equal(Calls(Run(data, options)), Calls(Run(data, options)));
     }
 

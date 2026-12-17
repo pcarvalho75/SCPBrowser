@@ -151,6 +151,8 @@ namespace SCPBrowser
             _cachedImportId = -1;
             _cachedMethod = null;
             _cachedProjectPath = null;
+            _cachedData = null;
+            _cachedParameters = null;
 
             TranscriptomicDatabase loaded;
             try
@@ -303,10 +305,18 @@ namespace SCPBrowser
                 if (resolved != null) SetClassificationMethod(resolved);
             }
 
-            // 1. Check if already in memory cache — but ONLY if it was computed for THIS import and the active method.
+            // The parameters a pass would run with now (the method and its settings, key markers, priors, exclusions):
+            // a stored or cached call is served only for these.
+            string parametersNow = ClassificationParameters.ForProfileMethod(
+                ClassifierMethods.WithMarkerOptions(_classifier, markerOptions), _database, keyMarkers, excludedCellTypes, priorWeights);
+
+            // 1. Check if already in memory cache, but ONLY if it was computed for THIS import and the active method,
+            //    from this very data with these parameters.
             if (!forceRecompute && _cachedPredictions != null && _cachedPredictions.Count > 0
                 && _cachedImportId == importId
                 && requestedRuns.SetEquals(_cachedPredictions.Keys)
+                && ReferenceEquals(_cachedData, proteomicsData)
+                && string.Equals(_cachedParameters, parametersNow, StringComparison.Ordinal)
                 && string.Equals(_cachedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase)
                 // import_id is per-database, so it repeats across projects; without the project path a cache built
                 // for project A would be served for project B's import of the same number.
@@ -335,11 +345,14 @@ namespace SCPBrowser
                 var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
                 var existingPredictions = await cellTypeService.LoadCellTypeClassificationsAsync();
 
-                // Check the method of each result we would serve, even if the first stored row was not loaded.
+                // Check the method of each result we would serve, even if the first stored row was not loaded, and that
+                // each was made from the input it would be served for (a call stored before calls carried a fingerprint
+                // is served as before).
                 if (existingPredictions.Count > 0 && StoredLabelsCover(existingPredictions.Keys, requestedRuns, loaded)
                     && requestedRuns.All(run => string.Equals(
                         Services.ProjectClassificationMethod.StoredRowMethod(existingPredictions[run].ScorerMethod) ?? "Standard",
-                        ClassificationMethod, StringComparison.OrdinalIgnoreCase)))
+                        ClassificationMethod, StringComparison.OrdinalIgnoreCase))
+                    && await StoredInputsMatchAsync(existingPredictions, requestedRuns, proteomicsData, parametersNow, _database))
                 {
                     var served = existingPredictions.Count == requestedRuns.Count
                         ? existingPredictions
@@ -352,6 +365,8 @@ namespace SCPBrowser
                     _cachedImportId = importId;
                     _cachedMethod = ClassificationMethod;
                     _cachedProjectPath = projectDatabasePath;
+                    _cachedData = proteomicsData;
+                    _cachedParameters = parametersNow;
                     return _cachedPredictions;
                 }
             }
@@ -391,6 +406,11 @@ namespace SCPBrowser
                 var results = ClassifyRuns(classifier, reference, proteomicsData, reporter, markersCopy, excludedCopy, priorsCopy);
                 if (string.Equals(method, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase))
                     ApplyReferenceScale(results, ReferenceScaleOf(reference));
+                // What each call was made from, stored with it.
+                var fingerprints = ClassificationInputs.RunFingerprints(proteomicsData, results.Keys, parameters, ReferenceDigestOf(reference));
+                foreach (var (run, result) in results)
+                    if (result != null && fingerprints.TryGetValue(run, out var fingerprint))
+                        result.InputFingerprint = fingerprint;
                 return results;
             });
 
@@ -414,17 +434,51 @@ namespace SCPBrowser
                     : KeptLabels(await saveCellTypeService.GetStoredRunMethodsAsync(), method, proteomicsData.RawFileNames, loaded);
                 await saveCellTypeService.ReplaceCellTypeClassificationsAsync(predictions, method, parameters, kept);
 
-                // 6. Store in cache (keyed to this project + import + method) and return
+                // 6. Store in cache (keyed to this project + import + method, this data and these parameters) and return
                 _cachedPredictions = predictions;
                 _cachedImportId = importId;
                 _cachedMethod = method;
                 _cachedProjectPath = projectDatabasePath;
+                _cachedData = proteomicsData;
+                _cachedParameters = parameters;
                 return predictions;
             }
             finally
             {
                 _storeGate.Release();
             }
+        }
+
+        /// <summary>The data and the parameters the cached calls were made from or served for.</summary>
+        private ProteomicsData _cachedData;
+        private string _cachedParameters;
+
+        private (TranscriptomicDatabase Reference, string Digest) _referenceDigest;
+
+        /// <summary>The digest of <paramref name="reference"/> (ClassificationInputs.ReferenceDigest), made once per reference.</summary>
+        private string ReferenceDigestOf(TranscriptomicDatabase reference)
+        {
+            var cached = _referenceDigest;
+            if (cached.Reference != null && ReferenceEquals(cached.Reference, reference))
+                return cached.Digest;
+            string digest = ClassificationInputs.ReferenceDigest(reference);
+            _referenceDigest = (reference, digest);
+            return digest;
+        }
+
+        /// <summary>
+        /// Whether every stored call to be served for <paramref name="runs"/> was made from the input it would be served
+        /// for: the run's values in <paramref name="data"/>, <paramref name="reference"/> and <paramref name="parameters"/>.
+        /// A call stored before calls carried a fingerprint counts as made from it, as before. Computed on a background task.
+        /// </summary>
+        private async Task<bool> StoredInputsMatchAsync(IReadOnlyDictionary<string, CellTypePredictionResult> stored,
+            IReadOnlyCollection<string> runs, ProteomicsData data, string parameters, TranscriptomicDatabase reference)
+        {
+            var withFingerprint = runs.Where(run => stored[run].InputFingerprint != null).ToList();
+            if (withFingerprint.Count == 0) return true;
+            var current = await Task.Run(() =>
+                ClassificationInputs.RunFingerprints(data, withFingerprint, parameters, ReferenceDigestOf(reference)));
+            return withFingerprint.All(run => string.Equals(stored[run].InputFingerprint, current[run], StringComparison.Ordinal));
         }
 
         /// <summary>
@@ -836,6 +890,8 @@ namespace SCPBrowser
         public void ClearCache()
         {
             _cachedPredictions = null;
+            _cachedData = null;
+            _cachedParameters = null;
 
         }
 

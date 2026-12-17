@@ -305,6 +305,14 @@ namespace SCPBrowser
                 if (resolved != null) SetClassificationMethod(resolved);
             }
 
+            // One input for the profile classifier and the marker panels: the protein groups the project marks as
+            // contaminants are left out of what the classifier reads, as the marker panels leave them out. The run
+            // fingerprints are made from that input, so a change of the list is a change of the input.
+            var original = proteomicsData;
+            var contaminants = await new CellTypeClassificationService(projectDatabasePath).GetAppliedContaminantsAsync();
+            proteomicsData = WithoutProteinGroups(original, contaminants);
+            string contaminantKey = string.Join("\n", contaminants.OrderBy(c => c, StringComparer.OrdinalIgnoreCase));
+
             // The parameters a pass would run with now (the method and its settings, key markers, priors, exclusions):
             // a stored or cached call is served only for these.
             long lookupVersion = Interlocked.Read(ref _passVersion);
@@ -319,8 +327,9 @@ namespace SCPBrowser
             if (!forceRecompute && cached != null && cached.Count > 0
                 && _cachedImportId == importId
                 && requestedRuns.SetEquals(cached.Keys)
-                && ReferenceEquals(_cachedData, proteomicsData)
+                && ReferenceEquals(_cachedData, original)
                 && string.Equals(_cachedParameters, parametersNow, StringComparison.Ordinal)
+                && string.Equals(_cachedContaminants, contaminantKey, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(_cachedMethod, ClassificationMethod, StringComparison.OrdinalIgnoreCase)
                 // import_id is per-database, so it repeats across projects; without the project path a cache built
                 // for project A would be served for project B's import of the same number.
@@ -373,8 +382,9 @@ namespace SCPBrowser
                     _cachedImportId = importId;
                     _cachedMethod = lookupMethod;
                     _cachedProjectPath = projectDatabasePath;
-                    _cachedData = proteomicsData;
+                    _cachedData = original;
                     _cachedParameters = parametersNow;
+                    _cachedContaminants = contaminantKey;
                     return _cachedPredictions;
                 }
             }
@@ -445,8 +455,9 @@ namespace SCPBrowser
                 _cachedImportId = importId;
                 _cachedMethod = method;
                 _cachedProjectPath = projectDatabasePath;
-                _cachedData = proteomicsData;
+                _cachedData = original;
                 _cachedParameters = parameters;
+                _cachedContaminants = contaminantKey;
                 return predictions;
             }
             finally
@@ -455,9 +466,33 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>The data and the parameters the cached calls were made from or served for.</summary>
+        /// <summary>The data, the parameters and the contaminant list the cached calls were made from or served for.</summary>
         private ProteomicsData _cachedData;
         private string _cachedParameters;
+        private string _cachedContaminants;
+
+        /// <summary>
+        /// <paramref name="data"/> without the protein groups in <paramref name="proteinGroups"/>, for the classifiers to
+        /// read; <paramref name="data"/> itself when none of them is in it. The copy shares the runs' values and the gene
+        /// map with the original, which is not changed.
+        /// </summary>
+        public static ProteomicsData WithoutProteinGroups(ProteomicsData data, IReadOnlySet<string> proteinGroups)
+        {
+            if (data == null || proteinGroups == null || proteinGroups.Count == 0
+                || !data.ProteinQuantMatrix.Keys.Any(proteinGroups.Contains))
+                return data;
+            return new ProteomicsData
+            {
+                RawFileNames = data.RawFileNames,
+                TotalRawFiles = data.TotalRawFiles,
+                BiologicalConditionPerFile = data.BiologicalConditionPerFile,
+                ProteinToGeneMap = data.ProteinToGeneMap,
+                IsGeneMatrix = data.IsGeneMatrix,
+                ContaminantIds = data.ContaminantIds,
+                ProteinQuantMatrix = data.ProteinQuantMatrix.Where(kv => !proteinGroups.Contains(kv.Key))
+                    .ToDictionary(kv => kv.Key, kv => kv.Value),
+            };
+        }
 
         private sealed record ReferenceFingerprint(TranscriptomicDatabase Reference, string Digest);
         private ReferenceFingerprint _referenceDigest;
@@ -958,6 +993,10 @@ namespace SCPBrowser
                 throw new InvalidOperationException("Reference database not loaded");
             }
             ThrowIfAnotherProjectsReference(projectDatabasePath);
+            // The same input the classification read: the project's contaminants left out.
+            if (projectDatabasePath != null)
+                proteomicsData = WithoutProteinGroups(proteomicsData,
+                    await new CellTypeClassificationService(projectDatabasePath).GetAppliedContaminantsAsync());
 
             progress?.ReportMessage("Preparing classification diagnostics export...");
 
@@ -1155,6 +1194,10 @@ namespace SCPBrowser
             if (!IsLoaded)
                 throw new InvalidOperationException("Reference database not loaded");
             ThrowIfAnotherProjectsReference(projectDatabasePath);
+            // The same input the classification read: the project's contaminants left out.
+            if (projectDatabasePath != null)
+                proteomicsData = WithoutProteinGroups(proteomicsData,
+                    await new CellTypeClassificationService(projectDatabasePath).GetAppliedContaminantsAsync());
 
             progress?.ReportMessage("Building gene presence matrix...");
 

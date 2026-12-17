@@ -317,7 +317,7 @@ namespace SCPBrowser.Controls
 
             DetailHint.Visibility = Visibility.Collapsed;
             string link = cell.RawFileId != null && _rawById.TryGetValue(cell.RawFileId.Value, out var rf)
-                ? $"{rf.RawFileName}  ({cell.LinkMethod}, conf {cell.LinkConfidence:F2})"
+                ? $"{rf.RawFileName}  ({cell.LinkMethod}{(cell.LinkConfidence is double confidence ? $", conf {confidence:F2}" : "")})"
                 : "(not linked)";
             DetailText.Text =
                 $"Drop #:      {cell.DropNo}\n" +

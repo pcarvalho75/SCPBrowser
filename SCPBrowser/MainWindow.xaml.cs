@@ -2914,20 +2914,22 @@ namespace SCPBrowser
 
 
 
-                // Auto-run cell type classification if reference database is loaded. The Explorer is not turned to Cell
-                // Type here: that choice writes the view and colour on screen to the project, and the saved ones are
-                // not on yet. The restore below turns it to Cell Type when the project saved no colour mode.
-                if (cellTypeAvailable)
+                // The labels the project holds come first. Labels the marker panels made are shown as they are, as the
+                // reference browser shows them after classifying, whether or not a reference is loaded: the open never
+                // runs the profile classifier over them (choosing to reclassify does). Otherwise, with a reference
+                // loaded, the cells are classified (the stored profile labels are served when they still apply). The
+                // Explorer is not turned to Cell Type here: that choice writes the view and colour on screen to the
+                // project, and the saved ones are not on yet. The restore below turns it to Cell Type when the project
+                // saved no colour mode.
+                if (await StoredLabelsAreMarkerLabelsAsync())
+                {
+                    LoadingOverlay.SetProgress("Loading marker classes...");
+                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: false);
+                }
+                else if (cellTypeAvailable)
                 {
                     LoadingOverlay.SetProgress("Classifying cell types...");
                     await AutoRunCellTypeClassificationAsync(selectCellTypeMode: false);
-                }
-                else if (await StoredLabelsAreMarkerLabelsAsync())
-                {
-                    // A project classified by marker classes alone has no reference to classify with again: the labels
-                    // it stored are shown as they are, as the reference browser shows them after classifying.
-                    LoadingOverlay.SetProgress("Loading marker classes...");
-                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: false);
                 }
 
                 // Restore checkbox states from database
@@ -3331,10 +3333,15 @@ namespace SCPBrowser
         private async void PeptideTicTab_CellTypePredictionsRequested(object? sender, EventArgs e)
         {
             var session = _session;
-            // Asked while a project opens: the open's restore of a saved Cell Type colouring, not a choice of the user.
-            bool duringOpen = _projectLoadInProgress;
+            // Asked while a project opens or its data reloads: a restore of a saved Cell Type colouring, not a choice of
+            // the user.
+            bool duringOpen = _projectLoadInProgress || IsLoadingProjectData;
             try
             {
+                // An open or a reload never replaces marker-panel labels with a profile run, also when it restores a saved
+                // Cell Type colouring: those labels are the project's, and only a reclassify the user asks for replaces them.
+                if (duringOpen && await StoredLabelsAreMarkerLabelsAsync())
+                    return;
 
 
                 LoadingOverlay.SetMessage("Computing Cell Type Classifications");

@@ -239,7 +239,7 @@ namespace SCPBrowser
                 System.IO.File.WriteAllText(txtPath, numbers.ToString(), System.Text.Encoding.UTF8);
 
                 StatusText.Text = "Report exported (HTML + numbers .txt).";
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dlg.FileName) { UseShellExecute = true });
+                AppShell.Open(dlg.FileName);
             }
             catch (Exception ex)
             {

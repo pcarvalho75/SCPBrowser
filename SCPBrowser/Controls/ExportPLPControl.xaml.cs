@@ -809,11 +809,7 @@ namespace SCPBrowser
         {
             try
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "http://patternlabforproteomics.org",
-                    UseShellExecute = true
-                });
+                AppShell.Open("http://patternlabforproteomics.org");
             }
             catch { }
         }

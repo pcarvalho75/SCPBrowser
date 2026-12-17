@@ -80,6 +80,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 ### Project open, restore and switch
 
 - In PeptideTicControl.SetDatabaseService, check after every await that the database handle is still the one the load started with before applying settings, confidence or labels; a late load from one project otherwise rewrites the next.
+- A control method a load depends on returns Task and the load awaits it (PeptideTicControl.SetDatabaseService): started as async void, the load drew and classified with the defaults while the project's embedding settings and confidence thresholds were still being read.
 - After any await in a classification path (the saved-colour read in ShowPredictionsAsync included), check that the session captured at the start is still the open one before publishing colours, predictions or messages, or one project's labels land in the next one and its exports.
 - A view reset must drop references to sets it borrows from another view instead of clearing them (which empties the owner's data), and clear in place only the collections it owns.
 - Save handlers such as Apply Contaminants must do nothing once a reset has cleared the view's project path, so a late click cannot write the previous project's marks into its file.

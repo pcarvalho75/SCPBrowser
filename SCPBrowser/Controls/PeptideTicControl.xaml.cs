@@ -715,53 +715,48 @@ namespace SCPBrowser
 
         /// <summary>
         /// Sets the database service for loading/saving dim reduction settings, and applies the settings, confidence
-        /// threshold and cluster labels it holds. Call this after project open, before UpdateChart. Every write after a
-        /// wait first checks that <paramref name="db"/> is still the Explorer's database: when another project came in,
-        /// or this one was reset, while a read ran, what was read belongs to the project that went and is dropped.
+        /// threshold and cluster labels it holds. Call this after project open, before UpdateChart, and await it: the
+        /// task ends once all of them are in place, and a read that fails fails the task, for the caller to report.
+        /// Every write after a wait first checks that <paramref name="db"/> is still the Explorer's database: when
+        /// another project came in, or this one was reset, while a read ran, what was read belongs to the project that
+        /// went and is dropped.
         /// </summary>
-        public async void SetDatabaseService(ProjectDatabaseService db)
+        public async Task SetDatabaseService(ProjectDatabaseService db)
         {
-            try
+            if (!ReferenceEquals(_databaseService, db))
+                _persistedClusterLabels = null;
+            _databaseService = db;
+            var settings = await _loadEmbeddingSettings(db);
+            if (!ReferenceEquals(_databaseService, db))
+                return;
+            _dimRedSettings = settings;
+            ApplySettingsToUI(_dimRedSettings);
+
+            if (db != null)
             {
-                if (!ReferenceEquals(_databaseService, db))
-                    _persistedClusterLabels = null;
-                _databaseService = db;
-                var settings = await _loadEmbeddingSettings(db);
+                var confStr = await db.GetSettingAsync("ClassificationConfidenceThreshold");
+                double percentile = await ConfidenceThresholds.ReadPercentileAsync(db);
+                bool showUnassigned = await ConfidenceThresholds.ReadShowUnassignedAsync(db);
                 if (!ReferenceEquals(_databaseService, db))
                     return;
-                _dimRedSettings = settings;
-                ApplySettingsToUI(_dimRedSettings);
+                double share = confStr != null && PersistedNumber.TryRead(confStr, out double conf) ? conf : _thresholds.Share;
+                bool choiceChanged = _thresholds.ShowUnassigned != showUnassigned;
+                _thresholds = new ConfidenceThresholds(share, percentile, showUnassigned);
+                ShowUnassignedChoice(showUnassigned);
+                ShowThresholdScale(_storedPredictions);
+                // Labels already on screen when the project's choice arrives are shown again under it.
+                if (choiceChanged && _storedPredictions is { Count: > 0 })
+                    ApplyConfidenceThreshold(ConfidenceThresholdSlider.Value);
 
-                if (db != null)
+                // Load any persisted k-means classification so the Selected Points "Cluster" column is populated
+                // on reopen, before the user re-runs k-means.
+                var clusterLabels = await db.LoadKMeansLabelsAsync();
+                if (ReferenceEquals(_databaseService, db))
                 {
-                    var confStr = await db.GetSettingAsync("ClassificationConfidenceThreshold");
-                    double percentile = await ConfidenceThresholds.ReadPercentileAsync(db);
-                    bool showUnassigned = await ConfidenceThresholds.ReadShowUnassignedAsync(db);
-                    if (!ReferenceEquals(_databaseService, db))
-                        return;
-                    double share = confStr != null && PersistedNumber.TryRead(confStr, out double conf) ? conf : _thresholds.Share;
-                    bool choiceChanged = _thresholds.ShowUnassigned != showUnassigned;
-                    _thresholds = new ConfidenceThresholds(share, percentile, showUnassigned);
-                    ShowUnassignedChoice(showUnassigned);
-                    ShowThresholdScale(_storedPredictions);
-                    // Labels already on screen when the project's choice arrives are shown again under it.
-                    if (choiceChanged && _storedPredictions is { Count: > 0 })
-                        ApplyConfidenceThreshold(ConfidenceThresholdSlider.Value);
-
-                    // Load any persisted k-means classification so the Selected Points "Cluster" column is populated
-                    // on reopen, before the user re-runs k-means.
-                    var clusterLabels = await db.LoadKMeansLabelsAsync();
-                    if (ReferenceEquals(_databaseService, db))
-                    {
-                        _persistedClusterLabels = clusterLabels;
-                        if (CurrentColoringMode() == "KMeans")
-                            SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
-                    }
+                    _persistedClusterLabels = clusterLabels;
+                    if (CurrentColoringMode() == "KMeans")
+                        SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
                 }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[PeptideTicControl.SetDatabaseService] {ex}");
             }
         }
 

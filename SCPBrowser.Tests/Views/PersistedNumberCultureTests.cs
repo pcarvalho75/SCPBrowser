@@ -97,7 +97,7 @@ public class PersistedNumberCultureTests
             var control = new PeptideTicControl();
             var slider = (Slider)control.FindName("ConfidenceThresholdSlider");
             slider.Value = 0.3;
-            control.SetDatabaseService(new ProjectDatabaseService(project));
+            await control.SetDatabaseService(new ProjectDatabaseService(project));
             await ViewWait.UntilAsync(() => slider.Value != 0.3, "the stored threshold to reach the slider");
             return slider.Value;
         });
@@ -118,7 +118,7 @@ public class PersistedNumberCultureTests
             {
                 CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
                 var control = new PeptideTicControl();
-                control.SetDatabaseService(new ProjectDatabaseService(project));
+                await control.SetDatabaseService(new ProjectDatabaseService(project));
                 // The control reads the project's settings asynchronously; its last read (the k-means labels) fills this
                 // field, so a commit made after it is not overwritten by the read.
                 await ViewWait.UntilAsync(() => typeof(PeptideTicControl).GetField("_persistedClusterLabels", Private)!.GetValue(control) != null,

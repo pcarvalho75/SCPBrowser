@@ -245,6 +245,30 @@ namespace SCPBrowser.Services
         /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
         /// project or reference file made before it existed is read as having no stored scales.
         /// </summary>
+        /// <summary>
+        /// Deletes the stored cell-type labels (the calls, their class scores and their marker terms), on the connection's
+        /// transaction. A table the file does not have is skipped.
+        /// </summary>
+        private static async Task DeleteStoredClassificationsAsync(SqliteConnection connection)
+        {
+            foreach (string table in new[]
+            {
+                CellTypeClassificationService.ClassScoresTable,
+                CellTypeClassificationService.MarkerTermsTable,
+                "raw_file_cell_type_classifications",
+            })
+            {
+                using var exists = connection.CreateCommand();
+                exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";
+                exists.Parameters.AddWithValue("@name", table);
+                if (Convert.ToInt64(await exists.ExecuteScalarAsync()) == 0)
+                    continue;
+                using var delete = connection.CreateCommand();
+                delete.CommandText = $"DELETE FROM {table}";
+                await delete.ExecuteNonQueryAsync();
+            }
+        }
+
         private const string ReferenceInfoTable =
             "CREATE TABLE IF NOT EXISTS reference_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
 
@@ -380,6 +404,12 @@ namespace SCPBrowser.Services
             bool clearExistingData = true,
             IProgressReporter progress = null)
         {
+            // A replacement with no cell type would leave the project with no reference: refused before anything is cleared.
+            if (clearExistingData && (parsedData?.CellTypeProfiles == null || parsedData.CellTypeProfiles.Count == 0))
+                throw new InvalidDataException(
+                    "The reference holds no cell type profile, so nothing was imported: the project's reference and its " +
+                    "cell-type labels are unchanged.");
+
             var connectionString = $"Data Source={databasePath}";
 
             using (var connection = new SqliteConnection(connectionString))
@@ -418,6 +448,10 @@ namespace SCPBrowser.Services
                             " + ReferenceInfoTable + "DELETE FROM reference_info;";
                             await command.ExecuteNonQueryAsync();
                         }
+                        // Every stored cell-type label was made with the reference being replaced. They go in this same
+                        // transaction: the project never holds the new reference beside labels of the old one, and a
+                        // failure anywhere keeps the old reference with its own labels.
+                        await DeleteStoredClassificationsAsync(connection);
                         progress?.ReportProgress("Database cleared");
                     }
 

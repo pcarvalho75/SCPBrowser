@@ -35,8 +35,16 @@ namespace SCPBrowser.Services
             public string Source { get; set; } = string.Empty;
         }
 
+        // Run inside the import's transaction once the annotations are written, before the file's path is recorded;
+        // tests only.
+        private Action? _beforeFastaPathRecordedForTest;
+
         /// <summary>
-        /// Parses a FASTA file and stores annotations in the database.
+        /// Makes a FASTA file the project's: its protein annotations replace the stored ones and its path is recorded as
+        /// the project's FASTA (setting fasta_path, which the coverage viewer reads), both in one transaction, so they
+        /// change together or not at all. A file that yields no annotation (no line starting with '>' that names a
+        /// protein: an empty file, a wrong file picked) is refused with <see cref="InvalidDataException"/> before
+        /// anything is changed. Returns the number of annotations stored.
         /// </summary>
         public async Task<int> ImportFastaAsync(string fastaPath, IProgress<string> progress = null)
         {
@@ -71,8 +79,13 @@ namespace SCPBrowser.Services
                 }
             }
 
+            if (annotations.Count == 0)
+                throw new InvalidDataException(
+                    $"No protein entry was found in {Path.GetFileName(fastaPath)}: no line starts with '>' and names a " +
+                    "protein. Nothing was imported, and the project's protein annotations and FASTA file are unchanged.");
+
             progress?.Report($"Storing {annotations.Count:N0} annotations in database...");
-            await StoreAnnotationsAsync(annotations, progress);
+            await StoreAnnotationsAsync(annotations, fastaPath, progress);
 
             return annotations.Count;
         }
@@ -188,9 +201,10 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Stores annotations in the database using batch insert.
+        /// Replaces the stored annotations with <paramref name="annotations"/> and records <paramref name="fastaPath"/> as
+        /// the project's FASTA, in one transaction.
         /// </summary>
-        private async Task StoreAnnotationsAsync(List<ProteinAnnotation> annotations, IProgress<string> progress = null)
+        private async Task StoreAnnotationsAsync(List<ProteinAnnotation> annotations, string fastaPath, IProgress<string> progress = null)
         {
             await WithConnectionAsync(async connection =>
             {
@@ -236,6 +250,25 @@ namespace SCPBrowser.Services
                                 if (count % 5000 == 0)
                                     progress?.Report($"Stored {count:N0} / {annotations.Count:N0} annotations...");
                             }
+                        }
+
+                        _beforeFastaPathRecordedForTest?.Invoke();
+                        using (var pathCmd = connection.CreateCommand())
+                        {
+                            pathCmd.CommandText = @"
+                                CREATE TABLE IF NOT EXISTS project_settings (
+                                    setting_key TEXT PRIMARY KEY,
+                                    setting_value TEXT NOT NULL,
+                                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                                );
+                                INSERT INTO project_settings (setting_key, setting_value, updated_at)
+                                VALUES ('fasta_path', @path, @timestamp)
+                                ON CONFLICT(setting_key) DO UPDATE SET
+                                    setting_value = @path,
+                                    updated_at = @timestamp";
+                            pathCmd.Parameters.AddWithValue("@path", fastaPath);
+                            pathCmd.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
+                            await pathCmd.ExecuteNonQueryAsync();
                         }
 
                         await transaction.CommitAsync();

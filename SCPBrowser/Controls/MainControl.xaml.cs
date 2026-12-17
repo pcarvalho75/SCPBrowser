@@ -371,16 +371,31 @@ namespace SCPBrowser
 
 
 
-        /// <summary>Builds ProteomicsData from one or more Excel gene-matrix files (unioning genes/runs if several).</summary>
-        private static ProteomicsData LoadXlsxMatrices(List<string> paths)
+        /// <summary>
+        /// Builds ProteomicsData from one or more Excel gene-matrix files (unioning genes/runs if several). A file named in
+        /// <paramref name="keepLastValue"/> was imported before the rows of a repeated gene were added together: it is read
+        /// as its stored quantities hold it (the last row's value), and its repeated genes go to <paramref name="keptGenes"/>.
+        /// </summary>
+        private static ProteomicsData LoadXlsxMatrices(List<string> paths, IReadOnlySet<string> keepLastValue, ICollection<string> keptGenes)
         {
+            ProteomicsData Read(string p)
+            {
+                bool keep = keepLastValue.Contains(Path.GetFileName(p));
+                var repeated = new List<string>();
+                var d = XlsxGeneMatrixParser.Parse(p, repeated, sumRepeatedRows: !keep);
+                if (keep)
+                    foreach (var gene in repeated)
+                        keptGenes.Add(gene);
+                return d;
+            }
+
             if (paths.Count == 1)
-                return XlsxGeneMatrixParser.Parse(paths[0]);
+                return Read(paths[0]);
 
             var merged = new ProteomicsData { IsGeneMatrix = true };
             foreach (var p in paths)
             {
-                var d = XlsxGeneMatrixParser.Parse(p);
+                var d = Read(p);
                 foreach (var run in d.RawFileNames)
                     if (!merged.RawFileNames.Contains(run)) merged.RawFileNames.Add(run);
                 foreach (var kv in d.ProteinCountPerFile) merged.ProteinCountPerFile[kv.Key] = kv.Value;
@@ -456,7 +471,18 @@ namespace SCPBrowser
                         if (mainWindow != null)
                             mainWindow.LoadingOverlay.SetProgress("Reading Excel gene matrix...");
                         var xlsxPaths = loadPaths.Where(p => p != null && p.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)).ToList();
-                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths));
+                        // Each file is read by the rule its import recorded: one reading for every view and the stored
+                        // quantities, and the user is told which repeated genes keep the last row's value.
+                        var keepLastValue = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        if (!string.IsNullOrEmpty(_projectDatabasePath))
+                            foreach (var (file, recorded) in await new ParquetDataService(_projectDatabasePath).GetImportColumnMappingsAsync())
+                                if (!GeneMatrixImport.SumsRepeatedRows(recorded))
+                                    keepLastValue.Add(file);
+                        var keptGenes = new List<string>();
+                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths, keepLastValue, keptGenes));
+                        if (keptGenes.Count > 0)
+                            MessageBox.Show(GeneMatrixImport.KeptReadingMessage(keptGenes.Distinct(StringComparer.Ordinal).ToList()),
+                                "Repeated genes", MessageBoxButton.OK, MessageBoxImage.Information);
                     }
                     else if (_allParquetFilePaths != null && _allParquetFilePaths.Count > 1)
                     {

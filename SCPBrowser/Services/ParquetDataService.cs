@@ -423,6 +423,18 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Gets all imported parquet file names
         /// </summary>
+        /// <summary>The column mapping each import recorded, by its file name (null where none was recorded).</summary>
+        public async Task<Dictionary<string, string?>> GetImportColumnMappingsAsync()
+        {
+            var rows = await QueryAsync(
+                "SELECT file_name, column_mapping FROM parquet_imports",
+                reader => (Name: reader.GetString(0), Mapping: reader.IsDBNull(1) ? null : reader.GetString(1)));
+            var mappings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, mapping) in rows)
+                mappings[name] = mapping;
+            return mappings;
+        }
+
         public async Task<List<string>> GetAllImportedParquetFilesAsync()
         {
             return await QueryAsync(
@@ -978,13 +990,16 @@ namespace SCPBrowser.Services
         /// fails, nothing is committed and the project keeps the replaced import as it was. When the transaction begins,
         /// the replaced import must still be in the project and no other import may name the new import's file; else
         /// nothing is written and <see cref="ImportPickOutdatedException"/> is thrown before <paramref name="beforeCommit"/>
-        /// could put the file in place. Returns the new import's id.
+        /// could put the file in place. The runs given must be exactly the report's runs, each once: their quantities
+        /// are read from this report by run name, so a run list taken from another report is refused with
+        /// <see cref="InvalidDataException"/> before anything is written. Returns the new import's id.
         /// </summary>
         public async Task<int> WriteImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles, string parquetPath,
             int? replacedImportId, Func<Task> beforeCommit = null, IProgress<string> progress = null)
         {
             progress?.Report("Loading parquet file...");
             var data = await LoadParquetFileAsync(parquetPath, ReportColumnMapping());
+            CheckRunsAreTheReports(rawFiles, data, parquetPath);
 
             return await WithConnectionAsync(async connection =>
             {
@@ -1034,6 +1049,26 @@ namespace SCPBrowser.Services
                     }
                 }
             });
+        }
+
+        /// <summary>
+        /// Throws <see cref="InvalidDataException"/> unless <paramref name="rawFiles"/> are exactly the runs of the parsed
+        /// report <paramref name="data"/>, each once.
+        /// </summary>
+        private static void CheckRunsAreTheReports(List<RawFileInfo> rawFiles, ProteomicsData data, string parquetPath)
+        {
+            var reportRuns = new HashSet<string>(data.RawFileNames, StringComparer.Ordinal);
+            var submitted = rawFiles.Select(rf => rf.RawFileName).ToList();
+            var submittedSet = new HashSet<string>(submitted, StringComparer.Ordinal);
+            var notInReport = submitted.Where(run => !reportRuns.Contains(run)).ToList();
+            var notSubmitted = data.RawFileNames.Where(run => !submittedSet.Contains(run)).ToList();
+            if (notInReport.Count == 0 && notSubmitted.Count == 0 && submitted.Count == submittedSet.Count)
+                return;
+            string first(List<string> runs) => runs.Count == 0 ? "" : $" (first: '{runs[0]}')";
+            throw new InvalidDataException(
+                $"The runs to import do not match the report {Path.GetFileName(parquetPath)}: " +
+                $"{notInReport.Count} are not in it{first(notInReport)}, {notSubmitted.Count} of its runs are missing" +
+                $"{first(notSubmitted)}, {submitted.Count - submittedSet.Count} are listed twice. Nothing was written.");
         }
 
         /// <summary>

@@ -28,7 +28,6 @@ namespace SCPBrowser
         private readonly ObservableCollection<RawFileInfo> _rawFiles = new();
         private readonly ObservableCollection<PlateInfo> _plates = new();
 
-        public bool ImportSuccessful { get; private set; }
 
         public ImportGeneMatrixDialog(ParquetDataService parquetService, PlateService plateService, string projectDirectory)
         {
@@ -70,10 +69,14 @@ namespace SCPBrowser
                 _selectedFilePath = dlg.FileName;
                 FilePathTextBox.Text = _selectedFilePath;
 
-                _parsedData = XlsxGeneMatrixParser.Parse(_selectedFilePath);
+                var mergedGenes = new List<string>();
+                _parsedData = XlsxGeneMatrixParser.Parse(_selectedFilePath, mergedGenes);
                 PopulateGrid(_parsedData);
                 UpdateSummary();
                 ImportButton.IsEnabled = _rawFiles.Count > 0;
+
+                if (mergedGenes.Count > 0)
+                    MessageBox.Show(MergedGenesMessage(mergedGenes), "Import", MessageBoxButton.OK, MessageBoxImage.Warning);
 
                 if (_rawFiles.Count == 0)
                     MessageBox.Show(
@@ -89,6 +92,16 @@ namespace SCPBrowser
             }
             finally { Mouse.OverrideCursor = null; }
         }
+
+        /// <summary>
+        /// What the user is told when genes of the matrix have more than one row: which genes (the first 20, then a count),
+        /// and that the values of their rows were added together.
+        /// </summary>
+        public static string MergedGenesMessage(IReadOnlyList<string> mergedGenes) =>
+            $"{mergedGenes.Count} gene(s) have more than one row in this matrix. The values of their rows were added "
+            + "together, in each sample's value and in its summed intensity alike:\n\n"
+            + string.Join(", ", mergedGenes.Take(20))
+            + (mergedGenes.Count > 20 ? $", and {mergedGenes.Count - 20} more." : ".");
 
         private void PopulateGrid(ProteomicsData data)
         {
@@ -142,7 +155,6 @@ namespace SCPBrowser
                 await GeneMatrixImport.ImportAsync(_parquetService, _projectDirectory, _selectedFilePath, _parsedData,
                     _rawFiles.ToList(), plateId);
 
-                ImportSuccessful = true;
                 DialogResult = true;
             }
             catch (Exception ex)

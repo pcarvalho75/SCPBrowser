@@ -29,7 +29,26 @@ namespace SCPBrowser.Services
             "N.Sequences", "N.Proteotypic.Sequences",
         };
 
-        public static ProteomicsData Parse(string filePath)
+        public static ProteomicsData Parse(string filePath) => Parse(filePath, null);
+
+        /// <summary>
+        /// As <see cref="Parse(string, ICollection{string})"/>; with <paramref name="sumRepeatedRows"/> false a sample's value
+        /// of a gene with more than one row is the last row's, the reading of files imported before the rows were added
+        /// (their stored quantities hold that value). The genes concerned are still named in <paramref name="mergedGenes"/>.
+        /// </summary>
+        public static ProteomicsData Parse(string filePath, ICollection<string>? mergedGenes, bool sumRepeatedRows)
+            => ParseCore(filePath, mergedGenes, sumRepeatedRows);
+
+        /// <summary>
+        /// As <see cref="Parse(string)"/>, and the genes that have more than one row with values in the matrix are added to
+        /// <paramref name="mergedGenes"/>, once each, in the order they first repeat. The rows of such a gene are
+        /// combined: a sample with a value in more than one of them gets the sum of those values, in the matrix and in
+        /// the sample's summed intensity alike, and the gene counts once among the sample's detected genes.
+        /// </summary>
+        public static ProteomicsData Parse(string filePath, ICollection<string>? mergedGenes)
+            => ParseCore(filePath, mergedGenes, sumRepeatedRows: true);
+
+        private static ProteomicsData ParseCore(string filePath, ICollection<string>? mergedGenes, bool sumRepeatedRows)
         {
             var m = XlsxGeneMatrixReader.Read(filePath);
             int n = m.SampleHeaders.Count;
@@ -74,12 +93,13 @@ namespace SCPBrowser.Services
             }
 
             // Fill the quant matrix (keyed by gene) and per-run detected-count / summed-intensity.
+            var genesWithRows = new HashSet<string>(StringComparer.Ordinal);
+            var genesMerged = new HashSet<string>(StringComparer.Ordinal);
             for (int g = 0; g < m.Genes.Count; g++)
             {
                 var row = m.Rows[g];
                 if (row.Count == 0) continue;
                 string gene = m.Genes[g];
-
                 Dictionary<string, double> perRun = null;
                 foreach (var kv in row)
                 {
@@ -94,21 +114,21 @@ namespace SCPBrowser.Services
                         data.ProteinQuantMatrix[gene] = perRun;
                     }
 
-                    // Count/sum only the first time a (gene, run) pair is seen, so a duplicate gene row can't inflate
-                    // the per-run detected-gene count or TIC (the matrix keeps the last value either way).
+                    // A gene counts once per run. Add repeat intensities to its matrix value.
                     if (perRun.TryAdd(run, val))
-                    {
                         data.ProteinCountPerFile[run] += 1;
-                        data.TotalIonCurrentPerFile[run] += val;
-                    }
+                    else if (sumRepeatedRows)
+                        perRun[run] += val;
                     else
-                    {
                         perRun[run] = val;
-                    }
                 }
 
                 if (perRun != null)
+                {
                     data.ProteinToGeneMap[gene] = gene; // identity map keeps classification / converters happy
+                    if (!genesWithRows.Add(gene) && genesMerged.Add(gene))
+                        mergedGenes?.Add(gene);
+                }
             }
 
             // Drop sample columns with zero detected genes — either leading annotation columns of a pg-style matrix
@@ -130,12 +150,15 @@ namespace SCPBrowser.Services
             foreach (var run in runNames)
                 data.PeptideCountPerFile[run] = data.ProteinCountPerFile[run];
 
-            // The detected genes of each run (the set behind ProteinCountPerFile), for distinct counts over groups of runs.
+            // Compute sample totals from the final matrix while building the detected-gene sets.
             var genesPerRun = runNames.ToDictionary(r => r, _ => new List<string>(), StringComparer.Ordinal);
             foreach (var (gene, perRun) in data.ProteinQuantMatrix)
-                foreach (var run in perRun.Keys)
+                foreach (var (run, intensity) in perRun)
                     if (genesPerRun.TryGetValue(run, out var genes))
+                    {
                         genes.Add(gene);
+                        data.TotalIonCurrentPerFile[run] += intensity;
+                    }
             foreach (var (run, genes) in genesPerRun)
                 data.ProteinsPerFile[run] = genes.ToArray();
 

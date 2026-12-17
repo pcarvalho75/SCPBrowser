@@ -320,7 +320,7 @@ namespace SCPBrowser.Services
 
             progress?.Report("Reading protein intensities per cell...");
             var removal = BackgroundRemoval;
-            var levels = new Dictionary<string, Dictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
+            var levels = new Dictionary<string, Dictionary<string, double>>(RunIdentity.Comparer);
             await WithConnectionAsync(async conn =>
             {
                 using var cmd = conn.CreateCommand();
@@ -381,7 +381,7 @@ namespace SCPBrowser.Services
                 int idx = (int)Math.Floor((1.0 - topFraction) * (s.Count - 1));
                 thr[kv.Key] = s[Math.Clamp(idx, 0, s.Count - 1)];
             }
-            var result = new Dictionary<string, HashSet<string>>(levels.Count, StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, HashSet<string>>(levels.Count, RunIdentity.Comparer);
             foreach (var (cell, gl) in levels)
             {
                 var hi = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -399,7 +399,7 @@ namespace SCPBrowser.Services
         private static Dictionary<string, Dictionary<string, double>> RelativeToCellMedian(
             Dictionary<string, Dictionary<string, double>> levels)
         {
-            var relative = new Dictionary<string, Dictionary<string, double>>(levels.Count, StringComparer.OrdinalIgnoreCase);
+            var relative = new Dictionary<string, Dictionary<string, double>>(levels.Count, RunIdentity.Comparer);
             foreach (var (cell, gl) in levels)
             {
                 var sorted = gl.Values.OrderBy(v => v).ToList();

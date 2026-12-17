@@ -66,7 +66,7 @@ namespace SCPBrowser.Services
             Dictionary<string, double> priorWeights = null,
             IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
         {
-            var labelMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var labelMap = new Dictionary<string, string>(RunIdentity.Comparer);
             foreach (var kv in data.BiologicalConditionPerFile)
             {
                 if (string.IsNullOrWhiteSpace(kv.Value)) continue;
@@ -122,7 +122,7 @@ namespace SCPBrowser.Services
             try
             {
                 ComputeHeldOut(data, labelMap, method, keyMarkers, excludedCellTypes, priorWeights, markerOptions,
-                    rows.ToDictionary(r => r.Run, r => r, StringComparer.OrdinalIgnoreCase));
+                    rows.ToDictionary(r => r.Run, r => r, RunIdentity.Comparer));
             }
             catch { /* leave HeldOutCorrect at the Mode-B value */ }
 
@@ -164,7 +164,7 @@ namespace SCPBrowser.Services
             var byClass = labelMap.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
                                   .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList(), StringComparer.OrdinalIgnoreCase);
 
-            var foldOf = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var foldOf = new Dictionary<string, int>(RunIdentity.Comparer);
             int folds;
             if (labelMap.Count <= loocvMax)
             {
@@ -185,7 +185,7 @@ namespace SCPBrowser.Services
 
             for (int f = 0; f < folds; f++)
             {
-                var testRuns = new HashSet<string>(foldOf.Where(kv => kv.Value == f).Select(kv => kv.Key), StringComparer.OrdinalIgnoreCase);
+                var testRuns = new HashSet<string>(foldOf.Where(kv => kv.Value == f).Select(kv => kv.Key), RunIdentity.Comparer);
                 if (testRuns.Count == 0) continue;
                 var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 

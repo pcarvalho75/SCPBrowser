@@ -92,6 +92,57 @@ namespace SCPBrowser
             DescribeAnalysisCohort().ToViewState(_dataFilterService?.FilteredData),
         };
 
+        /// <summary>
+        /// How many operations that change the open project's data across awaits are running (a condition delete from
+        /// its backup to its end). While it is above zero the window is busy and no project is opened or closed.
+        /// </summary>
+        private int _projectChangesHeld;
+
+        /// <summary>
+        /// Holds the window for an operation that changes the open project's data across awaits: the menu bar, F5 and
+        /// every route that opens a project are disabled, as during a load, and <see cref="OpenProjectAsync"/> and
+        /// Close Project refuse to run, so the operation ends on the project it began on. Disposing the result releases
+        /// the window; a second dispose does nothing.
+        /// </summary>
+        public IDisposable HoldProjectForChange()
+        {
+            _projectChangesHeld++;
+            BeginBusy();
+            return new ProjectChangeHold(this);
+        }
+
+        private sealed class ProjectChangeHold(MainWindow window) : IDisposable
+        {
+            private MainWindow? _window = window;
+
+            public void Dispose()
+            {
+                var held = _window;
+                if (held == null)
+                    return;
+                _window = null;
+                held._projectChangesHeld--;
+                held.EndBusy();
+            }
+        }
+
+        /// <summary>
+        /// Tells the user that a change to the project's data is still running and the project cannot be changed yet;
+        /// true when one is.
+        /// </summary>
+        private bool RefuseWhileProjectChangeHeld(string what)
+        {
+            if (_projectChangesHeld == 0)
+                return false;
+            MessageBox.Show(
+                $"A change to this project's data is still running (a condition being deleted after its backup). " +
+                $"Wait for it to finish before you {what}.",
+                "Project Busy",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return true;
+        }
+
         private void BeginBusy()
         {
             if (_busyDepth++ == 0)
@@ -166,6 +217,8 @@ namespace SCPBrowser
 
             // Subscribe to ProjectBrowser cascade-delete completion so we can reload data
             ProjectBrowserDialog.ConditionDeleted += ProjectBrowserDialog_ConditionDeleted;
+            // A condition delete holds the window from its backup to its end, so the project cannot change under it.
+            ProjectBrowserDialog.ConditionsBrowser.HoldProjectForChange = HoldProjectForChange;
 
             // What these views keep of the open project goes with it (MainWindow.Session.cs).
             RegisterProjectReset("Protein Groups", MainControlTab.ResetForProjectSwitch);
@@ -278,6 +331,10 @@ namespace SCPBrowser
 
         private async Task OpenProjectAsync(string projectDbPath)
         {
+            // A change to the open project's data (a condition delete and its backup) must end on that project.
+            if (RefuseWhileProjectChangeHeld("open another project"))
+                return;
+
             // A load in flight owns every service field; a second one would overwrite them mid-flight and the
             // two loads would then cross-write each other's project database.
             if (_projectLoadInProgress)
@@ -1270,6 +1327,9 @@ namespace SCPBrowser
 
         private void CloseProject_Click(object sender, RoutedEventArgs e)
         {
+            if (RefuseWhileProjectChangeHeld("close the project"))
+                return;
+
             var result = MessageBox.Show(
                 "Are you sure you want to close the current project?",
                 "Close Project",

@@ -229,6 +229,7 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 - A reload must await queued settings saves of the same project (OmicBrowserControl._settingsSaves) before reading the store; a fire-and-forget save lets the reload bring back the old marker weight or direction.
 - A wait for an idle latest-wins refresh queue must re-read the current loop after each await, and the task a request returns must cover passes requested while it runs, or callers observe half-finished state.
 - Tag each asynchronous feature request with a load generation and publish its result or error only if still current; a new load must clear the previous protein's features so late replies cannot draw over it.
+- A destructive operation that awaits a real yield (a backup copy, a file read) takes its project's service and path before the first await and uses only those, and holds the window (MainWindow.HoldProjectForChange) until it ends: by the time a backup is done, a control's current binding can belong to another project (ConditionsBrowserControl.DeleteConditionAsync).
 
 ### Tests
 

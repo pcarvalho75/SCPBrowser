@@ -319,7 +319,7 @@ namespace SCPBrowser
             try
             {
                 // Pooling off: a pooled connection outlives Dispose and would hold the file open against the delete.
-                using (var connection = new SqliteConnection($"Data Source={projectDbPath};Mode=ReadOnly;Pooling=False"))
+                using (var connection = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(projectDbPath, SqliteOpenMode.ReadOnly, pooling: false)))
                 {
                     await connection.OpenAsync();
 

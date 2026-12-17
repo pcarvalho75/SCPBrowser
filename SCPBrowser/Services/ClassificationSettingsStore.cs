@@ -79,7 +79,7 @@ namespace SCPBrowser.Services
         /// <summary>Stores the strength and direction of one key marker.</summary>
         public static async Task SaveMarkerOptionAsync(string projectDbPath, MarkerDeclaration marker)
         {
-            using var connection = new SqliteConnection($"Data Source={projectDbPath}");
+            using var connection = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(projectDbPath));
             await connection.OpenAsync();
             await EnsureMarkerOptionsTableAsync(connection);
             using var command = connection.CreateCommand();
@@ -108,7 +108,7 @@ namespace SCPBrowser.Services
         private static async Task<Dictionary<string, Dictionary<string, MarkerDeclaration>>> LoadMarkerOptionsAsync(string projectDbPath)
         {
             var options = new Dictionary<string, Dictionary<string, MarkerDeclaration>>();
-            using var connection = new SqliteConnection($"Data Source={projectDbPath}");
+            using var connection = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(projectDbPath));
             await connection.OpenAsync();
             using (var exists = connection.CreateCommand())
             {

@@ -15,6 +15,18 @@ namespace SCPBrowser
         public string ProjectLocation { get; private set; }
         public string ProjectDescription { get; private set; }
 
+        // Set while Create runs: Create, Browse and the fields are off meanwhile, so neither a second Create nor an
+        // edit can start over the first.
+        private bool _creating;
+
+        // Set when the user cancels or closes the dialog while Create runs: nothing is deleted or created after that.
+        private bool _cancelRequested;
+
+        // Tests only: answers the overwrite prompt in place of the message box, and runs once the overwrite backup has
+        // ended, before anything is deleted.
+        private Func<bool>? _confirmOverwriteForTest;
+        private Func<Task>? _afterOverwriteBackupForTest;
+
         public NewProjectDialog()
         {
             InitializeComponent();
@@ -58,11 +70,57 @@ namespace SCPBrowser
                           !string.IsNullOrWhiteSpace(ProjectLocationTextBox.Text) &&
                           !string.IsNullOrWhiteSpace(DescriptionTextBox.Text);
 
-            CreateButton.IsEnabled = isValid;
+            CreateButton.IsEnabled = isValid && !_creating;
+        }
+
+        /// <summary>Turns the fields, Browse and Create on or off.</summary>
+        private void SetEditing(bool enabled)
+        {
+            ProjectNameTextBox.IsEnabled = enabled;
+            ProjectLocationTextBox.IsEnabled = enabled;
+            DescriptionTextBox.IsEnabled = enabled;
+            BrowseButton.IsEnabled = enabled;
+            ValidateInputs();
         }
 
         private async void Create_Click(object sender, RoutedEventArgs e)
         {
+            if (_creating)
+                return;
+            bool created;
+            try
+            {
+                created = await CreateProjectAsync();
+            }
+            catch (Exception ex)
+            {
+                if (_cancelRequested)
+                    return;
+                MessageBox.Show(
+                    $"Error creating project:\n\n{ex.Message}",
+                    "Project Creation Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                return;
+            }
+            // A dialog the user cancelled or closed meanwhile is already gone: its result is not set.
+            if (created && !_cancelRequested)
+                DialogResult = true;
+        }
+
+        /// <summary>
+        /// Creates the project the fields describe, after a confirmed backup of a project already in that folder. While
+        /// it runs the fields, Browse and Create are off; a cancel or a close of the dialog meanwhile
+        /// (<see cref="RequestCancel"/>) stops it before anything is deleted or created, even once the backup has been
+        /// written, and shows no error. True when the project was created.
+        /// </summary>
+        public async Task<bool> CreateProjectAsync()
+        {
+            if (_creating)
+                return false;
+            _creating = true;
+            _cancelRequested = false;
+            SetEditing(false);
             try
             {
                 ProjectName = ProjectNameTextBox.Text.Trim();
@@ -78,7 +136,7 @@ namespace SCPBrowser
                         "Invalid Project Name",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
-                    return;
+                    return false;
                 }
 
                 // Create project directory if it doesn't exist
@@ -96,7 +154,7 @@ namespace SCPBrowser
                         "Permission Error",
                         MessageBoxButton.OK,
                         MessageBoxImage.Error);
-                    return;
+                    return false;
                 }
                 catch (IOException ex)
                 {
@@ -105,7 +163,7 @@ namespace SCPBrowser
                         "Directory Error",
                         MessageBoxButton.OK,
                         MessageBoxImage.Error);
-                    return;
+                    return false;
                 }
 
                 // Create imports subdirectory
@@ -124,7 +182,7 @@ namespace SCPBrowser
                         "Directory Error",
                         MessageBoxButton.OK,
                         MessageBoxImage.Error);
-                    return;
+                    return false;
                 }
 
                 // Check if project.db already exists
@@ -133,7 +191,13 @@ namespace SCPBrowser
                 {
                     if (!await ConfirmAndBackupOverwriteAsync(projectDbPath))
                     {
-                        return;
+                        return false;
+                    }
+
+                    // The user may have cancelled or closed the dialog while the backup ran: the project stays then.
+                    if (_cancelRequested)
+                    {
+                        return false;
                     }
 
                     try
@@ -150,7 +214,7 @@ namespace SCPBrowser
                             "File Error",
                             MessageBoxButton.OK,
                             MessageBoxImage.Error);
-                        return;
+                        return false;
                     }
                 }
 
@@ -160,16 +224,13 @@ namespace SCPBrowser
 
                 // Publish the project a crash report should name and log next to (see App.CurrentProjectPath).
                 App.CurrentProjectPath = projectDbPath;
-
-                DialogResult = true;
+                return true;
             }
-            catch (Exception ex)
+            finally
             {
-                MessageBox.Show(
-                    $"Error creating project:\n\n{ex.Message}",
-                    "Project Creation Error",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                _creating = false;
+                if (!_cancelRequested)
+                    SetEditing(true);
             }
         }
 
@@ -188,7 +249,7 @@ namespace SCPBrowser
             string backupPath = backupService.BuildBackupPath(projectDbPath, "before-overwrite");
             long projectSize = await backupService.EstimateProjectSizeAsync(projectDbPath);
 
-            var result = MessageBox.Show(
+            bool confirmed = _confirmOverwriteForTest?.Invoke() ?? MessageBox.Show(
                 $"A project already exists in this folder:\n\n{projectDbPath}\n\n" +
                 $"Creating a new project here DELETES it, including:\n\n{contents}\n\n" +
                 $"A full backup (project.db + imports, about {FormatSize(projectSize)}) will be written first to:\n" +
@@ -199,9 +260,9 @@ namespace SCPBrowser
                 "Existing Project Will Be Deleted",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
-                MessageBoxResult.No);
+                MessageBoxResult.No) == MessageBoxResult.Yes;
 
-            if (result != MessageBoxResult.Yes)
+            if (!confirmed)
             {
                 return false;
             }
@@ -218,34 +279,32 @@ namespace SCPBrowser
             }
 
             // Backup first, and abort the whole flow if it fails - an unrecoverable overwrite is never acceptable.
-            CreateButton.IsEnabled = false;
-            try
+            var backupResult = await backupService.CreateProjectBackupAsync(projectDbPath, backupPath);
+            if (_afterOverwriteBackupForTest != null)
+                await _afterOverwriteBackupForTest();
+            // Cancelled or closed while the backup ran: the dialog is gone, and nothing more is said or done.
+            if (_cancelRequested)
             {
-                var backupResult = await backupService.CreateProjectBackupAsync(projectDbPath, backupPath);
-                if (!backupResult.Success)
-                {
-                    MessageBox.Show(
-                        $"Backup failed; the existing project was NOT deleted.\n\n{backupResult.ErrorMessage}",
-                        "Backup Failed",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
-                    return false;
-                }
-
+                return false;
+            }
+            if (!backupResult.Success)
+            {
                 MessageBox.Show(
-                    $"The existing project was backed up to:\n\n{backupResult.BackupPath}\n\n" +
-                    $"({FormatSize(backupResult.BytesCopied)} copied)\n\n" +
-                    "It will now be deleted from the project folder.",
-                    "Backup Complete",
+                    $"Backup failed; the existing project was NOT deleted.\n\n{backupResult.ErrorMessage}",
+                    "Backup Failed",
                     MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-                return true;
+                    MessageBoxImage.Error);
+                return false;
             }
-            finally
-            {
-                // Re-derive rather than force-enable: the fields stay editable while the backup runs.
-                ValidateInputs();
-            }
+
+            MessageBox.Show(
+                $"The existing project was backed up to:\n\n{backupResult.BackupPath}\n\n" +
+                $"({FormatSize(backupResult.BytesCopied)} copied)\n\n" +
+                "It will now be deleted from the project folder.",
+                "Backup Complete",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return true;
         }
 
         /// <summary>
@@ -348,7 +407,25 @@ namespace SCPBrowser
 
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
+            RequestCancel();
             DialogResult = false;
+        }
+
+        /// <summary>
+        /// Cancels a project being created (<see cref="CreateProjectAsync"/>): it stops before it deletes or creates
+        /// anything, even when its backup ends later. Called by Cancel and when the dialog closes.
+        /// </summary>
+        public void RequestCancel()
+        {
+            if (_creating)
+                _cancelRequested = true;
+        }
+
+        /// <summary>A dialog closed while it creates a project (the title bar's close, Escape) cancels it.</summary>
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            RequestCancel();
+            base.OnClosing(e);
         }
     }
 }

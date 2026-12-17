@@ -85,25 +85,5 @@ namespace SCPBrowser.Services
                 });
         }
 
-        /// <summary>
-        /// Updates an existing plate's metadata
-        /// </summary>
-        public async Task UpdatePlateAsync(PlateInfo plate)
-        {
-            await ExecuteNonQueryAsync(@"
-                UPDATE plates 
-                SET plate_name = @plateName, run_date = @runDate, description = @description,
-                    instrument_name = @instrument, operator_name = @operator
-                WHERE plate_id = @plateId",
-                cmd =>
-                {
-                    cmd.Parameters.AddWithValue("@plateId", plate.PlateId);
-                    cmd.Parameters.AddWithValue("@plateName", plate.PlateName);
-                    cmd.Parameters.AddWithValue("@runDate", plate.RunDate ?? "");
-                    cmd.Parameters.AddWithValue("@description", plate.Description ?? "");
-                    cmd.Parameters.AddWithValue("@instrument", plate.InstrumentName ?? "");
-                    cmd.Parameters.AddWithValue("@operator", plate.OperatorName ?? "");
-                });
-        }
     }
 }

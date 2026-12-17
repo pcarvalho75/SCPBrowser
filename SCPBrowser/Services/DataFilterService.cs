@@ -644,6 +644,25 @@ namespace SCPBrowser.Services
             };
         }
 
+        /// <summary>
+        /// Drops the loaded data and every stage built from it, so no run is held anywhere, and keeps the open project's
+        /// settings: the cutoffs, the selected plates, the plate map and the stored exclusions. A pass still running or
+        /// waiting publishes nothing. Raises <see cref="FilteredDataChanged"/>, so what follows the filtered data learns
+        /// there is none. What a load that found no data or failed leaves.
+        /// </summary>
+        public void ClearData()
+        {
+            _originalData = null;
+            _dataGeneration++;   // a pass still running or waiting publishes nothing
+            _plateFilteredData = null;
+            _proteinCutoffFilteredData = null;
+            _filteredData = null;
+            _hvpResults = null;
+            ContaminantRatioExcludedRuns = new HashSet<string>();
+            StoredExclusionExcludedRuns = new HashSet<string>();
+            FilteredDataChanged?.Invoke(this, EventArgs.Empty);
+        }
+
         public void Clear()
         {
             _originalData = null;

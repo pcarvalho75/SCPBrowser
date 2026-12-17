@@ -540,37 +540,9 @@ namespace SCPBrowser.Services
                     await command.ExecuteNonQueryAsync();
                 }
 
-                // Migration: per-marker enable/disable flag for databases created before that feature.
-                bool hasEnabled = false;
-                using (var check = connection.CreateCommand())
-                {
-                    check.CommandText = "PRAGMA table_info(marker_class_genes)";
-                    using var reader = await check.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                        if (reader.GetString(1).Equals("enabled", StringComparison.OrdinalIgnoreCase)) { hasEnabled = true; break; }
-                }
-                if (!hasEnabled)
-                {
-                    using var alter = connection.CreateCommand();
-                    alter.CommandText = "ALTER TABLE marker_class_genes ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1";
-                    await alter.ExecuteNonQueryAsync();
-                }
-
-                // Migration: class-level enable/disable flag.
-                bool hasClassEnabled = false;
-                using (var check = connection.CreateCommand())
-                {
-                    check.CommandText = "PRAGMA table_info(marker_classes)";
-                    using var reader = await check.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                        if (reader.GetString(1).Equals("enabled", StringComparison.OrdinalIgnoreCase)) { hasClassEnabled = true; break; }
-                }
-                if (!hasClassEnabled)
-                {
-                    using var alter = connection.CreateCommand();
-                    alter.CommandText = "ALTER TABLE marker_classes ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1";
-                    await alter.ExecuteNonQueryAsync();
-                }
+                // Migrations: the per-marker and the class-level enable flags, for databases created before them.
+                await EnsureColumnAsync(connection, "marker_class_genes", "enabled", "INTEGER NOT NULL DEFAULT 1");
+                await EnsureColumnAsync(connection, "marker_classes", "enabled", "INTEGER NOT NULL DEFAULT 1");
             }
         }
 
@@ -589,93 +561,17 @@ namespace SCPBrowser.Services
                     await command.ExecuteNonQueryAsync();
                 }
 
-                // Migration: add the in-frame pixel position columns to databases created before that feature.
-                bool hasImageX = false;
-                using (var check = connection.CreateCommand())
-                {
-                    check.CommandText = "PRAGMA table_info(isolated_cells)";
-                    using var reader = await check.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                    {
-                        if (reader.GetString(1).Equals("image_x", StringComparison.OrdinalIgnoreCase)) { hasImageX = true; break; }
-                    }
-                }
-                if (!hasImageX)
-                {
-                    using var alter = connection.CreateCommand();
-                    alter.CommandText = "ALTER TABLE isolated_cells ADD COLUMN image_x REAL; ALTER TABLE isolated_cells ADD COLUMN image_y REAL;";
-                    await alter.ExecuteNonQueryAsync();
-                }
-
-                bool hasNObjects = false;
-                using (var check = connection.CreateCommand())
-                {
-                    check.CommandText = "PRAGMA table_info(isolated_cells)";
-                    using var reader = await check.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                    {
-                        if (reader.GetString(1).Equals("n_objects", StringComparison.OrdinalIgnoreCase)) { hasNObjects = true; break; }
-                    }
-                }
-                if (!hasNObjects)
-                {
-                    using var alter = connection.CreateCommand();
-                    alter.CommandText = "ALTER TABLE isolated_cells ADD COLUMN n_objects INTEGER;";
-                    await alter.ExecuteNonQueryAsync();
-                }
-
-                bool hasBlobCount = false;
-                using (var check = connection.CreateCommand())
-                {
-                    check.CommandText = "PRAGMA table_info(isolated_cells)";
-                    using var reader = await check.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                    {
-                        if (reader.GetString(1).Equals("blob_count", StringComparison.OrdinalIgnoreCase)) { hasBlobCount = true; break; }
-                    }
-                }
-                if (!hasBlobCount)
-                {
-                    using var alter = connection.CreateCommand();
-                    alter.CommandText = "ALTER TABLE isolated_cells ADD COLUMN blob_count INTEGER;";
-                    await alter.ExecuteNonQueryAsync();
-                }
-
-                // Migration: per-cell QC review disposition (manual flag / keep / discard) set in the viewer.
-                bool hasReviewStatus = false;
-                using (var check = connection.CreateCommand())
-                {
-                    check.CommandText = "PRAGMA table_info(isolated_cells)";
-                    using var reader = await check.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                    {
-                        if (reader.GetString(1).Equals("review_status", StringComparison.OrdinalIgnoreCase)) { hasReviewStatus = true; break; }
-                    }
-                }
-                if (!hasReviewStatus)
-                {
-                    using var alter = connection.CreateCommand();
-                    alter.CommandText = "ALTER TABLE isolated_cells ADD COLUMN review_status TEXT; ALTER TABLE isolated_cells ADD COLUMN review_note TEXT;";
-                    await alter.ExecuteNonQueryAsync();
-                }
-
-                // Migration: run-level ejection/sedimentation zone boundaries (camera pixels).
-                bool hasEjBound = false;
-                using (var check = connection.CreateCommand())
-                {
-                    check.CommandText = "PRAGMA table_info(cellenone_runs)";
-                    using var reader = await check.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                    {
-                        if (reader.GetString(1).Equals("ejection_bound", StringComparison.OrdinalIgnoreCase)) { hasEjBound = true; break; }
-                    }
-                }
-                if (!hasEjBound)
-                {
-                    using var alter = connection.CreateCommand();
-                    alter.CommandText = "ALTER TABLE cellenone_runs ADD COLUMN ejection_bound INTEGER; ALTER TABLE cellenone_runs ADD COLUMN sedimentation_bound INTEGER;";
-                    await alter.ExecuteNonQueryAsync();
-                }
+                // Migrations for databases created before each feature: the in-frame pixel position, the object and blob
+                // counts, the per-cell QC review (manual flag / keep / discard) set in the viewer, and the run-level
+                // ejection and sedimentation zone boundaries (camera pixels).
+                await EnsureColumnAsync(connection, "isolated_cells", "image_x", "REAL");
+                await EnsureColumnAsync(connection, "isolated_cells", "image_y", "REAL");
+                await EnsureColumnAsync(connection, "isolated_cells", "n_objects", "INTEGER");
+                await EnsureColumnAsync(connection, "isolated_cells", "blob_count", "INTEGER");
+                await EnsureColumnAsync(connection, "isolated_cells", "review_status", "TEXT");
+                await EnsureColumnAsync(connection, "isolated_cells", "review_note", "TEXT");
+                await EnsureColumnAsync(connection, "cellenone_runs", "ejection_bound", "INTEGER");
+                await EnsureColumnAsync(connection, "cellenone_runs", "sedimentation_bound", "INTEGER");
 
                 // ---- raw_file_name uniqueness -----------------------------------------------------------------
                 // The code treats raw_file_name as unique across the project - GetRawFileNameToIdMappingAsync and
@@ -688,23 +584,7 @@ namespace SCPBrowser.Services
                 // and on an already-duplicated database leave the index off (the app-level guards prevent new
                 // duplicates) rather than refuse to open the project.
                 // exclusion_reason on pre-existing databases.
-                bool hasExclusionReason = false;
-                using (var check = connection.CreateCommand())
-                {
-                    check.CommandText = "PRAGMA table_info(excluded_runs)";
-                    using var reader = await check.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                    {
-                        if (reader.GetString(1).Equals("exclusion_reason", StringComparison.OrdinalIgnoreCase))
-                        { hasExclusionReason = true; break; }
-                    }
-                }
-                if (!hasExclusionReason)
-                {
-                    using var alter = connection.CreateCommand();
-                    alter.CommandText = "ALTER TABLE excluded_runs ADD COLUMN exclusion_reason TEXT";
-                    await alter.ExecuteNonQueryAsync();
-                }
+                await EnsureColumnAsync(connection, "excluded_runs", "exclusion_reason", "TEXT");
 
                 long duplicateNames = 0;
                 using (var dupCheck = connection.CreateCommand())
@@ -823,27 +703,10 @@ namespace SCPBrowser.Services
                     await command.ExecuteNonQueryAsync();
                 }
 
-                // Migration: add confidence column to existing tables
-                try
-                {
-                    using (var alterCmd = connection.CreateCommand())
-                    {
-                        alterCmd.CommandText = "ALTER TABLE raw_file_cell_type_classifications ADD COLUMN confidence REAL NOT NULL DEFAULT 0.0";
-                        await alterCmd.ExecuteNonQueryAsync();
-                    }
-                }
-                catch (Exception) { /* Column already exists */ }
-
-                // Migration: tag which classifier produced each row (legacy rows are the shipped Standard classifier).
-                try
-                {
-                    using (var alterCmd = connection.CreateCommand())
-                    {
-                        alterCmd.CommandText = "ALTER TABLE raw_file_cell_type_classifications ADD COLUMN scorer_method TEXT NOT NULL DEFAULT 'Standard'";
-                        await alterCmd.ExecuteNonQueryAsync();
-                    }
-                }
-                catch (Exception) { /* Column already exists */ }
+                // Migrations: the confidence column, and the tag of the classifier that made each row (legacy rows are the
+                // shipped Standard classifier). The schema is read first, so a database that cannot be written reports it.
+                await EnsureColumnAsync(connection, "raw_file_cell_type_classifications", "confidence", "REAL NOT NULL DEFAULT 0.0");
+                await EnsureColumnAsync(connection, "raw_file_cell_type_classifications", "scorer_method", "TEXT NOT NULL DEFAULT 'Standard'");
             }
         }
 
@@ -874,6 +737,35 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// How many runs have a stored cell-type label: the number of labels CellTypeClassificationService's
+        /// LoadCellTypeClassificationsAsync gives (its rows joined to their runs, one per run name), counted by the
+        /// database without reading the labels, their class scores or their marker terms. Zero when the project has no
+        /// classification table yet.
+        /// </summary>
+        public async Task<int> CountClassifiedRunsAsync()
+        {
+            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            await connection.OpenAsync();
+            using var count = connection.CreateCommand();
+            count.CommandText = @"SELECT COUNT(DISTINCT rf.raw_file_name COLLATE BINARY)
+                                  FROM raw_file_cell_type_classifications c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id";
+            try
+            {
+                return Convert.ToInt32(await count.ExecuteScalarAsync());
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 1) // SQLITE_ERROR includes an absent table.
+            {
+                // Check the schema only on failure. Other SQL errors still reach the status strip's fallback.
+                using var exists = connection.CreateCommand();
+                exists.CommandText = @"SELECT EXISTS (SELECT 1 FROM sqlite_master
+                    WHERE type IN ('table', 'view') AND name = 'raw_file_cell_type_classifications' COLLATE NOCASE)";
+                if (Convert.ToInt64(await exists.ExecuteScalarAsync()) == 0)
+                    return 0;
+                throw;
+            }
+        }
+
+        /// <summary>
         /// The runs excluded in this project, by run name, each with the reason recorded for it (empty when none was).
         /// Reads the reason column only when the table has it (it is added at open on databases made before it).
         /// </summary>
@@ -883,14 +775,7 @@ namespace SCPBrowser.Services
             using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
             await connection.OpenAsync();
 
-            bool hasReason = false;
-            using (var check = connection.CreateCommand())
-            {
-                check.CommandText = "PRAGMA table_info(excluded_runs)";
-                using var columns = await check.ExecuteReaderAsync();
-                while (await columns.ReadAsync())
-                    hasReason |= columns.GetString(1).Equals("exclusion_reason", StringComparison.OrdinalIgnoreCase);
-            }
+            bool hasReason = (await TableColumnsAsync(connection, "excluded_runs")).Contains("exclusion_reason");
 
             using var command = connection.CreateCommand();
             command.CommandText = hasReason
@@ -983,32 +868,7 @@ namespace SCPBrowser.Services
             {
                 await connection.OpenAsync();
 
-                using (var command = connection.CreateCommand())
-                {
-                    // Check if source column already exists
-                    command.CommandText = "PRAGMA table_info(protein_annotations)";
-                    bool sourceExists = false;
-
-                    using (var reader = await command.ExecuteReaderAsync())
-                    {
-                        while (await reader.ReadAsync())
-                        {
-                            var columnName = reader.GetString(1); // column name is at index 1
-                            if (columnName.Equals("source", StringComparison.OrdinalIgnoreCase))
-                            {
-                                sourceExists = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    // Add column if it doesn't exist
-                    if (!sourceExists)
-                    {
-                        command.CommandText = "ALTER TABLE protein_annotations ADD COLUMN source TEXT";
-                        await command.ExecuteNonQueryAsync();
-                    }
-                }
+                await EnsureColumnAsync(connection, "protein_annotations", "source", "TEXT");
             }
         }
 

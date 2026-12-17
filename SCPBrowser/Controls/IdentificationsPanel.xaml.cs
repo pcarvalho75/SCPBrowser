@@ -83,8 +83,10 @@ namespace SCPBrowser
             Plot.ContextMenu = BuildSaveMenu();
             Bars.ContextMenu = BuildSaveMenu();
             Plot.Style = BoxPlotStyleStore.Current;
-            // One style for both tabs: a change made in either popover redraws both plots.
-            BoxPlotStyleStore.Changed += (s, e) => ApplyStyle();
+            // One style for both tabs: a change made in either popover redraws both plots. The store is static, so the
+            // panel listens only while it is loaded: a closed window's panel is not kept alive by it.
+            Loaded += Panel_Loaded;
+            Unloaded += Panel_Unloaded;
             ApplyGrouping();
             SyncStyleControls();
         }
@@ -570,6 +572,18 @@ namespace SCPBrowser
         private bool _syncingStyle;
 
         /// <summary>Gives the plot the saved style and the header and axis texts it implies.</summary>
+        private void Panel_Loaded(object sender, RoutedEventArgs e)
+        {
+            BoxPlotStyleStore.Changed -= BoxPlotStyle_Changed;
+            BoxPlotStyleStore.Changed += BoxPlotStyle_Changed;
+            // A change made while this panel was away (the other tab's popover) is drawn now.
+            ApplyStyle();
+        }
+
+        private void Panel_Unloaded(object sender, RoutedEventArgs e) => BoxPlotStyleStore.Changed -= BoxPlotStyle_Changed;
+
+        private void BoxPlotStyle_Changed(object? sender, EventArgs e) => ApplyStyle();
+
         private void ApplyStyle()
         {
             if (Plot == null)

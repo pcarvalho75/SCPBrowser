@@ -143,7 +143,7 @@ namespace SCPBrowser
         public static (string Proteins, string Peptides) DistinctCountTooltips(ProteomicsData? loadedData)
         {
             if (loadedData == null)
-                return ("n/a until the project data has finished loading.", "n/a until the project data has finished loading.");
+                return ("n/a until the project data is loaded.", "n/a until the project data is loaded.");
             string cohort = $"in the data as loaded ({loadedData.DescribeIdentifications()}), over every run of this plate; "
                           + "the plate bar and the Explorer's cutoffs do not apply here.";
             string proteins = $"Protein groups identified in at least one of this plate's runs, each counted once, {cohort}";

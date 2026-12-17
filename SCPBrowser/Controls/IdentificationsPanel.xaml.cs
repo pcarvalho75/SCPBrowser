@@ -265,7 +265,7 @@ namespace SCPBrowser
             if (_data == null)
             {
                 _plottedRuns = new List<ResolvedRun>();
-                Plot.EmptyMessage = "Identifications per run appear once the project data has finished loading.";
+                Plot.EmptyMessage = "Identifications per run appear when the project data is loaded.";
                 Plot.Legend = Array.Empty<BoxPlotLegendEntry>();
                 Plot.Categories = Array.Empty<BoxPlotCategory>();
                 Bars.EmptyMessage = Plot.EmptyMessage;

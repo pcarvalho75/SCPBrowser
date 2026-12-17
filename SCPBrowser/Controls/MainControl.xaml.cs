@@ -626,7 +626,9 @@ namespace SCPBrowser
                     forceRecompute,
                     excludedCellTypes,
                     priorWeights,
-                    markerOptions);
+                    markerOptions,
+                    // Every run the open loaded: the stored labels of an import whose file is missing are kept.
+                    loadedRuns: _loadedData?.RawFileNames);
                 perf.Detail += $" labelled={predictions?.Count ?? 0}";
             }
 

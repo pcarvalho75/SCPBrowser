@@ -124,10 +124,14 @@ public sealed class ClassificationInputTests
     /// When the files are back, the full set has a label for every run but from two sets of parameters: it is classified
     /// again, not served, and afterwards every label carries one set.
     /// </summary>
-    [Fact]
-    public async Task LabelsOfTwoPassesWithOtherSettingsAreNotServedTogetherWhenTheFilesReturn()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LabelsOfTwoPassesWithOtherSettingsAreNotServedTogetherWhenTheFilesReturn(bool initialCallsAreLegacy)
     {
         var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
+        if (initialCallsAreLegacy)
+            MakeLegacy(path);
         var half = all.RawFileNames.Take(Runs / 2).ToList();
         var markers = new Dictionary<string, HashSet<string>> { ["A"] = [TestProjects.Gene(1)] };
         var halfData = Copy(all);
@@ -146,13 +150,7 @@ public sealed class ClassificationInputTests
     public async Task ACallStoredBeforeCallsCarriedAFingerprintIsServedAsBefore()
     {
         var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
-        using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE raw_file_cell_type_classifications SET input_fingerprint = NULL";
-            command.ExecuteNonQuery();
-        }
+        MakeLegacy(path);
 
         var (classified, labels) = await ClassifyAsync(path, Copy(all));
 
@@ -160,15 +158,26 @@ public sealed class ClassificationInputTests
         Assert.Equal(Runs, labels.Count);
     }
 
-    [Fact]
-    public async Task TheMemoryCacheServesOnlyTheDataAndParametersItWasMadeFrom()
+    private static void MakeLegacy(string path)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE raw_file_cell_type_classifications SET input_fingerprint = NULL";
+        command.ExecuteNonQuery();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheMemoryCacheServesOnlyTheDataAndParametersItWasMadeFrom(bool changeInPlace)
     {
         var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
         var manager = new CellTypeClassificationManager();
         await manager.LoadDatabaseAsync(path);
         var first = await ClassifyAsync(path, all, manager);
         var again = await ClassifyAsync(path, all, manager);
-        var changed = Copy(all);
+        var changed = changeInPlace ? all : Copy(all);
         changed.ProteinQuantMatrix["P0003"][all.RawFileNames[0]] *= 1.5;
         var afterChange = await ClassifyAsync(path, changed, manager);
 
@@ -196,6 +205,78 @@ public sealed class ClassificationInputTests
         Assert.NotEqual(digest, ClassificationInputs.ReferenceDigest(otherReference));
         Assert.NotEqual(baseline, Of(data, referenceDigest: ClassificationInputs.ReferenceDigest(otherReference)));
         Assert.Equal(ClassificationInputs.ReferenceDigest(reference), digest);
+    }
+
+    /// <summary>Holds a lookup at its first step, after it has taken the reference and the method it checks against.</summary>
+    private sealed class PausingReporter : IProgressReporter
+    {
+        public ManualResetEventSlim Reached { get; } = new();
+        public ManualResetEventSlim Release { get; } = new();
+        public void ReportMessage(string message)
+        {
+            if (!message.StartsWith("Checking for existing", StringComparison.Ordinal)) return;
+            Reached.Set();
+            Release.Wait(TimeSpan.FromMinutes(5));
+        }
+        public void ReportProgress(string progressDetail) { }
+    }
+
+    /// <summary>
+    /// A lookup of stored calls overtaken, while it reads them, by a reload of the reference or a switch of method:
+    /// it ends as overtaken, returns nothing and leaves nothing in the cache the reload or the switch emptied.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALookupOvertakenByAReferenceReloadOrAMethodSwitchServesAndCachesNothing(bool reload)
+    {
+        var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+        var pause = new PausingReporter();
+
+        var lookup = Task.Run(() => manager.GetOrComputePredictionsAsync(all, path, importId: 1, pause));
+        try
+        {
+            Assert.True(pause.Reached.Wait(TimeSpan.FromMinutes(5)), "the lookup never started");
+            if (reload)
+                await manager.LoadDatabaseAsync(path);
+            else
+                manager.SetClassificationMethod(ClassifierMethods.QScore);
+        }
+        finally
+        {
+            pause.Release.Set();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lookup);
+        SqlitePools.Release(path);
+        Assert.False(manager.HasPredictions);
+    }
+
+    /// <summary>
+    /// Stored marker labels are taken as made from the panels' current input only when they were: switching a class off
+    /// makes them stale, classifying again makes them current, and labels stored before marker calls carried a
+    /// fingerprint are taken as before.
+    /// </summary>
+    [Fact]
+    public async Task StoredMarkerLabelsMatchOnlyThePanelsTheyWereMadeWith()
+    {
+        string path = await ClassificationReplacementTests.MarkerProjectAsync();
+        var markers = new MarkerClassificationService(path);
+        await markers.ClassifyAndStoreAsync();
+        Assert.True(await markers.StoredLabelsMatchCurrentInputAsync());
+
+        await markers.SetClassEnabledAsync("Alpha", false);
+        Assert.False(await markers.StoredLabelsMatchCurrentInputAsync());
+
+        await markers.ClassifyAndStoreAsync();
+        Assert.True(await markers.StoredLabelsMatchCurrentInputAsync());
+
+        await markers.SetClassEnabledAsync("Alpha", true);
+        MakeLegacy(path);
+        Assert.True(await markers.StoredLabelsMatchCurrentInputAsync());
+        SqlitePools.Release(path);
     }
 
     private static List<string> Parameters(string path)

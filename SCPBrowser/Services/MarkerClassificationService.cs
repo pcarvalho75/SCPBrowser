@@ -252,6 +252,7 @@ namespace SCPBrowser.Services
 
             var levels = await BuildCellGeneLevelsAsync(progress);
             int topPercent = await GetExprTopPctAsync(), gatePercent = await GetExprGatePctAsync();
+            string parameters = ClassificationParameters.ForMarkerPanels(classes, minMarkers, topPercent, gatePercent);
             var cellGenes = HighExpressionGenes(levels, topPercent / 100.0, gatePercent / 100.0);
 
             progress?.Report($"Classifying {cellGenes.Count} cells...");
@@ -275,7 +276,9 @@ namespace SCPBrowser.Services
                     // Bounded [0,1] - see MarkerAssignment.Confidence. The raw score stays in CompositeScore.
                     Confidence = kv.Value.Confidence,
                     ScorerMethod = MarkerScorerMethod,
-                    Scores = new Dictionary<string, CellTypeScore> { { kv.Value.ClassName, score } }
+                    Scores = new Dictionary<string, CellTypeScore> { { kv.Value.ClassName, score } },
+                    // What the call was made from: the cell's levels and the panels with their settings.
+                    InputFingerprint = levels.TryGetValue(kv.Key, out var cellLevels) ? InputFingerprint(kv.Key, cellLevels, parameters) : null,
                 };
             }
 
@@ -290,12 +293,46 @@ namespace SCPBrowser.Services
                 // Tag explicitly. The parameter defaults to "Standard", which made these rows indistinguishable
                 // from CellTypePredictor output - so on the next project open the manager adopted "Standard",
                 // served the marker rows as profile-classifier results, and exported fabricated metric columns.
-                await svc.ReplaceCellTypeClassificationsAsync(predictions, MarkerScorerMethod,
-                    ClassificationParameters.ForMarkerPanels(classes, minMarkers, topPercent, gatePercent));
+                await svc.ReplaceCellTypeClassificationsAsync(predictions, MarkerScorerMethod, parameters);
             }
 
             progress?.Report("Done.");
             return assignments.Values.GroupBy(a => a.ClassName).ToDictionary(g => g.Key, g => g.Count());
+        }
+
+        /// <summary>
+        /// The fingerprint of a marker call: the cell's levels (after contaminants, excluded runs and background removal)
+        /// and the panels with their settings (<see cref="ClassificationParameters.ForMarkerPanels"/>).
+        /// </summary>
+        private static string InputFingerprint(string cell, IReadOnlyDictionary<string, double> levels, string parameters) =>
+            ClassificationInputs.RunFingerprint(cell, levels, parameters, "marker panels");
+
+        /// <summary>
+        /// Whether the stored marker labels were made from the panels' current input: the same cells, each with the
+        /// levels and the panels and settings it was classified with. A class enabled or disabled, a marker or a setting
+        /// changed, or the data changed, gives false. Labels stored before marker calls carried a fingerprint, all of
+        /// them, are taken as before; a mix of the two is not. True when no marker label is stored.
+        /// </summary>
+        public async Task<bool> StoredLabelsMatchCurrentInputAsync()
+        {
+            var stored = (await new CellTypeClassificationService(_projectDbPath).LoadCellTypeClassificationsAsync())
+                .Where(kv => string.Equals(ProjectClassificationMethod.StoredRowMethod(kv.Value.ScorerMethod), MarkerScorerMethod,
+                    StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(kv => kv.Key, kv => kv.Value.InputFingerprint, StringComparer.Ordinal);
+            if (stored.Count == 0) return true;
+            int fingerprinted = stored.Values.Count(f => f != null);
+            if (fingerprinted == 0) return true;
+            if (fingerprinted != stored.Count) return false;
+
+            var classes = await GetClassesAsync();
+            if (classes.Count == 0) return false;
+            int minMarkers = await GetMinMarkersAsync();
+            var levels = await BuildCellGeneLevelsAsync(null);
+            int topPercent = await GetExprTopPctAsync(), gatePercent = await GetExprGatePctAsync();
+            string parameters = ClassificationParameters.ForMarkerPanels(classes, minMarkers, topPercent, gatePercent);
+            return levels.Count == stored.Count
+                && levels.All(kv => stored.TryGetValue(kv.Key, out var fingerprint)
+                                    && string.Equals(fingerprint, InputFingerprint(kv.Key, kv.Value, parameters), StringComparison.Ordinal));
         }
 
         /// <summary>Builds each cell's gene → max(median_intensity) map from protein_quant_summary + protein_annotations.</summary>

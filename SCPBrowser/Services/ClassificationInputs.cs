@@ -65,17 +65,25 @@ namespace SCPBrowser.Services
                 var digests = new string[block.Count];
                 System.Threading.Tasks.Parallel.For(0, block.Count, i =>
                 {
-                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                    Add(hash, parameters ?? "");
-                    Add(hash, referenceDigest ?? "");
-                    Add(hash, block[i]);
-                    AddValues(hash, values[block[i]]);
-                    digests[i] = Convert.ToHexString(hash.GetHashAndReset(), 0, 16);
+                    string run = block[i];
+                    digests[i] = RunFingerprint(run, values[run], parameters, referenceDigest);
                 });
                 for (int i = 0; i < block.Count; i++)
                     fingerprints[block[i]] = digests[i];
             }
             return fingerprints;
+        }
+
+        /// <summary>The fingerprint of one run's <paramref name="values"/> for a pass with <paramref name="parameters"/> against <paramref name="referenceDigest"/>.</summary>
+        public static string RunFingerprint(string run, IReadOnlyDictionary<string, double> values,
+            string parameters, string referenceDigest)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            Add(hash, parameters);
+            Add(hash, referenceDigest);
+            Add(hash, run);
+            AddValues(hash, values);
+            return Convert.ToHexString(hash.GetHashAndReset(), 0, 16);
         }
 
         private static void AddValues(IncrementalHash hash, IReadOnlyDictionary<string, double> values)

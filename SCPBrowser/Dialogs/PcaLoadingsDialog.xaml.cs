@@ -164,11 +164,7 @@ namespace SCPBrowser
             {
                 if (!string.IsNullOrEmpty(item.UniProtUrl))
                 {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = item.UniProtUrl,
-                        UseShellExecute = true
-                    });
+                    AppShell.Open(item.UniProtUrl);
                 }
             }
         }

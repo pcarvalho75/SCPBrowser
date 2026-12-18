@@ -651,8 +651,7 @@ namespace SCPBrowser
                 // The folder itself may be gone too, and Explorer throws on a path that does not exist.
                 if (Directory.Exists(importsFolder))
                 {
-                    System.Diagnostics.Process.Start(
-                        new System.Diagnostics.ProcessStartInfo(importsFolder) { UseShellExecute = true });
+                    AppShell.Open(importsFolder);
                 }
                 else
                 {
@@ -1915,7 +1914,7 @@ namespace SCPBrowser
                 string svgPath = System.IO.Path.ChangeExtension(dlg.FileName, ".svg");
                 System.IO.File.WriteAllText(svgPath, Services.ConfidenceMapBuilder.HeatmapStandaloneSvg(result), System.Text.Encoding.UTF8);
 
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dlg.FileName) { UseShellExecute = true });
+                AppShell.Open(dlg.FileName);
             }
             catch (Exception ex)
             {
@@ -2286,8 +2285,7 @@ namespace SCPBrowser
                     return;
                 }
 
-                System.Diagnostics.Process.Start(
-                    new System.Diagnostics.ProcessStartInfo(helpPath) { UseShellExecute = true });
+                AppShell.Open(helpPath);
             }
             catch (Exception ex)
             {

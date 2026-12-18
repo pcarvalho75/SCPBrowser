@@ -179,4 +179,82 @@ public sealed class ImportDialogOrionTests
         Assert.DoesNotContain(imported.Messages, m => m.Caption == "Search Database");
         Assert.Equal(0, await AnnotationsAsync(project));
     }
+
+    [Fact]
+    public async Task ARefusedOrionResultShowsThePackagesMessageWithoutAskingToCopyIt()
+    {
+        var project = await ProjectAsync();
+        string refused = Path.Combine(TestData.NewScratchFolder("import-orion-refused"), "other-format.orn");
+        OrnFixture.WriteRefused(refused);
+        string expectedRefusal = SearchResultFormat.Detect(refused).Refusal!;
+        var messages = new List<(string Caption, string Text)>();
+
+        var (runs, stripVisible) = await Sta.RunAsync(async () =>
+        {
+            var dialog = new ImportParquetDialog(new ParquetDataService(project.Path), new PlateService(project.Path), project.Folder);
+            try
+            {
+                dialog.ShowMessage = (text, caption, _, _) => { messages.Add((caption, text)); return MessageBoxResult.Yes; };
+                await dialog.Loading;
+                Assert.True(await LoadProject.UntilAsync(() => dialog.SelectedPlate != null), "The dialog did not load its plates.");
+                await (Task)typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)!.Invoke(dialog, [refused])!;
+                return (dialog.RawFiles.Count, ((UIElement)dialog.FindName("EngineStrip")).Visibility == Visibility.Visible);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+        SqlitePools.Release(project.Path);
+
+        Assert.Single(messages);
+        Assert.Equal("Preview Error", messages[0].Caption);
+        Assert.Contains(expectedRefusal, messages[0].Text);
+        Assert.Equal(0, runs);
+        Assert.False(stripVisible);
+    }
+
+    [Fact]
+    public async Task SwitchingToAnExistingImportsFileReChecksItsEngineAndFormat()
+    {
+        var project = await ProjectAsync();
+        var service = new ParquetDataService(project.Path);
+        int plateId = (await new PlateService(project.Path).GetPlatesAsync())[0].PlateId;
+        await service.InsertParquetImportAsync(new ParquetImportInfo
+        {
+            PlateId = plateId, FileName = "earlier.orn", FileHash = "earlier", ImportTimestamp = DateTime.Now,
+            Engine = SearchEngines.Orion,
+        });
+        SqlitePools.Release(project.Path);
+
+        string imports = Path.Combine(project.Folder, "imports");
+        Directory.CreateDirectory(imports);
+        string existing = Path.Combine(imports, "cells.orn");
+        await SyntheticReport.WriteAsync(existing, [new("r1", "P1", "PEPTIDEA", 100)]);
+        string outside = Path.Combine(TestData.NewScratchFolder("import-orion-outside"), "cells.orn");
+        OrnFixture.Write(outside);
+        var messages = new List<(string Caption, string Text)>();
+
+        var (runs, stripVisible) = await Sta.RunAsync(async () =>
+        {
+            var dialog = new ImportParquetDialog(new ParquetDataService(project.Path), new PlateService(project.Path), project.Folder);
+            try
+            {
+                dialog.ShowMessage = (text, caption, _, _) => { messages.Add((caption, text)); return MessageBoxResult.Yes; };
+                await dialog.Loading;
+                Assert.True(await LoadProject.UntilAsync(() => dialog.SelectedPlate != null), "The dialog did not load its plates.");
+                await (Task)typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)!.Invoke(dialog, [outside])!;
+                return (dialog.RawFiles.Count, ((UIElement)dialog.FindName("EngineStrip")).Visibility == Visibility.Visible);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+        SqlitePools.Release(project.Path);
+
+        Assert.Equal(["File Already Exists", OneEnginePerProject.Caption], messages.Select(m => m.Caption));
+        Assert.Equal(0, runs);
+        Assert.False(stripVisible);
+    }
 }

@@ -248,19 +248,34 @@ namespace SCPBrowser
             {
                 string fileName = Path.GetFileName(filePath);
 
-                // One search engine per project: a result of the other engine is refused before anything is asked.
-                string engine = (await System.Threading.Tasks.Task.Run(() => SearchResultFormat.Detect(filePath))).Engine;
-                if (!IsCurrentPick(generation))
-                    return;
-                string engineRefusal = engine == null ? null : await OneEnginePerProject.RefusalAsync(_parquetService, engine, fileName);
-                if (!IsCurrentPick(generation))
-                    return;
-                if (engineRefusal != null)
+                // Format and engine check: an unreadable file or a result of the other search engine is refused before anything is asked.
+                async System.Threading.Tasks.Task<string> DetectAllowedEngineAsync(string path)
                 {
-                    ClearPick();
-                    ShowMessage(engineRefusal, OneEnginePerProject.Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
+                    var format = await System.Threading.Tasks.Task.Run(() => SearchResultFormat.Detect(path));
+                    if (!IsCurrentPick(generation))
+                        return null;
+                    if (format.Refusal != null)
+                    {
+                        ClearPick();
+                        ShowMessage($"Error reading the file's preview:\n\n{format.Refusal}", "Preview Error",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                        return null;
+                    }
+                    string refusal = await OneEnginePerProject.RefusalAsync(_parquetService, format.Engine, Path.GetFileName(path));
+                    if (!IsCurrentPick(generation))
+                        return null;
+                    if (refusal != null)
+                    {
+                        ClearPick();
+                        ShowMessage(refusal, OneEnginePerProject.Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return null;
+                    }
+                    return format.Engine;
                 }
+
+                string engine = await DetectAllowedEngineAsync(filePath);
+                if (engine == null)
+                    return;
 
                 string importsPath = Path.Combine(_projectDirectory, "imports");
                 string expectedPath = Path.Combine(importsPath, fileName);
@@ -281,8 +296,11 @@ namespace SCPBrowser
 
                         if (overwriteResult == MessageBoxResult.Yes)
                         {
-                            // Use the existing file in imports folder
+                            // Use the existing file in imports folder, checked for format and engine on its own contents.
                             filePath = expectedPath;
+                            engine = await DetectAllowedEngineAsync(filePath);
+                            if (engine == null)
+                                return;
                         }
                         else if (overwriteResult == MessageBoxResult.No)
                         {

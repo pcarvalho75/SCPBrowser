@@ -37,17 +37,29 @@ public sealed class IdentificationsPanelStyleTests
     public async Task APanelListensWhileLoadedAndAClosedOneIsCollected()
     {
         var (panel, built, loaded, unloaded) = await Sta.RunAsync(() => Task.FromResult(LoadAndUnload()));
-
-        for (int i = 0; i < 3 && panel.IsAlive; i++)
-        {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            await Sta.RunAsync(() => Task.CompletedTask);   // lets the window thread finish what it queued for the panel
-        }
+        bool collected = await Garbage.CollectedAsync(panel);
 
         Assert.False(built);
         Assert.True(loaded);
         Assert.False(unloaded);
-        Assert.False(panel.IsAlive, "The closed panel is still held.");
+        Assert.True(collected, "The closed panel is still held.");
+    }
+
+    /// <summary>
+    /// The check can fail: a closed panel that its parent still holds, the parent kept by the test, is reported held.
+    /// </summary>
+    [Fact]
+    public async Task AClosedPanelItsParentStillHoldsIsReportedHeld()
+    {
+        var (parent, panel) = await Sta.RunAsync(() =>
+        {
+            var held = new IdentificationsPanel();
+            held.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            held.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+            return Task.FromResult((new System.Windows.Controls.Border { Child = held }, new WeakReference(held)));
+        });
+
+        Assert.False(await Garbage.CollectedAsync(panel), "A panel its parent holds was reported collected.");
+        GC.KeepAlive(parent);
     }
 }

@@ -344,7 +344,7 @@ namespace SCPBrowser.Controls
                 $"Objects:     {(cell.NObjects?.ToString() ?? "?")} (instrument)\n" +
                 $"Cells (img): {(cell.BlobCount?.ToString() ?? "?")}{(DoubletCount(cell) > 1 ? "  ⚠ DOUBLET" : "")}\n" +
                 $"Isolated:    {cell.IsolatedAt}\n" +
-                $"DIA-NN run:  {link}";
+                $"MS run:      {link}";
 
             ReviewPanel.Visibility = Visibility.Visible;
             UpdateReviewDetail(cell);
@@ -366,7 +366,7 @@ namespace SCPBrowser.Controls
                 var feats = await _query!.GetCellFeaturesAsync(cell.CellId);
                 if (!ReferenceEquals(_selected, cell)) return;
                 PhenotypeText.Text = feats.Count == 0
-                    ? "(none yet — use ↻ Reanalyze to compute phenotype features)"
+                    ? "(none yet: use ↻ Reanalyze to compute phenotype features)"
                     : string.Join("\n", feats.Select(ft => $"{ft.Feature,-34} {ft.Value,9:0.###}"));
             }
             catch { /* image / feature load failure shouldn't break selection */ }
@@ -451,7 +451,7 @@ namespace SCPBrowser.Controls
         {
             if (_projectDbPath == null || _currentRun == null || _query == null) return;
             if (MessageBox.Show(
-                    "Re-run image analysis for this run?\n\nThis clears the automatic doublet flags (image blob counts) and recomputes them — plus the CellProfiler-style phenotype features — from the cell images already in the database. Your manual keep/discard decisions are kept.",
+                    "Re-run image analysis for this run?\n\nThis clears the automatic doublet flags (image blob counts) and recomputes them, with the CellProfiler-style phenotype features, from the cell images already in the database. Your manual keep/discard decisions are kept.",
                     "Reanalyze run", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
             await ReanalyzeRunAsync();
@@ -639,7 +639,7 @@ namespace SCPBrowser.Controls
                 ReviewState.Kept => "✓ kept" + auto,
                 ReviewState.NeedsReview => (string.Equals(cell.ReviewStatus, "flag", StringComparison.OrdinalIgnoreCase)
                                             ? "⚑ flagged for review" : "⚑ needs review") + auto,
-                _ => "— not flagged"
+                _ => "not flagged"
             };
             ReviewNoteBox.Text = cell.ReviewNote ?? "";
         }
@@ -728,8 +728,8 @@ namespace SCPBrowser.Controls
                 if (toExclude.Count == 0)
                 {
                     MessageBox.Show(
-                        "No discarded cell in this run is reconciled to a DIA-NN run, so there is nothing to exclude.\n\n" +
-                        "A discard can only reach the analysis through the run it is linked to — use \"Reconcile ↔ runs...\" first.",
+                        "No discarded cell in this run is reconciled to an MS run, so there is nothing to exclude.\n\n" +
+                        "A discard can only reach the analysis through the run it is linked to: use \"Reconcile ↔ runs...\" first.",
                         "Apply discards", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -740,7 +740,7 @@ namespace SCPBrowser.Controls
                 int fresh = toExclude.Count(id => !already.Contains(id));
 
                 if (MessageBox.Show(
-                        $"Exclude {toExclude.Count} DIA-NN run(s) linked to cells you discarded?\n\n" +
+                        $"Exclude {toExclude.Count} MS run(s) linked to cells you discarded?\n\n" +
                         $"{fresh} would be newly excluded ({toExclude.Count - fresh} already excluded).\n\n" +
                         "Keep/discard is recorded as an annotation only; excluding the run is what actually removes it " +
                         "from the analysis and the PLP export. You can undo this from the excluded-runs grid, and the " +

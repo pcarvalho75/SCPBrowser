@@ -135,13 +135,13 @@ namespace SCPBrowser
             if (_raws.Count == 0)
             {
                 // Nothing to link to: the plate exists but its DIA-NN report has not been imported yet.
-                InfoText.Text = $"Plate \"{run.PlateName}\" has no DIA-NN runs yet - import its report before reconciling ({_cells.Count} cells waiting).";
+                InfoText.Text = $"Plate \"{run.PlateName}\" has no MS runs yet: import its search results before reconciling ({_cells.Count} cells waiting).";
                 SetActionsEnabled(false);
                 return;
             }
 
             SetActionsEnabled(true);
-            InfoText.Text = $"{_cells.Count} cells · {_raws.Count} raw files on plate \"{run.PlateName}\"";
+            InfoText.Text = $"{_cells.Count} cells · {_raws.Count} MS runs on plate \"{run.PlateName}\"";
         }
 
         private void SetActionsEnabled(bool enabled)

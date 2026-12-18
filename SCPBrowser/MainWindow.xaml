@@ -96,7 +96,7 @@
                           x:Name="ReconcileCellsMenuItem"
                           Click="ReconcileCells_Click"
                           IsEnabled="False"
-                          ToolTip="Match isolated cells to DIA-NN raw files"/>
+                          ToolTip="Match isolated cells to their MS runs"/>
                 <Separator/>
                 <MenuItem Header="_Evaluate Classifier..."
                           x:Name="EvaluateClassifierMenuItem"
@@ -167,7 +167,7 @@
                                FontSize="11"
                                Foreground="#475569"
                                TextTrimming="CharacterEllipsis"
-                               ToolTip="What this project contains. These are project totals — they are not affected by the plate filter or the protein-count cutoff."/>
+                               ToolTip="What this project contains. These are project totals: they are not affected by the plate filter or the protein-count cutoff."/>
                 </Border>
             </StackPanel>
 

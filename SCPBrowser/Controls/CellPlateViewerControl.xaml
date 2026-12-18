@@ -22,7 +22,7 @@
                       SelectionChanged="RunCombo_SelectionChanged"/>
             <Button x:Name="ReconcileButton" Content="Reconcile ↔ runs..." Margin="12,0,0,0" Padding="10,4"
                     Click="ReconcileButton_Click"
-                    ToolTip="Match these cells to DIA-NN raw files"/>
+                    ToolTip="Match these cells to their MS runs"/>
             <Button x:Name="ReanalyzeButton" Content="↻ Reanalyze" Margin="6,0,0,0" Padding="10,4"
                     Click="ReanalyzeButton_Click"
                     ToolTip="Reset this run's automatic doublet flags and re-run image-based doublet detection (your keep/discard decisions are kept)"/>
@@ -41,7 +41,7 @@
             <TextBlock x:Name="ReviewCountText" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#92400e" FontWeight="SemiBold"/>
             <Button x:Name="ApplyDiscardsButton" Content="Apply discards ▸ exclusions" Margin="10,0,0,0" Padding="8,2" IsEnabled="False"
                     Click="ApplyDiscardsButton_Click"
-                    ToolTip="Keep/discard is recorded as an annotation only. This turns the discarded cells that are linked to a DIA-NN run into run exclusions — the mechanism that actually removes them from the UMAP, the classification and the PLP export. Undoable from the excluded-runs grid."/>
+                    ToolTip="Keep/discard is recorded as an annotation only. This turns the discarded cells that are linked to an MS run into run exclusions, the mechanism that actually removes them from the UMAP, the classification and the PLP export. Undoable from the excluded-runs grid."/>
             <TextBlock x:Name="InfoText" VerticalAlignment="Center" Margin="16,0,0,0" Foreground="#64748b"/>
         </DockPanel>
 
@@ -145,9 +145,9 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="FlagBtn" Content="⚑ Flag" Click="FlagBtn_Click" Padding="9,3" ToolTip="Mark this cell as needing review (F)"/>
                                     <Button x:Name="KeepBtn" Content="✓ Keep" Click="KeepBtn_Click" Padding="9,3" Margin="6,0,0,0"
-                                            Background="#16a34a" Foreground="White" BorderThickness="0" ToolTip="Reviewed — keep this cell (K)"/>
+                                            Background="#16a34a" Foreground="White" BorderThickness="0" ToolTip="Reviewed: keep this cell (K)"/>
                                     <Button x:Name="DiscardBtn" Content="✗ Discard" Click="DiscardBtn_Click" Padding="9,3" Margin="6,0,0,0"
-                                            Background="#dc2626" Foreground="White" BorderThickness="0" ToolTip="Reviewed — discard this cell (D)"/>
+                                            Background="#dc2626" Foreground="White" BorderThickness="0" ToolTip="Reviewed: discard this cell (D)"/>
                                     <Button x:Name="ClearReviewBtn" Content="Clear" Click="ClearReviewBtn_Click" Padding="9,3" Margin="6,0,0,0" ToolTip="Clear the disposition (Backspace)"/>
                                 </StackPanel>
                                 <TextBlock Text="Note (optional)" Foreground="#64748b" FontSize="10" Margin="0,8,0,2"/>
@@ -157,7 +157,7 @@
                                 <!-- State the truth in the UI, not just in a code comment: review_status is an annotation
                                      until it is turned into a run exclusion. -->
                                 <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Foreground="#92400e" FontSize="10"
-                                           Text="These decisions are recorded as annotations. On their own they do not filter the UMAP, the classification or the PLP export — use &quot;Apply discards ▸ exclusions&quot; in the toolbar to turn the discarded cells' runs into run exclusions."/>
+                                           Text="These decisions are recorded as annotations. On their own they do not filter the UMAP, the classification or the PLP export: use &quot;Apply discards ▸ exclusions&quot; in the toolbar to turn the discarded cells' runs into run exclusions."/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

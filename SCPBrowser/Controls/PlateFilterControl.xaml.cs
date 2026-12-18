@@ -441,14 +441,6 @@ namespace SCPBrowser
             SetAll(true);
         }
 
-        /// <summary>
-        /// Deselects all plates
-        /// </summary>
-        public void DeselectAll()
-        {
-            SetAll(false);
-        }
-
         private void SetAll(bool selected)
         {
             _isInitializing = true;

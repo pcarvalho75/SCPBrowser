@@ -80,15 +80,6 @@ namespace SCPBrowser
         /// </summary>
         public HashSet<string> GetExcludedCellTypes() => new HashSet<string>(_excludedCellTypes);
 
-        /// <summary>
-        /// Sets excluded cell types (called when loading from database)
-        /// </summary>
-        public void SetExcludedCellTypes(HashSet<string> excluded)
-        {
-            _excludedCellTypes = excluded ?? new HashSet<string>();
-            MarkIncluded(CellTypeListBox.ItemsSource as IEnumerable<CellTypeMetadata>);
-        }
-
         /// <summary>Whether the key markers adjust the scores of the next classification.</summary>
         public bool ApplyKeyMarkers => _applyKeyMarkers;
 
@@ -240,20 +231,6 @@ namespace SCPBrowser
                     textBox.Text = current.ToString("F2");
                 }
             }
-        }
-
-        /// <summary>
-        /// Handles PreviewMouseDown on prior weight TextBox to steal focus from ListBox
-        /// </summary>
-        private void PriorWeight_PreviewMouseDown(object sender, MouseButtonEventArgs e)
-        {
-            if (sender is TextBox textBox && !textBox.IsFocused)
-            {
-                textBox.Focus();
-                textBox.SelectAll();
-                e.Handled = true;
-            }
-            // If already focused, let the click through normally for caret positioning
         }
 
         /// <summary>

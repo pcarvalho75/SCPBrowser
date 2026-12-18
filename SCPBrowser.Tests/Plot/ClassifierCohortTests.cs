@@ -89,7 +89,7 @@ public sealed class ClassifierCohortTests : IDisposable
                 mainTab = ProjectWindow.Field<MainControl>(window, "MainControlTab").GetCurrentData()?.RawFileNames.ToList();
 
                 // The benchmark's input, as Evaluate Classifier hands it to its dialog.
-                var input = ((ProteomicsData?, string?))typeof(MainWindow).GetMethod("EvaluationInput", Private)!.Invoke(window, null)!;
+                var input = await (Task<(ProteomicsData?, string?)>)typeof(MainWindow).GetMethod("EvaluationInputAsync", Private)!.Invoke(window, null)!;
                 benchmark = input.Item1?.RawFileNames.ToList();
                 benchmarkName = input.Item2;
 

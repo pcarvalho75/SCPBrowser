@@ -1790,7 +1790,7 @@ namespace SCPBrowser
         /// </summary>
         private async void EvaluateClassifier_Click(object sender, RoutedEventArgs e)
         {
-            var (data, datasetName) = EvaluationInput();
+            var (data, datasetName) = await EvaluationInputAsync();
             if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
             {
                 MessageBox.Show(
@@ -1829,12 +1829,13 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The data the classifier benchmark and the confidence map run on, and the name their reports carry. The cells
-        /// are those the filters keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the
-        /// Explorer's embedding; the proteins are all those the classifier sees, so the analysis data is cut to those
+        /// The cells the classifier benchmark and the confidence map run on, and the name their reports carry, with every
+        /// protein group of the analysis data. The cells are those the filters keep (plates, protein-group range,
+        /// contaminant ratio, runs excluded by hand), as in the Explorer's embedding, so the analysis data is cut to those
         /// runs. The main tab's own copy ignored every filter but the plates, so moving a cutoff did not change either.
+        /// What they classify is <see cref="EvaluationInputAsync"/>: these cells without the contaminants.
         /// </summary>
-        private (ProteomicsData? Data, string? DatasetName) EvaluationInput()
+        private (ProteomicsData? Data, string? DatasetName) EvaluationCohort()
         {
             var filtered = _dataFilterService?.FilteredData;
             var analysis = MainControlTab?.AnalysisData ?? MainControlTab?.GetCurrentData();
@@ -1859,16 +1860,28 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The confidence map of the cells the classifier benchmark runs on (<see cref="EvaluationInput"/>), scored with
+        /// The input the classifier benchmark and the confidence map classify, and the name their reports carry: the cells
+        /// of <see cref="EvaluationCohort"/> without the protein groups the project marks as contaminants, the input live
+        /// classification reads too, so every classifier reads one input. Null data when no data is loaded. The cells and
+        /// the name are taken together, before the contaminants are read, so the name describes those cells.
+        /// </summary>
+        private async Task<(ProteomicsData? Data, string? DatasetName)> EvaluationInputAsync()
+        {
+            var (data, name) = EvaluationCohort();
+            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return (data, name);
+            var contaminants = await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync();
+            return (CellTypeClassificationManager.WithoutProteinGroups(data, contaminants), name);
+        }
+
+        /// <summary>
+        /// The confidence map of the cells the classifier benchmark runs on (<see cref="EvaluationInputAsync"/>), scored with
         /// the project's classifier and classification settings, and the name its report carries; null when no data is
         /// loaded. The map once took the main tab's copy, which ignored every filter but the plates, so runs below the
         /// protein cutoff, above the contaminant ratio or excluded by hand built its reference.
         /// </summary>
         private async Task<(Services.ConfidenceMapBuilder.Result Result, string? DatasetName)?> BuildConfidenceMapAsync()
         {
-            // Named before the data is read, with no wait between them, so the name describes those cells.
-            string datasetName = EvaluationCohortName();
-            var data = await ConfidenceMapDataAsync();
+            var (data, datasetName) = await EvaluationInputAsync();
             if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
                 return null;
 
@@ -1885,18 +1898,6 @@ namespace SCPBrowser
             var result = await System.Threading.Tasks.Task.Run(() =>
                 Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
             return (result, datasetName);
-        }
-
-        /// <summary>
-        /// The data the confidence map classifies: the cells of <see cref="EvaluationInput"/> without the protein groups
-        /// the project marks as contaminants, the input both classifiers read. Null without data.
-        /// </summary>
-        private async Task<ProteomicsData?> ConfidenceMapDataAsync()
-        {
-            var data = EvaluationInput().Data;
-            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return data;
-            return CellTypeClassificationManager.WithoutProteinGroups(data,
-                await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync());
         }
 
         /// <summary>

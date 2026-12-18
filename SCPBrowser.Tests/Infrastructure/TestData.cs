@@ -55,13 +55,57 @@ public static class TestData
         return path;
     }
 
-    /// <summary>A new empty folder under the system temp folder, for copies and outputs of one test.</summary>
+    /// <summary>Set to 1 to keep the scratch folders of a run, for a look at what a failed test left.</summary>
+    public const string KeepScratchVariable = "SCPBROWSER_KEEP_SCRATCH";
+
+    // Every scratch folder of this test process sits under one folder, removed when the process exits, so a run leaves
+    // none behind however its tests end.
+    private static readonly Lazy<string> RunScratchRoot = new(() =>
+    {
+        string root = Path.Combine(Path.GetTempPath(), "SCPBrowser.Tests", $"run-{Environment.ProcessId}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => DeleteScratch(root);
+        return root;
+    }, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>The folder this test process puts its scratch folders in; removed when the process exits.</summary>
+    public static string ScratchRoot => RunScratchRoot.Value;
+
+    /// <summary>
+    /// A new empty folder for copies and outputs of one test, under <see cref="ScratchRoot"/>: it is removed when the
+    /// test process exits. A test that writes much should use <see cref="Scratch"/>, which removes it at once.
+    /// </summary>
     public static string NewScratchFolder(string label)
     {
-        string path = Path.Combine(Path.GetTempPath(), "SCPBrowser.Tests", $"{label}-{Guid.NewGuid():N}");
+        string path = Path.Combine(ScratchRoot, $"{label}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(path);
         return path;
     }
+
+    /// <summary>A new empty scratch folder that is removed when the result is disposed.</summary>
+    public static ScratchFolder Scratch(string label) => new(NewScratchFolder(label));
+
+    /// <summary>
+    /// Removes a scratch folder and what is in it, after closing the pooled SQLite connections that may hold a project
+    /// in it open; kept when <see cref="KeepScratchVariable"/> is 1. A file another process still holds is left.
+    /// </summary>
+    public static void DeleteScratch(string path)
+    {
+        if (Environment.GetEnvironmentVariable(KeepScratchVariable) == "1" || !Directory.Exists(path))
+            return;
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try { Directory.Delete(path, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}
+
+/// <summary>A scratch folder of one test (<see cref="TestData.Scratch"/>), removed with what it holds when disposed.</summary>
+public sealed class ScratchFolder(string path) : IDisposable
+{
+    public string Path { get; } = path;
+
+    public void Dispose() => TestData.DeleteScratch(Path);
 }
 
 /// <summary>

@@ -84,7 +84,12 @@ namespace SCPBrowser.Services
             public Regime Regime { get; init; }
             public int Predictions { get; init; }
             public int Correct { get; init; }
+            /// <summary>Attempted predictions that got no call; <see cref="AccuracyPercent"/> leaves them out.</summary>
+            public int Unclassified { get; init; }
+            /// <summary>Accuracy among the predictions with a call.</summary>
             public double AccuracyPercent => Predictions > 0 ? 100.0 * Correct / Predictions : double.NaN;
+            /// <summary>Accuracy over every attempted prediction, calls or not.</summary>
+            public double AccuracyOverEligiblePercent => Predictions + Unclassified > 0 ? 100.0 * Correct / (Predictions + Unclassified) : double.NaN;
 
             /// <summary>
             /// Standard error of the accuracy, in points: over the draws for a k-cell regime and over the cut draws for
@@ -179,6 +184,7 @@ namespace SCPBrowser.Services
         {
             var predictions = new List<CellPrediction>();
             var passes = new List<List<CellPrediction>>();   // the predictions of each random cut draw
+            int unclassified = 0;
             int cutDraws = regime.Cut == QueryCutMode.Random ? Math.Max(1, regime.CutDraws) : 1;
             for (int draw = 0; draw < cutDraws; draw++)
             {
@@ -193,6 +199,7 @@ namespace SCPBrowser.Services
                 var pass = regime.ReferenceCellsPerClass.HasValue ? report.PerCell : report.LoocvPerCell;
                 predictions.AddRange(pass);
                 passes.Add(pass);
+                unclassified += (regime.ReferenceCellsPerClass.HasValue ? report.Unclassified : report.LoocvUnclassified).Count;
             }
 
             Row MakeRow(int? channel)
@@ -206,7 +213,7 @@ namespace SCPBrowser.Services
                     : null;
                 return new Row
                 {
-                    Scorer = scorer, Channel = channel, Regime = regime, Predictions = predictions.Count,
+                    Scorer = scorer, Channel = channel, Regime = regime, Predictions = predictions.Count, Unclassified = unclassified,
                     Correct = predictions.Count(right),
                     StandardErrorPoints = groups != null ? SpreadError(groups.Select(g => g.Count == 0 ? double.NaN : 100.0 * g.Count(right) / g.Count))
                                                          : BinomialError(predictions.Count(right), predictions.Count)
@@ -280,16 +287,14 @@ namespace SCPBrowser.Services
         /// <summary>Writes the rows as one CSV (invariant numbers): scorer, regime, the regime's settings, counts, accuracy, the review's value.</summary>
         public static void WriteCsv(IEnumerable<Row> rows, string path)
         {
-            static string Q(string s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
-
             var sb = new StringBuilder();
-            sb.AppendLine("scorer,regime,reference_cells_per_class,draws,query_cut,query_fraction,cut_draws,predictions,correct,accuracy_percent,standard_error_points,review_percent,difference_points");
+            sb.AppendLine("scorer,regime,reference_cells_per_class,draws,query_cut,query_fraction,cut_draws,predictions,correct,unclassified,accuracy_percent,accuracy_over_eligible_percent,standard_error_points,review_percent,difference_points");
             foreach (var r in rows)
             {
                 // Rounded first, and + 0.0 turns a negative zero into "0.0".
                 double? difference = r.ReviewPercent.HasValue ? Math.Round(r.AccuracyPercent - r.ReviewPercent.Value, 1) + 0.0 : null;
-                sb.Append(Q(r.ScorerName)).Append(',')
-                  .Append(Q(r.Regime.Name)).Append(',')
+                sb.Append(TextEscape.CsvField(r.ScorerName)).Append(',')
+                  .Append(TextEscape.CsvField(r.Regime.Name)).Append(',')
                   .Append(r.Regime.ReferenceCellsPerClass?.ToString(CultureInfo.InvariantCulture) ?? "all but the scored cell").Append(',')
                   .Append(r.Regime.ReferenceCellsPerClass.HasValue ? r.Regime.Draws.ToString(CultureInfo.InvariantCulture) : "").Append(',')
                   .Append(r.Regime.Cut.ToString().ToLowerInvariant()).Append(',')
@@ -297,7 +302,9 @@ namespace SCPBrowser.Services
                   .Append(r.Regime.Cut == QueryCutMode.Random ? r.Regime.CutDraws.ToString(CultureInfo.InvariantCulture) : "").Append(',')
                   .Append(r.Predictions.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(r.Correct.ToString(CultureInfo.InvariantCulture)).Append(',')
+                  .Append(r.Unclassified.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(Number(r.AccuracyPercent)).Append(',')
+                  .Append(Number(r.AccuracyOverEligiblePercent)).Append(',')
                   .Append(Number(r.StandardErrorPoints, "0.00")).Append(',')
                   .Append(Number(r.ReviewPercent)).Append(',')
                   .Append(Number(difference)).AppendLine();
@@ -311,7 +318,6 @@ namespace SCPBrowser.Services
         /// </summary>
         public static void WriteHtml(IReadOnlyList<Row> rows, IReadOnlyList<OpenSetRow> openSet, string path, string subtitle)
         {
-            static string E(string s) => WebUtility.HtmlEncode(s ?? "");
             var regimes = rows.Select(r => r.Regime.Name).Distinct().ToList();
             var regimeOf = rows.GroupBy(r => r.Regime.Name).ToDictionary(g => g.Key, g => g.First().Regime);
             var names = rows.Select(r => r.ScorerName).Distinct().ToList();
@@ -323,7 +329,7 @@ namespace SCPBrowser.Services
             sb.AppendLine("th{background:#f1f5f9;vertical-align:bottom}td.n{text-align:right;font-variant-numeric:tabular-nums}td.s{white-space:nowrap}");
             sb.AppendLine(".r{display:block;color:#64748b;font-size:11px}tr.main td{font-weight:600}</style></head><body>");
             sb.AppendLine("<h1>Classifier benchmark</h1>");
-            sb.Append("<p>").Append(E(subtitle)).AppendLine("</p>");
+            sb.Append("<p>").Append(TextEscape.Markup(subtitle)).AppendLine("</p>");
             sb.AppendLine("<p>Accuracy in percent of the predictions of each regime, with its standard error after the &plusmn; (over the draws for the k-cell regimes and the random cut; binomial over the scored cells for leave-one-out). Under a number, in grey: the value the review measured with its Python port, where it measured one. Channel rows use the same predictions as their scorer: the class with the best value of that channel alone.</p>");
 
             sb.Append("<table><tr><th>Scorer</th>");
@@ -332,13 +338,13 @@ namespace SCPBrowser.Services
                 var r = regimeOf[regime];
                 string detail = r.ReferenceCellsPerClass.HasValue ? $"{r.Draws} draws" : "leave-one-out";
                 if (r.Cut == QueryCutMode.Random) detail += $", {r.CutDraws} cuts per cell";
-                sb.Append("<th>").Append(E(regime)).Append("<span class=\"r\">").Append(E(detail)).Append("</span></th>");
+                sb.Append("<th>").Append(TextEscape.Markup(regime)).Append("<span class=\"r\">").Append(TextEscape.Markup(detail)).Append("</span></th>");
             }
             sb.AppendLine("</tr>");
             foreach (var name in names)
             {
                 bool main = rows.First(r => r.ScorerName == name).Channel == null;
-                sb.Append(main ? "<tr class=\"main\">" : "<tr>").Append("<td class=\"s\">").Append(E(name)).Append("</td>");
+                sb.Append(main ? "<tr class=\"main\">" : "<tr>").Append("<td class=\"s\">").Append(TextEscape.Markup(name)).Append("</td>");
                 foreach (var regime in regimes)
                 {
                     var row = rows.FirstOrDefault(r => r.ScorerName == name && r.Regime.Name == regime);
@@ -348,6 +354,8 @@ namespace SCPBrowser.Services
                         sb.Append(Number(row.AccuracyPercent));
                         if (!double.IsNaN(row.StandardErrorPoints)) sb.Append(" &plusmn; ").Append(Number(row.StandardErrorPoints, "0.0"));
                         if (row.ReviewPercent.HasValue) sb.Append("<span class=\"r\">").Append(Number(row.ReviewPercent)).Append("</span>");
+                        if (row.Unclassified > 0) sb.Append("<span class=\"r\">").Append(row.Unclassified).Append(" with no call; ")
+                                                    .Append(Number(row.AccuracyOverEligiblePercent)).Append(" over every cell</span>");
                     }
                     sb.Append("</td>");
                 }
@@ -372,10 +380,10 @@ namespace SCPBrowser.Services
                 foreach (var o in openSet)
                 {
                     var r = o.Result;
-                    sb.Append("<tr><td class=\"s\">").Append(E(o.Scorer.ToString())).Append("</td><td>").Append(E(r.LeftOut)).Append("</td><td class=\"n\">").Append(r.Cells)
-                      .Append("</td><td>").Append(E(string.Join(", ", r.CalledAs.Select(kv => $"{kv.Key} {kv.Value}"))));
+                    sb.Append("<tr><td class=\"s\">").Append(TextEscape.Markup(o.Scorer.ToString())).Append("</td><td>").Append(TextEscape.Markup(r.LeftOut)).Append("</td><td class=\"n\">").Append(r.Cells)
+                      .Append("</td><td>").Append(TextEscape.Markup(string.Join(", ", r.CalledAs.Select(kv => $"{kv.Key} {kv.Value}"))));
                     if (namesMeasure)
-                        sb.Append("</td><td>").Append(E(ClassifierEvaluationService.Phrase(r.Measure)));
+                        sb.Append("</td><td>").Append(TextEscape.Markup(ClassifierEvaluationService.Phrase(r.Measure)));
                     sb.Append("</td><td class=\"n\">").Append(Number(r.MedianConfidence, "0.00"))
                       .Append("</td><td class=\"n\">").Append(r.Measure == ConfidenceMeasure.Probability ? Number(r.ShareAbove09 * 100, "0") + "%" : "")
                       .Append("</td><td class=\"n\">").Append(Number(r.AurocByConfidence, "0.00"))

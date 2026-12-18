@@ -958,20 +958,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Deletes all classifications from database and clears cache
-        /// </summary>
-        /// <summary>
-        /// Deletes all classifications from database and clears cache
-        /// </summary>
-        public async Task DeleteAllClassificationsAsync(string projectDatabasePath)
-        {
-            var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
-            await cellTypeService.DeleteAllCellTypeClassificationsAsync();
-            ClearCache();
-
-        }
-
-        /// <summary>
         /// Exports detailed classification diagnostics to a TSV file for analysis
         /// </summary>
         /// <param name="projectDatabasePath">The project the predictions and data are of; when given, the loaded reference
@@ -1089,18 +1075,19 @@ namespace SCPBrowser
                 {
                     runName,
                     result.TopCellType ?? "Unknown",
-                    result.Confidence.ToString("F4", CultureInfo.InvariantCulture),
+                    // A Profile call with no runner-up has no margin, so its confidence, which holds the margin, is blank too.
+                    ClassifierMethods.HasNoMargin(result) ? "" : result.Confidence.ToString("F4", CultureInfo.InvariantCulture),
                     // What the confidence is depends on the method: a probability, or the Profile decision margin.
                     result.ScorerMethod ?? "",
                     // The Profile method's raw decision margin (blank for the others), and the class it separates the call
                     // from with that class's score, so both raw values stand beside the margin.
-                    // A call with fewer than two scored classes has no runner-up, so no margin was measured: blank, not the
-                    // 0 the classifier stores for it.
-                    double.IsNaN(result.DecisionMargin) || (result.DecisionMargin == 0 && (result.Scores?.Count ?? 0) < 2)
+                    // A call with fewer than two scored classes has no runner-up, so no margin was measured: blank.
+                    double.IsNaN(result.DecisionMargin) || ClassifierMethods.HasNoMargin(result)
                         ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
-                    // The margin's percentile on the reference's own scale (blank without one), and the class the cell
-                    // resembles most, which an outcome label (Unassigned, Undetermined) does not name.
-                    double.IsNaN(result.MarginPercentile) ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),
+                    // The margin's percentile on the reference's own scale (blank without one, and blank when the call
+                    // has no margin), and the class the cell resembles most, which an outcome label does not name.
+                    ClassifierMethods.HasNoMargin(result) || double.IsNaN(result.MarginPercentile)
+                        ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),
                     // "yes" when the not-in-reference rank flags the cell, whether it is shown marked or as Unassigned.
                     ConfidenceThresholdView.IsMarked(result) ? "yes" : "",
                     ClassifierMethods.BestClass(result).Class ?? "",

@@ -1,5 +1,4 @@
 using PCANipals;
-using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using System;
@@ -55,8 +54,6 @@ namespace SCPBrowser
         public bool UseCellTypeColoring { get; set; } = false;
         public Dictionary<string, CellTypePredictionResult>? CellTypePredictions { get; set; }
         public Dictionary<string, Color>? CellTypeColorMap { get; set; }
-        public Dictionary<string, RunGoEnrichmentResult>? GoEnrichmentResults { get; set; }
-        public Dictionary<string, Color>? GoTermColorMap { get; set; }
 
         public bool UseBioConditionColoring { get; set; } = false;
         public Dictionary<string, string>? BioConditionPerFile { get; set; }
@@ -873,7 +870,35 @@ namespace SCPBrowser
             /// <summary>Cells the HVP ranking of the stored embedding was computed on; 0 without the HVP filter.</summary>
             public int HvpRankedOnCells => _embedding?.HvpRankedOnCells ?? 0;
 
-                    private void DrawUmapChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
+        private void DrawUmapChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
+        {
+            var umap1 = new List<double>();
+            var umap2 = new List<double>();
+            for (int i = 0; i < rawFiles.Count; i++)
+            {
+                umap1.Add(StoredUmap[i][0]);
+                umap2.Add(StoredUmap[i][1]);
+            }
+
+            DrawEmbeddingChart(data, options, rawFiles, canvasWidth, canvasHeight, umap1, umap2,
+                new EmbeddingAxisLabel("UMAP 1", null, 25), new EmbeddingAxisLabel("UMAP 2", null, 25));
+        }
+
+        /// <summary>
+        /// A label of an embedding chart's axis: the text on screen, the text an export writes in its place (null: the
+        /// screen text), and how far the label is set back from the middle of its axis so that it sits centred.
+        /// </summary>
+        private readonly record struct EmbeddingAxisLabel(string Text, string ExportText, double CentreOffset);
+
+        /// <summary>
+        /// Draws a PCA or UMAP view: the two axes on fixed margins, their labels, and one point per run of
+        /// <paramref name="rawFiles"/> at (<paramref name="xs"/>[i], <paramref name="ys"/>[i]), on the coordinates' range
+        /// padded by a tenth on each side. A range under 0.001 is taken as 1, so that coordinates that barely differ are
+        /// drawn on a line across the middle, not spread over the whole axis by rounding noise.
+        /// </summary>
+        private void DrawEmbeddingChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles,
+            double canvasWidth, double canvasHeight, IReadOnlyList<double> xs, IReadOnlyList<double> ys,
+            EmbeddingAxisLabel xAxisLabel, EmbeddingAxisLabel yAxisLabel)
         {
             const double MarginLeft = 60;
             const double MarginRight = 20;
@@ -883,32 +908,22 @@ namespace SCPBrowser
             double plotWidth = canvasWidth - MarginLeft - MarginRight;
             double plotHeight = canvasHeight - MarginTop - MarginBottom;
 
-            // Get UMAP coordinates
-            var umap1 = new List<double>();
-            var umap2 = new List<double>();
-
-            for (int i = 0; i < rawFiles.Count; i++)
-            {
-                umap1.Add(StoredUmap[i][0]);
-                umap2.Add(StoredUmap[i][1]);
-            }
-
             // Calculate ranges with padding
-            double umap1Min = umap1.Min();
-            double umap1Max = umap1.Max();
-            double umap2Min = umap2.Min();
-            double umap2Max = umap2.Max();
+            double xMin = xs.Min();
+            double xMax = xs.Max();
+            double yMin = ys.Min();
+            double yMax = ys.Max();
 
-            double umap1Range = umap1Max - umap1Min;
-            double umap2Range = umap2Max - umap2Min;
+            double xRange = xMax - xMin;
+            double yRange = yMax - yMin;
 
-            if (umap1Range < 0.001) umap1Range = 1;
-            if (umap2Range < 0.001) umap2Range = 1;
+            if (xRange < 0.001) xRange = 1;
+            if (yRange < 0.001) yRange = 1;
 
-            umap1Min -= umap1Range * 0.1;
-            umap1Max += umap1Range * 0.1;
-            umap2Min -= umap2Range * 0.1;
-            umap2Max += umap2Range * 0.1;
+            xMin -= xRange * 0.1;
+            xMax += xRange * 0.1;
+            yMin -= yRange * 0.1;
+            yMax += yRange * 0.1;
 
             // Draw axes
             var axisColor = new SolidColorBrush(Color.FromRgb(100, 100, 100));
@@ -938,35 +953,39 @@ namespace SCPBrowser
             // Axis labels
             var xLabel = new TextBlock
             {
-                Text = "UMAP 1",
+                Text = xAxisLabel.Text,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(Colors.Black)
             };
-            Canvas.SetLeft(xLabel, MarginLeft + plotWidth / 2 - 25);
+            if (xAxisLabel.ExportText != null)
+                ExportLabel.Set(xLabel, xAxisLabel.ExportText, ExportLabel.LeftAligned);
+            Canvas.SetLeft(xLabel, MarginLeft + plotWidth / 2 - xAxisLabel.CentreOffset);
             Canvas.SetTop(xLabel, canvasHeight - 25);
             PlotCanvas.Children.Add(xLabel);
 
             var yLabel = new TextBlock
             {
-                Text = "UMAP 2",
+                Text = yAxisLabel.Text,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(Colors.Black),
                 RenderTransform = new RotateTransform(-90)
             };
+            if (yAxisLabel.ExportText != null)
+                ExportLabel.Set(yLabel, yAxisLabel.ExportText, ExportLabel.LeftAligned);
             Canvas.SetLeft(yLabel, 15);
-            Canvas.SetTop(yLabel, MarginTop + plotHeight / 2 + 25);
+            Canvas.SetTop(yLabel, MarginTop + plotHeight / 2 + yAxisLabel.CentreOffset);
             PlotCanvas.Children.Add(yLabel);
 
             // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
             // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
             // the frame line, leaving half the marker hanging outside it on the right and at the top.
-            var transform = new PlotTransform(umap1Min, umap1Max, umap2Min, umap2Max, logScale: false,
+            var transform = new PlotTransform(xMin, xMax, yMin, yMax, logScale: false,
                 MarginLeft, MarginRight, MarginTop, MarginBottom, inset: PointDiameter / 2.0 + 1, canvasWidth, canvasHeight);
             _viewTransform = transform;
 
-            _dataPoints = DrawPoints(rawFiles.Select((run, i) => new PlacedRun(run, umap1[i], umap2[i], transform.DataToScreen(umap1[i], umap2[i]))),
+            _dataPoints = DrawPoints(rawFiles.Select((run, i) => new PlacedRun(run, xs[i], ys[i], transform.DataToScreen(xs[i], ys[i]))),
                 PointView.Embedding, data, options, MaxContaminantRatio(rawFiles, data));
         }
 
@@ -1457,108 +1476,23 @@ namespace SCPBrowser
 
         private void DrawPcaChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
         {
-            const double MarginLeft = 60;
-            const double MarginRight = 20;
-            const double MarginTop = 20;
-            const double MarginBottom = 50;
-
-            double plotWidth = canvasWidth - MarginLeft - MarginRight;
-            double plotHeight = canvasHeight - MarginTop - MarginBottom;
-
-            // Get PC scores
             var pc1Scores = new List<double>();
             var pc2Scores = new List<double>();
-
             for (int i = 0; i < rawFiles.Count; i++)
             {
                 pc1Scores.Add(StoredPca.Scores[i, 0]);
                 pc2Scores.Add(StoredPca.Scores[i, 1]);
             }
 
-            // Calculate ranges with padding
-            double pc1Min = pc1Scores.Min();
-            double pc1Max = pc1Scores.Max();
-            double pc2Min = pc2Scores.Min();
-            double pc2Max = pc2Scores.Max();
+            // The axes carry the variance each component explains; an export writes it in invariant digits.
+            static EmbeddingAxisLabel Axis(string axis, double share) => new(
+                $"{axis} ({share:P1})",
+                axis + " (" + (share * 100).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + "%)",
+                40);
 
-            double pc1Range = pc1Max - pc1Min;
-            double pc2Range = pc2Max - pc2Min;
-
-            pc1Min -= pc1Range * 0.1;
-            pc1Max += pc1Range * 0.1;
-            pc2Min -= pc2Range * 0.1;
-            pc2Max += pc2Range * 0.1;
-
-            // Draw axes
-            var axisColor = new SolidColorBrush(Color.FromRgb(100, 100, 100));
-
-            // X axis
-            var xAxis = new Line
-            {
-                X1 = MarginLeft,
-                Y1 = canvasHeight - MarginBottom,
-                X2 = canvasWidth - MarginRight,
-                Y2 = canvasHeight - MarginBottom,
-                Stroke = axisColor,
-                StrokeThickness = 1
-            };
-            PlotCanvas.Children.Add(xAxis);
-
-            // Y axis
-            var yAxis = new Line
-            {
-                X1 = MarginLeft,
-                Y1 = MarginTop,
-                X2 = MarginLeft,
-                Y2 = canvasHeight - MarginBottom,
-                Stroke = axisColor,
-                StrokeThickness = 1
-            };
-            PlotCanvas.Children.Add(yAxis);
-
-            // Axis labels with variance explained
-            string pc1Label = $"PC1 ({StoredPca.VarianceExplained[0]:P1})";
-            string pc2Label = $"PC2 ({StoredPca.VarianceExplained[1]:P1})";
-            static string ExportedPercent(string axis, double share) =>
-                axis + " (" + (share * 100).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + "%)";
-
-            var xLabel = new TextBlock
-            {
-                Text = pc1Label,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Colors.Black)
-            };
-            ExportLabel.Set(xLabel, ExportedPercent("PC1", StoredPca.VarianceExplained[0]), ExportLabel.LeftAligned);
-            Canvas.SetLeft(xLabel, MarginLeft + plotWidth / 2 - 40);
-            Canvas.SetTop(xLabel, canvasHeight - 25);
-            PlotCanvas.Children.Add(xLabel);
-
-            var yLabel = new TextBlock
-            {
-                Text = pc2Label,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Colors.Black),
-                RenderTransform = new RotateTransform(-90)
-            };
-            ExportLabel.Set(yLabel, ExportedPercent("PC2", StoredPca.VarianceExplained[1]), ExportLabel.LeftAligned);
-            Canvas.SetLeft(yLabel, 15);
-            Canvas.SetTop(yLabel, MarginTop + plotHeight / 2 + 40);
-            PlotCanvas.Children.Add(yLabel);
-
-            // Inset the data area by half a marker so the extreme points sit fully INSIDE the axes frame.
-            // Mapping the data range onto the full rectangle puts the outermost marker's centre exactly on
-            // the frame line, leaving half the marker hanging outside it on the right and at the top.
-            var transform = new PlotTransform(pc1Min, pc1Max, pc2Min, pc2Max, logScale: false,
-                MarginLeft, MarginRight, MarginTop, MarginBottom, inset: PointDiameter / 2.0 + 1, canvasWidth, canvasHeight);
-            _viewTransform = transform;
-
-            _dataPoints = DrawPoints(rawFiles.Select((run, i) => new PlacedRun(run, pc1Scores[i], pc2Scores[i], transform.DataToScreen(pc1Scores[i], pc2Scores[i]))),
-                PointView.Embedding, data, options, MaxContaminantRatio(rawFiles, data));
+            DrawEmbeddingChart(data, options, rawFiles, canvasWidth, canvasHeight, pc1Scores, pc2Scores,
+                Axis("PC1", StoredPca.VarianceExplained[0]), Axis("PC2", StoredPca.VarianceExplained[1]));
         }
-
-
 
         /// <summary>
         /// Puts the lasso outline back on screen from its data coordinates, but only on the axes it was drawn on; on

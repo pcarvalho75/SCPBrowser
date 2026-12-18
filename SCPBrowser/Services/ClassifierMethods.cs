@@ -72,10 +72,12 @@ namespace SCPBrowser.Services
         /// True when the confidence threshold control applies to this result: for every method whose confidence is a
         /// probability (<see cref="ConfidenceThresholdApplies(string)"/>), and for a Profile result read on its reference's
         /// own scale, whose confidence is then the margin percentile of its call, between 0 and 1. A Profile result
-        /// without that scale keeps its raw decision margin, which the control does not measure.
+        /// without that scale keeps its raw decision margin, which the control does not measure. A call with no
+        /// runner-up has no margin, so a percentile stored from the old 0 does not put it on the scale.
         /// </summary>
         public static bool ConfidenceThresholdAppliesTo(CellTypePredictionResult result) =>
-            result != null && (ConfidenceThresholdApplies(result.ScorerMethod) || !double.IsNaN(result.MarginPercentile));
+            result != null && !HasNoMargin(result)
+            && (ConfidenceThresholdApplies(result.ScorerMethod) || !double.IsNaN(result.MarginPercentile));
 
         /// <summary>
         /// False for the Profile method, which applies no prior weights (a prior adjustment of a Profile result was never
@@ -116,10 +118,11 @@ namespace SCPBrowser.Services
 
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             double margin = double.IsNaN(result.DecisionMargin) ? result.Confidence : result.DecisionMargin;
-            string text = "decision margin " + margin.ToString("F3", inv);
+            string text = HasNoMargin(result) ? "no decision margin" : "decision margin " + margin.ToString("F3", inv);
             var (call, callScore) = Ranked(result, 0);
             // On the reference's own scale the confidence is the margin's percentile: said as such, before the raw margin.
-            if (!double.IsNaN(result.MarginPercentile))
+            // A call with no runner-up has no margin, so a percentile stored from the old 0 is not shown.
+            if (!HasNoMargin(result) && !double.IsNaN(result.MarginPercentile))
                 text = "margin percentile " + result.MarginPercentile.ToString("F3", inv)
                        + (call == null ? "" : " among the reference cells of " + call) + "; " + text;
             if (call == null) return text;
@@ -128,6 +131,18 @@ namespace SCPBrowser.Services
             return runnerUp == null
                 ? text + " (" + first + "; runner-up not available)"
                 : text + " (" + first + " against " + runnerUpScore.SpearmanCorrelation.ToString("F3", inv) + " " + runnerUp + ")";
+        }
+
+        /// <summary>
+        /// True for a Profile call with no runner-up (fewer than two classes could be scored): it has no decision margin.
+        /// The classifier stores none (NaN); a project classified before that stored 0, and a row saved before the margin
+        /// had its own field kept it in the confidence. Every reader shows such a margin blank, never as 0.
+        /// </summary>
+        public static bool HasNoMargin(CellTypePredictionResult result)
+        {
+            if (result == null || ConfidenceThresholdApplies(result.ScorerMethod)) return false;
+            double margin = double.IsNaN(result.DecisionMargin) ? result.Confidence : result.DecisionMargin;
+            return (result.Scores?.Count ?? 0) < 2 && (double.IsNaN(margin) || margin == 0);
         }
 
         /// <summary>
@@ -176,7 +191,8 @@ namespace SCPBrowser.Services
     /// score and the Spearman value; a class that could not be scored is left out rather than shown with a made-up
     /// value. <see cref="CellTypePredictionResult.DecisionMargin"/>, and for now <see cref="CellTypePredictionResult.Confidence"/>,
     /// is the raw decision margin: how far the decision value is from turning the call over (the profile margin plus the
-    /// second look), zero when only one class could be scored. Prior weights are not applied to this method.
+    /// second look), none (NaN) when only one class could be scored, as there is no runner-up to measure it against.
+    /// Prior weights are not applied to this method.
     /// </summary>
     public sealed class ProfileMethodClassifier : IClassifier
     {
@@ -304,7 +320,7 @@ namespace SCPBrowser.Services
 
             result.TopCellType = call;
             result.TopScore = result.Scores[call];
-            result.DecisionMargin = look == null ? 0.0 : Math.Abs(look.DecisionValue);
+            result.DecisionMargin = look == null ? double.NaN : Math.Abs(look.DecisionValue);
             result.Confidence = result.DecisionMargin;
             return look;
         }

@@ -110,8 +110,9 @@ namespace SCPBrowser.Services
                     Predicted = pred.TopCellType,
                     Scores = scores,
                     // The Profile method's margin is its decision margin (the call's lead after the key markers), which
-                    // is what its call rests on; the other methods' is the gap between their two highest probabilities.
-                    Margin = profile ? pred.Confidence
+                    // is what its call rests on, and none for a call with no runner-up; the other methods' is the gap
+                    // between their two highest probabilities.
+                    Margin = profile ? (ClassifierMethods.HasNoMargin(pred) ? double.NaN : pred.Confidence)
                            : top2.Length >= 2 ? top2[0] - top2[1] : (top2.Length == 1 ? top2[0] : 0)
                 });
             }
@@ -130,7 +131,9 @@ namespace SCPBrowser.Services
             double low = profile && finite.Count > 0 ? finite.Min() : 0.0;
             double high = profile && finite.Count > 0 ? finite.Max() : 1.0;
             if (!(high > low)) high = low + 1e-6;
-            double marginTop = profile ? Math.Ceiling(Math.Max(1e-6, rows.Count > 0 ? rows.Max(x => x.Margin) : 0) * 100) / 100 : 1.0;
+            // The axis reaches the largest margin a call has; a call with no margin (no runner-up) does not set it.
+            var margins = rows.Select(x => x.Margin).Where(m => !double.IsNaN(m)).ToList();
+            double marginTop = profile ? Math.Ceiling(Math.Max(1e-6, margins.Count > 0 ? margins.Max() : 0) * 100) / 100 : 1.0;
 
             return new Result
             {
@@ -228,7 +231,7 @@ namespace SCPBrowser.Services
             var sb = new StringBuilder();
             sb.Append($@"<!doctype html><html lang=""en""><head><meta charset=""utf-8"">
 <meta name=""viewport"" content=""width=device-width, initial-scale=1"">
-<title>Classification confidence — {Esc(datasetName ?? "SCPBrowser")}</title>
+<title>Classification confidence — {TextEscape.Markup(datasetName ?? "SCPBrowser")}</title>
 <style>
  /* Fixed white-background light theme — these figures are exported for white-page manuscripts. */
  :root {{ color-scheme: light; --surface:#ffffff; --plane:#ffffff; --ink:#111111; --ink2:#444444; --muted:#6b6b6b; --rule:#dcdcdc; }}
@@ -243,7 +246,7 @@ namespace SCPBrowser.Services
  text {{ font-family:inherit; }}
 </style></head><body><div class=""wrap"">
 <h1>Classification confidence</h1>
-<p class=""sub"">{Esc(datasetName ?? "")}{(datasetName == null ? "" : " · ")}{r.Rows.Count} cells · {r.Classes.Count} classes · {Esc(r.ScorerLabel)}</p>
+<p class=""sub"">{TextEscape.Markup(datasetName ?? "")}{(datasetName == null ? "" : " · ")}{r.Rows.Count} cells · {r.Classes.Count} classes · {TextEscape.Markup(r.ScorerLabel)}</p>
 
 <div class=""note""><strong>What this shows.</strong> {(r.ScoresAreProbabilities ? "Relative assignment scores (softmax-normalised across classes), <em>not</em> calibrated probabilities." : "The Spearman correlation of each cell with each class profile, not a probability; a class the cell could not be scored against is hatched.")} Each cell is scored against per-class references built from the loaded dataset: a display of the
 classification on its own reference, <strong>distinct from held-out accuracy</strong> (which comes from the cross-validated benchmark).
@@ -271,7 +274,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
             // the scorer label, and the caveat + a legend as <text>/<rect> above and below the heatmap.
             int extraTop = 46, extraBottom = 30;
             string title =
-                $@"<text x=""14"" y=""20"" font-size=""14"" font-weight=""700"" fill=""#111111"">Classification confidence — {Esc(r.ScorerLabel)}</text>" +
+                $@"<text x=""14"" y=""20"" font-size=""14"" font-weight=""700"" fill=""#111111"">Classification confidence — {TextEscape.Markup(r.ScorerLabel)}</text>" +
                 $@"<text x=""14"" y=""37"" font-size=""11"" fill=""#444444"">Colour = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation (hatched: not scored)")} on the full-dataset reference (a display, NOT held-out accuracy). Red ticks = cells misclassified out-of-sample (held-out cross-validation).</text>";
             string legend =
                 $@"<rect x=""14"" y=""{h + extraTop + 6}"" width=""9"" height=""9"" fill=""#d03b3b""/>" +
@@ -312,7 +315,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
             // Column headers
             sb.Append($@"<text x=""{padL + n * colW / 2}"" y=""20"" text-anchor=""middle"" font-size=""12"" font-weight=""600"" fill=""var(--ink2)"">candidate class</text>");
             for (int j = 0; j < n; j++)
-                sb.Append($@"<text x=""{padL + j * colW + colW / 2}"" y=""{padT - 8}"" text-anchor=""middle"" font-size=""11.5"" fill=""var(--ink2)"">{Esc(r.Classes[j])}</text>");
+                sb.Append($@"<text x=""{padL + j * colW + colW / 2}"" y=""{padT - 8}"" text-anchor=""middle"" font-size=""11.5"" fill=""var(--ink2)"">{TextEscape.Markup(r.Classes[j])}</text>");
 
             // Rows, drawn per group so we can label + separate groups.
             int y = padT, gStart = 0;
@@ -320,7 +323,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
             void FlushGroupLabel(int groupStart, int groupEnd, string label)
             {
                 int midY = padT + (groupStart + groupEnd) / 2 * rowH;
-                sb.Append($@"<text x=""{padL - 10}"" y=""{midY + 4}"" text-anchor=""end"" font-size=""11.5"" font-weight=""600"" fill=""var(--ink)"">{Esc(label)}</text>");
+                sb.Append($@"<text x=""{padL - 10}"" y=""{midY + 4}"" text-anchor=""end"" font-size=""11.5"" font-weight=""600"" fill=""var(--ink)"">{TextEscape.Markup(label)}</text>");
             }
 
             for (int i = 0; i < cellRows; i++)
@@ -426,6 +429,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
                 int cx = padL + gi * (colW + colGap) + colW / 2;
                 foreach (var row in g)
                 {
+                    if (double.IsNaN(row.Margin)) continue;   // a call with no margin has no point on this axis
                     double jitter = (rng.NextDouble() - 0.5) * (colW - 24);
                     int px = (int)(cx + jitter);
                     int py = padT + plotH - (int)(plotH * Math.Max(0, Math.Min(1, row.Margin / r.MarginHigh)));
@@ -434,14 +438,11 @@ Because each cell contributes to its own class's reference, confidence reads cle
                     string fill = !row.HeldOutEvaluated ? "#9ca3af" : (row.HeldOutCorrect ? "#2a78d6" : "#d03b3b");
                     sb.Append($@"<circle cx=""{px}"" cy=""{py}"" r=""2.8"" fill=""{fill}"" fill-opacity=""0.8""/>");
                 }
-                sb.Append($@"<text x=""{cx}"" y=""{padT + plotH + 16}"" text-anchor=""middle"" font-size=""11"" fill=""var(--ink2)"">{Esc(g.Key)}</text>");
+                sb.Append($@"<text x=""{cx}"" y=""{padT + plotH + 16}"" text-anchor=""middle"" font-size=""11"" fill=""var(--ink2)"">{TextEscape.Markup(g.Key)}</text>");
             }
             sb.Append($@"<text transform=""translate(16,{padT + plotH / 2}) rotate(-90)"" text-anchor=""middle"" font-size=""11"" fill=""var(--ink2)"">{(r.ScoresAreProbabilities ? "margin (top − runner-up)" : "decision margin")}</text>");
             sb.Append("</svg>");
             return sb.ToString();
         }
-
-        private static string Esc(string s) => (s ?? "")
-            .Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
     }
 }

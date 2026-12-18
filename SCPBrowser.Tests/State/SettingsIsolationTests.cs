@@ -72,15 +72,15 @@ public sealed class SettingsIsolationTests
     {
         var guard = new UserSettingsKeptPerTestAttribute();
         var settings = UserSettingsKeptPerTestAttribute.Settings;
-        int before = (int)settings["GOMinimumOverlap"];
+        string before = (string)settings["IdentificationPlotStyle"];
 
         guard.Before(Method<ParallelTest>());
-        settings["GOMinimumOverlap"] = before + 7;
+        settings["IdentificationPlotStyle"] = before + " changed";
         settings.Save();
         var failure = Assert.Throws<InvalidOperationException>(() => guard.After(Method<ParallelTest>()));
 
-        Assert.Contains("GOMinimumOverlap", failure.Message);
-        Assert.Equal(before, (int)settings["GOMinimumOverlap"]);
+        Assert.Contains("IdentificationPlotStyle", failure.Message);
+        Assert.Equal(before, (string)settings["IdentificationPlotStyle"]);
     }
 
     /// <summary>

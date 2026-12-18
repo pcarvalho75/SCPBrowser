@@ -198,13 +198,7 @@ namespace SCPBrowser
                     MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
 
-            foreach (var run in targets)
-            {
-                // Update the original run in AllRuns
-                var original = AllRuns.FirstOrDefault(r => r.RunName == run.RunName);
-                if (original != null)
-                    original.CellTypeLabel = selectedLabel;
-            }
+            RunListFilter.AssignToShown(targets, r => r.CellTypeLabel = selectedLabel);
 
             RunsDataGrid.Items.Refresh();
             ValidateBuildButton();
@@ -242,25 +236,21 @@ namespace SCPBrowser
                 return;
             }
 
-            var filtered = string.IsNullOrEmpty(_currentFilter)
-                ? AllRuns.ToList()
-                : AllRuns.Where(r => MatchesFilter(r.RunName, _currentFilter) ||
-                                     MatchesFilter(r.CellTypeLabel, _currentFilter)).ToList();
+            var filtered = new RunListFilter(_currentFilter).Apply(AllRuns, r => r.RunName, r => r.CellTypeLabel);
 
             FilteredRuns = new ObservableCollection<RunLabelInfo>(filtered);
             RunsDataGrid.ItemsSource = FilteredRuns;
 
             // Update status
+            FilterStatusText.Text = RunListFilter.Status(filtered.Count, AllRuns.Count, "runs");
             if (filtered.Count == AllRuns.Count)
             {
-                FilterStatusText.Text = $"All {AllRuns.Count} runs shown";
                 FilterStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
                     System.Windows.Media.Color.FromRgb(100, 116, 139));
                 RunsDataGrid.Tag = null;
             }
             else
             {
-                FilterStatusText.Text = $"{filtered.Count} of {AllRuns.Count} runs shown";
                 FilterStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
                     System.Windows.Media.Color.FromRgb(37, 99, 235));
                 RunsDataGrid.Tag = "Filtered";
@@ -272,20 +262,6 @@ namespace SCPBrowser
             RunsDataGrid.Visibility = hasFilter && noResults ? Visibility.Collapsed : Visibility.Visible;
             if (hasFilter && noResults)
                 NoResultsHelpText.Text = $"No runs contain '{_currentFilter}'. Try a different search term.";
-        }
-
-        private bool MatchesFilter(string text, string filter)
-        {
-            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(filter))
-                return false;
-
-            if (filter.Contains('*'))
-            {
-                string regexPattern = "^" + Regex.Escape(filter).Replace("\\*", ".*") + "$";
-                return Regex.IsMatch(text, regexPattern, RegexOptions.IgnoreCase);
-            }
-
-            return text.Contains(filter, StringComparison.OrdinalIgnoreCase);
         }
 
         #endregion

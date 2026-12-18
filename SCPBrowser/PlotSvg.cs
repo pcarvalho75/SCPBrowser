@@ -162,14 +162,14 @@ namespace SCPBrowser
             {
                 var formatted = Formatted(line, typeface, text.FontSize);
                 svg.Append("<text xml:space=\"preserve\" x=\"").Append(N(x)).Append("\" y=\"").Append(N(lineTop + formatted.Baseline)).Append('"')
-                   .Append(" font-family=\"").Append(Escape(text.FontFamily.Source)).Append('"')
+                   .Append(" font-family=\"").Append(Services.TextEscape.Markup(text.FontFamily.Source)).Append('"')
                    .Append(" font-size=\"").Append(N(text.FontSize)).Append('"')
                    .Append(" font-weight=\"").Append(text.FontWeight.ToOpenTypeWeight().ToString(Inv)).Append('"');
                 if (text.FontStyle == FontStyles.Italic)
                     svg.Append(" font-style=\"italic\"");
                 if (anchor != "start")
                     svg.Append(" text-anchor=\"").Append(anchor).Append('"');
-                svg.Append(Fill(text.Foreground)).Append(Opacity(text.Opacity)).Append('>').Append(Escape(line)).Append("</text>\n");
+                svg.Append(Fill(text.Foreground)).Append(Opacity(text.Opacity)).Append('>').Append(Services.TextEscape.Markup(line)).Append("</text>\n");
                 lineTop += formatted.Height;
             }
             svg.Append("</g>\n");
@@ -236,8 +236,5 @@ namespace SCPBrowser
         private static double Coordinate(double value) => double.IsNaN(value) ? 0 : value;
 
         private static string N(double value) => Math.Round(value, 3).ToString("0.###", Inv);
-
-        private static string Escape(string text) =>
-            text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
     }
 }

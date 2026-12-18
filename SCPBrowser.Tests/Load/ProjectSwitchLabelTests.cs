@@ -88,6 +88,12 @@ public sealed class ProjectSwitchLabelTests : IDisposable
         Assert.All(sessionLabels.Values, label => Assert.Contains(label, new[] { "P", "Q" }));
         Assert.Equal(sessionLabels, explorerLabels);
     }
+    /// <summary>
+    /// A's reclassification from the reference browser is held inside its pass, after the pass took its number and
+    /// before it checks whether it was overtaken (the manager's store gate is taken by the test); B is opened, and its
+    /// reference load overtakes the pass; then the pass goes on. A's reclassification ends without a message, and B's
+    /// labels are B's. Each step waits for the state it needs, never for a time.
+    /// </summary>
     [Fact]
     public async Task AReclassifyOvertakenWhileItsPassRunsShowsNoErrorInTheProjectOpenedMeanwhile()
     {
@@ -97,25 +103,38 @@ public sealed class ProjectSwitchLabelTests : IDisposable
 
         string[] problems = [];
         Dictionary<string, string> sessionLabels = [];
+        bool passHeld = false, overtaken = false;
         await Sta.RunAsync(async () =>
         {
             MainWindow window = ProjectWindow.Create();
+            SemaphoreSlim? storeGate = null;
             try
             {
                 await LoadProject.OpenAsync(window, a);
                 int before = AppMessageBox.RecordedMessages.Count;
-
-                // The reference browser's Reclassify, for A: the handler returns once A's pass runs on its own thread.
-                typeof(MainWindow).GetMethod("ProjectBrowserDialog_ReclassifyRequested", Private)!
-                    .Invoke(window, [window, new ReclassifyRequestedEventArgs { ClassificationMethod = "Quantitative" }]);
-                // Opening B loads its reference, which overtakes every pass still running; it happens here first, so
-                // A's pass is overtaken for certain, then B opens while A's pass ends.
                 var main = ProjectWindow.Field<MainControl>(window, "MainControlTab");
                 var manager = ProjectWindow.Field<CellTypeClassificationManager>(main, "_cellTypeClassificationManager");
                 FieldInfo version = typeof(CellTypeClassificationManager).GetField("_passVersion", Private)!;
-                version.SetValue(manager, (long)version.GetValue(manager)! + 1);
-                await LoadProject.OpenAsync(window, b);
-                await Task.Delay(300);
+                long Version() => (long)version.GetValue(manager)!;
+                storeGate = (SemaphoreSlim)typeof(CellTypeClassificationManager).GetField("_storeGate", Private)!.GetValue(manager)!;
+                await storeGate.WaitAsync();
+                long start = Version();
+
+                // The reference browser's Reclassify for A, keeping A's own method: its pass takes the next number and,
+                // its runs classified, waits at the store gate the test holds.
+                var reclassify = (Task)typeof(MainWindow).GetMethod("ReclassifyFromBrowserAsync", Private)!
+                    .Invoke(window, [new ReclassifyRequestedEventArgs { ClassificationMethod = null }])!;
+                passHeld = await LoadProject.UntilAsync(() => Version() == start + 1);
+                Assert.True(passHeld, "A's pass never took its number.");
+
+                // B opens; its reference load overtakes A's pass, which still cannot have stored anything.
+                var openB = LoadProject.OpenAsync(window, b);
+                overtaken = await LoadProject.UntilAsync(() => Version() > start + 1);
+                Assert.True(overtaken, "Opening B did not overtake A's pass.");
+                storeGate.Release();
+                storeGate = null;
+                await openB;
+                await reclassify;
 
                 problems = AppMessageBox.RecordedMessages.Skip(before).Where(m => m.IsProblem)
                     .Select(m => $"{m.Caption}: {m.Text}").ToArray();
@@ -123,10 +142,12 @@ public sealed class ProjectSwitchLabelTests : IDisposable
             }
             finally
             {
+                storeGate?.Release();
                 window.Close();
             }
         });
 
+        Assert.True(passHeld && overtaken, "The pass was not held and overtaken, so the test proved nothing.");
         Assert.Empty(problems);
         Assert.NotEmpty(sessionLabels);
         Assert.All(sessionLabels.Values, label => Assert.Contains(label, new[] { "P", "Q" }));

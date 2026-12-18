@@ -482,6 +482,8 @@ namespace SCPBrowser.Services
             {
             // Load the first file as the base
             var mergedData = await loads[0];
+            // The merged runs as a set, so adding each file's runs is one lookup a run, not a walk of the list.
+            var mergedRuns = new HashSet<string>(mergedData.RawFileNames, StringComparer.Ordinal);
 
             foreach (var rawFile in mergedData.RawFileNames)
                 runSourceFile[rawFile] = distinctPaths[0];
@@ -526,7 +528,7 @@ namespace SCPBrowser.Services
                 // Merge RawFileNames
                 foreach (var rawFile in additionalData.RawFileNames)
                 {
-                    if (!mergedData.RawFileNames.Contains(rawFile))
+                    if (mergedRuns.Add(rawFile))
                         mergedData.RawFileNames.Add(rawFile);
                 }
 
@@ -629,7 +631,7 @@ namespace SCPBrowser.Services
         /// order a row-by-row reading gives: the data is the same to the bit.
         /// </summary>
         public Task<ProteomicsData> LoadParquetFileAsync(string filePath, ColumnMapping mapping) =>
-            Task.Run(() => ReadParquetFileAsync(filePath, mapping));
+            Task.Run(() => ParquetReadLimit.ReportAsync(() => ReadParquetFileAsync(filePath, mapping)));
 
         // The columns of one row group as the gathering loop reads them, converted once.
         private sealed class DecodedRowGroup
@@ -752,7 +754,9 @@ namespace SCPBrowser.Services
                     double qThreshold = QValueThreshold, pgQThreshold = ProteinQValueThreshold;
 
                     // Row groups are decoded ahead, as many at a time as there are processors, and gathered strictly in
-                    // order below; a decoded group waits for its turn, so at most a window of them is held at once.
+                    // order below; a decoded group waits for its turn, so at most a window of them is held at once. Every
+                    // decode, of this report and of every other read at the same time, also waits for a slot of the one
+                    // shared limit (ParquetReadLimit), so many reports do not multiply the readers open.
                     int groupCount = parquetReader.RowGroupCount;
                     int window = Math.Max(2, Environment.ProcessorCount);
                     var decoding = new Task<DecodedRowGroup>[groupCount];
@@ -760,7 +764,8 @@ namespace SCPBrowser.Services
                     void StartNext()
                     {
                         int index = started++;
-                        decoding[index] = Task.Run(() => DecodeRowGroupAsync(filePath, index, columnNames, qThreshold, pgQThreshold, stringPool));
+                        decoding[index] = Task.Run(() => ParquetReadLimit.RowGroupAsync(
+                            () => DecodeRowGroupAsync(filePath, index, columnNames, qThreshold, pgQThreshold, stringPool)));
                     }
                     while (started < Math.Min(groupCount, window))
                         StartNext();
@@ -1520,9 +1525,10 @@ namespace SCPBrowser.Services
                 "SELECT raw_file_name, biological_condition FROM raw_files",
                 reader => (Name: reader.GetString(0), Condition: reader.IsDBNull(1) ? null : reader.GetString(1)));
 
+            var runs = new HashSet<string>(data.RawFileNames, StringComparer.Ordinal);
             foreach (var (name, condition) in rows)
             {
-                if (data.RawFileNames.Contains(name))
+                if (runs.Contains(name))
                     data.BiologicalConditionPerFile[name] = condition;
             }
 

@@ -480,6 +480,24 @@ namespace SCPBrowser.Services
             return below ? Decision.Intensity : Decision.Kept;
         }
 
+        /// <summary>
+        /// The blank proteins as the Negative Controls tab exports them: one CSV record per protein and scope, numbers
+        /// invariant, a number that is not one left empty.
+        /// </summary>
+        public static string BlankProteinsCsv(IEnumerable<BlankProteinRow> rows)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            string N(double v) => double.IsNaN(v) ? "" : v.ToString("R", inv);
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("protein,genes,plate,blank_detections,selected_blanks,blank_fraction,blank_level,cell_detections,cell_runs,median_cell_to_blank,cell_kept,status");
+            foreach (var r in rows)
+                sb.AppendLine(string.Join(",", TextEscape.CsvField(r.Protein), TextEscape.CsvField(r.Genes), TextEscape.CsvField(r.Scope),
+                    r.BlankDetections.ToString(inv), r.SelectedBlanks.ToString(inv), N(r.BlankFraction), N(r.BlankLevel),
+                    r.CellDetections.ToString(inv), r.CellRuns.ToString(inv), N(r.MedianCellToBlank), r.CellKept.ToString(inv),
+                    TextEscape.CsvField(r.Status)));
+            return sb.ToString();
+        }
+
         /// <summary>Per-run counts and totals of what the plan removes, without building the cleaned data.</summary>
         public static BackgroundRemovalResult Summarize(ProteomicsData data, BackgroundRemovalPlan plan) => Run(data, plan, buildCopy: false);
 

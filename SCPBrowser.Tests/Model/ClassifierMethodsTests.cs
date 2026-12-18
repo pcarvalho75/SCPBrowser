@@ -137,7 +137,8 @@ public class ClassifierMethodsTests
 
         Assert.Equal("Beta", result.TopCellType);
         Assert.Equal(["Beta"], result.Scores.Keys);
-        Assert.Equal(0.0, result.Confidence);   // only one class could be scored: no margin
+        Assert.True(double.IsNaN(result.DecisionMargin));   // only one class could be scored: no margin, not 0
+        Assert.True(double.IsNaN(result.Confidence));
     }
 
     [Fact]

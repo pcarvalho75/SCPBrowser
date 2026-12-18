@@ -38,6 +38,8 @@ namespace HeadlessEmbed;
 ///                                each, named by the engine asked for (and the one that ran, when it fell back), and
 ///                                sweep_manifest.json, which records every fit; a fit that fails makes the exit code 3
 ///                                repeat runs keep earlier layouts and write the new CSVs in a separate subfolder
+///   The search engine of each import (Orion or DIA-NN, with its version, from the project's import records) is printed,
+///   and recorded in the --settings-out file and the sweep manifest.
 ///   --ui-roundtrip               self-test of the dimensionality-reduction dialog wiring (no project needed)
 /// </summary>
 internal static class Program
@@ -88,6 +90,9 @@ internal static class Program
         {
             // Inside the cleanup scope, so a copy that fails part way leaves no folder behind.
             string copy = PrivateCopy(projectDir, work);
+            var imports = (await new ParquetDataService(copy).GetImportRecordsAsync())
+                .Select(record => new ImportedResult(record.FileName, record.Engine, record.EngineVersion)).ToList();
+            SqliteConnection.ClearAllPools();
             // ---- settings, exactly as the application persists them, then per-run overrides into the copy ----------
             var settings = args.Contains("--new-project-defaults")
                 ? DimensionReductionSettings.NewProjectDefaults()
@@ -113,6 +118,8 @@ internal static class Program
             SqliteConnection.ClearAllPools();
 
             Console.WriteLine($"project        : {projectDir}");
+            foreach (var import in imports)
+                Console.WriteLine($"search engine  : {import.Engine}{(import.EngineVersion is string v ? " " + v : "")} ({import.File})");
             Console.WriteLine($"settings       : engine={settings.UmapEngine} minDist={settings.UmapMinDist.ToString(Inv)} " +
                               $"spread={settings.UmapSpread.ToString(Inv)} nn={settings.UmapNeighbors} seed={settings.UmapSeed} " +
                               $"pca={settings.NumPcaComponents}/{settings.NumPcsForUmap} floor={settings.MinDetectionRate.ToString("P0", Inv)} " +
@@ -146,6 +153,7 @@ internal static class Program
                 var written = System.Text.Json.JsonSerializer.SerializeToNode(settings, JsonOptions)!.AsObject();
                 written["UmapEngineUsed"] = stored.UmapEngineUsed;
                 written["UmapEngineWarning"] = stored.UmapEngineWarning;
+                written["Imports"] = System.Text.Json.JsonSerializer.SerializeToNode(imports, JsonOptions);
                 File.WriteAllText(settingsOut, written.ToJsonString(JsonOptions));
             }
 
@@ -167,7 +175,7 @@ internal static class Program
                             fit.UmapResult == null ? fit.EmbeddingFailure(true) ?? "UMAP gave no layout" : null);
                     },
                     (path, e) => WriteCsv(path, sweepRuns, e, data, meta),
-                    sweepRuns?.Count, stored.PcaResult?.Scores.GetLength(1));
+                    sweepRuns?.Count, stored.PcaResult?.Scores.GetLength(1), imports);
             }
 
             var umap = stored.UmapResult
@@ -262,6 +270,9 @@ internal static class Program
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
     };
 
+    /// <summary>An import of the project: its file and the search engine that made it, with the engine's version when recorded.</summary>
+    internal sealed record ImportedResult(string File, string Engine, string EngineVersion);
+
     /// <summary>One fit of a sweep: what was asked, the engine that ran, the file it gave (null when it failed) and why not.</summary>
     internal sealed record SweepFit(string RequestedEngine, string EngineUsed, bool FellBack, double MinDist, double Spread,
         int Neighbors, int? EffectiveNeighbors, double? EffectiveMinDist, double? EffectiveSpread,
@@ -272,11 +283,12 @@ internal static class Program
     /// Explorer's PCA), so the only thing that varies between output files is the UMAP layout itself. A file is named by
     /// the engine asked for and, when uwot could not run and the legacy engine ran instead, by that too. Every fit, its
     /// effective parameters, the engine that ran, its warning or its failure, goes into sweep_manifest.json, written also
-    /// when fits fail. Returns 0 when every fit gave its file, 3 when any did not.
+    /// when fits fail, with the project's imports and the search engine of each (<paramref name="imports"/>). Returns 0 when
+    /// every fit gave its file, 3 when any did not.
     /// </summary>
     private static int Sweep(string dir, DimensionReductionSettings common,
         Func<UmapEngineKind, double, double, int, (float[][] Layout, string EngineUsed, string Warning, string Failure)> fit,
-        Action<string, float[][]> write, int? cohortCells, int? availablePcaComponents)
+        Action<string, float[][]> write, int? cohortCells, int? availablePcaComponents, IReadOnlyList<ImportedResult> imports)
     {
         Directory.CreateDirectory(dir);
         // A second sweep must not replace this run's files or manifest while it writes.
@@ -347,6 +359,7 @@ internal static class Program
             written,
             failed = fits.Count - written,
             fellBack,
+            imports,
             seed = common.UmapSeed,
             pcsForUmap = common.NumPcsForUmap,
             pcaComponents = common.NumPcaComponents,

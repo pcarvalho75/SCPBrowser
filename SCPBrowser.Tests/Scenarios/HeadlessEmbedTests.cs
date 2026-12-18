@@ -141,14 +141,15 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
 
     /// <summary>
     /// GroundTruth2 through HeadlessEmbed.exe on the settings a new project starts with: the settings file it writes is
-    /// those settings, the PCA file holds every cell of the coordinates file in the same order with every component,
+    /// those settings and names the UMAP engine that ran, the PCA file holds every cell of the coordinates file in the same order with every component,
     /// and the project file is not changed. About half a minute, opt-in.
     /// </summary>
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void NewProjectSettingsRunWritesItsSettingsAndPcaScores()
     {
-        string folder = TestData.NewScratchFolder("headless-new-defaults");
+        using var scratch = TestData.Scratch("headless-new-defaults");
+        string folder = scratch.Path;
         string project = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "gt2"));
         string before = Hash(project);
         string csv = Path.Combine(folder, "embedding.csv"), pca = Path.Combine(folder, "pca.csv"), settings = Path.Combine(folder, "settings.json");
@@ -163,6 +164,9 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
         var used = System.Text.Json.JsonSerializer.Deserialize<Models.DimensionReductionSettings>(File.ReadAllText(settings),
             new System.Text.Json.JsonSerializerOptions { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } })!;
         Assert.False(Models.DimensionReductionSettings.NewProjectDefaults().DiffersFrom(used));
+        // Written once the embedding ran, the file also names the UMAP engine that made it.
+        using (var written = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settings)))
+            Assert.False(string.IsNullOrEmpty(written.RootElement.GetProperty("UmapEngineUsed").GetString()));
 
         var cells = File.ReadAllLines(csv).Skip(1).Select(l => l.Split(',')[0]).ToList();
         var pcaLines = File.ReadAllLines(pca);
@@ -183,7 +187,8 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void StoredGroundTruth2KeepsTheReleasesCoordinates()
     {
-        string folder = TestData.NewScratchFolder("headless-release");
+        using var scratch = TestData.Scratch("headless-release");
+        string folder = scratch.Path;
         string project = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "gt2"));
         string csv = Path.Combine(folder, "embedding.csv");
 
@@ -202,7 +207,8 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public async Task CoordinatesAreTheOnesTheExplorerStored()
     {
-        var compared = await CompareAsync(TestData.NewScratchFolder("headless"), _ => Task.CompletedTask);
+        using var scratch = TestData.Scratch("headless");
+        var compared = await CompareAsync(scratch.Path, _ => Task.CompletedTask);
         Assert.Equal(113, compared.Stored.Count);
     }
 
@@ -214,7 +220,8 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public async Task SavedSwitchesAreFollowedAndTheCoordinatesAreTheExplorers()
     {
-        var compared = await CompareAsync(TestData.NewScratchFolder("headless-switches"), SaveSwitchesAsync);
+        using var scratch = TestData.Scratch("headless-switches");
+        var compared = await CompareAsync(scratch.Path, SaveSwitchesAsync);
         var cohort = compared.Written.Keys.ToHashSet(StringComparer.Ordinal);
 
         // The run excluded by hand is saved in the project and opened by both; whether the embedding leaves it out is

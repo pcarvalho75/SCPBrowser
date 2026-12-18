@@ -207,21 +207,6 @@ namespace SCPBrowser
             _polygonPointsData.AddRange(points);
         }
 
-        public void SetPolygonPointsScreen(List<Point> points)
-        {
-            _polygonPointsScreen.Clear();
-            if (points == null || points.Count == 0)
-                return;
-
-            _polygonPointsScreen.AddRange(points);
-            _selectionPolygon.Points.Clear();
-
-            foreach (var p in points)
-                _selectionPolygon.Points.Add(p);
-
-            _selectionPolygon.Visibility = Visibility.Visible;
-        }
-
         private List<Point> SimplifyPolygon(List<Point> points, double tolerance = 3.0)
         {
             if (points.Count < 3)

@@ -68,11 +68,6 @@ namespace SCPBrowser
             SelectionRuleText.Text = ruleText;
         }
 
-        public void SetHasExclusions(bool hasExclusions)
-        {
-            ClearExclusionsButton.Visibility = hasExclusions ? Visibility.Visible : Visibility.Collapsed;
-        }
-
         public void ClearGrid()
         {
 

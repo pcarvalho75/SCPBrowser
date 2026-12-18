@@ -45,7 +45,18 @@ namespace SCPBrowser
         Dictionary<string, string> KMeansLabels,
         BackgroundRemovalResult BackgroundRemoval,
         Models.AnalysisCohort? Cohort,
-        ConfidenceThresholds? Thresholds = null);
+        ConfidenceThresholds? Thresholds = null,
+        AnalysisOutcome? Outcome = null);
+
+    /// <summary>
+    /// What actually ran, beside what is set: the imports the project records that the last load did not find (none of
+    /// their runs is in any number), and the UMAP engine the Explorer's last layout ran on, with the warning when it is not
+    /// the engine the settings ask for. A null member is not known.
+    /// </summary>
+    public sealed record AnalysisOutcome(
+        IReadOnlyCollection<string>? MissingImports,
+        string? UmapEngineUsed,
+        string? UmapEngineWarning);
 
     public partial class ExportPLPControl : UserControl
     {
@@ -64,6 +75,9 @@ namespace SCPBrowser
         /// acted on them. Null when the caller gave none: the report then prints the saved share threshold, as before.
         /// </summary>
         internal ConfidenceThresholds? Thresholds { get; set; }
+
+        /// <summary>What the last load and the last UMAP layout actually did; the report states it. Null: not known.</summary>
+        internal AnalysisOutcome? Outcome { get; set; }
         private Dictionary<string, FastaParserService.ProteinAnnotation> _fastaAnnotations;
         private HashSet<string> _checkedBioConditions;
         private HashSet<string> _checkedCellTypes;
@@ -245,6 +259,7 @@ namespace SCPBrowser
                 content.CheckedPlates, content.SelectedRunNames, content.KMeansLabels, content.BackgroundRemoval);
             Cohort = content.Cohort;
             Thresholds = content.Thresholds;
+            Outcome = content.Outcome;
         }
 
         private BackgroundRemovalResult _backgroundRemoval;
@@ -846,12 +861,13 @@ namespace SCPBrowser
 
         /// <summary>
         /// Writes the analysis report to the path <paramref name="choosePath"/> gives (null: cancelled), from the panel's
-        /// current content, checked again after the path is chosen and after the settings are read: if the project
-        /// changed meanwhile, nothing is written and the user is told. True when the report was written.
+        /// current content, rebuilt first so a newly completed layout is recorded, and checked again after the path is
+        /// chosen and after the settings are read: if the project changed meanwhile, nothing is written and the user is
+        /// told. True when the report was written.
         /// </summary>
         public async Task<bool> ExportReportAsync(Func<Task<string>> choosePath)
         {
-            if (!await WhenUpToDateAsync() || !_isInitialized || _data == null)
+            if (!await RebuildNowAsync() || !await WhenUpToDateAsync() || !_isInitialized || _data == null)
             {
                 MessageBox.Show("Load a project with omic data before writing an analysis report.",
                     "Analysis Report", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -1057,12 +1073,23 @@ namespace SCPBrowser
                 try
                 {
                     var importedFiles = await new ParquetDataService(databasePath).GetAllImportedParquetFilesAsync();
-                    sb.AppendLine(ReportLine("Imported files", (importedFiles?.Count ?? 0).ToString(inv)));
+                    // Each import the project records, and whether the last load read it: the numbers below come from
+                    // the loaded ones only.
+                    var missing = Outcome?.MissingImports;
+                    int missingCount = missing == null ? 0 : importedFiles?.Count(f => IsMissingImport(f, missing)) ?? 0;
+                    int importCount = importedFiles?.Count ?? 0;
+                    sb.AppendLine(ReportLine("Imported files", missing == null
+                        ? importCount.ToString(inv)
+                        : string.Format(inv, "{0} ({1} loaded, {2} not found at the last load)", importCount, importCount - missingCount, missingCount)));
                     if (importedFiles != null)
                     {
                         foreach (var file in importedFiles)
-                            sb.AppendLine("    " + file);
+                            sb.AppendLine("    " + file + (missing == null ? ""
+                                : IsMissingImport(file, missing) ? "    not found at the last load: none of its runs is in this report"
+                                : "    loaded"));
                     }
+                    if (missing == null)
+                        sb.AppendLine(ReportLine("Imports loaded", NotRecorded));
                 }
                 catch (Exception ex)
                 {
@@ -1131,6 +1158,10 @@ namespace SCPBrowser
                 sb.AppendLine(ReportLine("Batch correction", dimRed.ApplyBatchCorrection.ToString()));
                 // Everything below changes what the embedding shows, so a methods section written from this report
                 // is incomplete without it.
+                sb.AppendLine(ReportLine("Scale on measured values", dimRed.ScaleOnObservedValues.ToString()));
+                sb.AppendLine(ReportLine("ComBat on measured values", dimRed.CombatOnObservedValues.ToString()));
+                sb.AppendLine(ReportLine("Fast PCA", dimRed.FastPca.ToString()));
+                sb.AppendLine(ReportLine("Classified labels only", dimRed.ClassifiedLabelsOnly.ToString()));
                 sb.AppendLine(ReportLine("Per-cell normalisation", dimRed.Normalization.ToString()));
                 sb.AppendLine(ReportLine("Missing values", dimRed.MissingValues.ToString()));
                 sb.AppendLine(ReportLine("Detection floor", dimRed.MinDetectionRate > 0
@@ -1150,6 +1181,13 @@ namespace SCPBrowser
             {
                 sb.AppendLine("    Not available: the project database could not be read.");
             }
+
+            // The engine that drew the layout, which differs from the setting above when uwot could not run here.
+            sb.AppendLine();
+            sb.AppendLine(ReportLine("UMAP engine that ran", Outcome == null ? NotRecorded
+                : Outcome.UmapEngineUsed ?? "none (the Explorer's current embedding has no UMAP layout)"));
+            if (!string.IsNullOrEmpty(Outcome?.UmapEngineWarning))
+                sb.AppendLine(ReportLine("UMAP engine warning", Outcome.UmapEngineWarning));
 
             // --- Classification ---
             sb.AppendLine();
@@ -1199,11 +1237,6 @@ namespace SCPBrowser
             sb.AppendLine(ReportLine("Classified in this selection", $"{classifiedInSelection.ToString(inv)} of {selectedRuns.Count.ToString(inv)}"));
             sb.AppendLine(ReportLine("K-means labels available", (_kmeansLabels?.Count ?? 0).ToString(inv)));
 
-            if (db != null)
-            {
-                sb.AppendLine(ReportLine("GO p-value cutoff", await ReadSettingAsync(db, "GOPValueCutoff")));
-                sb.AppendLine(ReportLine("GO minimum overlap", await ReadSettingAsync(db, "GOMinimumOverlap")));
-            }
 
             // --- Export ---
             sb.AppendLine();
@@ -1277,6 +1310,13 @@ namespace SCPBrowser
 
         /// <summary>Marker for values the app genuinely does not know, so no default is mistaken for a used value.</summary>
         private const string NotRecorded = "(not recorded)";
+
+        /// <summary>
+        /// Whether the last load did not read <paramref name="file"/>. The load looks an import up by its file name alone in
+        /// the imports folder and lists the names it did not find, or the stored name itself when it has no file name.
+        /// </summary>
+        private static bool IsMissingImport(string file, IReadOnlyCollection<string> missing) =>
+            string.IsNullOrWhiteSpace(file) || missing.Contains(file) || missing.Contains(System.IO.Path.GetFileName(file));
 
         private static string ReportLine(string name, string value)
         {

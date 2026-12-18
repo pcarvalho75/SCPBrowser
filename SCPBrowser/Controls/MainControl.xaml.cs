@@ -4,7 +4,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
-using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 
@@ -20,8 +19,6 @@ namespace SCPBrowser
         private ProteomicsData? _loadedData;
         private string _currentFilePath;
         private Dictionary<string, CellTypePredictionResult> _cellTypePredictions;
-        private readonly GoEnrichmentManager _goEnrichmentManager;
-        private Dictionary<string, RunGoEnrichmentResult> _goEnrichmentResults;
         private string _projectDatabasePath;
         private ProjectDatabaseService _databaseService;
         private List<string> _allParquetFilePaths;
@@ -71,7 +68,6 @@ namespace SCPBrowser
             InitializeComponent();
             _dataService = new ParquetDataService();
             _cellTypeClassificationManager = new CellTypeClassificationManager();
-            _goEnrichmentManager = new GoEnrichmentManager();
 
             // Configure the upper limit control
             MaxProteinCutoffControl.Label = "Max. Proteins G.";
@@ -218,24 +214,6 @@ namespace SCPBrowser
         }
 
 
-        /// <summary>
-        /// The GO enrichment parameters the analysis runs with: the project's stored values, read the same in every
-        /// culture, or the user's defaults where the project has none.
-        /// </summary>
-        public static async System.Threading.Tasks.Task<(double PValueCutoff, int MinimumOverlap)> ReadGoParametersAsync(ProjectDatabaseService db)
-        {
-            double pValueCutoff = Settings.Default.GOPValueCutoff;
-            int minOverlap = Settings.Default.GOMinimumOverlap;
-            if (db != null)
-            {
-                var pStr = await db.GetSettingAsync("GOPValueCutoff");
-                var mStr = await db.GetSettingAsync("GOMinimumOverlap");
-                if (pStr != null && PersistedNumber.TryRead(pStr, out double p)) pValueCutoff = p;
-                if (mStr != null && PersistedNumber.TryRead(mStr, out int m)) minOverlap = m;
-            }
-            return (pValueCutoff, minOverlap);
-        }
-
         public void SetDatabaseService(ProjectDatabaseService db)
         {
             _databaseService = db;
@@ -317,7 +295,6 @@ namespace SCPBrowser
             BackgroundRemoval = null;
             _currentFilePath = null;
             _allParquetFilePaths = null;
-            _goEnrichmentResults = null;
             ClearCellTypePredictions();
             StatusPanel.Visibility = Visibility.Collapsed;
             TotalRunsText.Text = "0";
@@ -722,7 +699,6 @@ namespace SCPBrowser
             _currentFilePath = null;
             _allParquetFilePaths = null;
             _cellTypePredictions = null;
-            _goEnrichmentResults = null;
             _projectDatabasePath = null;
             _databaseService = null;
             _rawFileToPlateId = null;
@@ -764,18 +740,6 @@ namespace SCPBrowser
         {
             return _cellTypeClassificationManager.IsLoaded
                 ? _cellTypeClassificationManager.GenerateCellTypeColorMap()
-                : new Dictionary<string, System.Windows.Media.Color>();
-        }
-
-        public Dictionary<string, RunGoEnrichmentResult> GetGoEnrichmentResults()
-        {
-            return _goEnrichmentResults;
-        }
-
-        public Dictionary<string, System.Windows.Media.Color> GetGoTermColorMap()
-        {
-            return _goEnrichmentManager.IsLoaded && _goEnrichmentResults != null
-                ? _goEnrichmentManager.GenerateGoTermColorMap(_goEnrichmentResults)
                 : new Dictionary<string, System.Windows.Media.Color>();
         }
 

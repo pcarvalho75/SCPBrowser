@@ -596,16 +596,7 @@ namespace SCPBrowser
                 return;
             }
 
-            List<RawFileInfo> filtered;
-
-            if (string.IsNullOrEmpty(_currentFilter))
-            {
-                filtered = RawFiles.ToList();
-            }
-            else
-            {
-                filtered = RawFiles.Where(rf => MatchesFilter(rf, _currentFilter)).ToList();
-            }
+            var filtered = new RunListFilter(_currentFilter).Apply(RawFiles, rf => rf.RawFileName, rf => rf.BiologicalCondition);
 
             FilteredRawFiles = new ObservableCollection<RawFileInfo>(filtered);
             RawFilesDataGrid.ItemsSource = FilteredRawFiles;
@@ -617,46 +608,17 @@ namespace SCPBrowser
             UpdateNoResultsVisibility(hasFilter, hasNoResults);
         }
 
-        private bool MatchesFilter(RawFileInfo rawFile, string filter)
-        {
-            if (string.IsNullOrEmpty(filter))
-                return true;
-
-            if (filter.Contains('*'))
-            {
-                return MatchesWildcard(rawFile.RawFileName, filter) ||
-                       (!string.IsNullOrEmpty(rawFile.BiologicalCondition) &&
-                        MatchesWildcard(rawFile.BiologicalCondition, filter));
-            }
-            else
-            {
-                return rawFile.RawFileName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                       (!string.IsNullOrEmpty(rawFile.BiologicalCondition) &&
-                        rawFile.BiologicalCondition.Contains(filter, StringComparison.OrdinalIgnoreCase));
-            }
-        }
-
-        private bool MatchesWildcard(string text, string pattern)
-        {
-            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(pattern))
-                return false;
-
-            string regexPattern = "^" + Regex.Escape(pattern).Replace("\\*", ".*") + "$";
-            return Regex.IsMatch(text, regexPattern, RegexOptions.IgnoreCase);
-        }
-
         private void UpdateFilterStatus(int filteredCount, int totalCount)
         {
+            FilterStatusText.Text = RunListFilter.Status(filteredCount, totalCount, "raw files");
             if (filteredCount == totalCount)
             {
-                FilterStatusText.Text = $"All {totalCount} raw files shown";
                 FilterStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
                     System.Windows.Media.Color.FromRgb(100, 116, 139));
                 RawFilesDataGrid.Tag = null;
             }
             else
             {
-                FilterStatusText.Text = $"{filteredCount} of {totalCount} raw files shown";
                 FilterStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
                     System.Windows.Media.Color.FromRgb(37, 99, 235));
                 RawFilesDataGrid.Tag = "Filtered";
@@ -719,18 +681,7 @@ namespace SCPBrowser
                 ReferenceEquals(runNames, _previewRunNames) && !_importing)
             {
 
-                int assignmentCount = 0;
-
-                foreach (var rawFile in filteredList)
-                {
-                    var originalRawFile = RawFiles.FirstOrDefault(rf => rf.RawFileName == rawFile.RawFileName);
-                    if (originalRawFile != null)
-                    {
-
-                        originalRawFile.BiologicalCondition = selectedCondition;
-                        assignmentCount++;
-                    }
-                }
+                RunListFilter.AssignToShown(filteredList, rf => rf.BiologicalCondition = selectedCondition);
 
 
 
@@ -797,12 +748,7 @@ namespace SCPBrowser
             if (confirm != MessageBoxResult.Yes || !ReferenceEquals(runNames, _previewRunNames) || _importing)
                 return;
 
-            foreach (var rawFile in filteredList)
-            {
-                var originalRawFile = RawFiles.FirstOrDefault(rf => rf.RawFileName == rawFile.RawFileName);
-                if (originalRawFile != null)
-                    originalRawFile.PlateId = selectedPlate.PlateId;
-            }
+            RunListFilter.AssignToShown(filteredList, rf => rf.PlateId = selectedPlate.PlateId);
 
             RawFilesDataGrid.Items.Refresh();
             ValidateImportButton();

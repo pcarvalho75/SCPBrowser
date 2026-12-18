@@ -1,4 +1,3 @@
-using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using SCPBrowser.Controls;
@@ -26,8 +25,6 @@ namespace SCPBrowser
         // The labels as classified, handed in by SetCellTypePredictions and never changed here.
         private Dictionary<string, CellTypePredictionResult> _storedPredictions;
         private Dictionary<string, Color> _cellTypeColorMap;
-        private Dictionary<string, RunGoEnrichmentResult> _goEnrichmentResults;
-        private Dictionary<string, Color> _goTermColorMap;
         // The selection the plot last told (see ScatterPlot_SelectionChanged); null until it told one for the data shown.
         private List<DataPoint> _currentSelectedPoints;
         private Dictionary<string, int> _runNameToRawFileId = new Dictionary<string, int>();
@@ -328,16 +325,9 @@ namespace SCPBrowser
             {
                 if (_databaseService == null) return;
 
-                static string SerializeColorMap(Dictionary<string, Color> map)
-                {
-                    if (map == null || map.Count == 0) return string.Empty;
-                    return string.Join(",", map.Select(kvp =>
-                        $"{Uri.EscapeDataString(kvp.Key)}={kvp.Value.R:X2}{kvp.Value.G:X2}{kvp.Value.B:X2}"));
-                }
-
-                await _databaseService.SetSettingAsync("CellTypeColors", SerializeColorMap(_cellTypeColorMap));
-                await _databaseService.SetSettingAsync("BioConditionColors", SerializeColorMap(_bioConditionColorMap));
-                await _databaseService.SetSettingAsync("PlateColors", SerializeColorMap(_plateColorMap));
+                await _databaseService.SetSettingAsync("CellTypeColors", ColorMapper.FormatSavedColors(_cellTypeColorMap));
+                await _databaseService.SetSettingAsync("BioConditionColors", ColorMapper.FormatSavedColors(_bioConditionColorMap));
+                await _databaseService.SetSettingAsync("PlateColors", ColorMapper.FormatSavedColors(_plateColorMap));
             }
             catch (Exception ex)
             {
@@ -347,35 +337,9 @@ namespace SCPBrowser
 
         public void RestoreColorMaps(string cellTypeColors, string bioConditionColors, string plateColors)
         {
-            static Dictionary<string, Color> Deserialize(string raw)
-            {
-                var map = new Dictionary<string, Color>();
-                if (string.IsNullOrEmpty(raw)) return map;
-                foreach (var entry in raw.Split(','))
-                {
-                    var eq = entry.LastIndexOf('=');
-                    if (eq < 0) continue;
-                    var key = Uri.UnescapeDataString(entry.Substring(0, eq));
-                    var hex = entry.Substring(eq + 1);
-                    if (hex.Length != 6) continue;
-                    if (!byte.TryParse(hex.Substring(0, 2), System.Globalization.NumberStyles.HexNumber,
-                            System.Globalization.CultureInfo.InvariantCulture, out var r) ||
-                        !byte.TryParse(hex.Substring(2, 2), System.Globalization.NumberStyles.HexNumber,
-                            System.Globalization.CultureInfo.InvariantCulture, out var g) ||
-                        !byte.TryParse(hex.Substring(4, 2), System.Globalization.NumberStyles.HexNumber,
-                            System.Globalization.CultureInfo.InvariantCulture, out var b))
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[RestoreColorMaps] Skipping malformed hex for key '{key}': '{hex}'");
-                        continue;
-                    }
-                    map[key] = Color.FromRgb(r, g, b);
-                }
-                return map;
-            }
-
-            var ct = Deserialize(cellTypeColors);
-            var bc = Deserialize(bioConditionColors);
-            var pl = Deserialize(plateColors);
+            var ct = ColorMapper.ParseSavedColors(cellTypeColors);
+            var bc = ColorMapper.ParseSavedColors(bioConditionColors);
+            var pl = ColorMapper.ParseSavedColors(plateColors);
 
             // Merge saved colors over generated defaults - only override keys that exist in both
             if (ct.Count > 0 && _cellTypeColorMap != null)
@@ -508,37 +472,6 @@ namespace SCPBrowser
             {
                 _suppressCheckboxEvents = false;
             }
-        }
-
-        public async Task RestoreCheckedStates(HashSet<string> cellTypes, HashSet<string> bioConditions, HashSet<string> plates)
-        {
-            Task conversionSaved;
-            _suppressCheckboxEvents = true;
-            try
-            {
-                // CRITICAL: Modify HashSets in place rather than replacing references.
-                // _currentOptions in ScatterPlotControl holds a reference to these same
-                // HashSet objects. If we replace them with new instances, the options
-                // object keeps pointing to the old ones, causing resize to use stale
-                // filter state (all items checked) instead of the restored state.
-                // Ticked lists as older versions saved them: an empty list meant "all ticked", a non-empty list is
-                // exactly what was ticked, to be turned into unticked values once the category's values are known.
-                foreach (var (ticked, list) in new[] { (_checkedCellTypes, cellTypes), (_checkedBioConditions, bioConditions), (_checkedPlates, plates) })
-                {
-                    if (list == null)
-                        continue;
-                    UntickedOf(ticked).Clear();
-                    SetRestoredTicked(ticked, list.Count == 0 ? null : new HashSet<string>(list, StringComparer.Ordinal));
-                }
-                conversionSaved = SyncTickedSets();
-            }
-            finally
-            {
-                _suppressCheckboxEvents = false;
-            }
-
-            ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: false);
-            await conversionSaved;
         }
 
         public PeptideTicControl()
@@ -1027,8 +960,6 @@ namespace SCPBrowser
             _cellTypeColorMap = null;
             _bioConditionColorMap = null;
             _plateColorMap = null;
-            _goEnrichmentResults = null;
-            _goTermColorMap = null;
             _clusterColorsById.Clear();
             _clusterColorMap.Clear();
             _persistedClusterLabels = null;
@@ -1316,12 +1247,6 @@ namespace SCPBrowser
                 SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
         }
 
-        public void SetGoEnrichmentResults(Dictionary<string, RunGoEnrichmentResult> results, Dictionary<string, Color> colorMap)
-        {
-            _goEnrichmentResults = results;
-            _goTermColorMap = colorMap;
-        }
-
         private void ShowLoadingsButton_Click(object sender, RoutedEventArgs e)
         {
             var loadingsData = ScatterPlot.GetPcaLoadings();
@@ -1527,6 +1452,8 @@ namespace SCPBrowser
 
         private bool _kmeansRunning;
         private bool _kmeansRerunRequested;
+        // Awaited while a fit runs, before its result is read; a test holds a fit here to redraw the points meanwhile.
+        private Func<Task> _kmeansFitGate = () => Task.CompletedTask;
 
         private async System.Threading.Tasks.Task ApplyKMeansAsync()
         {
@@ -1597,8 +1524,10 @@ namespace SCPBrowser
 
             mainWindow?.LoadingOverlay.SetProgress($"Running k-means (k={k}) on {n:N0} cells…");
 
-            var result = await System.Threading.Tasks.Task.Run(
+            var fit = System.Threading.Tasks.Task.Run(
                 () => KMeansClusteringService.Fit(coords, fitMask, k, seed: 42));
+            await _kmeansFitGate();
+            var result = await fit;
             if (!ReferenceEquals(database, _databaseService))
                 return;
             if (!ReferenceEquals(pts, ScatterPlot.DataPoints)) { _kmeansRerunRequested = true; return; }
@@ -2273,8 +2202,6 @@ namespace SCPBrowser
             UseCellTypeColoring = colorMode == "CellType",
             CellTypePredictions = _cellTypePredictions,
             CellTypeColorMap = _cellTypeColorMap,
-            GoEnrichmentResults = _goEnrichmentResults,
-            GoTermColorMap = _goTermColorMap,
             UseBioConditionColoring = colorMode == "BioCondition",
             BioConditionPerFile = _currentData.BiologicalConditionPerFile,
             BioConditionColorMap = GenerateBioConditionColorMap(),

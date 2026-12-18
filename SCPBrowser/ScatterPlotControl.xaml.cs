@@ -1,5 +1,4 @@
 using PCANipals;
-using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using System;
@@ -55,8 +54,6 @@ namespace SCPBrowser
         public bool UseCellTypeColoring { get; set; } = false;
         public Dictionary<string, CellTypePredictionResult>? CellTypePredictions { get; set; }
         public Dictionary<string, Color>? CellTypeColorMap { get; set; }
-        public Dictionary<string, RunGoEnrichmentResult>? GoEnrichmentResults { get; set; }
-        public Dictionary<string, Color>? GoTermColorMap { get; set; }
 
         public bool UseBioConditionColoring { get; set; } = false;
         public Dictionary<string, string>? BioConditionPerFile { get; set; }

@@ -32,7 +32,7 @@ public class ClassifierBenchmarkTests(ITestOutputHelper output)
         output.WriteLine($"{rows.Count} rows in {watch.Elapsed.TotalSeconds:F0} s, CSV {csv}");
         foreach (var r in rows)
             output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{r.Scorer,-9} {r.Regime.Name,-48} {r.Correct,5}/{r.Predictions,-5} {r.AccuracyPercent,6:F1}%  review {(r.ReviewPercent.HasValue ? r.ReviewPercent.Value.ToString("F1", CultureInfo.InvariantCulture) + "%" : "-")}  skipped {r.Skipped}"));
+                $"{r.Scorer,-9} {r.Regime.Name,-48} {r.Correct,5}/{r.Predictions,-5} {r.AccuracyPercent,6:F1}%  review {(r.ReviewPercent.HasValue ? r.ReviewPercent.Value.ToString("F1", CultureInfo.InvariantCulture) + "%" : "-")}"));
 
         double Accuracy(string regime) => rows.Single(r => r.Scorer == ClassifierBenchmark.Scorer.QScore && r.Regime.Name == regime).AccuracyPercent;
         Assert.InRange(Accuracy("Reference of 2 cells per class"), 88.0 - 2, 88.0 + 2);

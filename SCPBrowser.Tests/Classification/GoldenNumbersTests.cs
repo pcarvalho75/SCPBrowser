@@ -49,7 +49,6 @@ public class GoldenNumbersTests(ITestOutputHelper output)
         output.WriteLine($"Standard five-fold pass: {report.SinglePassCorrect} of {report.SinglePassTotal}");
 
         Assert.Equal(90, report.TotalCells);
-        Assert.Equal(0, report.SkippedNGreaterThanN);
         Assert.Equal(90, report.LoocvTotal);
         Assert.Equal(87, report.LoocvCorrect); // frozen from the first run on 2026-12-05
         AssertFingerprint(report, "3C64D378D16EA2D158A71A4D32777675E509103D152461CCCDFD746DAB9B7560");

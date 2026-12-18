@@ -7,11 +7,12 @@ using SCPBrowser.Tests.Plot;
 namespace SCPBrowser.Tests.Numerics;
 
 /// <summary>
-/// The Explorer's k-means colouring survives a redraw of the points that lands while the clustering is computed:
-/// switching to K-means shows the k selector, which narrows the plot and redraws it after its resize delay. When the fit
-/// ends after that redraw, the points it was computed on are gone; the clustering must be run again on the points shown,
-/// not dropped. The fit is held at the control's fit gate until the redraw has replaced the points, so the order is the
-/// same on every machine.
+/// The Explorer's k-means colouring survives a redraw of the points that lands while the clustering is computed (in the
+/// app, switching to K-means shows the k selector, which narrows the plot, and the plot redraws itself after its resize
+/// delay; whether that comes before or after the fit starts depends on the machine). When the fit ends after such a
+/// redraw, the points it was computed on are gone; the clustering must be run again on the points shown, not dropped.
+/// The fit is held at the control's fit gate, the test makes the plot's resize redraw itself while it is held and checks
+/// at once that it replaced the points, then lets the fit go: the same order on every machine, and no wait on a timer.
 /// </summary>
 public class KMeansRedrawRaceTests
 {
@@ -51,15 +52,15 @@ public class KMeansRedrawRaceTests
             colour.SelectedItem = colour.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "KMeans");
         });
 
-        // The fit is held, and while it is the plot's resize redraw replaces the points it was computed on.
+        // The fit is held; while it is, the plot redraws itself as after a resize, which replaces the points the fit
+        // was computed on. The hang ceiling only ends a fit that is never reached.
         Assert.Same(reached.Task, await Task.WhenAny(reached.Task, Task.Delay(TimeSpan.FromMinutes(5))));
-        bool redrawn = false;
-        var limit = System.Diagnostics.Stopwatch.StartNew();
-        while (!redrawn && limit.Elapsed < TimeSpan.FromMinutes(5))
+        var resizeRedraw = typeof(ScatterPlotControl).GetMethod("RedrawAfterResize", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        bool redrawn = Sta.Run(() =>
         {
-            redrawn = Sta.Run(() => !ReferenceEquals(scatter.DataPoints, pointsOfTheHeldFit));
-            if (!redrawn) await Task.Delay(20);
-        }
+            resizeRedraw.Invoke(scatter, null);
+            return !ReferenceEquals(scatter.DataPoints, pointsOfTheHeldFit);
+        });
         Assert.True(redrawn, "The points were not redrawn while the fit was held, so the test proved nothing.");
 
         release.SetResult();

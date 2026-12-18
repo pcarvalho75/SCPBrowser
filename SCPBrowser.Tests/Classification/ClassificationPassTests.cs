@@ -145,7 +145,7 @@ public class ClassificationPassTests
                 {
                     if (FirstBlockAliveDuringLaterBlock == null)
                     {
-                        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                        Garbage.CollectAndDrain();
                         AliveCount = _firstBlock.Count(w => w.IsAlive);
                         FirstBlockAliveDuringLaterBlock = AliveCount > 0;
                     }

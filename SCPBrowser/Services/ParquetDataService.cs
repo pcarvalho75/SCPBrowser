@@ -423,8 +423,8 @@ namespace SCPBrowser.Services
 
                 throw new InvalidOperationException(
                     $"{duplicates.Count} run name(s) are registered more than once in this project: {named}. " +
-                    "This happens when the same DIA-NN report was imported twice. Remove the duplicate " +
-                    "import before continuing - while it exists, per-run counts and cell-type " +
+                    "This happens when the same search result was imported twice. Remove the duplicate " +
+                    "import before continuing: while it exists, per-run counts and cell-type " +
                     "classifications cannot be attributed to a single run unambiguously.");
             }
 
@@ -676,10 +676,32 @@ namespace SCPBrowser.Services
         /// Reads a report into ProteomicsData off the calling thread, so a load started from the UI leaves the UI thread
         /// free (the wait screen keeps moving). The row groups are decoded at the same time, each through its own reader,
         /// and gathered one after another in file order, so every insertion, every sum and every count happens in the
-        /// order a row-by-row reading gives: the data is the same to the bit.
+        /// order a row-by-row reading gives: the data is the same to the bit. An Orion result (.orn) is read through
+        /// <see cref="OrionResultReader"/> instead, with the options its import recorded (<see cref="ReadOrionResultAsync"/>);
+        /// <paramref name="mapping"/> applies to a DIA-NN report only.
         /// </summary>
         public Task<ProteomicsData> LoadParquetFileAsync(string filePath, ColumnMapping mapping) =>
-            Task.Run(() => ParquetReadLimit.ReportAsync(() => ReadParquetFileAsync(filePath, mapping)));
+            string.Equals(Path.GetExtension(filePath), SearchResultFormat.OrionExtension, StringComparison.OrdinalIgnoreCase)
+                ? ReadOrionResultAsync(filePath)
+                : Task.Run(() => ParquetReadLimit.ReportAsync(() => ReadParquetFileAsync(filePath, mapping)));
+
+        /// <summary>
+        /// An Orion result read as its import read it: with the options the project's record of that file holds (the
+        /// import file's name is unique in a project), or the reader's defaults when this service has no project or the
+        /// project has no Orion import of that name (a file being previewed).
+        /// </summary>
+        private async Task<ProteomicsData> ReadOrionResultAsync(string path)
+        {
+            ImportOptions? options = null;
+            if (!string.IsNullOrEmpty(DatabasePath) && File.Exists(DatabasePath))
+            {
+                string name = Path.GetFileName(path);
+                var record = (await GetImportRecordsAsync()).LastOrDefault(r =>
+                    r.Engine == SearchEngines.Orion && string.Equals(r.FileName, name, StringComparison.OrdinalIgnoreCase));
+                options = ImportOptions.FromJson(record?.ImportOptionsJson);
+            }
+            return await OrionResultReader.ReadAsync(path, options);
+        }
 
         // The columns of one row group as the gathering loop reads them, converted once.
         private sealed class DecodedRowGroup

@@ -116,6 +116,29 @@ public sealed class ImportEngineRecordTests : IDisposable
     }
 
     [Fact]
+    public async Task ARunRegisteredByTwoImportsIsNamedWithTheSearchResultImportedTwice()
+    {
+        var (project, plate) = await ProjectAsync("twice");
+        var service = new ParquetDataService(project);
+        foreach (string file in new[] { "a.orn", "b.orn" })
+        {
+            int import = await service.InsertParquetImportAsync(new ParquetImportInfo
+            {
+                PlateId = plate, FileName = file, FileHash = file, ImportTimestamp = DateTime.Now, ColumnMappingJson = "{}",
+                Engine = SearchEngines.Orion,
+            });
+            await service.InsertRawFilesAsync(import, [new RawFileInfo { RawFileName = "Cell_01", PlateId = plate }]);
+        }
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetRawFileNameToIdMappingAsync());
+        SqlitePools.Release(project);
+
+        Assert.Equal("1 run name(s) are registered more than once in this project: Cell_01. This happens when the same search " +
+                     "result was imported twice. Remove the duplicate import before continuing: while it exists, per-run counts " +
+                     "and cell-type classifications cannot be attributed to a single run unambiguously.", refused.Message);
+    }
+
+    [Fact]
     public void OptionsThatAreNotTheRecordsJsonAreRefused()
     {
         Assert.Null(ImportOptions.FromJson(null));

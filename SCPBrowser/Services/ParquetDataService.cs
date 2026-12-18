@@ -335,11 +335,9 @@ namespace SCPBrowser.Services
                                     && double.TryParse(buf.Slice(0, len), styles, culture, out values[i]);
                     return;
                 default:
+                    // Any other column type; a quantity stored as text is read invariantly (MachineText).
                     for (int i = 0; i < n; i++)
-                    {
-                        object v = column.GetValue(i);
-                        parsed[i] = v != null && double.TryParse(v.ToString(), out values[i]);
-                    }
+                        parsed[i] = MachineText.TryParseQuantity(column.GetValue(i), out values[i]);
                     return;
             }
         }
@@ -631,7 +629,7 @@ namespace SCPBrowser.Services
         /// order a row-by-row reading gives: the data is the same to the bit.
         /// </summary>
         public Task<ProteomicsData> LoadParquetFileAsync(string filePath, ColumnMapping mapping) =>
-            Task.Run(() => ReadParquetFileAsync(filePath, mapping));
+            Task.Run(() => ParquetReadLimit.ReportAsync(() => ReadParquetFileAsync(filePath, mapping)));
 
         // The columns of one row group as the gathering loop reads them, converted once.
         private sealed class DecodedRowGroup
@@ -754,7 +752,9 @@ namespace SCPBrowser.Services
                     double qThreshold = QValueThreshold, pgQThreshold = ProteinQValueThreshold;
 
                     // Row groups are decoded ahead, as many at a time as there are processors, and gathered strictly in
-                    // order below; a decoded group waits for its turn, so at most a window of them is held at once.
+                    // order below; a decoded group waits for its turn, so at most a window of them is held at once. Every
+                    // decode, of this report and of every other read at the same time, also waits for a slot of the one
+                    // shared limit (ParquetReadLimit), so many reports do not multiply the readers open.
                     int groupCount = parquetReader.RowGroupCount;
                     int window = Math.Max(2, Environment.ProcessorCount);
                     var decoding = new Task<DecodedRowGroup>[groupCount];
@@ -762,7 +762,8 @@ namespace SCPBrowser.Services
                     void StartNext()
                     {
                         int index = started++;
-                        decoding[index] = Task.Run(() => DecodeRowGroupAsync(filePath, index, columnNames, qThreshold, pgQThreshold, stringPool));
+                        decoding[index] = Task.Run(() => ParquetReadLimit.RowGroupAsync(
+                            () => DecodeRowGroupAsync(filePath, index, columnNames, qThreshold, pgQThreshold, stringPool)));
                     }
                     while (started < Math.Min(groupCount, window))
                         StartNext();
@@ -1022,8 +1023,46 @@ namespace SCPBrowser.Services
         /// are read from this report by run name, so a run list taken from another report is refused with
         /// <see cref="InvalidDataException"/> before anything is written. Returns the new import's id.
         /// </summary>
-        public async Task<int> WriteImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles, string parquetPath,
+        /// <remarks>
+        /// The whole write (reading the report, building the rows, every insert) runs on the thread pool, so the caller's
+        /// thread, the screen's when a dialog calls it, stays free; <paramref name="beforeCommit"/> runs back on the
+        /// caller's context, as it always has, and <paramref name="progress"/> reports through its own.
+        /// </remarks>
+        public Task<int> WriteImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles, string parquetPath,
             int? replacedImportId, Func<Task> beforeCommit = null, IProgress<string> progress = null)
+        {
+            var caller = SynchronizationContext.Current;
+            Func<Task> commitOnCaller = beforeCommit == null ? null : () => OnContextAsync(caller, beforeCommit);
+            var importRuns = SnapshotImportRuns(rawFiles);
+            return Task.Run(() => WriteImportCoreAsync(importInfo, importRuns, parquetPath, replacedImportId, commitOnCaller, progress));
+        }
+
+        /// <summary>Runs <paramref name="action"/> on <paramref name="context"/> (inline without one) and completes when it has.</summary>
+        private static Task OnContextAsync(SynchronizationContext context, Func<Task> action)
+        {
+            if (context == null)
+                return action();
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            context.Post(async _ =>
+            {
+                try
+                {
+                    await action();
+                    done.SetResult();
+                }
+                catch (Exception ex)
+                {
+                    done.SetException(ex);
+                }
+            }, null);
+            return done.Task;
+        }
+
+        // Lets a test see where the quantity rows of an import are written, just before they are.
+        private static Action _beforeQuantityRowsForTest;
+
+        private async Task<int> WriteImportCoreAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles, string parquetPath,
+            int? replacedImportId, Func<Task> beforeCommit, IProgress<string> progress)
         {
             progress?.Report("Loading parquet file...");
             var data = await LoadParquetFileAsync(parquetPath, ColumnMapping.CreateDiannDefault());
@@ -1060,9 +1099,10 @@ namespace SCPBrowser.Services
                         progress?.Report("Saving raw file information...");
                         var insertedRawFiles = await InsertRawFileRowsAsync(connection, transaction, importId, rawFiles);
 
-                        var proteinStats = ProteinQuantRows(data, insertedRawFiles);
-                        progress?.Report($"Storing {proteinStats.Count} protein quantification records...");
-                        await InsertProteinQuantRowsAsync(connection, transaction, proteinStats);
+                        progress?.Report("Storing protein quantification records...");
+                        _beforeQuantityRowsForTest?.Invoke();
+                        await InsertProteinQuantRowsAsync(connection, transaction,
+                            QuantityRows(data, insertedRawFiles, preserveReportRunOrder: true));
 
                         if (beforeCommit != null)
                             await beforeCommit();
@@ -1106,7 +1146,16 @@ namespace SCPBrowser.Services
         /// nothing is committed: no plate, import record, run or quantity of it is left, and no other import is touched.
         /// Returns the new import's id.
         /// </summary>
-        public async Task<int> WriteGeneMatrixImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
+        /// <remarks>The write runs on the thread pool, so the caller's thread stays free.</remarks>
+        public Task<int> WriteGeneMatrixImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
+            ProteomicsData data, PlateInfo? newPlate)
+        {
+            var importRuns = SnapshotImportRuns(rawFiles);
+            return Task.Run(() => WriteGeneMatrixImportCoreAsync(importInfo, importRuns, data, newPlate));
+        }
+
+        // The Excel importer calls this from its worker after copying the workbook and snapshotting its run rows.
+        internal async Task<int> WriteGeneMatrixImportCoreAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
             ProteomicsData data, PlateInfo? newPlate)
         {
             return await WithConnectionAsync(async connection =>
@@ -1126,7 +1175,8 @@ namespace SCPBrowser.Services
 
                         int importId = await InsertParquetImportRowAsync(connection, transaction, importInfo);
                         var insertedRawFiles = await InsertRawFileRowsAsync(connection, transaction, importId, rawFiles);
-                        await InsertProteinQuantRowsAsync(connection, transaction, GeneMatrixQuantRows(data, insertedRawFiles));
+                        _beforeQuantityRowsForTest?.Invoke();
+                        await InsertProteinQuantRowsAsync(connection, transaction, QuantityRows(data, insertedRawFiles));
 
                         await transaction.CommitAsync();
                         return importId;
@@ -1421,81 +1471,41 @@ namespace SCPBrowser.Services
                 "SELECT file_name FROM parquet_imports ORDER BY import_timestamp DESC LIMIT 1");
         }
 
-        /// <summary>
-        /// The protein quantification summary rows of a loaded report for the stored runs <paramref name="rawFiles"/>:
-        /// one row per protein and run with a positive summed intensity.
-        /// </summary>
-        private static List<ProteinQuantSummary> ProteinQuantRows(ProteomicsData data, List<RawFileInfo> rawFiles)
-        {
-            // Create lookup: RawFileName -> raw_file_id
-            var rawFileIdMap = rawFiles.ToDictionary(rf => rf.RawFileName, rf => rf.RawFileId);
-
-            // Prepare protein statistics
-            var proteinStats = new List<ProteinQuantSummary>();
-
-            foreach (var protein in data.ProteinQuantMatrix.Keys)
+        /// <summary>Copies the inputs the writer needs before leaving the caller's context.</summary>
+        internal static List<RawFileInfo> SnapshotImportRuns(List<RawFileInfo> rawFiles) =>
+            rawFiles.Select(row => new RawFileInfo
             {
-                foreach (var rawFileName in data.RawFileNames)
-                {
-                    if (!rawFileIdMap.ContainsKey(rawFileName))
-                        continue; // Skip if raw file not in our import
-
-                    int rawFileId = rawFileIdMap[rawFileName];
-
-                    // Get the summed intensity for this protein in this raw file
-                    double intensity = 0;
-                    if (data.ProteinQuantMatrix[protein].ContainsKey(rawFileName))
-                    {
-                        intensity = data.ProteinQuantMatrix[protein][rawFileName];
-                    }
-
-                    // Use the summed intensity as both median and mean
-                    if (intensity > 0)
-                    {
-                        proteinStats.Add(new ProteinQuantSummary
-                        {
-                            ProteinId = protein,
-                            RawFileId = rawFileId,
-                            MedianIntensity = intensity,
-                            MeanIntensity = intensity,
-                            DetectionCount = 1 // Detected in this file
-                        });
-                    }
-                }
-            }
-
-            return proteinStats;
-        }
+                RawFileName = row.RawFileName,
+                BiologicalCondition = row.BiologicalCondition,
+                PlateId = row.PlateId,
+                ProteinCount = row.ProteinCount,
+                PeptideCount = row.PeptideCount,
+                TotalIonCurrent = row.TotalIonCurrent,
+            }).ToList();
 
         /// <summary>
-        /// The protein quantification rows of a gene-matrix import, from the already parsed matrix keyed by gene symbol: one
-        /// per gene and run with a value above 0, its value as both median and mean, a detection count of 1.
+        /// The protein quantification rows of an import, from its parsed data: one per protein group (or gene, for an Excel
+        /// matrix) and imported run with a value above 0, its value stored as both median and mean with a detection count
+        /// of 1. Only the values the matrix holds are visited. Report order is restored one protein at a time and each
+        /// row is yielded to the insert.
         /// </summary>
-        private static List<ProteinQuantSummary> GeneMatrixQuantRows(ProteomicsData data, List<RawFileInfo> rawFiles)
+        private static IEnumerable<(string Protein, int RawFileId, double Value)> QuantityRows(ProteomicsData data,
+            List<RawFileInfo> rawFiles, bool preserveReportRunOrder = false)
         {
-            var rawFileIdMap = rawFiles.ToDictionary(rf => rf.RawFileName, rf => rf.RawFileId);
-            var proteinStats = new List<ProteinQuantSummary>();
-
-            foreach (var protein in data.ProteinQuantMatrix.Keys)
+            var rawFileIds = rawFiles.ToDictionary(rf => rf.RawFileName, rf => rf.RawFileId);
+            // The original report writer walked the parsed run list for each protein. Excel walked the matrix entries.
+            var runOrder = preserveReportRunOrder
+                ? data.RawFileNames.Select((run, index) => (run, index)).ToDictionary(pair => pair.run, pair => pair.index)
+                : null;
+            foreach (var (protein, perRun) in data.ProteinQuantMatrix)
             {
-                foreach (var kv in data.ProteinQuantMatrix[protein])
-                {
-                    if (!rawFileIdMap.TryGetValue(kv.Key, out int rawFileId)) continue;
-                    if (kv.Value > 0)
-                    {
-                        proteinStats.Add(new ProteinQuantSummary
-                        {
-                            ProteinId = protein,
-                            RawFileId = rawFileId,
-                            MedianIntensity = kv.Value,
-                            MeanIntensity = kv.Value,
-                            DetectionCount = 1
-                        });
-                    }
-                }
+                var positiveValues = perRun.Where(pair => pair.Value > 0);
+                if (runOrder != null)
+                    positiveValues = positiveValues.OrderBy(pair => runOrder.GetValueOrDefault(pair.Key, int.MaxValue));
+                foreach (var (run, value) in positiveValues)
+                    if (rawFileIds.TryGetValue(run, out int rawFileId))
+                        yield return (protein, rawFileId, value);
             }
-
-            return proteinStats;
         }
 
         /// <summary>
@@ -1522,13 +1532,14 @@ namespace SCPBrowser.Services
 
         }
 
-        /// <summary>Inserts protein quantification summary rows on <paramref name="connection"/>, in <paramref name="transaction"/>.</summary>
+        /// <summary>
+        /// Inserts protein quantification rows (each value as median and mean, detection count 1) on
+        /// <paramref name="connection"/>, in <paramref name="transaction"/>, through one prepared command, as
+        /// <paramref name="rows"/> produces them.
+        /// </summary>
         private static async Task InsertProteinQuantRowsAsync(SqliteConnection connection, SqliteTransaction transaction,
-            List<ProteinQuantSummary> proteinStats)
+            IEnumerable<(string Protein, int RawFileId, double Value)> rows)
         {
-            if (proteinStats.Count == 0)
-                return;
-
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
@@ -1546,13 +1557,13 @@ namespace SCPBrowser.Services
 
                 command.Prepare();
 
-                foreach (var stat in proteinStats)
+                countParam.Value = 1;
+                foreach (var (protein, rawFileId, value) in rows)
                 {
-                    proteinIdParam.Value = stat.ProteinId;
-                    rawFileIdParam.Value = stat.RawFileId;
-                    medianParam.Value = stat.MedianIntensity;
-                    meanParam.Value = stat.MeanIntensity;
-                    countParam.Value = stat.DetectionCount;
+                    proteinIdParam.Value = protein;
+                    rawFileIdParam.Value = rawFileId;
+                    medianParam.Value = value;
+                    meanParam.Value = value;
 
                     await command.ExecuteNonQueryAsync();
                 }
@@ -1962,16 +1973,6 @@ namespace SCPBrowser.Services
                 paramSetup(cmd);
                 return await cmd.ExecuteNonQueryAsync();
             }
-        }
-
-        // Helper class for protein statistics
-        private class ProteinQuantSummary
-        {
-            public string ProteinId { get; set; } = string.Empty;
-            public int RawFileId { get; set; }
-            public double MedianIntensity { get; set; }
-            public double MeanIntensity { get; set; }
-            public int DetectionCount { get; set; }
         }
     }
 }

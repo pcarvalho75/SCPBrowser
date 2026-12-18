@@ -46,8 +46,6 @@ namespace SCPBrowser
             _hintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
             _hintTimer.Tick += (_, __) => AdvanceHint();
 
-            // DON'T auto-start animations on load
-            // Loaded += LoadingOverlay_Loaded;
         }
 
         /// <summary>Shuffles the hint order and shows the first one; called each time the overlay appears.</summary>

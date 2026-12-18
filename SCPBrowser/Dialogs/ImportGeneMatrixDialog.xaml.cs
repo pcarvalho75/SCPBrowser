@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -24,6 +25,7 @@ namespace SCPBrowser
 
         private string _selectedFilePath;
         private ProteomicsData _parsedData;
+        private bool _importing;
 
         private readonly ObservableCollection<RawFileInfo> _rawFiles = new();
         private readonly ObservableCollection<PlateInfo> _plates = new();
@@ -56,6 +58,9 @@ namespace SCPBrowser
 
         private void BrowseFile_Click(object sender, RoutedEventArgs e)
         {
+            if (_importing)
+                return;
+
             var dlg = new OpenFileDialog
             {
                 Filter = "Excel gene matrix (*.xlsx)|*.xlsx",
@@ -130,18 +135,31 @@ namespace SCPBrowser
                                $"{conds} condition(s) auto-detected from file paths · {detected:N0} detected values.";
         }
 
-        private async void Import_Click(object sender, RoutedEventArgs e)
+        private async void Import_Click(object sender, RoutedEventArgs e) =>
+            await ImportAsync(() => DialogResult = true);
+
+        private async System.Threading.Tasks.Task<bool> ImportAsync(Action? onSuccess)
         {
+            if (_importing)
+                return false;
+
             if (_parsedData == null || string.IsNullOrEmpty(_selectedFilePath) || _rawFiles.Count == 0)
             {
                 MessageBox.Show("Select an Excel gene matrix first.", "Import",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                return false;
             }
 
+            string previousSummary = SummaryText.Text;
             try
             {
+                _importing = true;
                 ImportButton.IsEnabled = false;
+                BrowseButton.IsEnabled = false;
+                RawFilesDataGrid.IsEnabled = false;
+                PlateComboBox.IsEnabled = false;
+                CancelButton.IsEnabled = false;
+                SummaryText.Text = "Importing the gene matrix. This window stays open until the import finishes.";
                 Mouse.OverrideCursor = Cursors.Wait;
 
                 // Reflect any edited conditions back into the parsed data (keeps the DB overlay consistent on reopen).
@@ -154,19 +172,45 @@ namespace SCPBrowser
                 int? plateId = PlateComboBox.SelectedItem is PlateInfo sel ? sel.PlateId : null;
                 await GeneMatrixImport.ImportAsync(_parquetService, _projectDirectory, _selectedFilePath, _parsedData,
                     _rawFiles.ToList(), plateId);
-
-                DialogResult = true;
             }
             catch (Exception ex)
             {
                 // Nothing of the failed import is in the project (one transaction) and its copied file is deleted.
                 MessageBox.Show($"Import failed:\n\n{ex.Message}", "Import",
                     MessageBoxButton.OK, MessageBoxImage.Error);
-                ImportButton.IsEnabled = true;
+                return false;
             }
-            finally { Mouse.OverrideCursor = null; }
+            finally
+            {
+                Mouse.OverrideCursor = null;
+                SummaryText.Text = previousSummary;
+                BrowseButton.IsEnabled = true;
+                RawFilesDataGrid.IsEnabled = true;
+                PlateComboBox.IsEnabled = true;
+                CancelButton.IsEnabled = true;
+                ImportButton.IsEnabled = true;
+                _importing = false;
+            }
+
+            onSuccess?.Invoke();
+            return true;
         }
 
-        private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+        private void Cancel_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_importing)
+                DialogResult = false;
+        }
+
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            if (_importing)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            base.OnClosing(e);
+        }
     }
 }

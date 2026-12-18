@@ -45,7 +45,18 @@ namespace SCPBrowser
         Dictionary<string, string> KMeansLabels,
         BackgroundRemovalResult BackgroundRemoval,
         Models.AnalysisCohort? Cohort,
-        ConfidenceThresholds? Thresholds = null);
+        ConfidenceThresholds? Thresholds = null,
+        AnalysisOutcome? Outcome = null);
+
+    /// <summary>
+    /// What actually ran, beside what is set: the imports the project records that the last load did not find (none of
+    /// their runs is in any number), and the UMAP engine the Explorer's last layout ran on, with the warning when it is not
+    /// the engine the settings ask for. A null member is not known.
+    /// </summary>
+    public sealed record AnalysisOutcome(
+        IReadOnlyCollection<string>? MissingImports,
+        string? UmapEngineUsed,
+        string? UmapEngineWarning);
 
     public partial class ExportPLPControl : UserControl
     {
@@ -64,6 +75,9 @@ namespace SCPBrowser
         /// acted on them. Null when the caller gave none: the report then prints the saved share threshold, as before.
         /// </summary>
         internal ConfidenceThresholds? Thresholds { get; set; }
+
+        /// <summary>What the last load and the last UMAP layout actually did; the report states it. Null: not known.</summary>
+        internal AnalysisOutcome? Outcome { get; set; }
         private Dictionary<string, FastaParserService.ProteinAnnotation> _fastaAnnotations;
         private HashSet<string> _checkedBioConditions;
         private HashSet<string> _checkedCellTypes;
@@ -245,6 +259,7 @@ namespace SCPBrowser
                 content.CheckedPlates, content.SelectedRunNames, content.KMeansLabels, content.BackgroundRemoval);
             Cohort = content.Cohort;
             Thresholds = content.Thresholds;
+            Outcome = content.Outcome;
         }
 
         private BackgroundRemovalResult _backgroundRemoval;
@@ -811,11 +826,7 @@ namespace SCPBrowser
         {
             try
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "http://patternlabforproteomics.org",
-                    UseShellExecute = true
-                });
+                AppShell.Open("http://patternlabforproteomics.org");
             }
             catch { }
         }
@@ -1061,12 +1072,23 @@ namespace SCPBrowser
                 try
                 {
                     var importedFiles = await new ParquetDataService(databasePath).GetAllImportedParquetFilesAsync();
-                    sb.AppendLine(ReportLine("Imported files", (importedFiles?.Count ?? 0).ToString(inv)));
+                    // Each import the project records, and whether the last load read it: the numbers below come from
+                    // the loaded ones only.
+                    var missing = Outcome?.MissingImports;
+                    int missingCount = missing == null ? 0 : importedFiles?.Count(f => IsMissingImport(f, missing)) ?? 0;
+                    int importCount = importedFiles?.Count ?? 0;
+                    sb.AppendLine(ReportLine("Imported files", missing == null
+                        ? importCount.ToString(inv)
+                        : string.Format(inv, "{0} ({1} loaded, {2} not found at the last load)", importCount, importCount - missingCount, missingCount)));
                     if (importedFiles != null)
                     {
                         foreach (var file in importedFiles)
-                            sb.AppendLine("    " + file);
+                            sb.AppendLine("    " + file + (missing == null ? ""
+                                : IsMissingImport(file, missing) ? "    not found at the last load: none of its runs is in this report"
+                                : "    loaded"));
                     }
+                    if (missing == null)
+                        sb.AppendLine(ReportLine("Imports loaded", NotRecorded));
                 }
                 catch (Exception ex)
                 {
@@ -1135,6 +1157,10 @@ namespace SCPBrowser
                 sb.AppendLine(ReportLine("Batch correction", dimRed.ApplyBatchCorrection.ToString()));
                 // Everything below changes what the embedding shows, so a methods section written from this report
                 // is incomplete without it.
+                sb.AppendLine(ReportLine("Scale on measured values", dimRed.ScaleOnObservedValues.ToString()));
+                sb.AppendLine(ReportLine("ComBat on measured values", dimRed.CombatOnObservedValues.ToString()));
+                sb.AppendLine(ReportLine("Fast PCA", dimRed.FastPca.ToString()));
+                sb.AppendLine(ReportLine("Classified labels only", dimRed.ClassifiedLabelsOnly.ToString()));
                 sb.AppendLine(ReportLine("Per-cell normalisation", dimRed.Normalization.ToString()));
                 sb.AppendLine(ReportLine("Missing values", dimRed.MissingValues.ToString()));
                 sb.AppendLine(ReportLine("Detection floor", dimRed.MinDetectionRate > 0
@@ -1155,26 +1181,40 @@ namespace SCPBrowser
                 sb.AppendLine("    Not available: the project database could not be read.");
             }
 
+            // The engine that drew the layout, which differs from the setting above when uwot could not run here.
+            sb.AppendLine();
+            sb.AppendLine(ReportLine("UMAP engine that ran", Outcome == null ? NotRecorded
+                : Outcome.UmapEngineUsed ?? "none (the Explorer's current embedding has no UMAP layout)"));
+            if (!string.IsNullOrEmpty(Outcome?.UmapEngineWarning))
+                sb.AppendLine(ReportLine("UMAP engine warning", Outcome.UmapEngineWarning));
+
             // --- Classification ---
             sb.AppendLine();
             sb.AppendLine("Classification");
             sb.AppendLine("--------------");
 
-            string classificationMethod = db != null ? await ReadSettingAsync(db, "classification_method") : null;
-            if (string.IsNullOrEmpty(classificationMethod) || classificationMethod == NotRecorded)
+            // The method of the labels this export carries (those of the selected runs), never the project's preferred
+            // profile method: a project classified by its marker panels exports marker labels, and says so. The setting
+            // is named beside it when it names another method; it is the method only when no label is exported.
+            string setting = db != null ? await ReadSettingAsync(db, "classification_method") : null;
+            if (setting == NotRecorded) setting = null;
+            var exportedMethods = selectedRuns
+                .Select(run => _cellTypePredictions != null && _cellTypePredictions.TryGetValue(run, out var p) ? p : null)
+                .Where(p => p != null && !string.IsNullOrEmpty(p.ScorerMethod))
+                .Select(p => ProjectClassificationMethod.StoredRowMethod(p.ScorerMethod))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(m => m, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            string classificationMethod;
+            if (exportedMethods.Count > 0)
             {
-                // No explicit setting: state what actually produced the predictions in memory instead of
-                // printing the resolution default, which may not be the method that ran.
-                var scorers = _cellTypePredictions?.Values
-                    .Where(p => p != null && !string.IsNullOrEmpty(p.ScorerMethod))
-                    .Select(p => p.ScorerMethod)
-                    .Distinct()
-                    .OrderBy(m => m, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                classificationMethod = scorers != null && scorers.Count > 0
-                    ? string.Join(", ", scorers) + " (from the loaded predictions; not stored as a project setting)"
-                    : NotRecorded;
+                classificationMethod = string.Join(", ", exportedMethods) + " (the method of the exported labels)";
+                if (!string.IsNullOrEmpty(setting) && !exportedMethods.Contains(setting, StringComparer.OrdinalIgnoreCase))
+                    classificationMethod += $"; the project's classifier setting is {setting}";
+            }
+            else
+            {
+                classificationMethod = string.IsNullOrEmpty(setting) ? NotRecorded : setting;
             }
 
             sb.AppendLine(ReportLine("Classifier method", classificationMethod));
@@ -1274,6 +1314,13 @@ namespace SCPBrowser
 
         /// <summary>Marker for values the app genuinely does not know, so no default is mistaken for a used value.</summary>
         private const string NotRecorded = "(not recorded)";
+
+        /// <summary>
+        /// Whether the last load did not read <paramref name="file"/>. The load looks an import up by its file name alone in
+        /// the imports folder and lists the names it did not find, or the stored name itself when it has no file name.
+        /// </summary>
+        private static bool IsMissingImport(string file, IReadOnlyCollection<string> missing) =>
+            string.IsNullOrWhiteSpace(file) || missing.Contains(file) || missing.Contains(System.IO.Path.GetFileName(file));
 
         private static string ReportLine(string name, string value)
         {

@@ -173,6 +173,9 @@ namespace SCPBrowser
         /// </summary>
         private string _partialDataNote;
 
+        /// <summary>The imports the last load did not find, by the names it looked for; the analysis report lists them.</summary>
+        private List<string> _missingImports = new();
+
 
         // Public properties for controls to access
         public bool HasOpenProject => _hasOpenProject;
@@ -669,6 +672,7 @@ namespace SCPBrowser
         /// </summary>
         private void ReportMissingImports(List<string> missing, int expectedCount, int loadedCount)
         {
+            _missingImports = missing?.ToList() ?? new List<string>();
             _partialDataNote = (missing != null && missing.Count > 0)
                 ? $"PARTIAL DATA ({loadedCount} of {expectedCount} imports)"
                 : null;
@@ -708,8 +712,7 @@ namespace SCPBrowser
                 // The folder itself may be gone too, and Explorer throws on a path that does not exist.
                 if (Directory.Exists(importsFolder))
                 {
-                    System.Diagnostics.Process.Start(
-                        new System.Diagnostics.ProcessStartInfo(importsFolder) { UseShellExecute = true });
+                    AppShell.Open(importsFolder);
                 }
                 else
                 {
@@ -1004,14 +1007,14 @@ namespace SCPBrowser
             }
         }
 
-        private void PlateFilterControl_PlateColorChanged(object? sender, PlateColorChangedEventArgs e)
+        private async void PlateFilterControl_PlateColorChanged(object? sender, PlateColorChangedEventArgs e)
         {
             if (!_hasOpenProject) return;
 
 
 
-            // Propagate updated color map to PeptideTicControl and refresh its chart
-            PeptideTicTab.UpdatePlateColors(e.FullColorMap);
+            // Propagate updated color map to PeptideTicControl and refresh its chart (drawn at once; its save ends below)
+            var explorerColoursSaved = PeptideTicTab.UpdatePlateColors(e.FullColorMap);
 
             // Propagate updated color map to histogram/distribution via MainControl
             MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
@@ -1022,6 +1025,7 @@ namespace SCPBrowser
                 var dataForBarChart = _dataFilterService.PlateFilteredData ?? _dataFilterService.FilteredData;
                 MainControlTab.UpdateChart(dataForBarChart, _dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
             }
+            await explorerColoursSaved;
         }
 
         private async Task RefreshAllTabsWithFilteredDataAsync()
@@ -1480,6 +1484,7 @@ namespace SCPBrowser
 
             _currentProjectName = null;
             _partialDataNote = null;
+            _missingImports = new List<string>();
             UpdateWindowTitle();
 
 
@@ -1710,7 +1715,7 @@ namespace SCPBrowser
                 // newest acquisition date - typically NOT the late-arriving run imported here - and its Apply
                 // clears that other run's links before writing, discarding existing (possibly hand-made) matches.
                 if (answer == MessageBoxResult.Yes)
-                    OpenReconcileDialog(runId);
+                    await OpenReconcileDialogAsync(runId);
             }
             catch (Exception ex)
             {
@@ -1829,10 +1834,10 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The data the classifier benchmark runs on, and the name its report carries. The cells are those the filters
-        /// keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the Explorer's embedding;
-        /// the proteins are all those the classifier sees, so the analysis data is cut to those runs. The main tab's
-        /// own copy ignored every filter but the plates, so moving a cutoff did not change the benchmark.
+        /// The data the classifier benchmark and the confidence map run on, and the name their reports carry. The cells
+        /// are those the filters keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the
+        /// Explorer's embedding; the proteins are all those the classifier sees, so the analysis data is cut to those
+        /// runs. The main tab's own copy ignored every filter but the plates, so moving a cutoff did not change either.
         /// </summary>
         private (ProteomicsData? Data, string? DatasetName) EvaluationInput()
         {
@@ -1842,13 +1847,61 @@ namespace SCPBrowser
                 return (null, null);
 
             var data = _dataFilterService!.SubsetRuns(analysis, filtered.RawFileNames);
+            return (data, EvaluationCohortName());
+        }
 
-            // The report names the cells it was run on, and the negative controls that cleaned them.
-            string name = $"{_currentProjectName}, {_dataFilterService.DescribeCohort()}";
+        /// <summary>
+        /// The name the benchmark and the confidence map reports carry: the project, the cells the filters keep and the
+        /// negative controls that cleaned them.
+        /// </summary>
+        private string EvaluationCohortName()
+        {
+            string name = $"{_currentProjectName}, {_dataFilterService?.DescribeCohort()}";
             string note = MainControlTab?.BackgroundRemoval?.ShortNote() ?? string.Empty;
             if (note.Length > 0)
                 name += $", {note}";
-            return (data, name);
+            return name;
+        }
+
+        /// <summary>
+        /// The confidence map of the cells the classifier benchmark runs on (<see cref="EvaluationInput"/>), scored with
+        /// the project's classifier and classification settings, and the name its report carries; null when no data is
+        /// loaded. The map once took the main tab's copy, which ignored every filter but the plates, so runs below the
+        /// protein cutoff, above the contaminant ratio or excluded by hand built its reference.
+        /// </summary>
+        private async Task<(Services.ConfidenceMapBuilder.Result Result, string? DatasetName)?> BuildConfidenceMapAsync()
+        {
+            // Named before the data is read, with no wait between them, so the name describes those cells.
+            string datasetName = EvaluationCohortName();
+            var data = await ConfidenceMapDataAsync();
+            if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
+                return null;
+
+            // The method the classifier uses, so the figure matches what the app actually classifies with.
+            string method = await ProjectClassificationMethodAsync();
+
+            // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
+            // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
+            var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+            var keyMarkers = classification.MarkersToApply;
+            var excludedCellTypes = classification.ExcludedCellTypes;
+            var priorWeights = classification.PriorWeights;
+
+            var result = await System.Threading.Tasks.Task.Run(() =>
+                Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
+            return (result, datasetName);
+        }
+
+        /// <summary>
+        /// The data the confidence map classifies: the cells of <see cref="EvaluationInput"/> without the protein groups
+        /// the project marks as contaminants, the input both classifiers read. Null without data.
+        /// </summary>
+        private async Task<ProteomicsData?> ConfidenceMapDataAsync()
+        {
+            var data = EvaluationInput().Data;
+            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return data;
+            return CellTypeClassificationManager.WithoutProteinGroups(data,
+                await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync());
         }
 
         /// <summary>
@@ -1856,28 +1909,8 @@ namespace SCPBrowser
         /// selected classifier, writes a self-contained HTML report + a standalone SVG, and opens the report.
         /// Read-only: builds references in memory, persists nothing.
         /// </summary>
-        /// <summary>
-        /// The data the confidence map classifies: the current data without the protein groups the project marks as
-        /// contaminants, the input both classifiers read. Null without data.
-        /// </summary>
-        private async Task<ProteomicsData?> ConfidenceMapDataAsync()
-        {
-            var data = MainControlTab?.GetCurrentData();
-            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return data;
-            return CellTypeClassificationManager.WithoutProteinGroups(data,
-                await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync());
-        }
-
         private async void ConfidenceMap_Click(object sender, RoutedEventArgs e)
         {
-            var data = MainControlTab?.GetCurrentData();
-            if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
-            {
-                MessageBox.Show("Load a project with imported data first.", "Classification Confidence Map",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
             try
             {
                 System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
@@ -1885,22 +1918,18 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Scoring cells and running held-out validation…");
                 LoadingOverlay.Show();
 
-                // The method the classifier uses, so the figure matches what the app actually classifies with.
-                string method = await ProjectClassificationMethodAsync();
-
-                // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
-                // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
-                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
-                var keyMarkers = classification.MarkersToApply;
-                var excludedCellTypes = classification.ExcludedCellTypes;
-                var priorWeights = classification.PriorWeights;
-
-                var input = await ConfidenceMapDataAsync() ?? data;
-                var result = await System.Threading.Tasks.Task.Run(() =>
-                    Services.ConfidenceMapBuilder.Compute(input, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
+                var map = await BuildConfidenceMapAsync();
 
                 LoadingOverlay.Hide();
                 System.Windows.Input.Mouse.OverrideCursor = null;
+
+                if (map == null)
+                {
+                    MessageBox.Show("Load a project with imported data first.", "Classification Confidence Map",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                var result = map.Value.Result;
 
                 var dlg = new Microsoft.Win32.SaveFileDialog
                 {
@@ -1910,17 +1939,15 @@ namespace SCPBrowser
                 };
                 if (dlg.ShowDialog() != true) return;
 
-                string confidenceNote = MainControlTab.BackgroundRemoval?.ShortNote() ?? string.Empty;
-                string html = Services.ConfidenceMapBuilder.BuildHtml(result,
-                    System.IO.Path.GetFileNameWithoutExtension(_currentProjectPath)
-                    + (confidenceNote.Length > 0 ? " (" + confidenceNote + ")" : ""));
+                // The name carries the cohort and the negative controls, as the benchmark report's does.
+                string html = Services.ConfidenceMapBuilder.BuildHtml(result, map.Value.DatasetName);
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
                 // Sibling standalone SVG of the heatmap for vector editing / PNG conversion.
                 string svgPath = System.IO.Path.ChangeExtension(dlg.FileName, ".svg");
                 System.IO.File.WriteAllText(svgPath, Services.ConfidenceMapBuilder.HeatmapStandaloneSvg(result), System.Text.Encoding.UTF8);
 
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dlg.FileName) { UseShellExecute = true });
+                AppShell.Open(dlg.FileName);
             }
             catch (Exception ex)
             {
@@ -1971,7 +1998,7 @@ namespace SCPBrowser
 
         // ==================== EXISTING MENU HANDLERS ====================
 
-        private void CellViewer_Click(object sender, RoutedEventArgs e)
+        private async void CellViewer_Click(object sender, RoutedEventArgs e)
         {
             if (!_hasOpenProject || _currentProjectPath == null)
             {
@@ -1990,7 +2017,8 @@ namespace SCPBrowser
                 Owner = this,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
-            viewer.Initialize(_currentProjectPath);
+            // The viewer loads its first run while its window opens; the load reports its own failures in the viewer.
+            var loading = viewer.Initialize(_currentProjectPath);
             string viewerProject = _currentProjectPath;
             viewer.RunsExcluded += async (s, args) =>
             {
@@ -2002,6 +2030,7 @@ namespace SCPBrowser
             window.Closed += (_, _) => { if (ReferenceEquals(_cellPlateViewerWindow, window)) _cellPlateViewerWindow = null; };
             _cellPlateViewerWindow = window;
             window.Show();
+            await loading;
         }
 
         // The Cell Plate Viewer window open on the current project, if any; it closes when the project goes.
@@ -2015,7 +2044,7 @@ namespace SCPBrowser
             window?.Close();
         }
 
-        private void ReconcileCells_Click(object sender, RoutedEventArgs e)
+        private async void ReconcileCells_Click(object sender, RoutedEventArgs e)
         {
             if (!_hasOpenProject || _currentProjectPath == null)
             {
@@ -2023,7 +2052,7 @@ namespace SCPBrowser
                 return;
             }
 
-            OpenReconcileDialog();
+            await OpenReconcileDialogAsync();
         }
 
         /// <summary>
@@ -2031,11 +2060,13 @@ namespace SCPBrowser
         /// cellenONE import: the dialog otherwise defaults to the newest-acquired run, and its Apply clears the
         /// selected run's links before writing.
         /// </summary>
-        private void OpenReconcileDialog(int? preselectRunId = null)
+        private async Task OpenReconcileDialogAsync(int? preselectRunId = null)
         {
             var dlg = new ReconcileCellsDialog { Owner = this };
-            dlg.Initialize(_currentProjectPath, preselectRunId);
+            // The dialog loads its run while it is shown; the load reports its own failures in the dialog.
+            var loading = dlg.Initialize(_currentProjectPath, preselectRunId);
             dlg.ShowDialog();
+            await loading;
         }
 
         private void GoDatabase_Click(object sender, RoutedEventArgs e)
@@ -2221,7 +2252,9 @@ namespace SCPBrowser
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
                 MainControlTab.BackgroundRemoval,
                 DescribeAnalysisCohort(),   // what the panel's report states about its runs
-                thresholds);                // and the thresholds that made its labels
+                thresholds,                 // the thresholds that made its labels
+                new AnalysisOutcome(        // and what the load and the last UMAP layout actually did
+                    _missingImports.ToList(), PeptideTicTab.ScatterPlot?.UmapEngineUsed, PeptideTicTab.ScatterPlot?.UmapEngineWarning));
         }
 
         /// <summary>
@@ -2243,8 +2276,7 @@ namespace SCPBrowser
                     return;
                 }
 
-                System.Diagnostics.Process.Start(
-                    new System.Diagnostics.ProcessStartInfo(helpPath) { UseShellExecute = true });
+                AppShell.Open(helpPath);
             }
             catch (Exception ex)
             {
@@ -2872,9 +2904,6 @@ namespace SCPBrowser
                 ProteinMatrixTab.ContaminantsUpdated -= ProteinMatrixTab_ContaminantsUpdated;
                 ProteinMatrixTab.ContaminantsUpdated += ProteinMatrixTab_ContaminantsUpdated;
 
-                // Set image base directory
-                PeptideTicTab.SetImageBaseDirectory(MainControlTab.GetCurrentFileDirectory());
-
                 // Enable cell type classification if transcriptomic database is loaded
                 bool cellTypeAvailable = MainControlTab.IsTranscriptomicDatabaseLoaded();
                 PeptideTicTab.EnableCellTypeClassification(cellTypeAvailable);
@@ -2889,21 +2918,23 @@ namespace SCPBrowser
 
 
 
-                // Auto-run cell type classification if reference database is loaded. The Explorer is not turned to Cell
-                // Type here: that choice writes the view and colour on screen to the project, and the saved ones are
-                // not on yet. The restore below turns it to Cell Type when the project saved no colour mode.
-                if (cellTypeAvailable)
+                // The labels the project holds come first. Labels the marker panels made are shown as they are, as the
+                // reference browser shows them after classifying, whether or not a reference is loaded: the open never
+                // runs the profile classifier over them (choosing to reclassify does). Otherwise, with a reference
+                // loaded, the cells are classified (the stored profile labels are served when they still apply). The
+                // Explorer is not turned to Cell Type here: that choice writes the view and colour on screen to the
+                // project, and the saved ones are not on yet. The restore below turns it to Cell Type when the project
+                // saved no colour mode.
+                if (await StoredLabelsAreMarkerLabelsAsync())
+                {
+                    LoadingOverlay.SetProgress("Loading marker classes...");
+                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: false);
+                }
+                else if (cellTypeAvailable)
                 {
                     LoadingOverlay.SetProgress("Classifying cell types...");
                     _beforeLoadClassificationForTest?.Invoke();
                     await AutoRunCellTypeClassificationAsync(selectCellTypeMode: false);
-                }
-                else if (await StoredLabelsAreMarkerLabelsAsync())
-                {
-                    // A project classified by marker classes alone has no reference to classify with again: the labels
-                    // it stored are shown as they are, as the reference browser shows them after classifying.
-                    LoadingOverlay.SetProgress("Loading marker classes...");
-                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: false);
                 }
 
                 // Restore checkbox states from database
@@ -3328,10 +3359,15 @@ namespace SCPBrowser
         private async void PeptideTicTab_CellTypePredictionsRequested(object? sender, EventArgs e)
         {
             var session = _session;
-            // Asked while a project opens: the open's restore of a saved Cell Type colouring, not a choice of the user.
-            bool duringOpen = _projectLoadInProgress;
+            // Asked while a project opens or its data reloads: a restore of a saved Cell Type colouring, not a choice of
+            // the user.
+            bool duringOpen = _projectLoadInProgress || IsLoadingProjectData;
             try
             {
+                // An open or a reload never replaces marker-panel labels with a profile run, also when it restores a saved
+                // Cell Type colouring: those labels are the project's, and only a reclassify the user asks for replaces them.
+                if (duringOpen && await StoredLabelsAreMarkerLabelsAsync())
+                    return;
 
 
                 LoadingOverlay.SetMessage("Computing Cell Type Classifications");

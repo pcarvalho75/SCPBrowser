@@ -74,7 +74,7 @@ public sealed class CellViewerReanalysisTests(Xunit.Abstractions.ITestOutputHelp
             phases.Add($"on the window thread {clock.ElapsedMilliseconds} ms");
             var viewer = new CellPlateViewerControl();
             phases.Add($"viewer built {clock.ElapsedMilliseconds} ms");
-            viewer.Initialize(path);
+            await viewer.Initialize(path);
             var runs = (ComboBox)viewer.FindName("RunCombo");
             Assert.True(await LoadProject.UntilAsync(() => Current(viewer) != null && CellsShown(viewer) > 0), "The viewer did not load its runs.");
             var items = ((IEnumerable<CellRunSummary>)runs.ItemsSource).ToList();

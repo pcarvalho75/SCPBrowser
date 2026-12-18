@@ -77,7 +77,6 @@ namespace SCPBrowser.Services
                     FileName = destName,
                     FileHash = string.Empty,
                     ImportTimestamp = DateTime.Now,
-                    RowCount = data.ProteinQuantMatrix.Count,
                     ProteinCount = data.TotalProteinGroups,
                     CellCount = data.TotalRawFiles,
                     ColumnMappingJson = ColumnMapping

@@ -1155,7 +1155,6 @@ namespace SCPBrowser
                     FileName = fileName,
                     FileHash = fileHash,
                     ImportTimestamp = DateTime.Now,
-                    RowCount = 0, // Will be updated after reading parquet
                     // Distinct protein groups in the file. Summing the runs' counts counted a protein once per run
                     // that saw it (the same overcount the plate and condition summaries had).
                     ProteinCount = _previewProteinGroups,

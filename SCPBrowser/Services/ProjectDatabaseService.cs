@@ -426,7 +426,7 @@ namespace SCPBrowser.Services
                 file_name TEXT NOT NULL,
                 file_hash TEXT NOT NULL,
                 import_timestamp TEXT NOT NULL,
-                row_count INTEGER NOT NULL,
+                row_count INTEGER NOT NULL DEFAULT 0,
                 protein_count INTEGER NOT NULL,
                 cell_count INTEGER NOT NULL,
                 column_mapping TEXT NOT NULL,

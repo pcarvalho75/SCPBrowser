@@ -388,6 +388,34 @@ namespace SCPBrowser.Services
 
 
         /// <summary>
+        /// The columns of an import's record that came after release 1.0.0.22: the search engine that made the file, the
+        /// engine's version and the options the file was read with (JSON, <see cref="ImportOptions"/>). A new project's
+        /// table declares them; an older project gains them through <see cref="EnsureImportRecordColumnsAsync"/>,
+        /// and every import it recorded is DIA-NN's.
+        /// </summary>
+        private static readonly (string Name, string Declaration)[] ImportEngineColumns =
+        [
+            ("engine", $"TEXT NOT NULL DEFAULT '{SearchEngines.DiaNn}'"),
+            ("engine_version", "TEXT"),
+            ("import_options", "TEXT"),
+        ];
+
+        private static readonly string ImportEngineColumnsSql =
+            string.Concat(ImportEngineColumns.Select(c => $"{c.Name} {c.Declaration}, "));
+
+        /// <summary>
+        /// Gives an import record made before <see cref="ImportEngineColumns"/> those columns, with engine DIA-NN and
+        /// nothing else changed; a record that has them is left alone. Runs on an open connection with no transaction
+        /// pending. Every read and write of the import records calls it first (the project open lists them), so an older
+        /// project gains the columns before either.
+        /// </summary>
+        internal static async Task EnsureImportRecordColumnsAsync(SqliteConnection connection)
+        {
+            foreach (var (name, declaration) in ImportEngineColumns)
+                await EnsureColumnAsync(connection, "parquet_imports", name, declaration);
+        }
+
+        /// <summary>
         /// Creates the complete project database schema.
         /// ALL table definitions are centralized here for consistency and easier migrations.
         /// </summary>
@@ -430,6 +458,7 @@ namespace SCPBrowser.Services
                 protein_count INTEGER NOT NULL,
                 cell_count INTEGER NOT NULL,
                 column_mapping TEXT NOT NULL,
+                " + ImportEngineColumnsSql + @"
                 FOREIGN KEY (plate_id) REFERENCES plates(plate_id)
             );
 

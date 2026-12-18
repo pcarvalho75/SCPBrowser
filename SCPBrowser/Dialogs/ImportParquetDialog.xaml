@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:controls="clr-namespace:SCPBrowser.Controls"
         mc:Ignorable="d"
-        Title="Import DIA-NN Parquet File" 
+        Title="Import Search Results" 
         Height="750" 
         Width="950"
         WindowStartupLocation="CenterOwner"
@@ -126,12 +126,12 @@
         <controls:OrionButton Grid.Row="0" x:Name="OrionButton"
                               HorizontalAlignment="Right" VerticalAlignment="Top"/>
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="Import DIA-NN Parquet File" 
+            <TextBlock Text="Import Search Results" 
                   
                        FontSize="18" 
                        FontWeight="Bold"
                        Foreground="#0f172a"/>
-            <TextBlock Text="Select a file, assign to a plate, and label biological conditions" 
+            <TextBlock Text="Select an Orion result or a DIA-NN report, assign its runs to plates, and label biological conditions" 
                        FontSize="11"
  
                        Foreground="#64748b"
@@ -166,7 +166,7 @@
                            Text="📁 File:"
                            Style="{StaticResource LabelText}"
      
-                           ToolTip="Step 1: Select the DIA-NN parquet file to import"/>
+                           ToolTip="Step 1: Select the search results to import: an Orion result (.orn) or a DIA-NN report (.parquet)"/>
 
                 <Border Grid.Row="0" Grid.Column="1"
                         Height="28"
@@ -176,7 +176,7 @@
                         CornerRadius="6"
                         Padding="6,4"
                         Margin="0,0,8,0"
-                        ToolTip="Path to the selected parquet file">
+                        ToolTip="Path to the selected file">
 
                     <TextBlock x:Name="FilePathTextBox"
                                VerticalAlignment="Center"
@@ -191,9 +191,29 @@
                         Click="BrowseFile_Click"
                         Padding="12,6"
                         Height="28"
-                        ToolTip="Browse for a parquet file in your project's imports folder"/>
+                        ToolTip="Browse for an Orion result or a DIA-NN report, in your project's imports folder or elsewhere"/>
 
-                <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2">
+                    <!-- Which engine made the picked file: Orion with its mark, version, q limit, search database and
+                         Parallax counts, or a DIA-NN report -->
+                    <Border x:Name="EngineStrip" Visibility="Collapsed" Margin="0,6,0,0" Padding="6,4" CornerRadius="6"
+                            Background="#f1f5f9" BorderBrush="#e2e8f0" BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="EngineBadge" CornerRadius="3" Padding="6,3,8,3" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:OrionMark x:Name="EngineMark" Width="14" Height="18" Margin="0,0,6,0"/>
+                                    <TextBlock x:Name="EngineName" FontWeight="Bold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Grid.Column="1" x:Name="EngineDetails" Margin="10,0,0,0" VerticalAlignment="Center"
+                                       Foreground="#334155" FontSize="11" TextWrapping="Wrap"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock
                            x:Name="FileValidationText"
                            Foreground="#dc2626"
        
@@ -202,6 +222,7 @@
                            Visibility="Collapsed"
                           
                            Margin="0,3,0,8"/>
+                </StackPanel>
 
                 <TextBlock Grid.Row="2" Grid.Column="0"
                            Text="🧪 Plate:"
@@ -684,7 +705,7 @@ Defaults to the plate chosen above; change it here for runs from another plate."
                     IsEnabled="False"
                     Margin="0,0,10,0"
                   
-                    ToolTip="Import the parquet file with assigned conditions (all files must have conditions)"/>
+                    ToolTip="Import the file with assigned conditions (all runs must have conditions)"/>
             <Button Content="Cancel" 
                     Click="Cancel_Click"
                     IsCancel="True"

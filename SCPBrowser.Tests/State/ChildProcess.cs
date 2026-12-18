@@ -11,7 +11,14 @@ namespace SCPBrowser.Tests.State;
 internal static class ChildProcess
 {
     /// <param name="WindowSeen">True when the child showed a window on the desktop; it was then killed at once.</param>
-    public sealed record Result(int ExitCode, bool TimedOut, string Output, string Errors, TimeSpan Elapsed, bool WindowSeen);
+    public sealed record Result(int ExitCode, bool TimedOut, string Output, string Errors, TimeSpan Elapsed, bool WindowSeen)
+    {
+        /// <summary>The child's peak working set, as last read while it ran (read every 50 ms); 0 when never read.</summary>
+        public long PeakWorkingSet { get; init; }
+
+        /// <summary>The processor time the child used, user and kernel; zero when it could not be read.</summary>
+        public TimeSpan ProcessorTime { get; init; }
+    }
 
     public static Result Run(string fileName, IEnumerable<string> arguments, TimeSpan timeout,
         IDictionary<string, string>? environment = null, bool belowNormalPriority = false)
@@ -47,8 +54,15 @@ internal static class ChildProcess
         // Every 50 ms: has the child put a window on the desktop? If so it is ended at once, before anyone sees it.
         bool windowSeen = false;
         bool timedOut = true;
+        long peakWorkingSet = 0;
         while (watch.Elapsed < timeout)
         {
+            try
+            {
+                process.Refresh();
+                peakWorkingSet = Math.Max(peakWorkingSet, process.PeakWorkingSet64);
+            }
+            catch (InvalidOperationException) { }   // it ended in between
             if (process.WaitForExit(50))
             {
                 timedOut = false;
@@ -71,8 +85,13 @@ internal static class ChildProcess
             process.WaitForExit();   // lets the output readers finish
         }
 
+        TimeSpan processorTime = TimeSpan.Zero;
+        try { processorTime = process.TotalProcessorTime; }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+
         lock (output) lock (errors)
             return new Result(timedOut || windowSeen ? -1 : process.ExitCode, timedOut && !windowSeen, output.ToString(), errors.ToString(),
-                watch.Elapsed, windowSeen);
+                watch.Elapsed, windowSeen) { PeakWorkingSet = peakWorkingSet, ProcessorTime = processorTime };
     }
 }

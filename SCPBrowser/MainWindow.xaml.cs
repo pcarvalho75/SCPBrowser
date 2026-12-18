@@ -773,19 +773,19 @@ namespace SCPBrowser
                 // Name the menu action for each unmet step - the tab names say nothing about the ordering.
                 string plates = plateCount > 0
                     ? $"Plates {plateCount}"
-                    : "Plates — (Import ▸ Import Plate Metadata...)";
+                    : "Plates: none (Import ▸ Import Plate Metadata...)";
                 string runs = runCount > 0
                     ? $"MS runs {runCount}"
-                    : "MS runs — (Import ▸ Parquet File...)";
+                    : "MS runs: none (Import ▸ Search Results (Orion or DIA-NN)...)";
                 string reference = hasReference
                     ? "Reference ✓"
-                    : "Reference — (Import ▸ Omic Profile...)";
+                    : "Reference: none (Import ▸ Omic Profile...)";
                 string classified = classifiedCount > 0
                     ? $"Classified {classifiedCount}"
-                    : "Classified —";
+                    : "Classified: none";
                 string fasta = hasFasta
                     ? "FASTA ✓"
-                    : "FASTA — (Import ▸ Search Database (FASTA)...)";
+                    : "FASTA: none (Import ▸ Search Database (FASTA)...)";
 
                 // Build as inlines so an unmet step is CLICKABLE and runs the action it names - telling the user
                 // which menu to hunt for is second best when the strip can just do it.
@@ -1066,7 +1066,7 @@ namespace SCPBrowser
             if (data == null)
             {
                 MessageBox.Show(
-                    "There is no data to map yet. Import a DIA-NN parquet file (Import ▸ Parquet File...) first.",
+                    "There is no data to map yet. Import search results first (Import ▸ Search Results (Orion or DIA-NN)...).",
                     "BioTessera", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }

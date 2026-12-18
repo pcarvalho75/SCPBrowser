@@ -36,6 +36,7 @@ namespace SCPBrowser.Services
             var rows = ReadCountedRows(path, options, gather.Row, cancellation);
             var data = gather.Data(rows.Runs);
             // What the protein values are, in Orion's own words; no label when the file cannot be described by one.
+            data.IdentificationFilter = rows.IdentificationFilter;
             if (!string.IsNullOrWhiteSpace(rows.ProteinQuantityLabel))
                 data.ProteinQuantityLabel = "Orion protein-group quantity: " + rows.ProteinQuantityLabel;
             if (rows.AddedByParallax != null)
@@ -64,7 +65,7 @@ namespace SCPBrowser.Services
         /// protein values are (OrnFile.ProteinQuantityLabel, null when one label cannot describe them).
         /// </summary>
         public sealed record CountedRows(IReadOnlyList<string> Runs, IReadOnlyDictionary<string, int>? AddedByParallax,
-            string? ProteinQuantityLabel);
+            string? ProteinQuantityLabel, string IdentificationFilter);
 
         /// <summary>
         /// Calls <paramref name="onRow"/> with every row that counts in its run (<see cref="CountedRow"/>), in the file's
@@ -80,6 +81,7 @@ namespace SCPBrowser.Services
             using var orn = Open(path, cancellation);
             double limit = orn.IdentificationQ
                 ?? throw new InvalidDataException($"{path}: the result records no valid identification q limit.");
+            var (precursorLimit, proteinLimit) = Limits(limit, options);
             var present = orn.Columns.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
             string[] wanted = Wanted.Where(present.Contains).ToArray();
             bool excludeAdded = options?.ExcludeParallaxAdded == true;
@@ -121,7 +123,7 @@ namespace SCPBrowser.Services
                 for (int i = 0; i < rowGroup.StoredRowOrdinals.Length; i++)
                 {
                     double runQ = Number(q, i);
-                    if (!CountsInRun(runQ, limit))
+                    if (!CountsInRun(runQ, precursorLimit))
                         continue;
                     if (provenance != null && OrnProvenance.IsAddedByParallax(provenance.Text(i)))
                     {
@@ -130,14 +132,14 @@ namespace SCPBrowser.Services
                             continue;
                     }
                     string group = Pooled(protein?.Text(i), pool);
-                    bool groupCounts = group.Length > 0 && GroupCounts(runQ, groupQ == null ? null : Number(groupQ, i), limit);
-                    double precursorAmount = PrecursorAmount(runQ, Number(amount, i), Number(state, i), limit);
+                    bool groupCounts = group.Length > 0 && GroupCounts(runQ, groupQ == null ? null : Number(groupQ, i), proteinLimit);
+                    double precursorAmount = PrecursorAmount(runQ, Number(amount, i), Number(state, i), precursorLimit);
                     // The first eligible amount of each precursor in a run; a later row of the same precursor adds none.
                     if (double.IsFinite(precursorAmount) && precursor != null && !precursorsWithAmount.Add(precursor.Text(i) ?? ""))
                         precursorAmount = double.NaN;
                     // The group's cell: the first eligible amount of each group in a run.
                     double proteinAmount = groupCounts && !groupsWithAmount.Contains(group)
-                        ? ProteinAmount(runQ, groupQ == null ? double.NaN : Number(groupQ, i), Number(groupQuantity, i), groupQuantityState?.Text(i), limit)
+                        ? ProteinAmount(runQ, groupQ == null ? double.NaN : Number(groupQ, i), Number(groupQuantity, i), groupQuantityState?.Text(i), proteinLimit)
                         : double.NaN;
                     if (double.IsFinite(proteinAmount))
                         groupsWithAmount.Add(group);
@@ -145,7 +147,33 @@ namespace SCPBrowser.Services
                         precursorAmount, proteinAmount));
                 }
             }
-            return new CountedRows(orn.Runs.Select(r => r.Name).ToList(), added, orn.ProteinQuantityLabel);
+            return new CountedRows(orn.Runs.Select(r => r.Name).ToList(), added, orn.ProteinQuantityLabel,
+                DescribeFilter(limit, precursorLimit, proteinLimit));
+        }
+
+        /// <summary>
+        /// The confidence filter: the limits the package's rules are given. The search's own identification q limit, read
+        /// from the file, holds for precursors and protein groups alike; SCPBrowser's precursor and protein-group q
+        /// settings (<see cref="ImportOptions.PrecursorQ"/>, <see cref="ImportOptions.ProteinQ"/>) replace it where they are
+        /// tighter. A setting that is absent, zero or looser changes nothing.
+        /// </summary>
+        public static (double Precursor, double ProteinGroup) Limits(double searchLimit, ImportOptions? options)
+        {
+            static double Tighter(double limit, double? setting) => setting is double value && value > 0 && value < limit ? value : limit;
+            return (Tighter(searchLimit, options?.PrecursorQ), Tighter(searchLimit, options?.ProteinQ));
+        }
+
+        /// <summary>
+        /// The filter in words, for texts that state which identifications a count includes: "Orion identifications at the
+        /// search's 1% FDR; protein-group q at or below 0.01", with the precursor setting when it is tighter than the
+        /// search's limit ("..., precursor q at or below 0.005; ...").
+        /// </summary>
+        public static string DescribeFilter(double searchLimit, double precursorLimit, double proteinGroupLimit)
+        {
+            static string Number(double v) => v.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+            static string Percent(double v) => (v * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
+            string precursor = precursorLimit < searchLimit ? $", precursor q at or below {Number(precursorLimit)}" : "";
+            return $"Orion identifications at the search's {Percent(searchLimit)} FDR{precursor}; protein-group q at or below {Number(proteinGroupLimit)}";
         }
 
         /// <summary>A number of a projected column, NaN when the column is absent or the cell is null.</summary>

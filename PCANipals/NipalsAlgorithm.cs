@@ -211,22 +211,6 @@ namespace PCANipals
             };
         }
 
-        public static Task<PcaResult> ComputeAsync(
-            double[,] data,
-            int nComponents = 2,
-            int maxIterations = 500,
-            double tolerance = 1e-9,
-            bool center = true,
-            bool scale = false,
-            int minSupportForScore = 2,
-            int minSupportForLoading = 2,
-            CancellationToken cancellationToken = default)
-        {
-            return Task.Run(
-                () => Compute(data, nComponents, maxIterations, tolerance, center, scale, minSupportForScore, minSupportForLoading, cancellationToken),
-                cancellationToken);
-        }
-
         #region Support + Preprocess
 
         private static bool CalculateSupportAndMissing(double[,] X, int[] supportPerSample, int[] supportPerVariable)

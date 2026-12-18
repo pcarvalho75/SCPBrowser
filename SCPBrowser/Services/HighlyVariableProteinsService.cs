@@ -269,53 +269,6 @@ namespace SCPBrowser.Services
                 .ToList();
         }
 
-        /// <summary>
-        /// Filters a protein matrix to include only highly variable proteins.
-        /// </summary>
-        /// <param name="proteinMatrix">Original protein matrix</param>
-        /// <param name="hvpResults">Results from FindHighlyVariableProteins</param>
-        /// <returns>Filtered matrix containing only HVPs</returns>
-        public Dictionary<string, Dictionary<string, double>> FilterToHvp(
-            Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            List<HvpResult> hvpResults)
-        {
-            if (proteinMatrix == null || hvpResults == null)
-                return new Dictionary<string, Dictionary<string, double>>();
-
-            var hvpIds = new HashSet<string>(GetHighlyVariableProteinIds(hvpResults));
-
-            return proteinMatrix
-                .Where(kvp => hvpIds.Contains(kvp.Key))
-                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-        }
-
-        /// <summary>
-        /// Gets a summary of the HVP analysis results.
-        /// </summary>
-        public string GetSummary(List<HvpResult> results)
-        {
-            if (results == null || results.Count == 0)
-                return "No results available.";
-
-            int total = results.Count;
-            int hvpCount = results.Count(r => r.IsHighlyVariable);
-            int passedFilter = results.Count(r => r.Rank != int.MaxValue);
-
-            var hvps = results.Where(r => r.IsHighlyVariable).ToList();
-            double avgDetectionRate = hvps.Any() ? hvps.Average(r => r.DetectionRate) : 0;
-            double avgVarianceStd = hvps.Any() ? hvps.Average(r => r.VarianceStandardized) : 0;
-
-            var topProteins = hvps.Take(10).Select(r => r.ProteinId);
-
-            return $"=== HVP Analysis Summary ===\n" +
-                   $"Total proteins: {total}\n" +
-                   $"Passed detection filter: {passedFilter}\n" +
-                   $"Selected as HVP: {hvpCount}\n" +
-                   $"Avg detection rate (HVPs): {avgDetectionRate:P1}\n" +
-                   $"Avg standardized variance (HVPs): {avgVarianceStd:F3}\n" +
-                   $"Top 10 HVPs: {string.Join(", ", topProteins)}";
-        }
-
         #endregion
 
         #region Private Methods - Statistics

@@ -13,18 +13,24 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class OrionInstall
     {
-        /// <summary>Whether Orion is installed in this user's LocalApplicationData folder, as Windows names it.</summary>
-        public static bool IsInstalled()
+        /// <summary>This user's LocalApplicationData folder, as Windows names it; null when it cannot be named.</summary>
+        public static string? LocalAppData
         {
-            try
+            get
             {
-                return IsInstalled(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
-            }
-            catch (Exception ex) when (IsLookupFailure(ex))
-            {
-                return false;
+                try
+                {
+                    return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                }
+                catch (Exception ex) when (IsLookupFailure(ex))
+                {
+                    return null;
+                }
             }
         }
+
+        /// <summary>Whether Orion is installed in this user's LocalApplicationData folder.</summary>
+        public static bool IsInstalled() => IsInstalled(LocalAppData);
 
         /// <summary>Whether Orion is installed under <paramref name="localAppData"/>, a LocalApplicationData folder.</summary>
         public static bool IsInstalled(string? localAppData)

@@ -448,8 +448,6 @@ and how stable each call is to the proteins measured.</div>
             if (r.RepeatAccuracies.Count > 1)
                 sb.Append($"Across-repeat spread (fold-partition variability, not sampling uncertainty) was {Pct(r.FoldPartitionSd, 2)}. ");
             sb.Append($"Scored without key markers, priors or cell-type exclusions, i.e. the unaided classifier. Scorer: {TextEscape.Markup(r.ScorerName)}.");
-            if (r.SkippedNGreaterThanN > 0)
-                sb.Append($" {r.SkippedNGreaterThanN} prediction(s) were skipped (detected genes exceeded the reference universe).");
             foreach (var wn in r.Warnings) sb.Append($"<br><strong>Warning.</strong> {TextEscape.Markup(wn)}");
             sb.Append("</div>");
             return sb.ToString();

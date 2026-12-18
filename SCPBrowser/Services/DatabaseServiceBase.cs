@@ -18,7 +18,22 @@ namespace SCPBrowser.Services
             _projectDbPath = projectDbPath;
         }
 
-        protected string ConnectionString => $"Data Source={_projectDbPath}";
+        protected string ConnectionString => ConnectionStringFor(_projectDbPath);
+
+        /// <summary>
+        /// The connection string of the SQLite database at <paramref name="path"/>, built with
+        /// <see cref="SqliteConnectionStringBuilder"/> so that any path a folder can have (a semicolon, an equals sign,
+        /// quotes) is the data source and nothing else. <paramref name="mode"/> and <paramref name="pooling"/> are set
+        /// explicitly: read and write (creating the file when missing) and pooled, unless asked otherwise. The one way the
+        /// program builds a connection string.
+        /// </summary>
+        public static string ConnectionStringFor(string path, SqliteOpenMode mode = SqliteOpenMode.ReadWriteCreate, bool pooling = true) =>
+            new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = mode,
+                Pooling = pooling,
+            }.ToString();
 
         /// <summary>The project database this service reads and writes.</summary>
         public string DatabasePath => _projectDbPath;
@@ -135,12 +150,13 @@ namespace SCPBrowser.Services
         /// Adds <paramref name="column"/>, declared as <paramref name="declaration"/> (for example "REAL" or
         /// "INTEGER NOT NULL DEFAULT 1"), to <paramref name="table"/> when the table does not have it; a table that has it
         /// is left alone and nothing is written. The schema is read first, so a failure (a read-only or locked database,
-        /// a full disk) is never taken for a column that is already there: it reaches the caller. Returns whether the
-        /// column was added.
+        /// a full disk) is never taken for a column that is already there: it reaches the caller. A table that does not
+        /// exist yet is left alone: its own CREATE declares the column. Returns whether the column was added.
         /// </summary>
         protected static async Task<bool> EnsureColumnAsync(SqliteConnection connection, string table, string column, string declaration)
         {
-            if ((await TableColumnsAsync(connection, table)).Contains(column))
+            var columns = await TableColumnsAsync(connection, table);
+            if (columns.Count == 0 || columns.Contains(column))
                 return false;
             using var alter = connection.CreateCommand();
             alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {declaration}";

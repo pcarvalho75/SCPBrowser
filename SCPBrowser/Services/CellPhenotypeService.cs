@@ -30,53 +30,22 @@ namespace SCPBrowser.Services
 
         public CellPhenotypeService(string projectDbPath) : base(projectDbPath) { }
 
-        /// <summary>Computes and stores phenotype features for every cell in a run. Returns the number of cells profiled.</summary>
-        public async Task<int> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default)
+        /// <summary>
+        /// Computes and stores phenotype features for every cell in a run. Returns the number of cells profiled. Given
+        /// <paramref name="inputs"/> (the run's images, read once for this and the doublet detector), it reads nothing
+        /// else; without them it reads the run itself.
+        /// </summary>
+        public async Task<int> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
+            CellImageRunInputs? inputs = null)
         {
-            byte[]? bgPng = await WithConnectionAsync<byte[]?>(async conn =>
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT background_image FROM cellenone_runs WHERE cellenone_run_id=@r";
-                cmd.Parameters.AddWithValue("@r", cellenOneRunId);
-                var r = await cmd.ExecuteScalarAsync();
-                return r == null || r == DBNull.Value ? null : (byte[])r;
-            });
-            if (bgPng == null) return 0;
-            var (bg, bw, bh) = ToGray(bgPng);
+            inputs ??= await CellImageRunInputs.LoadAsync(_projectDbPath, cellenOneRunId, ct);
+            if (inputs == null) return 0;
+            var (bg, bw, bh) = inputs.Background;
 
             // Isolation ROI (same as the doublet detector): restrict segmentation to objects co-isolated within the
             // ejection/sedimentation bounds, not the whole frame. Null bounds ⇒ whole frame.
-            int? ejBound = null, sedBound = null;
-            await WithConnectionAsync(async conn =>
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT ejection_bound, sedimentation_bound FROM cellenone_runs WHERE cellenone_run_id=@r";
-                cmd.Parameters.AddWithValue("@r", cellenOneRunId);
-                using var rd = await cmd.ExecuteReaderAsync();
-                if (await rd.ReadAsync())
-                {
-                    ejBound = rd.IsDBNull(0) ? (int?)null : rd.GetInt32(0);
-                    sedBound = rd.IsDBNull(1) ? (int?)null : rd.GetInt32(1);
-                }
-            });
-
-            var items = new List<(int cellId, double? ix, double? iy, double? dia, byte[] png)>();
-            await WithConnectionAsync(async conn =>
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"SELECT ic.cell_id, ic.image_x, ic.image_y, ic.diameter, ci.image_blob
-                                    FROM isolated_cells ic
-                                    JOIN cell_images ci ON ci.cell_id = ic.cell_id AND ci.channel = 'Trans'
-                                    WHERE ic.cellenone_run_id = @r AND ci.image_blob IS NOT NULL";
-                cmd.Parameters.AddWithValue("@r", cellenOneRunId);
-                using var reader = await cmd.ExecuteReaderAsync();
-                while (await reader.ReadAsync())
-                    items.Add((reader.GetInt32(0),
-                               reader.IsDBNull(1) ? null : reader.GetDouble(1),
-                               reader.IsDBNull(2) ? null : reader.GetDouble(2),
-                               reader.IsDBNull(3) ? null : reader.GetDouble(3),
-                               (byte[])reader[4]));
-            });
+            int? ejBound = inputs.EjectionBound, sedBound = inputs.SedimentationBound;
+            var items = inputs.Cells;
 
             var rows = new List<(int cellId, string feat, double val)>();
             int profiled = 0;
@@ -86,12 +55,12 @@ namespace SCPBrowser.Services
                 var it = items[i];
                 try
                 {
-                    var (g, w, h) = ToGray(it.png);
-                    var feats = ProfileCell(g, w, h, bg, bw, bh, it.ix, it.iy, it.dia,
+                    var (g, w, h) = inputs.Gray(i);
+                    var feats = ProfileCell(g, w, h, bg, bw, bh, it.ImageX, it.ImageY, it.Diameter,
                                             DiffThreshold, CandidateFloor, MaxArea, TextureLevels, ejBound, sedBound);
                     if (feats != null)
                     {
-                        foreach (var kv in feats) rows.Add((it.cellId, kv.Key, kv.Value));
+                        foreach (var kv in feats) rows.Add((it.CellId, kv.Key, kv.Value));
                         profiled++;
                     }
                 }
@@ -414,18 +383,6 @@ namespace SCPBrowser.Services
                 blobs.Add(blob);
             }
             return blobs;
-        }
-
-        /// <summary>Decodes a PNG to an 8-bit grayscale buffer. Safe off the UI thread (operates on a frozen bitmap).</summary>
-        public static (byte[] px, int w, int h) ToGray(byte[] png)
-        {
-            var bi = new BitmapImage();
-            bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.StreamSource = new MemoryStream(png); bi.EndInit(); bi.Freeze();
-            var gray = new FormatConvertedBitmap(bi, PixelFormats.Gray8, null, 0);
-            int w = gray.PixelWidth, h = gray.PixelHeight;
-            var px = new byte[w * h];
-            gray.CopyPixels(px, w, 0);
-            return (px, w, h);
         }
     }
 }

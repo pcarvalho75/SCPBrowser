@@ -104,15 +104,6 @@ namespace SCPBrowser
             {
                 GridSelectionChanged?.Invoke(this, selectedData);
             }
-
-            if (e.AddedItems.Count > 0 || e.RemovedItems.Count > 0)
-            {
-                CheckForInclusionChanges();
-            }
-        }
-
-        private void CheckForInclusionChanges()
-        {
         }
 
         protected override void OnInitialized(EventArgs e)

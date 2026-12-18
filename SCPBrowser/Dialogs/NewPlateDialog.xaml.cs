@@ -105,7 +105,8 @@ namespace SCPBrowser
                 // Auto-fill empty fields only (never overwrite what the user already typed).
                 if (string.IsNullOrWhiteSpace(PlateNameTextBox.Text))
                     PlateNameTextBox.Text = run.RunUid ?? Path.GetFileName(folder.TrimEnd('\\', '/'));
-                if (RunDatePicker.SelectedDate == null && DateTime.TryParse(run.RunDate, out var dt))
+                // The run date the cellenONE reader gives in the round-trip form; any other text is left for the user.
+                if (RunDatePicker.SelectedDate == null && MachineText.TryParseRoundTripDate(run.RunDate, out var dt))
                     RunDatePicker.SelectedDate = dt;
                 if (string.IsNullOrWhiteSpace(InstrumentNameTextBox.Text) && !string.IsNullOrWhiteSpace(run.Instrument))
                     InstrumentNameTextBox.Text = run.Instrument;

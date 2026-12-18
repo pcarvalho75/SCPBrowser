@@ -172,7 +172,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task CreateSchemaOnlyAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
             using (var connection = new SqliteConnection(connectionString))
             {
                 await connection.OpenAsync();
@@ -182,7 +182,7 @@ namespace SCPBrowser.Services
 
         public async Task CreateProjectAsync(string projectName, string description)
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -213,30 +213,80 @@ namespace SCPBrowser.Services
             await SetSettingAsync(ProjectClassificationMethod.Setting, ProjectClassificationMethod.Default);
         }
 
-        /// <summary>
-        /// Ensures the project_settings table exists
-        /// </summary>
-        public async Task EnsureProjectSettingsTableExistsAsync()
-        {
-            var connectionString = $"Data Source={_projectDbPath}";
+        // The tables a new project gets at creation and an older project gains at open (or on first use), each defined once,
+        // so that a new database and a migrated one have the same schema.
+        private const string ProjectSettingsTableSql = @"
+            CREATE TABLE IF NOT EXISTS project_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );";
 
-            using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync();
+        // Protein annotations from the FASTA database.
+        private const string ProteinAnnotationsTableSql = @"
+            CREATE TABLE IF NOT EXISTS protein_annotations (
+                accession TEXT PRIMARY KEY,
+                entry_name TEXT,
+                protein_name TEXT,
+                gene_name TEXT,
+                organism TEXT,
+                full_header TEXT,
+                source TEXT
+            );";
 
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = @"
-                CREATE TABLE IF NOT EXISTS project_settings (
-                    setting_key TEXT PRIMARY KEY,
-                    setting_value TEXT NOT NULL,
-                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-                );
-            ";
-                    await command.ExecuteNonQueryAsync();
-                }
-            }
-        }
+        // Each run's cell-type classification.
+        private const string ClassificationsTableSql = @"
+            CREATE TABLE IF NOT EXISTS raw_file_cell_type_classifications (
+                classification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                raw_file_id INTEGER NOT NULL UNIQUE,
+                predicted_cell_type TEXT NOT NULL,
+                composite_score REAL NOT NULL,
+                spearman_correlation REAL NOT NULL,
+                specificity_score REAL NOT NULL,
+                hypergeometric_pvalue REAL NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0.0,
+                scorer_method TEXT NOT NULL DEFAULT 'Standard',
+                classified_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id)
+            );";
+
+        // Runs left out of the analyses. exclusion_reason says why: without it, a cell dropped by cellenONE image QC is
+        // indistinguishable from one the user excluded by hand months later, and the reason a cell is missing from a
+        // published figure cannot be reconstructed.
+        private const string ExcludedRunsTableSql = @"
+            CREATE TABLE IF NOT EXISTS excluded_runs (
+                raw_file_id INTEGER PRIMARY KEY,
+                excluded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                exclusion_reason TEXT,
+                FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id)
+            );";
+
+        // Key markers the user set for cell-type classification.
+        private const string KeyMarkersTableSql = @"
+            CREATE TABLE IF NOT EXISTS cell_type_key_markers (
+                cell_type TEXT NOT NULL,
+                gene_name TEXT NOT NULL,
+                added_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (cell_type, gene_name)
+            ) WITHOUT ROWID;";
+
+        // Proteins the user marked as contaminants.
+        private const string ProteinContaminantsTableSql = @"
+            CREATE TABLE IF NOT EXISTS protein_contaminants (
+                protein_group TEXT PRIMARY KEY,
+                marked_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );";
+
+        // Each run's k-means cluster.
+        private const string KMeansClustersTableSql = @"
+            CREATE TABLE IF NOT EXISTS kmeans_clusters (
+                run_name TEXT PRIMARY KEY,
+                cluster_id INTEGER NOT NULL,
+                cluster_label TEXT,
+                k INTEGER,
+                basis TEXT,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );";
 
         // Whether this service has made sure of the settings table; settings calls then skip the CREATE.
         private bool _settingsTableReady;
@@ -252,7 +302,7 @@ namespace SCPBrowser.Services
         /// </summary>
         private async Task<SqliteConnection> OpenSettingsConnectionAsync()
         {
-            var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            var connection = new SqliteConnection(ConnectionString);
             try
             {
                 await connection.OpenAsync();
@@ -260,12 +310,7 @@ namespace SCPBrowser.Services
                 if (!_settingsTableReady)
                 {
                     using var create = connection.CreateCommand();
-                    create.CommandText = @"
-                CREATE TABLE IF NOT EXISTS project_settings (
-                    setting_key TEXT PRIMARY KEY,
-                    setting_value TEXT NOT NULL,
-                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-                );";
+                    create.CommandText = ProjectSettingsTableSql;
                     await create.ExecuteNonQueryAsync();
                     _settingsTableReady = true;
                 }
@@ -415,16 +460,7 @@ namespace SCPBrowser.Services
 
             -- ==================== PROTEIN ANNOTATIONS ====================
             
-            -- Protein annotations from FASTA database
-            CREATE TABLE IF NOT EXISTS protein_annotations (
-                accession TEXT PRIMARY KEY,
-                entry_name TEXT,
-                protein_name TEXT,
-                gene_name TEXT,
-                organism TEXT,
-                full_header TEXT,
-                source TEXT
-            );
+            " + ProteinAnnotationsTableSql + @"
 
             -- ==================== REFERENCE DATA TABLES ====================
             
@@ -449,51 +485,19 @@ namespace SCPBrowser.Services
 
             -- ==================== CELL TYPE CLASSIFICATIONS ====================
             
-            -- Raw file cell type classifications
-            CREATE TABLE IF NOT EXISTS raw_file_cell_type_classifications (
-                classification_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                raw_file_id INTEGER NOT NULL UNIQUE,
-                predicted_cell_type TEXT NOT NULL,
-                composite_score REAL NOT NULL,
-                spearman_correlation REAL NOT NULL,
-                specificity_score REAL NOT NULL,
-                hypergeometric_pvalue REAL NOT NULL,
-                confidence REAL NOT NULL DEFAULT 0.0,
-                scorer_method TEXT NOT NULL DEFAULT 'Standard',
-                classified_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id)
-            );
+            " + ClassificationsTableSql + @"
 
             -- ==================== RUN EXCLUSIONS ====================
             
-            -- Excluded runs (for filtering data sent to BioTessera)
-            CREATE TABLE IF NOT EXISTS excluded_runs (
-                raw_file_id INTEGER PRIMARY KEY,
-                excluded_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                -- WHY this run was excluded. Without it, a cell dropped by cellenONE image QC is
-                -- indistinguishable from one the user excluded by hand months later, and the reason a cell is
-                -- missing from a published figure cannot be reconstructed.
-                exclusion_reason TEXT,
-                FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id)
-            );
+            " + ExcludedRunsTableSql + @"
 
             -- ==================== CELL TYPE KEY MARKERS ====================
             
-            -- User-defined key markers for cell type classification
-            CREATE TABLE IF NOT EXISTS cell_type_key_markers (
-                cell_type TEXT NOT NULL,
-                gene_name TEXT NOT NULL,
-                added_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (cell_type, gene_name)
-            ) WITHOUT ROWID;
+            " + KeyMarkersTableSql + @"
 
             -- ==================== PROTEIN CONTAMINANTS ====================
             
-            -- Proteins marked as contaminants by the user
-            CREATE TABLE IF NOT EXISTS protein_contaminants (
-                protein_group TEXT PRIMARY KEY,
-                marked_at TEXT DEFAULT CURRENT_TIMESTAMP
-            );
+            " + ProteinContaminantsTableSql + @"
 
             -- ==================== INDICES ====================
             
@@ -621,7 +625,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<ProjectInfo> GetProjectInfoAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -638,8 +642,8 @@ namespace SCPBrowser.Services
                             {
                                 ProjectId = reader.GetInt32(0),
                                 ProjectName = reader.GetString(1),
-                                CreatedDate = DateTime.Parse(reader.GetString(2)),
-                                LastModified = DateTime.Parse(reader.GetString(3)),
+                                CreatedDate = MachineText.ParseStoredDate(reader.GetString(2)),
+                                LastModified = MachineText.ParseStoredDate(reader.GetString(3)),
                                 Description = reader.IsDBNull(4) ? "" : reader.GetString(4)
                             };
                         }
@@ -652,7 +656,7 @@ namespace SCPBrowser.Services
 
         public async Task UpdateProjectInfoAsync(string projectName, string description)
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -677,7 +681,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureCellTypeClassificationsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -685,21 +689,7 @@ namespace SCPBrowser.Services
 
                 using (var command = connection.CreateCommand())
                 {
-                    command.CommandText = @"
-                CREATE TABLE IF NOT EXISTS raw_file_cell_type_classifications (
-                    classification_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    raw_file_id INTEGER NOT NULL UNIQUE,
-                    predicted_cell_type TEXT NOT NULL,
-                    composite_score REAL NOT NULL,
-                    spearman_correlation REAL NOT NULL,
-                    specificity_score REAL NOT NULL,
-                    hypergeometric_pvalue REAL NOT NULL,
-                    confidence REAL NOT NULL DEFAULT 0.0,
-                    scorer_method TEXT NOT NULL DEFAULT 'Standard',
-                    classified_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id)
-                );
-            ";
+                    command.CommandText = ClassificationsTableSql;
                     await command.ExecuteNonQueryAsync();
                 }
 
@@ -715,7 +705,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureExcludedRunsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -723,14 +713,7 @@ namespace SCPBrowser.Services
 
                 using (var command = connection.CreateCommand())
                 {
-                    command.CommandText = @"
-                CREATE TABLE IF NOT EXISTS excluded_runs (
-                    raw_file_id INTEGER PRIMARY KEY,
-                    excluded_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                    exclusion_reason TEXT,
-                    FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id)
-                );
-            ";
+                    command.CommandText = ExcludedRunsTableSql;
                     await command.ExecuteNonQueryAsync();
                 }
             }
@@ -744,7 +727,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<int> CountClassifiedRunsAsync()
         {
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var count = connection.CreateCommand();
             count.CommandText = @"SELECT COUNT(DISTINCT rf.raw_file_name COLLATE BINARY)
@@ -772,7 +755,7 @@ namespace SCPBrowser.Services
         public async Task<Dictionary<string, string>> LoadExcludedRunsAsync()
         {
             var excluded = new Dictionary<string, string>(StringComparer.Ordinal);
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
 
             bool hasReason = (await TableColumnsAsync(connection, "excluded_runs")).Contains("exclusion_reason");
@@ -793,7 +776,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<bool> ExcludeRunAsync(string runName, string reason)
         {
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
             command.CommandText = @"
@@ -810,7 +793,7 @@ namespace SCPBrowser.Services
         /// <summary>Takes the run named <paramref name="runName"/> out of the excluded runs.</summary>
         public async Task RestoreRunAsync(string runName)
         {
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM excluded_runs WHERE raw_file_id IN (SELECT raw_file_id FROM raw_files WHERE raw_file_name = @run)";
@@ -821,7 +804,7 @@ namespace SCPBrowser.Services
         /// <summary>Removes every excluded run of the project, whatever it was excluded for.</summary>
         public async Task ClearExcludedRunsAsync()
         {
-            using var connection = new SqliteConnection($"Data Source={_projectDbPath}");
+            using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM excluded_runs";
@@ -833,7 +816,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureProteinAnnotationsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -841,17 +824,7 @@ namespace SCPBrowser.Services
 
                 using (var command = connection.CreateCommand())
                 {
-                    command.CommandText = @"
-                CREATE TABLE IF NOT EXISTS protein_annotations (
-                    accession TEXT PRIMARY KEY,
-                    entry_name TEXT,
-                    protein_name TEXT,
-                    gene_name TEXT,
-                    organism TEXT,
-                    full_header TEXT,
-                    source TEXT
-                );
-            ";
+                    command.CommandText = ProteinAnnotationsTableSql;
                     await command.ExecuteNonQueryAsync();
                 }
             }
@@ -862,7 +835,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task MigrateProteinAnnotationsAddSourceColumnAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -877,7 +850,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureKeyMarkersTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -885,14 +858,7 @@ namespace SCPBrowser.Services
 
                 using (var command = connection.CreateCommand())
                 {
-                    command.CommandText = @"
-                CREATE TABLE IF NOT EXISTS cell_type_key_markers (
-                    cell_type TEXT NOT NULL,
-                    gene_name TEXT NOT NULL,
-                    added_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (cell_type, gene_name)
-                ) WITHOUT ROWID;
-            ";
+                    command.CommandText = KeyMarkersTableSql;
                     await command.ExecuteNonQueryAsync();
                 }
             }
@@ -905,7 +871,7 @@ namespace SCPBrowser.Services
         {
             await EnsureKeyMarkersTableExistsAsync();
 
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -950,7 +916,7 @@ namespace SCPBrowser.Services
             await EnsureKeyMarkersTableExistsAsync();
 
             var result = new Dictionary<string, HashSet<string>>();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -979,38 +945,6 @@ namespace SCPBrowser.Services
             return result;
         }
 
-        /// <summary>
-        /// Loads key markers for a specific cell type
-        /// </summary>
-        public async Task<HashSet<string>> LoadKeyMarkersForCellTypeAsync(string cellType)
-        {
-            await EnsureKeyMarkersTableExistsAsync();
-
-            var result = new HashSet<string>();
-            var connectionString = $"Data Source={_projectDbPath}";
-
-            using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync();
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = "SELECT gene_name FROM cell_type_key_markers WHERE cell_type = @cellType";
-                    command.Parameters.AddWithValue("@cellType", cellType);
-
-                    using (var reader = await command.ExecuteReaderAsync())
-                    {
-                        while (await reader.ReadAsync())
-                        {
-                            result.Add(reader.GetString(0));
-                        }
-                    }
-                }
-            }
-
-            return result;
-        }
-
         // ==================== CELL TYPE PRIOR WEIGHTS ====================
 
         /// <summary>
@@ -1018,7 +952,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsurePriorsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1045,7 +979,7 @@ namespace SCPBrowser.Services
         {
             await EnsurePriorsTableExistsAsync();
 
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1073,7 +1007,7 @@ namespace SCPBrowser.Services
             await EnsurePriorsTableExistsAsync();
 
             var result = new Dictionary<string, double>();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1103,7 +1037,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task EnsureProteinContaminantsTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1111,12 +1045,7 @@ namespace SCPBrowser.Services
 
                 using (var command = connection.CreateCommand())
                 {
-                    command.CommandText = @"
-                CREATE TABLE IF NOT EXISTS protein_contaminants (
-                    protein_group TEXT PRIMARY KEY,
-                    marked_at TEXT DEFAULT CURRENT_TIMESTAMP
-                );
-            ";
+                    command.CommandText = ProteinContaminantsTableSql;
                     await command.ExecuteNonQueryAsync();
                 }
             }
@@ -1127,7 +1056,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task SaveContaminantsAsync(HashSet<string> contaminantIds)
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1175,7 +1104,7 @@ namespace SCPBrowser.Services
         public async Task<HashSet<string>> LoadContaminantsAsync()
         {
             var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1202,22 +1131,13 @@ namespace SCPBrowser.Services
 
         public async Task EnsureKMeansClustersTableExistsAsync()
         {
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
             using (var connection = new SqliteConnection(connectionString))
             {
                 await connection.OpenAsync();
                 using (var command = connection.CreateCommand())
                 {
-                    command.CommandText = @"
-                CREATE TABLE IF NOT EXISTS kmeans_clusters (
-                    run_name TEXT PRIMARY KEY,
-                    cluster_id INTEGER NOT NULL,
-                    cluster_label TEXT,
-                    k INTEGER,
-                    basis TEXT,
-                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-                );
-            ";
+                    command.CommandText = KMeansClustersTableSql;
                     await command.ExecuteNonQueryAsync();
                 }
             }
@@ -1230,7 +1150,7 @@ namespace SCPBrowser.Services
         public async Task SaveKMeansAssignmentsAsync(Dictionary<string, int> runToCluster, int k, string basis)
         {
             await EnsureKMeansClustersTableExistsAsync();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1286,7 +1206,7 @@ namespace SCPBrowser.Services
         public async Task<Dictionary<string, string>> LoadKMeansLabelsAsync()
         {
             var result = new Dictionary<string, string>();
-            var connectionString = $"Data Source={_projectDbPath}";
+            var connectionString = ConnectionString;
 
             using (var connection = new SqliteConnection(connectionString))
             {
@@ -1295,15 +1215,7 @@ namespace SCPBrowser.Services
                 // Tolerate a project that has never run k-means (table absent).
                 using (var ensure = connection.CreateCommand())
                 {
-                    ensure.CommandText = @"
-                CREATE TABLE IF NOT EXISTS kmeans_clusters (
-                    run_name TEXT PRIMARY KEY,
-                    cluster_id INTEGER NOT NULL,
-                    cluster_label TEXT,
-                    k INTEGER,
-                    basis TEXT,
-                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-                );";
+                    ensure.CommandText = KMeansClustersTableSql;
                     await ensure.ExecuteNonQueryAsync();
                 }
 

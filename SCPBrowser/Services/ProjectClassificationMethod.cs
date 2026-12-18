@@ -64,7 +64,7 @@ namespace SCPBrowser.Services
         /// <summary>Whether the project holds classifications, and the method the first of them names.</summary>
         private static async Task<(bool Any, string? Method)> StoredScorerMethodAsync(string projectPath)
         {
-            await using var connection = new SqliteConnection($"Data Source={projectPath}");
+            await using var connection = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(projectPath));
             await connection.OpenAsync();
             await using (var table = connection.CreateCommand())
             {

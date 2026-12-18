@@ -537,9 +537,9 @@ namespace SCPBrowser.Services
                                 double intensity = 0;
                                 if (quantData != null)
                                 {
-                                    var quantValue = quantData.GetValue(row);
-                                    if (quantValue != null)
-                                        double.TryParse(quantValue.ToString(), out intensity);
+                                    // A quantity stored as text is read invariantly, as the report reader reads it.
+                                    if (!MachineText.TryParseQuantity(quantData.GetValue(row), out intensity))
+                                        intensity = 0;
                                 }
 
                                 onRow(run, protein, peptide, intensity);

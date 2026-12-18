@@ -19,7 +19,6 @@ namespace SCPBrowser
         private ProteomicsData _currentData;
         private ProteomicsData? _loadedData;
         private string _currentFilePath;
-        private string _currentFileDirectory;
         private Dictionary<string, CellTypePredictionResult> _cellTypePredictions;
         private readonly GoEnrichmentManager _goEnrichmentManager;
         private Dictionary<string, RunGoEnrichmentResult> _goEnrichmentResults;
@@ -298,7 +297,6 @@ namespace SCPBrowser
 
             // Store first file path for reload functionality
             _currentFilePath = parquetFilePaths[0];
-            _currentFileDirectory = Path.GetDirectoryName(parquetFilePaths[0]);
 
             // Store all paths for potential future use
             _allParquetFilePaths = parquetFilePaths;
@@ -318,7 +316,6 @@ namespace SCPBrowser
             AnalysisData = null;
             BackgroundRemoval = null;
             _currentFilePath = null;
-            _currentFileDirectory = null;
             _allParquetFilePaths = null;
             _goEnrichmentResults = null;
             ClearCellTypePredictions();
@@ -723,7 +720,6 @@ namespace SCPBrowser
             AnalysisData = null;
             BackgroundRemoval = null;
             _currentFilePath = null;
-            _currentFileDirectory = null;
             _allParquetFilePaths = null;
             _cellTypePredictions = null;
             _goEnrichmentResults = null;
@@ -757,11 +753,6 @@ namespace SCPBrowser
         public ProteomicsData GetCurrentData()
         {
             return _currentData;
-        }
-
-        public string GetCurrentFileDirectory()
-        {
-            return _currentFileDirectory;
         }
 
         public Dictionary<string, CellTypePredictionResult> GetCellTypePredictions()

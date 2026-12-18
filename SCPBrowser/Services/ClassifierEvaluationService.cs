@@ -61,7 +61,7 @@ namespace SCPBrowser.Services
 
             public bool RunLoocv { get; set; } = true;
 
-            /// <summary>Reference cells per class for the learning curve. 1 is unsafe (see ReferenceUniverseSize).</summary>
+            /// <summary>Reference cells per class for the learning curve.</summary>
             public List<int> LearningCurveSizes { get; set; } = new List<int> { 2, 3, 5, 10, 17 };
             public int LearningCurveRepeats { get; set; } = 5;
 
@@ -273,7 +273,6 @@ namespace SCPBrowser.Services
             public int ReferenceCellsPerClass { get; set; }
             public double Accuracy { get; set; }
             public int Evaluated { get; set; }
-            public int Skipped { get; set; }
         }
 
         public sealed class Report
@@ -358,8 +357,6 @@ namespace SCPBrowser.Services
             /// <summary>Why leave-one-plate-out was not run although plates were given; null otherwise.</summary>
             public string LeaveOnePlateOutNote { get; set; }
 
-            /// <summary>Cells skipped because detected genes exceeded the reference universe (unguarded throw upstream).</summary>
-            public int SkippedNGreaterThanN { get; set; }
             public List<string> Warnings { get; set; } = new List<string>();
         }
 
@@ -525,7 +522,6 @@ namespace SCPBrowser.Services
                     continue;
                 }
                 var ofSize = Enumerable.Range(0, curveJobs.Count).Where(i => curveJobs[i].k == k).Select(i => curveResults[i]).ToList();
-                int skipped = ofSize.Sum(r => r.Skipped);
                 var preds = Merge(report, ofSize);
                 int correct = preds.Count(p => p.Correct), total = preds.Count;
                 report.LearningCurve.Add(new LearningCurvePoint
@@ -533,7 +529,6 @@ namespace SCPBrowser.Services
                     ReferenceCellsPerClass = k,
                     Accuracy = total > 0 ? (double)correct / total : 0,
                     Evaluated = total,
-                    Skipped = skipped
                 });
             }
 
@@ -627,8 +622,8 @@ namespace SCPBrowser.Services
             return parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count == 0 ? null : TranscriptomicDatabase.FromParsed(parsed);
         }
 
-        /// <summary>What scoring one fold gave: its predictions, the cells it could not score and its warning, if any.</summary>
-        private sealed record FoldResult(List<CellPrediction> Predictions, int Skipped, string Warning);
+        /// <summary>What scoring one fold gave: its predictions and its warning, if any.</summary>
+        private sealed record FoldResult(List<CellPrediction> Predictions, string Warning);
 
         /// <summary>Runs <paramref name="count"/> independent jobs on all processors; the results keep the job order.</summary>
         /// <summary>
@@ -688,30 +683,16 @@ namespace SCPBrowser.Services
             return results;
         }
 
-        /// <summary>Adds the folds' skipped counts and warnings to the report in job order and returns their predictions.</summary>
+        /// <summary>Adds the folds' warnings to the report in job order and returns their predictions.</summary>
         private static List<CellPrediction> Merge(Report report, IEnumerable<FoldResult> results)
         {
             var all = new List<CellPrediction>();
             foreach (var r in results)
             {
                 all.AddRange(r.Predictions);
-                report.SkippedNGreaterThanN += r.Skipped;
                 if (r.Warning != null) report.Warnings.Add(r.Warning);
             }
             return all;
-        }
-
-        /// <summary>
-        /// The reference gene universe — mirrors CellTypePredictor.CalculateGeneSpecificity, which counts distinct
-        /// genes over profile.MedianExpression. Used to pre-empt the unguarded n>N hypergeometric throw.
-        /// </summary>
-        private static HashSet<string> UniverseFromDb(TranscriptomicDatabase db)
-        {
-            var universe = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in db.CellTypeProfiles.Values)
-                foreach (var g in p.MedianExpression.Keys)
-                    universe.Add(g);
-            return universe;
         }
 
         /// <summary>
@@ -753,17 +734,14 @@ namespace SCPBrowser.Services
             bool useProfile = optionsForCalibration?.UseProfileMethod == true && candidate == CandidateScorer.None;
             bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None && !useProfile;
             var results = new List<CellPrediction>();
-            int skipped = 0;
-
             var db = BuildReference(cache, trainMap);
             if (db == null)
-                return new FoldResult(results, 0, $"Fold {fold} (repeat {repeat}) produced an empty reference and was skipped.");
+                return new FoldResult(results, $"Fold {fold} (repeat {repeat}) produced an empty reference and was skipped.");
 
-            int universeSize = UniverseFromDb(db).Count;
             var predictor = !useQuant && !useProfile && candidate == CandidateScorer.None ? new CellTypePredictor(db, -1, minPercentExpressing) : null;
             var profile = useProfile && db.CellTypeProfiles.Count >= 2 ? new ProfileMethodClassifier(db) : null;
             if (useProfile && profile == null)
-                return new FoldResult(results, 0, $"Fold {fold} (repeat {repeat}) has fewer than two classes in its reference and was skipped.");
+                return new FoldResult(results, $"Fold {fold} (repeat {repeat}) has fewer than two classes in its reference and was skipped.");
 
             // The redesign's channel weights are learned by an INNER CV over this fold's TRAINING cells only, so the
             // held-out cells never influence them. Without labels this calibration is impossible — which is exactly
@@ -784,17 +762,9 @@ namespace SCPBrowser.Services
                 if (optionsForCalibration != null && optionsForCalibration.QueryCut != QueryCutMode.None)
                     abundances = CutQuery(abundances, optionsForCalibration.QueryCut, optionsForCalibration.QueryFraction,
                                           CutRandom(optionsForCalibration.Seed, repeat, run));
+                // A cell with more detected genes than the reference holds is scored like any other: the Standard
+                // scorer counts only the detected genes the reference holds in its hypergeometric test.
                 if (abundances.Count == 0) continue;
-
-                // Guard the known unguarded hazard rather than letting it throw: CellTypePredictor's hypergeometric
-                // calls Hypergeometric(N, K, n) with n = ALL detected genes and N = reference universe. n > N is
-                // mathematically undefined and Math.NET throws (no try/catch upstream). The quantitative scorer has
-                // no such call and is safe at any gene count, so only skip on the Standard path.
-                if (!useQuant && !useProfile && candidate == CandidateScorer.None && abundances.Count > universeSize)
-                {
-                    skipped++;
-                    continue;
-                }
 
                 CellPrediction cp;
 
@@ -893,7 +863,7 @@ namespace SCPBrowser.Services
                 results.Add(cp);
             }
 
-            return new FoldResult(results, skipped, null);
+            return new FoldResult(results, null);
         }
 
         /// <summary>
@@ -1110,7 +1080,6 @@ namespace SCPBrowser.Services
                 bool useQuant = options.UseQuantitativeScorer && !useProfile;
                 var db = BuildReference(cache, trainMap);
                 if (db == null || db.CellTypeProfiles.Count < 2) continue;
-                int universe = UniverseFromDb(db).Count;
 
                 var profileClassifier = useProfile ? new ProfileMethodClassifier(db) : null;
                 var stdPredictor = useQuant || useProfile ? null : new CellTypePredictor(db, -1, options.MinPercentExpressing);
@@ -1142,7 +1111,6 @@ namespace SCPBrowser.Services
                             if (rng.NextDouble() < options.SubsetFraction) subset[kv.Key] = kv.Value;
 
                         if (subset.Count < 10) continue;
-                        if (!useQuant && !useProfile && subset.Count > universe) continue; // n>N guard is only for the shipped hypergeometric
 
                         var top = topClass(subset);
                         if (top != null) calls.Add(top);
@@ -1264,7 +1232,7 @@ namespace SCPBrowser.Services
             {
                 sb.AppendLine("Learning curve (reference cells/class -> accuracy):");
                 foreach (var p in r.LearningCurve)
-                    sb.AppendLine($"  k={p.ReferenceCellsPerClass,-3} {p.Accuracy,7:P1}   ({p.Evaluated} predictions{(p.Skipped > 0 ? $", {p.Skipped} skipped" : "")})");
+                    sb.AppendLine($"  k={p.ReferenceCellsPerClass,-3} {p.Accuracy,7:P1}   ({p.Evaluated} predictions)");
                 sb.AppendLine();
             }
 
@@ -1303,8 +1271,6 @@ namespace SCPBrowser.Services
                 sb.AppendLine();
             }
 
-            if (r.SkippedNGreaterThanN > 0)
-                sb.AppendLine($"NOTE: {r.SkippedNGreaterThanN} prediction(s) skipped (detected genes > reference universe).");
             foreach (var warn in r.Warnings) sb.AppendLine($"WARNING: {warn}");
 
             return sb.ToString();
@@ -1764,7 +1730,6 @@ namespace SCPBrowser.Services
 
                     var shippedPredictor = new CellTypePredictor(db, -1, options.MinPercentExpressing);
                     var quantScorer = new QuantitativeCellTypeScorer(db);
-                    int universe = UniverseFromDb(db).Count;
 
                     // Learn channel weights by INNER CV inside the training set (no memorisation bias, no test leakage).
                     var wQuant = CalibrateQuantViaInnerCv(cache, trainMap, options, f);
@@ -1773,13 +1738,13 @@ namespace SCPBrowser.Services
                     calibrations++;
 
                     // ABLATION: shipped channels, redesign's fusion rule. Weights from TRAIN cells only.
-                    var wShipped = CalibrateShippedChannels(cache, trainMap, shippedPredictor, universe, db.CellTypeProfiles.Count);
+                    var wShipped = CalibrateShippedChannels(cache, trainMap, shippedPredictor, db.CellTypeProfiles.Count);
                     for (int m = 0; m < 4; m++) shippedWeights[m] += wShipped[m];
 
                     foreach (var run in testRuns)
                     {
                         var ab = cache.Of(run);
-                        if (ab.Count == 0 || ab.Count > universe) continue;
+                        if (ab.Count == 0) continue;
                         string truth = labelMap[run];
                         total++;
 
@@ -1852,14 +1817,14 @@ namespace SCPBrowser.Services
 
         /// <summary>Learns per-channel reliability weights for the SHIPPED channels from TRAINING cells only.</summary>
         private static double[] CalibrateShippedChannels(RunCache cache, Dictionary<string, string> trainMap,
-            CellTypePredictor predictor, int universe, int classCount)
+            CellTypePredictor predictor, int classCount)
         {
             var correct = new int[4];
             int n = 0;
             foreach (var kv in trainMap)
             {
                 var ab = cache.Of(kv.Key);
-                if (ab.Count == 0 || ab.Count > universe) continue;
+                if (ab.Count == 0) continue;
                 var pr = predictor.PredictCellType(ab);
                 if (pr?.Scores == null || pr.Scores.Count == 0) continue;
                 n++;

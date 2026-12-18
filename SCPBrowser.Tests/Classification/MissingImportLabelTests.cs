@@ -233,10 +233,14 @@ public sealed class MissingImportOpenTests : IDisposable
             Assert.Equal(1, command.ExecuteNonQuery());
         }
 
-        File.Delete(Path.Combine(_folder, "imports", "second.parquet"));
+        string importsFolder = Path.Combine(_folder, "imports");
+        File.Delete(Path.Combine(importsFolder, "second.parquet"));
+        Assert.True(AppMessageBox.Unattended);
+        int previousOpens = AppShell.RecordedOpens.Count;
         var second = await OpenAsync(project);
         var after = MissingImportLabelTests.StoredRows(project);
 
+        Assert.Single(AppShell.RecordedOpens.Skip(previousOpens), path => path == importsFolder);
         Assert.All(MissingHalf, run => Assert.True(after.TryGetValue(run, out var row) && row == stored[run],
             $"{run}: stored {stored[run]}, now {(after.TryGetValue(run, out var now) ? now : "erased")}"));
         Assert.Equal(LoadedHalf.Order(), second.Keys.Order());
@@ -413,6 +417,7 @@ public sealed class MissingImportOpenTests : IDisposable
                 var session = ProjectWindow.Field<ProjectSession>(window, "_session");
                 Assert.True(await LoadProject.UntilAsync(() => session.Predictions is { Count: > 0 }), "the open classified nothing");
                 labels = session.Predictions!.ToDictionary(kv => kv.Key, kv => kv.Value.TopCellType);
+                Assert.Equal(0, ProjectWindow.VisibleWindowsOfThisProcess());
             }
             finally
             {

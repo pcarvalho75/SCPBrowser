@@ -33,12 +33,12 @@ public class HeadlessSweepTests
     private delegate (float[][] Layout, string EngineUsed, string Warning, string Failure) Fit(UmapEngineKind engine, double minDist, double spread, int neighbors);
 
     /// <summary>Runs the sweep into <paramref name="dir"/> with <paramref name="fit"/> in place of the application's UMAP.</summary>
-    private static int Sweep(string dir, Fit fit)
+    private static int Sweep(string dir, Fit fit, Action<string, float[][]>? writeFit = null)
     {
         var sweep = Program().GetMethod("Sweep", BindingFlags.Static | BindingFlags.NonPublic)!;
         Func<UmapEngineKind, double, double, int, (float[][], string, string, string)> fitter = (e, md, sp, nn) => fit(e, md, sp, nn);
-        Action<string, float[][]> write = (path, layout) => File.WriteAllText(path, $"cells,{layout.Length}");
-        return (int)sweep.Invoke(null, [dir, DimensionReductionSettings.CreateDefaults(), fitter, write])!;
+        Action<string, float[][]> write = writeFit ?? ((path, layout) => File.WriteAllText(path, $"cells,{layout.Length}"));
+        return (int)sweep.Invoke(null, [dir, DimensionReductionSettings.CreateDefaults(), fitter, write, null, null])!;
     }
 
     private static readonly float[][] Layout = [[0f, 1f], [1f, 0f]];
@@ -98,6 +98,57 @@ public class HeadlessSweepTests
         using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(throwing, "sweep_manifest.json")));
         Assert.Contains(manifest.RootElement.GetProperty("fits").EnumerateArray(),
             f => f.GetProperty("Failure").ValueKind == JsonValueKind.String && f.GetProperty("Failure").GetString() == "out of memory in test");
+    }
+
+    [Fact]
+    public void TheManifestRecordsTheNeighborsActuallyUsed()
+    {
+        string scratch = TestData.NewScratchFolder("sweep-neighbors");
+        float[][] layout = Enumerable.Range(0, 20).Select(i => new[] { (float)i, (float)i }).ToArray();
+        Assert.Equal(0, Sweep(scratch, (engine, _, _, _) =>
+            (layout, engine == UmapEngineKind.Legacy ? "legacy engine" : "uwot", null!, null!)));
+
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch, "sweep_manifest.json")));
+        var fit = manifest.RootElement.GetProperty("fits").EnumerateArray()
+            .First(record => record.GetProperty("Neighbors").GetInt32() == 50);
+        Assert.Equal(19, fit.GetProperty("EffectiveNeighbors").GetInt32());
+        Assert.Equal(JsonValueKind.Null, fit.GetProperty("EffectiveMinDist").ValueKind);
+    }
+
+    [Fact]
+    public void AFailedWritePublishesNoPartialCsv()
+    {
+        string scratch = TestData.NewScratchFolder("sweep-partial");
+        int writes = 0;
+        Assert.Equal(3, Sweep(scratch, (engine, _, _, _) => (Layout, engine.ToString(), null!, null!),
+            (path, _) =>
+            {
+                File.WriteAllText(path, "layout");
+                if (++writes == 1)
+                    throw new IOException("write interrupted");
+            }));
+
+        Assert.False(File.Exists(Path.Combine(scratch, "legacy_nn10.csv")));
+        Assert.Empty(Directory.EnumerateFiles(scratch, "*.tmp"));
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch, "sweep_manifest.json")));
+        var failed = manifest.RootElement.GetProperty("fits").EnumerateArray().First();
+        Assert.Equal("write interrupted", failed.GetProperty("Failure").GetString());
+        Assert.Equal(JsonValueKind.Null, failed.GetProperty("File").ValueKind);
+    }
+
+    [Fact]
+    public void ARepeatSweepDoesNotOverwriteThePreviousFits()
+    {
+        string scratch = TestData.NewScratchFolder("sweep-repeat");
+        string oldFit = Path.Combine(scratch, "legacy_nn10.csv");
+        File.WriteAllText(oldFit, "a previous layout");
+
+        Assert.Equal(0, Sweep(scratch, (engine, _, _, _) => (Layout, engine.ToString(), null!, null!)));
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch, "sweep_manifest.json")));
+        string current = manifest.RootElement.GetProperty("fits").EnumerateArray().First().GetProperty("File").GetString()!;
+        Assert.Equal("a previous layout", File.ReadAllText(oldFit));
+        Assert.NotEqual("legacy_nn10.csv", current);
+        Assert.True(File.Exists(Path.Combine(scratch, current)));
     }
 
     [Fact]

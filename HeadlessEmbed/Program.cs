@@ -37,6 +37,7 @@ namespace HeadlessEmbed;
 ///   --sweep                      fit a grid of UMAP settings from the Explorer's PCA; out.csv's folder receives one file
 ///                                each, named by the engine asked for (and the one that ran, when it fell back), and
 ///                                sweep_manifest.json, which records every fit; a fit that fails makes the exit code 3
+///                                repeat runs keep earlier layouts and write the new CSVs in a separate subfolder
 ///   --ui-roundtrip               self-test of the dimensionality-reduction dialog wiring (no project needed)
 /// </summary>
 internal static class Program
@@ -165,7 +166,8 @@ internal static class Program
                         return (fit.UmapResult, fit.UmapEngineUsed, fit.UmapEngineWarning,
                             fit.UmapResult == null ? fit.EmbeddingFailure(true) ?? "UMAP gave no layout" : null);
                     },
-                    (path, e) => WriteCsv(path, sweepRuns, e, data, meta));
+                    (path, e) => WriteCsv(path, sweepRuns, e, data, meta),
+                    sweepRuns?.Count, stored.PcaResult?.Scores.GetLength(1));
             }
 
             var umap = stored.UmapResult
@@ -262,7 +264,8 @@ internal static class Program
 
     /// <summary>One fit of a sweep: what was asked, the engine that ran, the file it gave (null when it failed) and why not.</summary>
     internal sealed record SweepFit(string RequestedEngine, string EngineUsed, bool FellBack, double MinDist, double Spread,
-        int Neighbors, string File, string Warning, string Failure);
+        int Neighbors, int? EffectiveNeighbors, double? EffectiveMinDist, double? EffectiveSpread,
+        string File, string Warning, string Failure);
 
     /// <summary>
     /// Fits a grid of UMAP settings, each through <paramref name="fit"/> (the application's ComputeUmap over the
@@ -273,23 +276,54 @@ internal static class Program
     /// </summary>
     private static int Sweep(string dir, DimensionReductionSettings common,
         Func<UmapEngineKind, double, double, int, (float[][] Layout, string EngineUsed, string Warning, string Failure)> fit,
-        Action<string, float[][]> write)
+        Action<string, float[][]> write, int? cohortCells, int? availablePcaComponents)
     {
         Directory.CreateDirectory(dir);
+        // A second sweep must not replace this run's files or manifest while it writes.
+        using var outputLock = new FileStream(Path.Combine(dir, ".sweep-write.lock"), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        var requests = SweepRequests().ToList();
+        string manifestPath = Path.Combine(dir, SweepManifestName);
+
+        // The manifest identifies the current run. Keep previous layouts available at their original paths.
+        bool hasPreviousRun = File.Exists(manifestPath) || requests.Any(request =>
+            File.Exists(Path.Combine(dir, SweepFileName(request.Engine, null, request.MinDist, request.Spread, request.Neighbors))) ||
+            (request.Engine == UmapEngineKind.Uwot &&
+             File.Exists(Path.Combine(dir, SweepFileName(request.Engine, "legacy", request.MinDist, request.Spread, request.Neighbors)))));
+        string outputDir = hasPreviousRun ? Path.Combine(dir, "sweep-" + Guid.NewGuid().ToString("N")) : dir;
+        Directory.CreateDirectory(outputDir);
         var fits = new List<SweepFit>();
         void Fit(UmapEngineKind engine, double md, double sp, int nn)
         {
             float[][] layout = null;
             string used = null, warning = null, failure = null, file = null;
+            int? effectiveNeighbors = null;
+            double? effectiveMinDist = null, effectiveSpread = null;
             try
             {
                 (layout, used, warning, failure) = fit(engine, md, sp, nn);
-                if (layout == null)
+                bool ranUwot = used?.StartsWith("uwot", StringComparison.OrdinalIgnoreCase) == true;
+                bool ranLegacy = used?.StartsWith("legacy", StringComparison.OrdinalIgnoreCase) == true;
+                if (layout == null || layout.Length == 0)
                     failure ??= "UMAP gave no layout";
-                else
+                else if ((!ranUwot && !ranLegacy) || (engine == UmapEngineKind.Legacy && !ranLegacy))
+                    failure ??= "UMAP did not identify the engine that made the layout";
+                else if ((cohortCells.HasValue && layout.Length != cohortCells.Value) ||
+                         layout.Any(row => row == null || row.Length != 2 || !float.IsFinite(row[0]) || !float.IsFinite(row[1])))
+                    failure ??= "UMAP gave invalid coordinates or a different number of rows than the cohort";
+                else if (failure == null)
                 {
-                    file = SweepFileName(engine, used, md, sp, nn);
-                    write(Path.Combine(dir, file), layout);
+                    // ComputeUmap limits k to the number of other cells. The sweep's min_dist and spread
+                    // are within uwot's supported bounds, and the legacy engine does not use them.
+                    effectiveNeighbors = Math.Min(nn, layout.Length - 1);
+                    if (ranUwot)
+                    {
+                        effectiveMinDist = md;
+                        effectiveSpread = sp;
+                    }
+                    string path = Path.Combine(outputDir, SweepFileName(engine, used, md, sp, nn));
+                    WriteAtomically(path, temp => write(temp, layout));
+                    file = Path.GetRelativePath(dir, path).Replace(Path.DirectorySeparatorChar, '/');
                 }
             }
             catch (Exception ex)
@@ -299,20 +333,15 @@ internal static class Program
             }
             if (failure != null)
                 Console.WriteLine($"sweep failed   : {SweepFileName(engine, engine.ToString(), md, sp, nn)}: {failure}");
-            fits.Add(new SweepFit(engine.ToString(), used, FellBack(engine, used), md, sp, nn, failure == null ? file : null, warning, failure));
+            fits.Add(new SweepFit(engine.ToString(), used, FellBack(engine, used), md, sp, nn,
+                effectiveNeighbors, effectiveMinDist, effectiveSpread, file, warning, failure));
         }
-        foreach (var nn in new[] { 10, 15, 30, 50 })
-        {
-            Fit(UmapEngineKind.Legacy, 0, 1, nn);
-            foreach (var md in new[] { 0.1, 0.25, 0.4, 0.6, 0.8 })
-                foreach (var sp in new[] { 1.0, 1.5, 2.5 })
-                    if (md < sp)
-                        Fit(UmapEngineKind.Uwot, md, sp, nn);
-        }
+        foreach (var (engine, minDist, spread, neighbors) in requests)
+            Fit(engine, minDist, spread, neighbors);
 
         int written = fits.Count(f => f.File != null);
         int fellBack = fits.Count(f => f.FellBack);
-        File.WriteAllText(Path.Combine(dir, SweepManifestName), System.Text.Json.JsonSerializer.Serialize(new
+        WriteAtomically(manifestPath, temp => File.WriteAllText(temp, System.Text.Json.JsonSerializer.Serialize(new
         {
             requested = fits.Count,
             written,
@@ -321,14 +350,47 @@ internal static class Program
             seed = common.UmapSeed,
             pcsForUmap = common.NumPcsForUmap,
             pcaComponents = common.NumPcaComponents,
+            cohortCells,
+            availablePcaComponents,
+            effectivePcsForUmap = availablePcaComponents is int available
+                ? Math.Min(common.NumPcsForUmap, available)
+                : (int?)null,
             fits,
-        }, JsonOptions));
-        Console.WriteLine($"sweep          : wrote {written} of {fits.Count} embeddings to {dir}" +
-                          (fellBack > 0 ? $"; {fellBack} fell back to the legacy engine" : "") + $"; manifest {SweepManifestName}");
+        }, JsonOptions)));
+        Console.WriteLine($"sweep          : wrote {written} of {fits.Count} embeddings to {outputDir}" +
+                          (fellBack > 0 ? $"; {fellBack} fell back to the legacy engine" : "") + $"; manifest {manifestPath}");
         return written == fits.Count ? 0 : 3;
     }
 
-    /// <summary>The file every sweep writes beside its embeddings, recording each fit.</summary>
+    private static IEnumerable<(UmapEngineKind Engine, double MinDist, double Spread, int Neighbors)> SweepRequests()
+    {
+        foreach (int neighbors in new[] { 10, 15, 30, 50 })
+        {
+            yield return (UmapEngineKind.Legacy, 0, 1, neighbors);
+            foreach (double minDist in new[] { 0.1, 0.25, 0.4, 0.6, 0.8 })
+                foreach (double spread in new[] { 1.0, 1.5, 2.5 })
+                    if (minDist < spread)
+                        yield return (UmapEngineKind.Uwot, minDist, spread, neighbors);
+        }
+    }
+
+    private static void WriteAtomically(string path, Action<string> write)
+    {
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            write(temp);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temp); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>The manifest of the latest completed sweep, with paths relative to its directory.</summary>
     internal const string SweepManifestName = "sweep_manifest.json";
 
     /// <summary>True when uwot was asked for and the legacy engine ran.</summary>

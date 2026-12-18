@@ -139,6 +139,7 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Assert.Equal((4_864, 1_083, 905), (identified.Rows, identified.Groups, identified.GroupsAtTheLimit));
         Assert.Equal(4_685, Identifications(orn));
         Assert.Equal(885, orion.Reopened.TotalProteinGroups);
+        Assert.Equal(883, orion.StoredCells);                                     // the protein cells (OrnMatrix.ProteinCell)
         Assert.Equal((SearchEngines.Orion, "1.0.0.9"), (orion.Record.Engine, orion.Record.EngineVersion));
         Assert.Equal(1, orion.StoredRuns);
         Assert.True(orion.StoredCells > 0);
@@ -169,6 +170,7 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Assert.Equal((70_143, 6_029, 5_573), (identified.Rows, identified.Groups, identified.GroupsAtTheLimit));
         Assert.Equal(69_635, Identifications(orn));
         Assert.Equal(5_506, orion.Reopened.TotalProteinGroups);
+        Assert.Equal(5_453, orion.StoredCells);
         Assert.Equal(SearchEngines.Orion, orion.Record.Engine);
         Assert.Equal(1, orion.StoredRuns);
 
@@ -207,6 +209,8 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(17_458, kept.Reopened.ParallaxAddedPerFile.Values.Sum());
         Assert.Equal("17,458 IDs added by Parallax (included)", kept.Reopened.DescribeParallax());
         Assert.Equal(4_008, kept.Reopened.TotalProteinGroups);
+        Assert.Equal(61_491, kept.StoredCells);
+        Assert.Equal(1_920, kept.Reopened.ProteinQuantMatrix.Values.Count(cells => cells.ContainsKey("20240425_6cmJYR_HY_MCF7_DIA_noreduction_B1_1_14533")));
         const string FirstCell = "20240425_6cmJYR_HY_MCF7_DIA_noreduction_B1_1_14533";
         Assert.Equal(1_973, kept.Reopened.ProteinCountPerFile[FirstCell]);
         int firstCellRows = 0;

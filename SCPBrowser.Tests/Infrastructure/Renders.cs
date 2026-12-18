@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -40,6 +41,24 @@ public static class Renders
         window.Content = null;
         content.Resources.MergedDictionaries.Add(window.Resources);
         return content;
+    }
+
+    /// <summary>
+    /// The items of a menu moved into a context menu that is laid out on its own, never opened: the submenu as the
+    /// user sees it with a project open, every item enabled. The menu loses its items.
+    /// </summary>
+    public static FrameworkElement SubmenuOf(MenuItem parent)
+    {
+        var items = parent.Items.Cast<object>().ToList();
+        parent.Items.Clear();
+        var menu = new ContextMenu();
+        foreach (object item in items)
+        {
+            if (item is MenuItem menuItem)
+                menuItem.IsEnabled = true;
+            menu.Items.Add(item);
+        }
+        return menu;
     }
 
     /// <summary>Lays <paramref name="element"/> out at the size it asks for and writes it to <c>name.png</c>; returns the path.</summary>

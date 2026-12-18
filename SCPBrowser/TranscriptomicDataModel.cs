@@ -92,17 +92,11 @@ namespace SCPBrowser
             return id;
         }
 
-        public int GetGeneId(string geneName)
-        {
-            return _nameToId.TryGetValue(geneName, out int id) ? id : 0;
-        }
-
         public string GetGeneName(int geneId)
         {
             return _idToName.TryGetValue(geneId, out string name) ? name : null;
         }
 
-        public Dictionary<int, string> GetAllGenes() => _idToName;
         public int Count => _nameToId.Count;
     }
 
@@ -112,7 +106,6 @@ namespace SCPBrowser
     public class CellLookup
     {
         private Dictionary<string, int> _nameToId = new Dictionary<string, int>();
-        private Dictionary<int, string> _idToName = new Dictionary<int, string>();
         private int _nextId = 1;
 
         public int GetOrAddCellId(string cellName)
@@ -122,7 +115,6 @@ namespace SCPBrowser
 
             id = _nextId++;
             _nameToId[cellName] = id;
-            _idToName[id] = cellName;
             return id;
         }
 
@@ -131,12 +123,6 @@ namespace SCPBrowser
             return _nameToId.TryGetValue(cellName, out int id) ? id : 0;
         }
 
-        public string GetCellName(int cellId)
-        {
-            return _idToName.TryGetValue(cellId, out string name) ? name : null;
-        }
-
-        public Dictionary<int, string> GetAllCells() => _idToName;
         public int Count => _nameToId.Count;
     }
 

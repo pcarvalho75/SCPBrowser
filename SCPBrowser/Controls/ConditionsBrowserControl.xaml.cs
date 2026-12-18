@@ -1280,19 +1280,8 @@ namespace SCPBrowser
                 return;
             try
             {
-                var inv = CultureInfo.InvariantCulture;
-                string Q(string s) => s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
-                string N(double v) => double.IsNaN(v) ? "" : v.ToString("R", inv);
-                var sb = new StringBuilder();
-                sb.AppendLine("protein,genes,plate,blank_detections,selected_blanks,blank_fraction,blank_level,cell_detections,cell_runs,median_cell_to_blank,cell_kept,status");
-                foreach (var v in _blankProteins)
-                {
-                    var r = v.Row;
-                    sb.AppendLine(string.Join(",", Q(r.Protein), Q(r.Genes), Q(r.Scope), r.BlankDetections.ToString(inv), r.SelectedBlanks.ToString(inv),
-                        N(r.BlankFraction), N(r.BlankLevel), r.CellDetections.ToString(inv), r.CellRuns.ToString(inv),
-                        N(r.MedianCellToBlank), r.CellKept.ToString(inv), Q(r.Status)));
-                }
-                File.WriteAllText(dialog.FileName, sb.ToString(), new UTF8Encoding(false));
+                File.WriteAllText(dialog.FileName, BackgroundRemovalService.BlankProteinsCsv(_blankProteins.Select(v => v.Row)),
+                    new UTF8Encoding(false));
             }
             catch (Exception ex)
             {

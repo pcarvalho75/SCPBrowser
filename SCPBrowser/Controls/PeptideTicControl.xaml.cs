@@ -510,37 +510,6 @@ namespace SCPBrowser
             }
         }
 
-        public async Task RestoreCheckedStates(HashSet<string> cellTypes, HashSet<string> bioConditions, HashSet<string> plates)
-        {
-            Task conversionSaved;
-            _suppressCheckboxEvents = true;
-            try
-            {
-                // CRITICAL: Modify HashSets in place rather than replacing references.
-                // _currentOptions in ScatterPlotControl holds a reference to these same
-                // HashSet objects. If we replace them with new instances, the options
-                // object keeps pointing to the old ones, causing resize to use stale
-                // filter state (all items checked) instead of the restored state.
-                // Ticked lists as older versions saved them: an empty list meant "all ticked", a non-empty list is
-                // exactly what was ticked, to be turned into unticked values once the category's values are known.
-                foreach (var (ticked, list) in new[] { (_checkedCellTypes, cellTypes), (_checkedBioConditions, bioConditions), (_checkedPlates, plates) })
-                {
-                    if (list == null)
-                        continue;
-                    UntickedOf(ticked).Clear();
-                    SetRestoredTicked(ticked, list.Count == 0 ? null : new HashSet<string>(list, StringComparer.Ordinal));
-                }
-                conversionSaved = SyncTickedSets();
-            }
-            finally
-            {
-                _suppressCheckboxEvents = false;
-            }
-
-            ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: false);
-            await conversionSaved;
-        }
-
         public PeptideTicControl()
         {
             InitializeComponent();

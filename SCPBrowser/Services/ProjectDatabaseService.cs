@@ -642,8 +642,8 @@ namespace SCPBrowser.Services
                             {
                                 ProjectId = reader.GetInt32(0),
                                 ProjectName = reader.GetString(1),
-                                CreatedDate = DateTime.Parse(reader.GetString(2)),
-                                LastModified = DateTime.Parse(reader.GetString(3)),
+                                CreatedDate = MachineText.ParseStoredDate(reader.GetString(2)),
+                                LastModified = MachineText.ParseStoredDate(reader.GetString(3)),
                                 Description = reader.IsDBNull(4) ? "" : reader.GetString(4)
                             };
                         }

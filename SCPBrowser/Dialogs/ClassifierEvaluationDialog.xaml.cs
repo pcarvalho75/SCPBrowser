@@ -44,6 +44,9 @@ namespace SCPBrowser
         private ClassifierEvaluationService.Report _report;
         private Dictionary<string, string> _runPlates;
 
+        /// <summary>The search engines of the project (Orion or DIA-NN, with versions), for the report's subtitle and the CSV's suggested name.</summary>
+        public string ProjectSearchEngines { get; init; }
+
         public ClassifierEvaluationDialog(ProteomicsData data, string datasetName = null)
         {
             InitializeComponent();
@@ -225,7 +228,7 @@ namespace SCPBrowser
 
             try
             {
-                string html = EvaluationReportBuilder.Build(_report, _datasetName);
+                string html = EvaluationReportBuilder.Build(_report, _datasetName, ProjectSearchEngines);
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
                 // Sibling plain-text numbers report — the full numeric summary + channel diagnostics, for the record.
@@ -254,7 +257,7 @@ namespace SCPBrowser
             var dlg = new SaveFileDialog
             {
                 Filter = "CSV (*.csv)|*.csv",
-                FileName = "classifier_evaluation_per_cell.csv",
+                FileName = SearchEngines.SuggestedFileName("classifier_evaluation_per_cell.csv", ProjectSearchEngines),
                 Title = "Export per-cell evaluation"
             };
             if (dlg.ShowDialog() != true) return;

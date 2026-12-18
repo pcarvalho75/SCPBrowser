@@ -173,7 +173,8 @@ namespace SCPBrowser
             return new RunProteinsWindow(run, BackgroundRemovalService.DescribeRun(data, plan, run), removedPart, note,
                 stillCurrent: () => ReferenceEquals(LoadedDataSource?.Invoke(), data) && ReferenceEquals(AppliedRemovalSource?.Invoke(), applied))
             {
-                Owner = Window.GetWindow(this)
+                Owner = Window.GetWindow(this),
+                SearchEnginesSource = () => SearchEngines.DescribeForExportAsync(_databasePath),
             };
         }
 

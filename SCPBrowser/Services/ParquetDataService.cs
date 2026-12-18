@@ -522,6 +522,22 @@ namespace SCPBrowser.Services
             return records;
         });
 
+        /// <summary>
+        /// The search engines of the project's imports in words, for the header of an export: each engine once, in the
+        /// order of the imports, with the versions its imports record ("Orion 1.0.0.7", "DIA-NN", "Orion 1.0.0.7 and
+        /// 1.0.0.9"; two engines joined by "; "). Empty when the project has no import.
+        /// </summary>
+        public async Task<string> DescribeSearchEnginesAsync()
+        {
+            var records = await GetImportRecordsAsync();
+            return string.Join("; ", records.GroupBy(r => r.Engine, StringComparer.Ordinal).Select(engine =>
+            {
+                var versions = engine.Select(r => r.EngineVersion).Where(v => !string.IsNullOrWhiteSpace(v))
+                    .Distinct(StringComparer.Ordinal).ToList();
+                return versions.Count == 0 ? engine.Key : engine.Key + " " + string.Join(" and ", versions);
+            }));
+        }
+
         /// <summary>An import's stored time; text no version of the program wrote reads as no time rather than failing the list.</summary>
         private static DateTime StoredTimestamp(string text) =>
             MachineText.TryParseRoundTripDate(text, out var date) ? date

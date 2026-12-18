@@ -110,8 +110,9 @@ namespace SCPBrowser.Services
                     Predicted = pred.TopCellType,
                     Scores = scores,
                     // The Profile method's margin is its decision margin (the call's lead after the key markers), which
-                    // is what its call rests on; the other methods' is the gap between their two highest probabilities.
-                    Margin = profile ? pred.Confidence
+                    // is what its call rests on, and none for a call with no runner-up; the other methods' is the gap
+                    // between their two highest probabilities.
+                    Margin = profile ? (ClassifierMethods.HasNoMargin(pred) ? double.NaN : pred.Confidence)
                            : top2.Length >= 2 ? top2[0] - top2[1] : (top2.Length == 1 ? top2[0] : 0)
                 });
             }
@@ -130,7 +131,9 @@ namespace SCPBrowser.Services
             double low = profile && finite.Count > 0 ? finite.Min() : 0.0;
             double high = profile && finite.Count > 0 ? finite.Max() : 1.0;
             if (!(high > low)) high = low + 1e-6;
-            double marginTop = profile ? Math.Ceiling(Math.Max(1e-6, rows.Count > 0 ? rows.Max(x => x.Margin) : 0) * 100) / 100 : 1.0;
+            // The axis reaches the largest margin a call has; a call with no margin (no runner-up) does not set it.
+            var margins = rows.Select(x => x.Margin).Where(m => !double.IsNaN(m)).ToList();
+            double marginTop = profile ? Math.Ceiling(Math.Max(1e-6, margins.Count > 0 ? margins.Max() : 0) * 100) / 100 : 1.0;
 
             return new Result
             {
@@ -426,6 +429,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
                 int cx = padL + gi * (colW + colGap) + colW / 2;
                 foreach (var row in g)
                 {
+                    if (double.IsNaN(row.Margin)) continue;   // a call with no margin has no point on this axis
                     double jitter = (rng.NextDouble() - 0.5) * (colW - 24);
                     int px = (int)(cx + jitter);
                     int py = padT + plotH - (int)(plotH * Math.Max(0, Math.Min(1, row.Margin / r.MarginHigh)));

@@ -116,7 +116,7 @@ namespace SCPBrowser.Services
 
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             double margin = double.IsNaN(result.DecisionMargin) ? result.Confidence : result.DecisionMargin;
-            string text = "decision margin " + margin.ToString("F3", inv);
+            string text = HasNoMargin(result) ? "no decision margin" : "decision margin " + margin.ToString("F3", inv);
             var (call, callScore) = Ranked(result, 0);
             // On the reference's own scale the confidence is the margin's percentile: said as such, before the raw margin.
             if (!double.IsNaN(result.MarginPercentile))
@@ -128,6 +128,18 @@ namespace SCPBrowser.Services
             return runnerUp == null
                 ? text + " (" + first + "; runner-up not available)"
                 : text + " (" + first + " against " + runnerUpScore.SpearmanCorrelation.ToString("F3", inv) + " " + runnerUp + ")";
+        }
+
+        /// <summary>
+        /// True for a Profile call with no runner-up (fewer than two classes could be scored): it has no decision margin.
+        /// The classifier stores none (NaN); a project classified before that stored 0, and a row saved before the margin
+        /// had its own field kept it in the confidence. Every reader shows such a margin blank, never as 0.
+        /// </summary>
+        public static bool HasNoMargin(CellTypePredictionResult result)
+        {
+            if (result == null || ConfidenceThresholdApplies(result.ScorerMethod)) return false;
+            double margin = double.IsNaN(result.DecisionMargin) ? result.Confidence : result.DecisionMargin;
+            return (result.Scores?.Count ?? 0) < 2 && (double.IsNaN(margin) || margin == 0);
         }
 
         /// <summary>
@@ -176,7 +188,8 @@ namespace SCPBrowser.Services
     /// score and the Spearman value; a class that could not be scored is left out rather than shown with a made-up
     /// value. <see cref="CellTypePredictionResult.DecisionMargin"/>, and for now <see cref="CellTypePredictionResult.Confidence"/>,
     /// is the raw decision margin: how far the decision value is from turning the call over (the profile margin plus the
-    /// second look), zero when only one class could be scored. Prior weights are not applied to this method.
+    /// second look), none (NaN) when only one class could be scored, as there is no runner-up to measure it against.
+    /// Prior weights are not applied to this method.
     /// </summary>
     public sealed class ProfileMethodClassifier : IClassifier
     {
@@ -304,7 +317,7 @@ namespace SCPBrowser.Services
 
             result.TopCellType = call;
             result.TopScore = result.Scores[call];
-            result.DecisionMargin = look == null ? 0.0 : Math.Abs(look.DecisionValue);
+            result.DecisionMargin = look == null ? double.NaN : Math.Abs(look.DecisionValue);
             result.Confidence = result.DecisionMargin;
             return look;
         }

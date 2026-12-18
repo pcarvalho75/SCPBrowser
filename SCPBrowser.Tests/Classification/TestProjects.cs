@@ -130,6 +130,29 @@ public static class TestProjects
     }
 
     /// <summary>
+    /// Three classes of 4 cells in which each cell keeps only the genes of its own class, and a reference whose class
+    /// profiles hold only their own genes: every cell can be scored against one class only, so a Profile call of it has
+    /// no runner-up.
+    /// </summary>
+    public static (ProteomicsData Data, TranscriptomicDatabase Reference) OwnGenesOnly(int genes = 300)
+    {
+        var data = ClassData(classes: 3, cellsPerClass: 4, genes: genes, seed: 7);
+        for (int g = 0; g < genes; g++)
+            foreach (string run in data.RawFileNames)
+                if (data.BiologicalConditionPerFile[run] != $"C{g % 3}")
+                    data.ProteinQuantMatrix[$"P{g:D4}"].Remove(run);
+        var reference = Reference(Enumerable.Range(0, genes).Select(Gene).ToList(), ["C0", "C1", "C2"]);
+        foreach (var (name, profile) in reference.CellTypeProfiles)
+            foreach (int g in Enumerable.Range(0, genes).Where(g => $"C{g % 3}" != name))
+            {
+                profile.MedianExpression.Remove(Gene(g));
+                profile.MeanExpression.Remove(Gene(g));
+                profile.PercentExpressing.Remove(Gene(g));
+            }
+        return (data, reference);
+    }
+
+    /// <summary>
     /// A two-class reference (A and B) over the given feature names, every feature detected in every cell of a class.
     /// </summary>
     public static TranscriptomicDatabase Reference(IReadOnlyList<string> features) => Reference(features, ["A", "B"]);

@@ -420,6 +420,17 @@ namespace SCPBrowser
                 _conflictingRunNames.AddRange(conflicts);
                 PublishPreview(preview);
                 ValidateImportButton();
+
+                // Another Orion result of the project searched at another q limit: imported, with a warning naming both.
+                if (preview.Engine == SearchEngines.Orion)
+                {
+                    var orionResults = (await _parquetService.GetImportRecordsAsync())
+                        .Where(record => record.Engine == SearchEngines.Orion && record.ImportId != replacedImportId)
+                        .Select(record => (record.FileName, StoredSearchQ(record)));
+                    string limitWarning = OrionSearches.DifferentLimitWarning(fileName, preview.SearchQ, orionResults);
+                    if (limitWarning != null && IsCurrentPick(generation))
+                        ShowMessage(limitWarning, "Different q Limits", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
             catch (IOException ioEx) when (ioEx.Message.Contains("already exists"))
             {
@@ -507,7 +518,7 @@ namespace SCPBrowser
 
         /// <summary>A report's preview as one value: its runs for the grid, their names, and its protein groups.</summary>
         private sealed record ParquetPreview(List<RawFileInfo> Rows, HashSet<string> RunNames, int ProteinGroups,
-            string Engine, string EngineDetails);
+            string Engine, string EngineDetails, double? SearchQ);
 
         /// <summary>
         /// Reads <paramref name="filePath"/>, a result of <paramref name="engine"/>, into a preview; throws when it cannot
@@ -518,10 +529,13 @@ namespace SCPBrowser
             bool orion = engine == SearchEngines.Orion;
             ProteomicsData data;
             string details = string.Empty;
+            double? searchQ = null;
             if (orion)
             {
                 data = await OrionResultReader.ReadAsync(filePath);
-                details = await System.Threading.Tasks.Task.Run(() => DescribeOrionResult(filePath, data));
+                var description = await System.Threading.Tasks.Task.Run(() => OrionResultReader.Describe(filePath));
+                details = await System.Threading.Tasks.Task.Run(() => DescribeOrionResult(filePath, description, data));
+                searchQ = description.IdentificationQ;
             }
             else
             {
@@ -548,7 +562,7 @@ namespace SCPBrowser
                 });
             }
             return new ParquetPreview(rows, new HashSet<string>(data.RawFileNames, StringComparer.Ordinal), data.TotalProteinGroups,
-                orion ? SearchEngines.Orion : SearchEngines.DiaNn, details);
+                orion ? SearchEngines.Orion : SearchEngines.DiaNn, details, searchQ);
         }
 
         /// <summary>
@@ -556,9 +570,8 @@ namespace SCPBrowser
         /// database, and the identifications Parallax added, for example "version 1.0.0.9 · q limit 1% · search database
         /// hye.fasta included · 17,582 IDs added by Parallax (included)".
         /// </summary>
-        private static string DescribeOrionResult(string filePath, ProteomicsData data)
+        private static string DescribeOrionResult(string filePath, OrionResultReader.Description description, ProteomicsData data)
         {
-            var description = OrionResultReader.Describe(filePath);
             var parts = new List<string>
             {
                 description.OrionVersion != null ? $"version {description.OrionVersion}" : "version not recorded",
@@ -575,6 +588,13 @@ namespace SCPBrowser
             if (parallax.Length > 0)
                 parts.Add(parallax);
             return string.Join(" \u00b7 ", parts);
+        }
+
+        /// <summary>The search's q limit an import's record holds; null when none is recorded or it cannot be read.</summary>
+        private static double? StoredSearchQ(ParquetImportInfo record)
+        {
+            try { return ImportOptions.FromJson(record.ImportOptionsJson)?.SearchQLimit; }
+            catch (System.Text.Json.JsonException) { return null; }
         }
 
         /// <summary>Shows which engine made the picked file: Orion with its mark and details, or a DIA-NN report.</summary>

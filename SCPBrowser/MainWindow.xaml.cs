@@ -2323,8 +2323,9 @@ namespace SCPBrowser
             // Unified file dialog accepting all supported reference formats
             var fileDialog = new OpenFileDialog
             {
-                Filter = "All supported formats|*.tsv;*.txt;*.parquet;*.pref|" +
+                Filter = "All supported formats|*.tsv;*.txt;*.orn;*.parquet;*.pref|" +
                         "TSV files (*.tsv)|*.tsv|" +
+                        "Orion results (*.orn)|*.orn|" +
                         "Parquet files (*.parquet)|*.parquet|" +
                         "Proteomics Reference (*.pref)|*.pref|" +
                         "Text files (*.txt)|*.txt|" +
@@ -2341,6 +2342,7 @@ namespace SCPBrowser
 
             switch (extension)
             {
+                case ".orn":
                 case ".parquet":
                     await ImportOmicProfile_FromParquet(selectedFilePath);
                     break;

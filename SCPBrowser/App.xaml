@@ -7,7 +7,6 @@
         <SolidColorBrush x:Key="PrimaryBrush" Color="#2563eb"/>
         <SolidColorBrush x:Key="PrimaryHoverBrush" Color="#1d4ed8"/>
         <SolidColorBrush x:Key="PrimaryDarkBrush" Color="#1e40af"/>
-        <SolidColorBrush x:Key="AccentBrush" Color="#06b6d4"/>
         <SolidColorBrush x:Key="BackgroundBrush" Color="#f8fafc"/>
         <SolidColorBrush x:Key="SurfaceBrush" Color="#ffffff"/>
         <SolidColorBrush x:Key="BorderBrush" Color="#cbd5e1"/>

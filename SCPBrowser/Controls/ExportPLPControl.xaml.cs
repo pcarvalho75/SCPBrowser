@@ -1236,11 +1236,6 @@ namespace SCPBrowser
             sb.AppendLine(ReportLine("Classified in this selection", $"{classifiedInSelection.ToString(inv)} of {selectedRuns.Count.ToString(inv)}"));
             sb.AppendLine(ReportLine("K-means labels available", (_kmeansLabels?.Count ?? 0).ToString(inv)));
 
-            if (db != null)
-            {
-                sb.AppendLine(ReportLine("GO p-value cutoff", await ReadSettingAsync(db, "GOPValueCutoff")));
-                sb.AppendLine(ReportLine("GO minimum overlap", await ReadSettingAsync(db, "GOMinimumOverlap")));
-            }
 
             // --- Export ---
             sb.AppendLine();

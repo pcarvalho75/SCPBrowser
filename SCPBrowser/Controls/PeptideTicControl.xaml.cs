@@ -1,4 +1,3 @@
-using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using SCPBrowser.Controls;
@@ -26,8 +25,6 @@ namespace SCPBrowser
         // The labels as classified, handed in by SetCellTypePredictions and never changed here.
         private Dictionary<string, CellTypePredictionResult> _storedPredictions;
         private Dictionary<string, Color> _cellTypeColorMap;
-        private Dictionary<string, RunGoEnrichmentResult> _goEnrichmentResults;
-        private Dictionary<string, Color> _goTermColorMap;
         // The selection the plot last told (see ScatterPlot_SelectionChanged); null until it told one for the data shown.
         private List<DataPoint> _currentSelectedPoints;
         private Dictionary<string, int> _runNameToRawFileId = new Dictionary<string, int>();
@@ -1027,8 +1024,6 @@ namespace SCPBrowser
             _cellTypeColorMap = null;
             _bioConditionColorMap = null;
             _plateColorMap = null;
-            _goEnrichmentResults = null;
-            _goTermColorMap = null;
             _clusterColorsById.Clear();
             _clusterColorMap.Clear();
             _persistedClusterLabels = null;
@@ -1314,12 +1309,6 @@ namespace SCPBrowser
             }
             if (CurrentColoringMode() != "KMeans")
                 SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
-        }
-
-        public void SetGoEnrichmentResults(Dictionary<string, RunGoEnrichmentResult> results, Dictionary<string, Color> colorMap)
-        {
-            _goEnrichmentResults = results;
-            _goTermColorMap = colorMap;
         }
 
         private void ShowLoadingsButton_Click(object sender, RoutedEventArgs e)
@@ -2273,8 +2262,6 @@ namespace SCPBrowser
             UseCellTypeColoring = colorMode == "CellType",
             CellTypePredictions = _cellTypePredictions,
             CellTypeColorMap = _cellTypeColorMap,
-            GoEnrichmentResults = _goEnrichmentResults,
-            GoTermColorMap = _goTermColorMap,
             UseBioConditionColoring = colorMode == "BioCondition",
             BioConditionPerFile = _currentData.BiologicalConditionPerFile,
             BioConditionColorMap = GenerateBioConditionColorMap(),

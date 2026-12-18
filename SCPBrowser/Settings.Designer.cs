@@ -25,30 +25,6 @@ namespace SCPBrowser {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("0.05")]
-        public double GOPValueCutoff {
-            get {
-                return ((double)(this["GOPValueCutoff"]));
-            }
-            set {
-                this["GOPValueCutoff"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("2")]
-        public int GOMinimumOverlap {
-            get {
-                return ((int)(this["GOMinimumOverlap"]));
-            }
-            set {
-                this["GOMinimumOverlap"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         public global::System.Collections.Specialized.StringCollection RecentProjects {
             get {
                 return ((global::System.Collections.Specialized.StringCollection)(this["RecentProjects"]));

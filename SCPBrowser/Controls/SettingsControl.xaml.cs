@@ -43,8 +43,6 @@ namespace SCPBrowser
 
         private void LoadSettingsFromGlobal()
         {
-            PValueUpDown.Value = Settings.Default.GOPValueCutoff;
-            MinOverlapUpDown.Value = Settings.Default.GOMinimumOverlap;
             ConfidenceThresholdUpDown.Value = Settings.Default.ClassificationConfidenceThreshold;
 
             // The protein cutoff is stored per project, not globally, so with no project open all we can show
@@ -61,16 +59,8 @@ namespace SCPBrowser
                 return;
             }
 
-            var pValue = await _databaseService.GetSettingAsync("GOPValueCutoff");
-            var minOverlap = await _databaseService.GetSettingAsync("GOMinimumOverlap");
             var confidence = await _databaseService.GetSettingAsync("ClassificationConfidenceThreshold");
             var proteinCutoff = await _databaseService.GetSettingAsync(SettingKeyProteinCutoff);
-
-            PValueUpDown.Value = pValue != null && PersistedNumber.TryRead(pValue, out double p)
-                ? p : Settings.Default.GOPValueCutoff;
-
-            MinOverlapUpDown.Value = minOverlap != null && PersistedNumber.TryRead(minOverlap, out int m)
-                ? m : Settings.Default.GOMinimumOverlap;
 
             ConfidenceThresholdUpDown.Value = confidence != null && PersistedNumber.TryRead(confidence, out double c)
                 ? c : Settings.Default.ClassificationConfidenceThreshold;
@@ -83,22 +73,6 @@ namespace SCPBrowser
 
         private async void SaveSettings_Click(object sender, RoutedEventArgs e)
         {
-            // Validate p-value
-            if (!PValueUpDown.Value.HasValue || PValueUpDown.Value.Value <= 0 || PValueUpDown.Value.Value > 0.5)
-            {
-                MessageBox.Show("P-Value must be between 0.001 and 0.5", "Invalid Value",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            // Validate minimum overlap
-            if (!MinOverlapUpDown.Value.HasValue || MinOverlapUpDown.Value.Value < 1)
-            {
-                MessageBox.Show("Minimum Overlap must be at least 1", "Invalid Value",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
             // Validate confidence threshold
             if (!ConfidenceThresholdUpDown.Value.HasValue || ConfidenceThresholdUpDown.Value.Value < 0 || ConfidenceThresholdUpDown.Value.Value > 1)
             {
@@ -115,22 +89,16 @@ namespace SCPBrowser
                 return;
             }
 
-            double pVal = PValueUpDown.Value.Value;
-            int minOvl = MinOverlapUpDown.Value.Value;
             double conf = ConfidenceThresholdUpDown.Value ?? 0.5;
             int proteinCutoff = ProteinCutoffUpDown.Value.Value;
 
             // Always save to global as fallback
-            Settings.Default.GOPValueCutoff = pVal;
-            Settings.Default.GOMinimumOverlap = minOvl;
             Settings.Default.ClassificationConfidenceThreshold = conf;
             Settings.Default.Save();
 
             // Save to project DB when a project is open, written the same on every computer (PersistedNumber).
             if (_databaseService != null)
             {
-                await _databaseService.SetSettingAsync("GOPValueCutoff", PersistedNumber.Write(pVal));
-                await _databaseService.SetSettingAsync("GOMinimumOverlap", PersistedNumber.Write(minOvl));
                 await _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(conf));
                 await _databaseService.SetSettingAsync(SettingKeyProteinCutoff, PersistedNumber.Write(proteinCutoff));
             }
@@ -159,8 +127,6 @@ namespace SCPBrowser
 
             if (result == MessageBoxResult.Yes)
             {
-                PValueUpDown.Value = 0.05;
-                MinOverlapUpDown.Value = 2;
                 ConfidenceThresholdUpDown.Value = 0.1;
                 ProteinCutoffUpDown.Value = DataFilterService.DefaultProteinCutoff;
 

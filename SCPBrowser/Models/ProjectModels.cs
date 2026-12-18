@@ -230,6 +230,15 @@ namespace SCPBrowser.Models
         public int ProteinCount { get; set; }
         public int CellCount { get; set; }
         public string ColumnMappingJson { get; set; } = string.Empty;
+
+        /// <summary>The search engine that made the file (a name of <see cref="Services.SearchEngines"/>).</summary>
+        public string Engine { get; set; } = Services.SearchEngines.DiaNn;
+
+        /// <summary>The engine's version as the file records it, or null when it records none.</summary>
+        public string? EngineVersion { get; set; }
+
+        /// <summary>The options the file was read with, as JSON (<see cref="Services.ImportOptions.ToJson"/>), or null when none were recorded.</summary>
+        public string? ImportOptionsJson { get; set; }
     }
 
     /// <summary>

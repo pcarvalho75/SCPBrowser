@@ -73,21 +73,39 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
     private static int Identifications(string file, ImportOptions? options = null)
     {
         int rows = 0;
-        OrionResultReader.ReadCountedRows(file, options, (_, _, _, _, _) => rows++);
+        OrionResultReader.ReadCountedRows(file, options, _ => rows++);
         return rows;
     }
 
-    /// <summary>The protein groups the package's Identified mode lists with group_q at or under the file's own limit.</summary>
-    private static int GroupsAtTheFilesLimit(string file)
+    /// <summary>
+    /// The package's own check, as PatternLab measured it: the rows Identified mode returns, their distinct protein
+    /// groups, those with group_q at or under the file's own limit, and the rows Parallax added, counted through the
+    /// package alone.
+    /// </summary>
+    private static (int Rows, int Groups, int GroupsAtTheLimit, int AddedByParallax) IdentifiedMode(string file)
     {
         using var orn = OrnFile.Open(file);
         double limit = orn.IdentificationQ!.Value;
+        bool provenance = orn.Columns.Any(c => c.Name == OrnColumnCatalog.Provenance.Id);
+        string[] columns = provenance
+            ? [OrnColumnCatalog.ProteinGroup.Id, OrnColumnCatalog.GroupQ.Id, OrnColumnCatalog.Provenance.Id]
+            : [OrnColumnCatalog.ProteinGroup.Id, OrnColumnCatalog.GroupQ.Id];
+        int rows = 0, added = 0;
         var groups = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var group in orn.ReadRowGroups([OrnColumnCatalog.ProteinGroup.Id, OrnColumnCatalog.GroupQ.Id], OrnRowMode.Identified, CancellationToken.None))
+        var atLimit = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in orn.ReadRowGroups(columns, OrnRowMode.Identified, CancellationToken.None))
             for (int i = 0; i < group.StoredRowOrdinals.Length; i++)
-                if (group.Columns[0].Flat.Text(i) is { Length: > 0 } name && group.Columns[1].Flat.Number(i) <= limit)
-                    groups.Add(name);
-        return groups.Count;
+            {
+                rows++;
+                if (provenance && OrnProvenance.IsAddedByParallax(group.Columns[2].Flat.Text(i)))
+                    added++;
+                if (group.Columns[0].Flat.Text(i) is not { Length: > 0 } name)
+                    continue;
+                groups.Add(name);
+                if (group.Columns[1].Flat.Number(i) <= limit)
+                    atLimit.Add(name);
+            }
+        return (rows, groups.Count, atLimit.Count, added);
     }
 
     private void Report(string label, Imported imported)
@@ -101,9 +119,10 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
     }
 
     /// <summary>
-    /// r90-12743 (timsTOF, 250 pg HeLa, one run): 4,864 identifications, 1,083 protein groups, 905 at group_q 0.01, as
-    /// PatternLab's O9 table has them; DIA-NN 2.5.1's report of the same RAW file imports with its own counts and names
-    /// the run as Orion does.
+    /// r90-12743 (timsTOF, 250 pg HeLa, one run): the package's Identified mode gives PatternLab's O9 numbers (4,864
+    /// identifications, 1,083 protein groups, 905 at group_q 0.01); SCPBrowser, which reads Orion's matrix rows and
+    /// rules (OrionMS.OrnReader 3.1.0), counts the Orion desk's 4,685 rows and 885 protein groups. DIA-NN 2.5.1's report
+    /// of the same RAW file imports with its own counts and names the run as Orion does.
     /// </summary>
     [OrionDataFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
@@ -116,9 +135,10 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Report("Orion r90-12743", orion);
         Report("DIA-NN 12743", diann);
 
-        Assert.Equal(4_864, Identifications(orn));
-        Assert.Equal(1_083, orion.Reopened.TotalProteinGroups);
-        Assert.Equal(905, GroupsAtTheFilesLimit(orn));
+        var identified = IdentifiedMode(orn);
+        Assert.Equal((4_864, 1_083, 905), (identified.Rows, identified.Groups, identified.GroupsAtTheLimit));
+        Assert.Equal(4_685, Identifications(orn));
+        Assert.Equal(885, orion.Reopened.TotalProteinGroups);
         Assert.Equal((SearchEngines.Orion, "1.0.0.9"), (orion.Record.Engine, orion.Record.EngineVersion));
         Assert.Equal(1, orion.StoredRuns);
         Assert.True(orion.StoredCells > 0);
@@ -130,8 +150,9 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
     }
 
     /// <summary>
-    /// r90-f1 (Waters Xevo, 500 ng K562, one run): 70,143 identifications, 6,029 protein groups, 5,573 at group_q 0.01,
-    /// as PatternLab's O9 table has them; DIA-NN 2.5.1's report of the same RAW file imports beside it with its own counts.
+    /// r90-f1 (Waters Xevo, 500 ng K562, one run): Identified mode gives PatternLab's 70,143 identifications, 6,029 protein
+    /// groups and 5,573 at group_q 0.01; SCPBrowser counts the Orion desk's 69,635 rows and 5,506 groups. DIA-NN 2.5.1's
+    /// report of the same RAW file imports beside it with its own counts.
     /// </summary>
     [OrionDataFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
@@ -144,9 +165,10 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Report("Orion r90-f1", orion);
         Report("DIA-NN f1", diann);
 
-        Assert.Equal(70_143, Identifications(orn));
-        Assert.Equal(6_029, orion.Reopened.TotalProteinGroups);
-        Assert.Equal(5_573, GroupsAtTheFilesLimit(orn));
+        var identified = IdentifiedMode(orn);
+        Assert.Equal((70_143, 6_029, 5_573), (identified.Rows, identified.Groups, identified.GroupsAtTheLimit));
+        Assert.Equal(69_635, Identifications(orn));
+        Assert.Equal(5_506, orion.Reopened.TotalProteinGroups);
         Assert.Equal(SearchEngines.Orion, orion.Record.Engine);
         Assert.Equal(1, orion.StoredRuns);
 
@@ -157,9 +179,10 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
     }
 
     /// <summary>
-    /// The 30-cell Parallax result: 30 runs, 334,292 identifications of which 17,582 were added by Parallax, 5,310
-    /// protein groups; with "Exclude IDs added by Parallax" stored on the import, the project's load reads 316,710.
-    /// Each run is named by its stem, its own cleaned name.
+    /// The 30-cell Parallax result: Identified mode gives PatternLab's 334,292 identifications, 17,582 of them added by
+    /// Parallax, and 5,310 protein groups; SCPBrowser counts the Orion desk's 331,929 rows and 4,008 groups (run 14533:
+    /// 11,517 rows, 1,973 groups), of which Parallax added 17,458; with "Exclude IDs added by Parallax" stored on the
+    /// import, the project's load reads 314,471. Each run is named by its stem, its own cleaned name.
     /// </summary>
     [OrionDataFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
@@ -178,14 +201,21 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(30, kept.Reopened.RawFileNames.Count);
         Assert.Equal(30, kept.StoredRuns);
         Assert.All(kept.Reopened.RawFileNames, run => Assert.Equal(run, RunIdentity.CleanName(run)));
-        Assert.Equal(334_292, Identifications(orn));
-        Assert.Equal(17_582, kept.Reopened.ParallaxAddedPerFile.Values.Sum());
-        Assert.Equal("17,582 IDs added by Parallax (included)", kept.Reopened.DescribeParallax());
-        Assert.Equal(5_310, kept.Reopened.TotalProteinGroups);
+        var identified = IdentifiedMode(orn);
+        Assert.Equal((334_292, 5_310, 17_582), (identified.Rows, identified.Groups, identified.AddedByParallax));
+        Assert.Equal(331_929, Identifications(orn));
+        Assert.Equal(17_458, kept.Reopened.ParallaxAddedPerFile.Values.Sum());
+        Assert.Equal("17,458 IDs added by Parallax (included)", kept.Reopened.DescribeParallax());
+        Assert.Equal(4_008, kept.Reopened.TotalProteinGroups);
+        const string FirstCell = "20240425_6cmJYR_HY_MCF7_DIA_noreduction_B1_1_14533";
+        Assert.Equal(1_973, kept.Reopened.ProteinCountPerFile[FirstCell]);
+        int firstCellRows = 0;
+        OrionResultReader.ReadCountedRows(orn, null, row => { if (row.Run == FirstCell) firstCellRows++; });
+        Assert.Equal(11_517, firstCellRows);
 
-        Assert.Equal(316_710, Identifications(orn, exclude));
+        Assert.Equal(314_471, Identifications(orn, exclude));
         Assert.True(ImportOptions.FromJson(excluded.Record.ImportOptionsJson)!.ExcludeParallaxAdded);
-        Assert.Equal("17,582 IDs added by Parallax (excluded)", excluded.Reopened.DescribeParallax());
+        Assert.Equal("17,458 IDs added by Parallax (excluded)", excluded.Reopened.DescribeParallax());
         Assert.All(kept.Reopened.RawFileNames, run =>
             Assert.True(excluded.Reopened.PeptideCountPerFile[run] <= kept.Reopened.PeptideCountPerFile[run]));
     }

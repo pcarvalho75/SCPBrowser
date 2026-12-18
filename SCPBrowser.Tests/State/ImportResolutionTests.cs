@@ -26,10 +26,12 @@ public sealed class ImportResolutionTests : IDisposable
     private string Imports => Path.Combine(_folder, "imports");
 
     /// <summary>The two-plate project, with a search database so the coverage panel is set up when the project loads.</summary>
-    private async Task<string> ProjectAsync()
+    private async Task<string> ProjectAsync(string? folder = null)
     {
-        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
-        string fasta = Path.Combine(_folder, "search.fasta");
+        folder ??= _folder;
+        Directory.CreateDirectory(folder);
+        string project = await LoadProject.CreateTwoPlateProjectAsync(folder);
+        string fasta = Path.Combine(folder, "search.fasta");
         File.WriteAllLines(fasta, [">sp|P0000|PROT_HUMAN A protein", "MPEPTIDEKPEPTIDEK"]);
         await new ProjectDatabaseService(project).SetSettingAsync("fasta_path", fasta);
         SqlitePools.Release(project);
@@ -89,7 +91,7 @@ public sealed class ImportResolutionTests : IDisposable
         string project = await ProjectAsync();
         var reloadCaptions = new List<string>();
         var refreshCaptions = new List<string>();
-        string? noteBefore = "unset", noteAfter = null;
+        string? noteBefore = "unset", noteAfter = null, noteAfterRemovingRecord = null;
 
         await Sta.RunAsync(async () =>
         {
@@ -108,6 +110,14 @@ public sealed class ImportResolutionTests : IDisposable
                 captions = refreshCaptions;
                 await Call(window, "RefreshAfterImportAsync");
                 noteAfter = PartialNote(window);
+
+                // If the registered import is removed before a refresh, the old post-import path keeps the load's note.
+                var imports = new ParquetDataService(project);
+                var importId = await imports.GetMostRecentImportIdAsync();
+                Assert.NotNull(importId);
+                await imports.DeleteParquetImportByIdAsync(importId.Value);
+                await Call(window, "RefreshAfterImportAsync");
+                noteAfterRemovingRecord = PartialNote(window);
             }
             finally
             {
@@ -121,6 +131,7 @@ public sealed class ImportResolutionTests : IDisposable
         Assert.Equal(["Data Files Missing", "Folder Not Found", "No Data Available"], reloadCaptions);
         Assert.Equal(["Data Files Missing", "Folder Not Found"], refreshCaptions);
         Assert.Equal("PARTIAL DATA (0 of 1 imports)", noteAfter);
+        Assert.Equal(noteAfter, noteAfterRemovingRecord);
     }
 
     [Fact]
@@ -156,5 +167,56 @@ public sealed class ImportResolutionTests : IDisposable
         Assert.Equal([Path.Combine(_folder, "imports", "report.parquet")], pathsAfterOpen);
         Assert.Equal([], pathsWithImportsGone);
         Assert.Empty(captions);
+    }
+
+    [Fact]
+    public async Task CoverageFromThePreviousProjectCannotReplaceTheCurrentCoverage()
+    {
+        string firstFolder = Path.Combine(_folder, "first");
+        string secondFolder = Path.Combine(_folder, "second");
+        string first = await ProjectAsync(firstFolder);
+        string second = await ProjectAsync(secondFolder);
+        string oldReport = Path.Combine(firstFolder, "imports", "report.parquet");
+        string newReport = Path.Combine(secondFolder, "imports", "report.parquet");
+
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task? oldCoverage = null;
+            try
+            {
+                await LoadProject.OpenAsync(window, first);
+                typeof(MainWindow).GetField("_importFileExistsAsync", Private)!.SetValue(window,
+                    new Func<string, Task<bool>>(async path =>
+                    {
+                        if (path == oldReport)
+                        {
+                            entered.TrySetResult();
+                            await release.Task;
+                        }
+                        return File.Exists(path);
+                    }));
+
+                oldCoverage = Call(window, "InitializeProteinCoverageAsync");
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await LoadProject.OpenAsync(window, second);
+                Assert.Equal([newReport], CoveragePaths(window));
+
+                release.SetResult();
+                await oldCoverage;
+                Assert.Equal([newReport], CoveragePaths(window));
+            }
+            finally
+            {
+                release.TrySetResult();
+                if (oldCoverage != null)
+                    await oldCoverage;
+                window.Close();
+            }
+        });
+        SqlitePools.Release(first);
+        SqlitePools.Release(second);
     }
 }

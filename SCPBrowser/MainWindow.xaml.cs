@@ -548,7 +548,7 @@ namespace SCPBrowser
         /// imports folder, and reports which of them are not on disk. Only the pure filename component is
         /// used so a stored absolute path or ".." segment cannot escape the imports folder.
         /// </summary>
-        private static async Task<(List<string> Paths, List<string> Missing)> ResolveImportPathsAsync(
+        private async Task<(List<string> Paths, List<string> Missing)> ResolveImportPathsAsync(
             List<string> importedFileNames, string projectDirectory)
         {
             var paths = new List<string>();
@@ -568,7 +568,7 @@ namespace SCPBrowser
                 }
 
                 string importPath = Path.Combine(projectDirectory, "imports", safeName);
-                if (await Task.Run(() => File.Exists(importPath)))
+                if (await _importFileExistsAsync(importPath))
                     paths.Add(importPath);
                 else
                     missing.Add(safeName);
@@ -577,23 +577,25 @@ namespace SCPBrowser
             return (paths, missing);
         }
 
+        // A test can hold a file lookup while the window opens another project.
+        private Func<string, Task<bool>> _importFileExistsAsync = path => Task.Run(() => File.Exists(path));
+
         /// <summary>
         /// The one way every route that reads the project's imports finds them: the project open, the reload, the refresh
         /// after an import, and the coverage panel. It resolves the imports the database lists (<paramref name="recorded"/>
         /// when the caller has already read them) to files under the project's imports folder and, unless
         /// <paramref name="report"/> is false, reports those not on disk (<see cref="ReportMissingImports"/>), with the
-        /// wait screen taken down while the user answers and put back under <paramref name="overlayTitle"/>. So no route
-        /// loads fewer files than the project holds without saying so. Returns the files found and how many the project
-        /// lists.
+        /// wait screen taken down while the user answers and put back under <paramref name="overlayTitle"/>.
+        /// Returns the files found and how many the project lists.
         /// </summary>
         private async Task<(List<string> Paths, int Expected)> ResolveAndReportImportsAsync(string overlayTitle,
-            List<string>? recorded = null, bool report = true)
+            List<string>? recorded = null, bool report = true, bool clearNoteIfNoImports = true)
         {
             recorded ??= await _parquetService.GetAllImportedParquetFilesAsync();
             int expected = recorded?.Count ?? 0;
             if (expected == 0)
             {
-                if (report)
+                if (report && clearNoteIfNoImports)
                     ReportMissingImports(null, 0, 0);
                 return (new List<string>(), 0);
             }
@@ -632,7 +634,7 @@ namespace SCPBrowser
                 MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
 
                 // Same rule as project open: a shortened list must never pass for the whole project.
-                var (paths, expected) = await ResolveAndReportImportsAsync("Refreshing Data");
+                var (paths, expected) = await ResolveAndReportImportsAsync("Refreshing Data", clearNoteIfNoImports: false);
                 if (expected > 0)
                 {
                     if (paths.Count > 0)
@@ -1201,15 +1203,25 @@ namespace SCPBrowser
             }
         }
 
+        private long _coverageRequest;
+
         /// <summary>
         /// Initializes the protein coverage panel with FASTA path, parquet paths, and annotations.
         /// </summary>
         private async Task InitializeProteinCoverageAsync()
         {
+            var session = _session;
+            if (session == null)
+                return;
+
+            // A background file check can finish after another coverage request or project open.
+            long request = ++_coverageRequest;
+            bool StillCurrent() => request == _coverageRequest && IsCurrent(session);
             try
             {
-                // Get FASTA path from project settings
-                string fastaPath = await _projectDatabaseService.GetSettingAsync("fasta_path", "");
+                string fastaPath = await session.Database.GetSettingAsync("fasta_path", "");
+                if (!StillCurrent())
+                    return;
 
                 if (string.IsNullOrEmpty(fastaPath) || !System.IO.File.Exists(fastaPath))
                 {
@@ -1225,23 +1237,24 @@ namespace SCPBrowser
                 // A previous project (or a previous state of this one) may have left the no-FASTA notice up.
                 SetProteinCoveragePlaceholder("Select a protein and click Load to view sequence coverage.");
 
-                // The project's imports, found as the load found them. Not reported again: the load that runs with
-                // the panel has already told the user of any missing file, and the title says the data is partial.
+                // Coverage uses the same path rules as the load and leaves missing-file reporting to the load.
                 var (parquetPaths, _) = await ResolveAndReportImportsAsync("", report: false);
+                if (!StillCurrent())
+                    return;
 
-                // Get annotations from ProteinMatrixTab
-                var fastaService = new FastaParserService(_currentProjectPath);
+                var fastaService = new FastaParserService(session.ProjectPath);
                 var annotations = await fastaService.GetAllAnnotationsAsync();
 
-                // Initialize the coverage panel
-                PeptideTicTab.InitializeProteinCoverage(fastaPath, parquetPaths, annotations);
+                if (StillCurrent())
+                    PeptideTicTab.InitializeProteinCoverage(fastaPath, parquetPaths, annotations);
 
 
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[InitializeProteinCoverageAsync] {ex}");
-                SetProteinCoveragePlaceholder("Protein coverage could not be initialised:\n" + ex.Message);
+                if (StillCurrent())
+                    SetProteinCoveragePlaceholder("Protein coverage could not be initialised:\n" + ex.Message);
             }
         }
 

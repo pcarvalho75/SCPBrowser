@@ -1076,11 +1076,6 @@ namespace SCPBrowser
             RefreshChart();
         }
 
-        public void SetImageBaseDirectory(string directory)
-        {
-            // No longer needed - RunDetailPanel was removed
-        }
-
         public void SetCellTypePredictions(Dictionary<string, CellTypePredictionResult> predictions, Dictionary<string, Color> colorMap, bool selectCellTypeMode = false)
         {
             _storedPredictions = predictions;

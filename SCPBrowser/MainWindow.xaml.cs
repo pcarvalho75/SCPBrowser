@@ -2947,9 +2947,6 @@ namespace SCPBrowser
                 ProteinMatrixTab.ContaminantsUpdated -= ProteinMatrixTab_ContaminantsUpdated;
                 ProteinMatrixTab.ContaminantsUpdated += ProteinMatrixTab_ContaminantsUpdated;
 
-                // Set image base directory
-                PeptideTicTab.SetImageBaseDirectory(MainControlTab.GetCurrentFileDirectory());
-
                 // Enable cell type classification if transcriptomic database is loaded
                 bool cellTypeAvailable = MainControlTab.IsTranscriptomicDatabaseLoaded();
                 PeptideTicTab.EnableCellTypeClassification(cellTypeAvailable);

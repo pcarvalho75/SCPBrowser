@@ -121,28 +121,16 @@ public sealed class DialogLoadTaskTests : IDisposable
         string project = Path.Combine(_folder, "missing.db");
         string message = await Sta.RunAsync(async () =>
         {
-            string shown = null;
-            void OnMessage(AppMessage m)
-            {
-                if (m.Caption == "Error") shown = m.Text;
-            }
-            AppMessageBox.Recorded += OnMessage;
+            using var ownMessages = TestMessages.Start();
+            var dialog = new ImportParquetDialog(new ParquetDataService(project), new PlateService(project), _folder);
             try
             {
-                var dialog = new ImportParquetDialog(new ParquetDataService(project), new PlateService(project), _folder);
-                try
-                {
-                    await Assert.ThrowsAnyAsync<Exception>(() => dialog.Loading);
-                    return shown;
-                }
-                finally
-                {
-                    dialog.Close();
-                }
+                await Assert.ThrowsAnyAsync<Exception>(() => dialog.Loading);
+                return ownMessages.LastOrDefault(m => m.Caption == "Error")?.Text;
             }
             finally
             {
-                AppMessageBox.Recorded -= OnMessage;
+                dialog.Close();
             }
         });
         SqlitePools.Release(project);
@@ -155,28 +143,16 @@ public sealed class DialogLoadTaskTests : IDisposable
     {
         string message = await Sta.RunAsync(async () =>
         {
-            string shown = null;
-            void OnMessage(AppMessage m)
-            {
-                if (m.Caption == "Load Error") shown = m.Text;
-            }
-            AppMessageBox.Recorded += OnMessage;
+            using var ownMessages = TestMessages.Start();
+            var dialog = new ParquetReferenceLabelDialog(Path.Combine(_folder, "missing.parquet"));
             try
             {
-                var dialog = new ParquetReferenceLabelDialog(Path.Combine(_folder, "missing.parquet"));
-                try
-                {
-                    await Assert.ThrowsAnyAsync<Exception>(() => dialog.Loading);
-                    return shown;
-                }
-                finally
-                {
-                    dialog.Close();
-                }
+                await Assert.ThrowsAnyAsync<Exception>(() => dialog.Loading);
+                return ownMessages.LastOrDefault(m => m.Caption == "Load Error")?.Text;
             }
             finally
             {
-                AppMessageBox.Recorded -= OnMessage;
+                dialog.Close();
             }
         });
 

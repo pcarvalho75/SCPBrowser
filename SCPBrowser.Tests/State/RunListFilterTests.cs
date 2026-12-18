@@ -148,7 +148,6 @@ public sealed class RunListFilterTests(ITestOutputHelper output) : IDisposable
         {
             var dialog = new ParquetReferenceLabelDialog(report);
             var seen = new List<string>();
-            void OnMessage(AppMessage message) => seen.Add($"{message.Caption}: {message.Answer}");
             try
             {
                 // The read the dialog starts when it is built: once it ends, every run is listed. Then an idle pass, after
@@ -164,15 +163,11 @@ public sealed class RunListFilterTests(ITestOutputHelper output) : IDisposable
                 object? selectedLabel = labels.SelectedItem;
 
                 // Its boxes are the program's own (recorded, unattended): Yes to the preview, and Yes to clearing the
-                // filter. They are raised on this thread while the handler runs, so these are the handler's alone.
-                AppMessageBox.Recorded += OnMessage;
-                try
+                // filter. The record holds the messages of this flow alone, from the click to its return.
+                using (var ownMessages = TestMessages.Start())
                 {
                     typeof(ParquetReferenceLabelDialog).GetMethod("ApplyBatchAssignment_Click", Private)!.Invoke(dialog, [dialog, new RoutedEventArgs()]);
-                }
-                finally
-                {
-                    AppMessageBox.Recorded -= OnMessage;
+                    seen.AddRange(ownMessages.Select(message => $"{message.Caption}: {message.Answer}"));
                 }
                 return (dialog.AllRuns.Where(r => r.CellTypeLabel == "T cell").Select(r => r.RunName).ToList(), shownStatus,
                         shownRuns, selectedLabel, seen);

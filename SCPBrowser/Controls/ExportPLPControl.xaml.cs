@@ -861,12 +861,13 @@ namespace SCPBrowser
 
         /// <summary>
         /// Writes the analysis report to the path <paramref name="choosePath"/> gives (null: cancelled), from the panel's
-        /// current content, checked again after the path is chosen and after the settings are read: if the project
-        /// changed meanwhile, nothing is written and the user is told. True when the report was written.
+        /// current content, rebuilt first so a newly completed layout is recorded, and checked again after the path is
+        /// chosen and after the settings are read: if the project changed meanwhile, nothing is written and the user is
+        /// told. True when the report was written.
         /// </summary>
         public async Task<bool> ExportReportAsync(Func<Task<string>> choosePath)
         {
-            if (!await WhenUpToDateAsync() || !_isInitialized || _data == null)
+            if (!await RebuildNowAsync() || !await WhenUpToDateAsync() || !_isInitialized || _data == null)
             {
                 MessageBox.Show("Load a project with omic data before writing an analysis report.",
                     "Analysis Report", MessageBoxButton.OK, MessageBoxImage.Warning);

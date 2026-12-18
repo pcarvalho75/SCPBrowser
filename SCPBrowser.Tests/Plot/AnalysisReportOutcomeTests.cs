@@ -71,11 +71,13 @@ public sealed class AnalysisReportOutcomeTests : IDisposable
                 typeof(MainWindow).GetMethod("ReportMissingImports", Private)!
                     .Invoke(window, [new List<string> { "gone.parquet" }, 2, 1]);
 
+                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "openExportPanel" });
                 ShowFallbackLayout(window);
 
-                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "openExportPanel" });
                 var export = ProjectWindow.Field<ExportPLPControl>(window, "ExportPLPControl");
-                report = await (Task<string>)typeof(ExportPLPControl).GetMethod("BuildAnalysisReportAsync", Private)!.Invoke(export, null)!;
+                string reportPath = Path.Combine(_folder, "report.txt");
+                Assert.True(await export.ExportReportAsync(() => Task.FromResult(reportPath)));
+                report = await File.ReadAllTextAsync(reportPath);
             }
             finally
             {

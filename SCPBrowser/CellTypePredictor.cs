@@ -38,14 +38,6 @@ namespace SCPBrowser
         public const double TSpecificityFloor = 1.0;
 
         /// <summary>
-        /// One-line description of the fixed scoring parameters, for the diagnostics export and reports. These
-        /// govern the reported score's sharpness and are otherwise invisible to the user.
-        /// </summary>
-        public static string TemperatureSummary =>
-            $"softmax temperatures: Spearman T={TSpearman}, Enrichment T={TEnrichment}, Coverage T={TCoverage}, " +
-            $"Specificity T=max({TSpecificityMedianFactor}*median, {TSpecificityFloor})";
-
-        /// <summary>
         /// Creates a new CellTypePredictor using aggregated cell type profiles
         /// </summary>
         /// <param name="database">Database containing cell type profiles (not individual cells)</param>
@@ -771,31 +763,6 @@ namespace SCPBrowser
             return $"Spearman: {SpearmanCorrelation:F3}, Specificity: {SpecificityScore:F3}, " +
                    $"P-value: {HypergeometricPValue:E2}, Coverage: {MarkerCoverage:F3}, " +
                    $"KeyMarker: {KeyMarkerAdjustment:+0.00;-0.00;0}, Prior: {PriorAdjustment:+0.00;-0.00;0}, Prob: {CompositeScore:P1}";
-        }
-
-        /// <summary>
-        /// Gets a formatted string showing marker detection status
-        /// </summary>
-        public string GetMarkerSummary()
-        {
-            if (MarkersFound.Count == 0 && MarkersMissing.Count == 0)
-                return "No key markers defined";
-
-            var parts = new List<string>();
-            
-            if (MarkersFound.Count > 0)
-            {
-                var foundList = MarkersFound.OrderByDescending(kv => kv.Value)
-                    .Select(kv => $"{kv.Key}");
-                parts.Add($"✓ Found: {string.Join(", ", foundList)}");
-            }
-            
-            if (MarkersMissing.Count > 0)
-            {
-                parts.Add($"✗ Missing: {string.Join(", ", MarkersMissing)}");
-            }
-
-            return string.Join(" | ", parts);
         }
     }
 }

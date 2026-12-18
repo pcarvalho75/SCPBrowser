@@ -34,6 +34,8 @@ namespace SCPBrowser.Services
                 data.ProteinsPerFile.Remove(run);
                 data.PeptidesPerFile.Remove(run);
                 data.PeptideProteinGroupsPerFile.Remove(run);
+                data.ParallaxAddedPerFile.Remove(run);
+                data.ParallaxExcludedRuns.Remove(run);
             }
             foreach (string protein in data.ProteinQuantMatrix.Keys.ToList())
             {

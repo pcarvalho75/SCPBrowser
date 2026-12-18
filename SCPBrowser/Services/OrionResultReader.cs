@@ -17,7 +17,7 @@ namespace SCPBrowser.Services
         private static readonly string[] Wanted =
         [
             OrnColumnCatalog.ProteinGroup.Id, OrnColumnCatalog.CleanedPeptide.Id, OrnColumnCatalog.Genes.Id,
-            OrnColumnCatalog.Quantity.Id,
+            OrnColumnCatalog.Quantity.Id, OrnColumnCatalog.Provenance.Id,
         ];
 
         /// <summary>Reads <paramref name="path"/> on the thread pool; see <see cref="Read"/>.</summary>
@@ -32,17 +32,33 @@ namespace SCPBrowser.Services
         public static ProteomicsData Read(string path, ImportOptions? options = null, CancellationToken cancellation = default)
         {
             var gather = new Gathering();
-            var runs = ReadCountedRows(path, options, gather.Row, cancellation);
-            return gather.Data(runs);
+            var rows = ReadCountedRows(path, options, gather.Row, cancellation);
+            var data = gather.Data(rows.Runs);
+            if (rows.AddedByParallax != null)
+            {
+                foreach (string run in data.RawFileNames)
+                    data.ParallaxAddedPerFile[run] = rows.AddedByParallax.GetValueOrDefault(run);
+                if (options?.ExcludeParallaxAdded == true)
+                    data.ParallaxExcludedRuns.UnionWith(data.RawFileNames);
+            }
+            return data;
         }
+
+        /// <summary>
+        /// What a reading of an Orion result's rows found besides the rows: the runs the file lists, and, when the file
+        /// records Parallax provenance, how many identifications Parallax added to each run (null without provenance).
+        /// </summary>
+        public sealed record CountedRows(IReadOnlyList<string> Runs, IReadOnlyDictionary<string, int>? AddedByParallax);
 
         /// <summary>
         /// Calls <paramref name="onRow"/> with the run, protein group, cleaned peptide, genes (each empty when the row has
         /// none) and precursor amount (NaN when missing) of every row that counts in its run, in the file's order, one row
-        /// group at a time; returns the runs the file lists. The one reading of an Orion result's rows: the data
-        /// (<see cref="Read"/>) and the protein coverage take the same rows.
+        /// group at a time. An identification Parallax added to its run is counted as such, and, when
+        /// <paramref name="options"/> exclude those (<see cref="ImportOptions.ExcludeParallaxAdded"/>), left out before
+        /// anything else sees it. The one reading of an Orion result's rows: the data (<see cref="Read"/>) and the protein
+        /// coverage take the same rows.
         /// </summary>
-        public static IReadOnlyList<string> ReadCountedRows(string path, ImportOptions? options,
+        public static CountedRows ReadCountedRows(string path, ImportOptions? options,
             Action<string, string, string, string, double> onRow, CancellationToken cancellation = default)
         {
             using var orn = Open(path, cancellation);
@@ -50,7 +66,10 @@ namespace SCPBrowser.Services
             string[] columns = Wanted.Where(present.Contains).ToArray();
             int Index(string id) => Array.IndexOf(columns, id);
             int proteinAt = Index(OrnColumnCatalog.ProteinGroup.Id), peptideAt = Index(OrnColumnCatalog.CleanedPeptide.Id),
-                genesAt = Index(OrnColumnCatalog.Genes.Id), quantityAt = Index(OrnColumnCatalog.Quantity.Id);
+                genesAt = Index(OrnColumnCatalog.Genes.Id), quantityAt = Index(OrnColumnCatalog.Quantity.Id),
+                provenanceAt = Index(OrnColumnCatalog.Provenance.Id);
+            bool excludeAdded = options?.ExcludeParallaxAdded == true;
+            var added = provenanceAt < 0 ? null : new Dictionary<string, int>(StringComparer.Ordinal);
 
             var pool = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var group in orn.ReadRowGroups(columns, OrnRowMode.Identified, cancellation))
@@ -60,16 +79,23 @@ namespace SCPBrowser.Services
                 var peptide = peptideAt < 0 ? null : group.Columns[peptideAt].Flat;
                 var genes = genesAt < 0 ? null : group.Columns[genesAt].Flat;
                 var quantity = quantityAt < 0 ? null : group.Columns[quantityAt].Flat;
+                var provenance = provenanceAt < 0 ? null : group.Columns[provenanceAt].Flat;
                 string run = Pooled(group.Run, pool);
                 for (int i = 0; i < count; i++)
                 {
                     if (!CountsInRun(group, i))
                         continue;
+                    if (provenance != null && OrnProvenance.IsAddedByParallax(provenance.Text(i)))
+                    {
+                        CollectionsMarshal.GetValueRefOrAddDefault(added!, run, out _)++;
+                        if (excludeAdded)
+                            continue;
+                    }
                     onRow(run, Pooled(protein?.Text(i), pool), Pooled(peptide?.Text(i), pool), Pooled(genes?.Text(i), pool),
                         PrecursorAmount(quantity, i));
                 }
             }
-            return orn.Runs.Select(r => r.Name).ToList();
+            return new CountedRows(orn.Runs.Select(r => r.Name).ToList(), added);
         }
 
         // The decisions on a row and its cells, each made in one place, where the package's own rules

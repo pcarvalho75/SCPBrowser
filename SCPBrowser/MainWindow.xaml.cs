@@ -464,7 +464,7 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Finding associated data...");
 
                 var (parquetPaths, expectedImportCount) = await ResolveAndReportImportsAsync("Opening Project", allImportedFiles);
-                LoadingOverlay.SetProgress(expectedImportCount == 0 ? "No data imported yet. Please import a Parquet file."
+                LoadingOverlay.SetProgress(expectedImportCount == 0 ? "No data imported yet. Please import search results."
                     : parquetPaths.Count > 0 ? $"Loading data from {parquetPaths.Count} file(s)..."
                     : "No data files could be loaded.");
 
@@ -1653,7 +1653,7 @@ namespace SCPBrowser
             {
                 MessageBox.Show(
                     "This project has no plates yet, so there is nothing to attach a run to.\n\n" +
-                    "Use Import ▸ Import Plate Metadata... to register a plate first — that dialog can also " +
+                    "Use Import ▸ Import Plate Metadata... to register a plate first; that dialog can also " +
                     "attach the cellenONE run at the same time.",
                     "No plates",
                     MessageBoxButton.OK, MessageBoxImage.Information);
@@ -1691,7 +1691,7 @@ namespace SCPBrowser
                 if (wasSkipped)
                 {
                     MessageBox.Show(
-                        $"This run is already imported for '{dialog.SelectedPlateName}' — it was deduplicated and " +
+                        $"This run is already imported for '{dialog.SelectedPlateName}': it was deduplicated and " +
                         "nothing was added. The existing cells were left untouched.",
                         "Already Imported", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
@@ -1736,7 +1736,7 @@ namespace SCPBrowser
             if (existingXlsxCheck != null && existingXlsxCheck.Any(f => f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)))
             {
                 MessageBox.Show(
-                    "This project already contains an Excel gene-matrix import, which can't be combined with DIA-NN parquet data.\n\nPlease create a new project for parquet imports.",
+                    "This project already contains an Excel gene-matrix import, which can't be combined with search results from Orion or DIA-NN.\n\nPlease create a new project for search results.",
                     "Cannot mix import formats",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -1794,7 +1794,7 @@ namespace SCPBrowser
             if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
             {
                 MessageBox.Show(
-                    "Load a project with imported data first — the benchmark runs on the data currently loaded.",
+                    "Load a project with imported data first: the benchmark runs on the data currently loaded.",
                     "Evaluate Classifier", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -1971,7 +1971,7 @@ namespace SCPBrowser
             if (existingImports != null && existingImports.Any(f => !f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)))
             {
                 MessageBox.Show(
-                    "This project already contains DIA-NN parquet imports. Excel gene-matrix intensities aren't comparable to parquet data, so the two can't be combined in one project.\n\nPlease create a new project for the Excel gene matrix.",
+                    "This project already contains search results. Excel gene-matrix intensities aren't comparable to them, so the two can't be combined in one project.\n\nPlease create a new project for the Excel gene matrix.",
                     "Cannot mix import formats",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -2100,7 +2100,7 @@ namespace SCPBrowser
             {
                 var answer = MessageBox.Show(
                     "A cellenONE import is still writing to this project.\n\n" +
-                    "Closing now can leave the import incomplete — the run may be registered with only part of " +
+                    "Closing now can leave the import incomplete: the run may be registered with only part of " +
                     "its cells and images.\n\nClose anyway?",
                     "Import in progress",
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
@@ -2286,7 +2286,7 @@ namespace SCPBrowser
             MessageBox.Show(
                 "SCP Browser - Single Cell Proteomics Analysis Platform\n\n" +
                 "Version 1.0\n" +
-                "A tool for analyzing DIA-NN parquet files from single-cell proteomics experiments.",
+                "A tool for analyzing Orion and DIA-NN search results from single-cell proteomics experiments.",
                 "About SCP Browser",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

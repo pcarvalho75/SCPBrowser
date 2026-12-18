@@ -1,7 +1,7 @@
 <Window x:Class="SCPBrowser.ReconcileCellsDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Reconcile Cells ↔ DIA-NN Runs"
+        Title="Reconcile Cells ↔ Runs"
         Height="620" Width="860"
         WindowStartupLocation="CenterOwner"
         Background="#f8fafc">
@@ -14,8 +14,8 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
-            <TextBlock Text="Reconcile Cells ↔ DIA-NN Runs" FontSize="18" FontWeight="Bold" Foreground="#0f172a"/>
-            <TextBlock Text="Match each isolated cell to the DIA-NN raw file it became. Suggest automatically, edit any row, then Apply."
+            <TextBlock Text="Reconcile Cells ↔ Runs" FontSize="18" FontWeight="Bold" Foreground="#0f172a"/>
+            <TextBlock Text="Match each isolated cell to the MS run it became. Suggest automatically, edit any row, then Apply."
                        FontSize="11" Foreground="#64748b" Margin="0,3,0,0"/>
         </StackPanel>
 
@@ -44,7 +44,7 @@
                 <DataGridTextColumn Header="Drop #" Binding="{Binding DropNo}" Width="70" IsReadOnly="True"/>
                 <DataGridTextColumn Header="Well" Binding="{Binding Well}" Width="70" IsReadOnly="True"/>
                 <DataGridTextColumn Header="Ø (µm)" Binding="{Binding DiameterText}" Width="70" IsReadOnly="True"/>
-                <DataGridTemplateColumn Header="DIA-NN raw file" Width="*">
+                <DataGridTemplateColumn Header="MS run" Width="*">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <ComboBox ItemsSource="{Binding DataContext.RawFileNames, RelativeSource={RelativeSource AncestorType=Window}}"

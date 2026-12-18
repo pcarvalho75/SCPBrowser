@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace SCPBrowser.Tests.Infrastructure;
 
@@ -48,12 +49,22 @@ public static class Renders
         return Save(element, name, element.DesiredSize.Width, element.DesiredSize.Height);
     }
 
+    /// <summary>
+    /// As <see cref="Save(FrameworkElement, string, double, double)"/>, after letting the dispatcher finish what the
+    /// first layout queued (a data grid's star columns, for one) and laying out again. Call from
+    /// <see cref="Sta.RunAsync(Func{Task})"/>.
+    /// </summary>
+    public static async Task<string> SaveAsync(FrameworkElement element, string name, double width, double height)
+    {
+        Layout(element, width, height);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        return Save(element, name, width, height);
+    }
+
     /// <summary>Lays <paramref name="element"/> out at the given size and writes it to <c>name.png</c>; returns the path.</summary>
     public static string Save(FrameworkElement element, string name, double width, double height)
     {
-        element.Measure(new Size(width, height));
-        element.Arrange(new Rect(0, 0, width, height));
-        element.UpdateLayout();
+        Layout(element, width, height);
 
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width), (int)Math.Ceiling(height), 96, 96, PixelFormats.Pbgra32);
         var background = new DrawingVisual();
@@ -68,5 +79,12 @@ public static class Renders
         using (var stream = File.Create(path))
             encoder.Save(stream);
         return path;
+    }
+
+    private static void Layout(FrameworkElement element, double width, double height)
+    {
+        element.Measure(new Size(width, height));
+        element.Arrange(new Rect(0, 0, width, height));
+        element.UpdateLayout();
     }
 }

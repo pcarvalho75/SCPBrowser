@@ -254,7 +254,7 @@ namespace SCPBrowser
                 $"Creating a new project here DELETES it, including:\n\n{contents}\n\n" +
                 $"A full backup (project.db + imports, about {FormatSize(projectSize)}) will be written first to:\n" +
                 $"{(string.IsNullOrEmpty(backupPath) ? "(a backup location could not be resolved)" : backupPath)}\n\n" +
-                "The imports folder itself is left in place, so its parquet files remain behind as orphans of the deleted project.\n\n" +
+                "The imports folder itself is left in place, so its result files remain behind as orphans of the deleted project.\n\n" +
                 "Choose No to keep the existing project - you can open it from the Recent Projects list instead.\n\n" +
                 "Delete the existing project and create a new one here?",
                 "Existing Project Will Be Deleted",
@@ -330,7 +330,7 @@ namespace SCPBrowser
                         lines.Add($"  Project name: {existingName}");
                     }
 
-                    AddCount(lines, "DIA-NN raw files", await TryCountAsync(connection, "raw_files"));
+                    AddCount(lines, "MS runs", await TryCountAsync(connection, "raw_files"));
                     AddCount(lines, "Plates", await TryCountAsync(connection, "plates"));
                     AddCount(lines, "cellenONE isolated cells", await TryCountAsync(connection, "isolated_cells"));
                     AddCount(lines, "Cell images", await TryCountAsync(connection, "cell_images"));

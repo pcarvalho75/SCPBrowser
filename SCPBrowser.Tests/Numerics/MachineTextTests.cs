@@ -117,4 +117,13 @@ public class MachineTextTests
             return Task.CompletedTask;
         });
     }
+
+    [Theory]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    public void TextThatIsNotAFiniteQuantityIsRefused(string text)
+    {
+        Assert.False(MachineText.TryParseQuantity(text, out _));
+    }
 }

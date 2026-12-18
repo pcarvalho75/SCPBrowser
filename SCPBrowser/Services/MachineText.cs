@@ -22,7 +22,8 @@ namespace SCPBrowser.Services
             return value switch
             {
                 null => false,
-                string text => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out quantity),
+                string text => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out quantity)
+                    && double.IsFinite(quantity),
                 _ => double.TryParse(value.ToString(), out quantity)
             };
         }

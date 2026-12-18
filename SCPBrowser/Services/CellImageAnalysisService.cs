@@ -34,60 +34,33 @@ namespace SCPBrowser.Services
 
         public CellImageAnalysisService(string projectDbPath) : base(projectDbPath) { }
 
-        /// <summary>Computes and stores blob_count for every cell in a run. Returns the number flagged as doublets.</summary>
-        public async Task<int> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default)
+        /// <summary>
+        /// Computes and stores blob_count for every cell in a run. Returns the number flagged as doublets. Given
+        /// <paramref name="inputs"/> (the run's images, read once for this and the phenotype profile), it reads nothing
+        /// else; without them it reads the run itself.
+        /// </summary>
+        public async Task<int> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
+            CellImageRunInputs? inputs = null)
         {
-            byte[]? bgPng = await WithConnectionAsync<byte[]?>(async conn =>
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT background_image FROM cellenone_runs WHERE cellenone_run_id=@r";
-                cmd.Parameters.AddWithValue("@r", cellenOneRunId);
-                var r = await cmd.ExecuteScalarAsync();
-                return r == null || r == DBNull.Value ? null : (byte[])r;
-            });
-            if (bgPng == null) return 0; // no background → can't analyze
+            inputs ??= await CellImageRunInputs.LoadAsync(_projectDbPath, cellenOneRunId, ct);
+            if (inputs == null) return 0; // no background → can't analyze
 
-            var (bg, bw, bh) = ToGray(bgPng);
+            var (bg, bw, bh) = inputs.Background;
 
             // Isolation ROI: only objects inside the ejection/sedimentation bounds are co-dispensed cells. Objects
             // elsewhere in the frame (the nozzle beyond the ejection/fire line, off-channel edges) are NOT co-isolated
             // and must not be counted, or the doublet rate is grossly inflated. Null bounds (runs predating zone
             // parsing) ⇒ whole frame, as before.
-            int? ejBound = null, sedBound = null;
-            await WithConnectionAsync(async conn =>
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT ejection_bound, sedimentation_bound FROM cellenone_runs WHERE cellenone_run_id=@r";
-                cmd.Parameters.AddWithValue("@r", cellenOneRunId);
-                using var rd = await cmd.ExecuteReaderAsync();
-                if (await rd.ReadAsync())
-                {
-                    ejBound = rd.IsDBNull(0) ? (int?)null : rd.GetInt32(0);
-                    sedBound = rd.IsDBNull(1) ? (int?)null : rd.GetInt32(1);
-                }
-            });
-
-            var items = new List<(int cellId, byte[] png)>();
-            await WithConnectionAsync(async conn =>
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"SELECT ic.cell_id, ci.image_blob
-                                    FROM isolated_cells ic
-                                    JOIN cell_images ci ON ci.cell_id = ic.cell_id AND ci.channel = 'Trans'
-                                    WHERE ic.cellenone_run_id = @r AND ci.image_blob IS NOT NULL";
-                cmd.Parameters.AddWithValue("@r", cellenOneRunId);
-                using var reader = await cmd.ExecuteReaderAsync();
-                while (await reader.ReadAsync())
-                    items.Add((reader.GetInt32(0), (byte[])reader[1]));
-            });
+            int? ejBound = inputs.EjectionBound, sedBound = inputs.SedimentationBound;
+            var items = inputs.Cells;
 
             // Pass 1: candidate blobs per cell.
             var perCell = new List<(int cellId, List<int> areas)>(items.Count);
             for (int i = 0; i < items.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                var (g, w, h) = ToGray(items[i].png);
-                perCell.Add((items[i].cellId, CandidateAreas(g, w, h, bg, bw, bh, ejBound, sedBound)));
+                var (g, w, h) = inputs.Gray(i);
+                perCell.Add((items[i].CellId, CandidateAreas(g, w, h, bg, bw, bh, ejBound, sedBound)));
                 if (i % 50 == 0) progress?.Report($"Analyzing images for doublets... {i}/{items.Count}");
             }
 
@@ -186,17 +159,6 @@ namespace SCPBrowser.Services
                 blobs.Add(b);
             }
             return blobs;
-        }
-
-        private static (byte[] px, int w, int h) ToGray(byte[] png)
-        {
-            var bi = new BitmapImage();
-            bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.StreamSource = new MemoryStream(png); bi.EndInit(); bi.Freeze();
-            var g = new FormatConvertedBitmap(bi, PixelFormats.Gray8, null, 0);
-            int w = g.PixelWidth, h = g.PixelHeight;
-            var px = new byte[w * h];
-            g.CopyPixels(px, w, 0);
-            return (px, w, h);
         }
     }
 }

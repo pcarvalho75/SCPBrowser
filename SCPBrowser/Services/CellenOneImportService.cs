@@ -108,10 +108,19 @@ namespace SCPBrowser.Services
                 }
             });
 
+            // The run's images, read once for both analyses below, each image decoded once between them.
+            CellImageRunInputs? images = null;
+            try
+            {
+                images = await CellImageRunInputs.LoadAsync(_projectDbPath, newRunId, ct);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { /* non-critical: each analysis below reads the run itself */ }
+
             // Image-based doublet detection (best-effort; never fails the import).
             try
             {
-                await new CellImageAnalysisService(_projectDbPath).AnalyzeRunAsync(newRunId, progress, ct);
+                await new CellImageAnalysisService(_projectDbPath).AnalyzeRunAsync(newRunId, progress, ct, images);
             }
             catch (OperationCanceledException) { throw; }
             catch { /* non-critical */ }
@@ -119,7 +128,7 @@ namespace SCPBrowser.Services
             // CellProfiler-style phenotype features (best-effort; never fails the import).
             try
             {
-                await new CellPhenotypeService(_projectDbPath).AnalyzeRunAsync(newRunId, progress, ct);
+                await new CellPhenotypeService(_projectDbPath).AnalyzeRunAsync(newRunId, progress, ct, images);
             }
             catch (OperationCanceledException) { throw; }
             catch { /* non-critical */ }

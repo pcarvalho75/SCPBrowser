@@ -337,6 +337,23 @@ namespace SCPBrowser.Services
             return result?.ToString() ?? defaultValue;
         }
 
+        /// <summary>
+        /// The project's search database (FASTA) as a file to read: the path the project recorded (setting fasta_path)
+        /// when that file is there; else the file of the same name in the imports folder beside the project, where an Orion
+        /// import puts the search database it carries, so a project folder that was moved or copied keeps it; else the
+        /// recorded path, which no longer exists (empty when none was recorded).
+        /// </summary>
+        public async Task<string> GetFastaPathAsync()
+        {
+            string recorded = await GetSettingAsync("fasta_path", "") ?? "";
+            if (recorded.Length == 0 || System.IO.File.Exists(recorded))
+                return recorded;
+            string? projectFolder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(DatabasePath));
+            string name = System.IO.Path.GetFileName(recorded.Replace('\\', '/').TrimEnd('/').Split('/').Last());
+            string beside = projectFolder == null || name.Length == 0 ? "" : System.IO.Path.Combine(projectFolder, "imports", name);
+            return beside.Length > 0 && System.IO.File.Exists(beside) ? beside : recorded;
+        }
+
         public async Task<BioTesseraSettings?> LoadBioTesseraSettingsAsync()
         {
             string? saved = await GetSettingAsync(BioTesseraSettingsKey);

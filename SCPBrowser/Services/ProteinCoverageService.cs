@@ -434,6 +434,25 @@ namespace SCPBrowser.Services
                 var index = new PeptideIndex { Generation = generation };
                 var reportKeys = new List<string>();
                 var runIds = new Dictionary<string, int>(StringComparer.Ordinal);
+                void AddRow(string run, string proteinGroup, string peptide, double intensity)
+                {
+                    if (!runIds.TryGetValue(run, out int runId))
+                    {
+                        runId = index.Runs.Count;
+                        runIds[run] = runId;
+                        index.Runs.Add(run);
+                    }
+                    if (!index.ByProtein.TryGetValue(proteinGroup, out var protein))
+                        index.ByProtein[proteinGroup] = protein = new ProteinRows();
+                    if (!protein.PeptideIds.TryGetValue(peptide, out int peptideId))
+                    {
+                        peptideId = protein.Peptides.Count;
+                        protein.PeptideIds[peptide] = peptideId;
+                        protein.Peptides.Add(peptide);
+                    }
+                    protein.Rows.Add((peptideId, runId, intensity));
+                    index.RowCount++;
+                }
                 foreach (var parquetPath in parquetPaths)
                 {
                     if (!File.Exists(parquetPath))
@@ -443,25 +462,9 @@ namespace SCPBrowser.Services
                     }
 
                     index.ReportCount++;
-                    reportKeys.Add(await ReadRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, (run, proteinGroup, peptide, intensity) =>
-                    {
-                        if (!runIds.TryGetValue(run, out int runId))
-                        {
-                            runId = index.Runs.Count;
-                            runIds[run] = runId;
-                            index.Runs.Add(run);
-                        }
-                        if (!index.ByProtein.TryGetValue(proteinGroup, out var protein))
-                            index.ByProtein[proteinGroup] = protein = new ProteinRows();
-                        if (!protein.PeptideIds.TryGetValue(peptide, out int peptideId))
-                        {
-                            peptideId = protein.Peptides.Count;
-                            protein.PeptideIds[peptide] = peptideId;
-                            protein.Peptides.Add(peptide);
-                        }
-                        protein.Rows.Add((peptideId, runId, intensity));
-                        index.RowCount++;
-                    }));
+                    reportKeys.Add(IsOrionResult(parquetPath)
+                        ? await ReadOrionRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow)
+                        : await ReadRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow));
                     if (_afterReportRead != null)
                         await _afterReportRead();
                 }
@@ -474,6 +477,27 @@ namespace SCPBrowser.Services
             {
                 _peptideGate.Release();
             }
+        }
+
+        private static bool IsOrionResult(string path) =>
+            string.Equals(Path.GetExtension(path), SearchResultFormat.OrionExtension, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// As <see cref="ReadRowsAsync"/> for an Orion result: the rows its reader counts (<see cref="OrionResultReader.ReadCountedRows"/>,
+        /// with these q settings), those that name a run, a protein group and a peptide, with the precursor amount as the
+        /// intensity (0 when missing, as an unreadable DIA-NN quantity is). Returns the file's key, read before its rows.
+        /// </summary>
+        private static async Task<string> ReadOrionRowsAsync(string path, double qValueThreshold, double proteinQValueThreshold,
+            Action<string, string, string, double> onRow)
+        {
+            string key = ReportKey(path);
+            var options = new ImportOptions { PrecursorQ = qValueThreshold, ProteinQ = proteinQValueThreshold };
+            await Task.Run(() => OrionResultReader.ReadCountedRows(path, options, (run, protein, peptide, _, amount) =>
+            {
+                if (run.Length > 0 && protein.Length > 0 && peptide.Length > 0)
+                    onRow(run, protein, peptide, double.IsFinite(amount) ? amount : 0);
+            }));
+            return key;
         }
 
         /// <summary>

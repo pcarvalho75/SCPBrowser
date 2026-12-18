@@ -55,9 +55,11 @@ namespace SCPBrowser.Services
         /// and no other import is touched; the error is raised to the caller. Returns the new import's id.
         /// </summary>
         public static Task<int> ImportAsync(ParquetDataService parquet, string projectDirectory, string sourcePath,
-            ProteomicsData data, List<RawFileInfo> runs, int? plateId) =>
-            // The whole import, the copy of the file included, runs on the thread pool: the screen stays free.
-            Task.Run(() => ImportCoreAsync(parquet, projectDirectory, sourcePath, data, runs, plateId));
+            ProteomicsData data, List<RawFileInfo> runs, int? plateId)
+        {
+            var importRuns = ParquetDataService.SnapshotImportRuns(runs);
+            return Task.Run(() => ImportCoreAsync(parquet, projectDirectory, sourcePath, data, importRuns, plateId));
+        }
 
         private static async Task<int> ImportCoreAsync(ParquetDataService parquet, string projectDirectory, string sourcePath,
             ProteomicsData data, List<RawFileInfo> runs, int? plateId)
@@ -92,7 +94,7 @@ namespace SCPBrowser.Services
                     PlateName = baseName,
                     Description = "Excel gene-matrix import"
                 };
-                return await parquet.WriteGeneMatrixImportAsync(importInfo, runs, data, newPlate);
+                return await parquet.WriteGeneMatrixImportCoreAsync(importInfo, runs, data, newPlate);
             }
             catch
             {

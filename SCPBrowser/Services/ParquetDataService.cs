@@ -1032,7 +1032,8 @@ namespace SCPBrowser.Services
         {
             var caller = SynchronizationContext.Current;
             Func<Task> commitOnCaller = beforeCommit == null ? null : () => OnContextAsync(caller, beforeCommit);
-            return Task.Run(() => WriteImportCoreAsync(importInfo, rawFiles, parquetPath, replacedImportId, commitOnCaller, progress));
+            var importRuns = SnapshotImportRuns(rawFiles);
+            return Task.Run(() => WriteImportCoreAsync(importInfo, importRuns, parquetPath, replacedImportId, commitOnCaller, progress));
         }
 
         /// <summary>Runs <paramref name="action"/> on <paramref name="context"/> (inline without one) and completes when it has.</summary>
@@ -1099,7 +1100,8 @@ namespace SCPBrowser.Services
 
                         progress?.Report("Storing protein quantification records...");
                         _beforeQuantityRowsForTest?.Invoke();
-                        await InsertProteinQuantRowsAsync(connection, transaction, QuantityRows(data, insertedRawFiles));
+                        await InsertProteinQuantRowsAsync(connection, transaction,
+                            QuantityRows(data, insertedRawFiles, preserveReportRunOrder: true));
 
                         if (beforeCommit != null)
                             await beforeCommit();
@@ -1145,10 +1147,14 @@ namespace SCPBrowser.Services
         /// </summary>
         /// <remarks>The write runs on the thread pool, so the caller's thread stays free.</remarks>
         public Task<int> WriteGeneMatrixImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
-            ProteomicsData data, PlateInfo? newPlate) =>
-            Task.Run(() => WriteGeneMatrixImportCoreAsync(importInfo, rawFiles, data, newPlate));
+            ProteomicsData data, PlateInfo? newPlate)
+        {
+            var importRuns = SnapshotImportRuns(rawFiles);
+            return Task.Run(() => WriteGeneMatrixImportCoreAsync(importInfo, importRuns, data, newPlate));
+        }
 
-        private async Task<int> WriteGeneMatrixImportCoreAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
+        // The Excel importer calls this from its worker after copying the workbook and snapshotting its run rows.
+        internal async Task<int> WriteGeneMatrixImportCoreAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
             ProteomicsData data, PlateInfo? newPlate)
         {
             return await WithConnectionAsync(async connection =>
@@ -1464,19 +1470,41 @@ namespace SCPBrowser.Services
                 "SELECT file_name FROM parquet_imports ORDER BY import_timestamp DESC LIMIT 1");
         }
 
+        /// <summary>Copies the inputs the writer needs before leaving the caller's context.</summary>
+        internal static List<RawFileInfo> SnapshotImportRuns(List<RawFileInfo> rawFiles) =>
+            rawFiles.Select(row => new RawFileInfo
+            {
+                RawFileName = row.RawFileName,
+                BiologicalCondition = row.BiologicalCondition,
+                PlateId = row.PlateId,
+                ProteinCount = row.ProteinCount,
+                PeptideCount = row.PeptideCount,
+                TotalIonCurrent = row.TotalIonCurrent,
+            }).ToList();
+
         /// <summary>
         /// The protein quantification rows of an import, from its parsed data: one per protein group (or gene, for an Excel
         /// matrix) and imported run with a value above 0, its value stored as both median and mean with a detection count
-        /// of 1. Only the values the matrix holds are visited (no pass over every protein and every run) and nothing is
-        /// collected: the rows are produced as the insert takes them. Every import, report or Excel matrix, writes these.
+        /// of 1. Only the values the matrix holds are visited. Report order is restored one protein at a time and each
+        /// row is yielded to the insert.
         /// </summary>
-        private static IEnumerable<(string Protein, int RawFileId, double Value)> QuantityRows(ProteomicsData data, List<RawFileInfo> rawFiles)
+        private static IEnumerable<(string Protein, int RawFileId, double Value)> QuantityRows(ProteomicsData data,
+            List<RawFileInfo> rawFiles, bool preserveReportRunOrder = false)
         {
             var rawFileIds = rawFiles.ToDictionary(rf => rf.RawFileName, rf => rf.RawFileId);
+            // The original report writer walked the parsed run list for each protein. Excel walked the matrix entries.
+            var runOrder = preserveReportRunOrder
+                ? data.RawFileNames.Select((run, index) => (run, index)).ToDictionary(pair => pair.run, pair => pair.index)
+                : null;
             foreach (var (protein, perRun) in data.ProteinQuantMatrix)
-                foreach (var (run, value) in perRun)
-                    if (value > 0 && rawFileIds.TryGetValue(run, out int rawFileId))
+            {
+                var positiveValues = perRun.Where(pair => pair.Value > 0);
+                if (runOrder != null)
+                    positiveValues = positiveValues.OrderBy(pair => runOrder.GetValueOrDefault(pair.Key, int.MaxValue));
+                foreach (var (run, value) in positiveValues)
+                    if (rawFileIds.TryGetValue(run, out int rawFileId))
                         yield return (protein, rawFileId, value);
+            }
         }
 
         /// <summary>

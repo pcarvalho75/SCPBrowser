@@ -1,7 +1,10 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Models;
@@ -17,6 +20,7 @@ namespace SCPBrowser.Tests.Load;
 /// An import writes every positive value of its runs, read straight from the parsed matrix, and does it off the
 /// caller's thread: a dialog that awaits it leaves the screen free while the rows are written.
 /// </summary>
+[Collection(RunsAloneCollection.Name)]
 public sealed class ImportWriteTests : IDisposable
 {
     private readonly string _folder = TestData.NewScratchFolder("importwrite");
@@ -91,6 +95,72 @@ public sealed class ImportWriteTests : IDisposable
         _output.WriteLine($"rows {stored.Count}, SHA-256 {Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', stored))))}");
     }
 
+    [Fact]
+    public async Task AReportImportKeepsQuantityInsertionOrderAndTypes()
+    {
+        var (project, report, runs, plate) = await ProjectAndReportAsync(runs: 2, proteins: 8);
+        await SyntheticReport.WriteAsync(report,
+            [new("run0001", "P1", "PEPTIDEA", 12), new("run0000", "P1", "PEPTIDEA", 34)]);
+
+        await new ParquetDataService(project).WriteImportAsync(Import(plate), runs, report, replacedImportId: null);
+        SqlitePools.Release(project);
+
+        var rows = new List<string>();
+        using var connection = new SqliteConnection($"Data Source={project};Pooling=False;Mode=ReadOnly");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT rf.raw_file_name, q.median_intensity, q.mean_intensity, q.detection_count,
+                   typeof(q.protein_id), typeof(q.raw_file_id), typeof(q.median_intensity),
+                   typeof(q.mean_intensity), typeof(q.detection_count)
+            FROM protein_quant_summary q JOIN raw_files rf ON rf.raw_file_id = q.raw_file_id
+            ORDER BY q.rowid
+            """;
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            rows.Add(string.Join('|', Enumerable.Range(0, 9).Select(i =>
+                Convert.ToString(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture))));
+
+        Assert.Equal([
+            "run0000|34|34|1|text|integer|real|real|integer",
+            "run0001|12|12|1|text|integer|real|real|integer",
+        ], rows);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BackgroundWritesDoNotNotifyTheCallersRunRows(bool excel)
+    {
+        var (project, report, runs, plate) = await ProjectAndReportAsync(runs: 2, proteins: 8);
+        string matrix = Path.Combine(_folder, "matrix.xlsx");
+        GeneMatrixAnnotationTests.WriteMatrix(matrix, [["Genes", "x1.raw"], ["GENE1", 5.0]]);
+        var matrixData = XlsxGeneMatrixParser.Parse(matrix);
+        var matrixRun = new RawFileInfo { RawFileName = Assert.Single(matrixData.RawFileNames) };
+
+        try
+        {
+            await Sta.RunAsync(async () =>
+            {
+                var dispatcher = Dispatcher.CurrentDispatcher;
+                foreach (var row in runs.Append(matrixRun))
+                    row.PropertyChanged += (_, _) => dispatcher.VerifyAccess();
+
+                var service = new ParquetDataService(project);
+                if (excel)
+                    await GeneMatrixImport.ImportAsync(service, _folder, matrix, matrixData, [matrixRun], plate);
+                else
+                    await service.WriteImportAsync(Import(plate), runs, report, replacedImportId: null);
+            });
+        }
+        finally
+        {
+            SqlitePools.Release(project);
+        }
+
+        Assert.NotEmpty(StoredRows(project));
+    }
+
     private static string Text(double value) => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)!;
 
     /// <summary>Sets the hook that runs just before an import writes its quantity rows; null clears it.</summary>
@@ -132,6 +202,64 @@ public sealed class ImportWriteTests : IDisposable
         Assert.NotEqual(caller, matrixRows);
         // The commit callback (the dialog puts the new file in place there) still runs on the caller's thread.
         Assert.Equal(caller, reportCommit);
+    }
+
+    [Fact]
+    public async Task TheExcelDialogWaitsForTheWriteBeforeItCanClose()
+    {
+        string project = Path.Combine(_folder, "project.db");
+        await new ProjectDatabaseService(project).CreateProjectAsync("Excel dialog write", "");
+        string matrix = Path.Combine(_folder, "matrix.xlsx");
+        GeneMatrixAnnotationTests.WriteMatrix(matrix, [["Genes", "x1.raw"], ["GENE1", 5.0]]);
+        var data = XlsxGeneMatrixParser.Parse(matrix);
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        BeforeQuantityRows(() =>
+        {
+            writing.SetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("The test did not release the import.");
+        });
+        try
+        {
+            await Sta.RunAsync(async () =>
+            {
+                var dialog = new ImportGeneMatrixDialog(new ParquetDataService(project), new PlateService(project), _folder);
+                var type = typeof(ImportGeneMatrixDialog);
+                const BindingFlags instance = BindingFlags.NonPublic | BindingFlags.Instance;
+                type.GetField("_selectedFilePath", instance)!.SetValue(dialog, matrix);
+                type.GetField("_parsedData", instance)!.SetValue(dialog, data);
+                type.GetMethod("PopulateGrid", instance)!.Invoke(dialog, [data]);
+                var import = (Button)dialog.FindName("ImportButton");
+                import.IsEnabled = true;
+                var write = (Task<bool>)type.GetMethod("ImportAsync", instance)!.Invoke(dialog, [null])!;
+
+                try
+                {
+                    await writing.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    var closing = new CancelEventArgs();
+                    type.GetMethod("OnClosing", instance)!.Invoke(dialog, [closing]);
+                    Assert.True(closing.Cancel);
+                    Assert.False(((Button)dialog.FindName("BrowseButton")).IsEnabled);
+                    Assert.False(((DataGrid)dialog.FindName("RawFilesDataGrid")).IsEnabled);
+                    Assert.False(((Button)dialog.FindName("CancelButton")).IsEnabled);
+                    Assert.False(import.IsEnabled);
+                    type.GetMethod("Cancel_Click", instance)!.Invoke(dialog, [dialog, new RoutedEventArgs()]);
+                }
+                finally
+                {
+                    release.Set();
+                    try { Assert.True(await write); }
+                    finally { dialog.Close(); }
+                }
+            });
+        }
+        finally
+        {
+            BeforeQuantityRows(null);
+            SqlitePools.Release(project);
+        }
+        Assert.Single(StoredRows(project));
     }
 
     /// <summary>

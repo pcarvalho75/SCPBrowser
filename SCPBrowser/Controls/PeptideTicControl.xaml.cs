@@ -1522,6 +1522,8 @@ namespace SCPBrowser
 
         private bool _kmeansRunning;
         private bool _kmeansRerunRequested;
+        // Awaited while a fit runs, before its result is read; a test holds a fit here to redraw the points meanwhile.
+        private Func<Task> _kmeansFitGate = () => Task.CompletedTask;
 
         private async System.Threading.Tasks.Task ApplyKMeansAsync()
         {
@@ -1592,8 +1594,10 @@ namespace SCPBrowser
 
             mainWindow?.LoadingOverlay.SetProgress($"Running k-means (k={k}) on {n:N0} cells…");
 
-            var result = await System.Threading.Tasks.Task.Run(
+            var fit = System.Threading.Tasks.Task.Run(
                 () => KMeansClusteringService.Fit(coords, fitMask, k, seed: 42));
+            await _kmeansFitGate();
+            var result = await fit;
             if (!ReferenceEquals(database, _databaseService))
                 return;
             if (!ReferenceEquals(pts, ScatterPlot.DataPoints)) { _kmeansRerunRequested = true; return; }

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using SCPBrowser.Tests.Infrastructure;
@@ -8,10 +9,10 @@ namespace SCPBrowser.Tests.Numerics;
 /// <summary>
 /// The Explorer's k-means colouring survives a redraw of the points that lands while the clustering is computed:
 /// switching to K-means shows the k selector, which narrows the plot and redraws it after its resize delay. When the fit
-/// takes longer than that delay, the points it was computed on are gone; the clustering must be run again on the points
-/// shown, not dropped. The fit is made slow by keeping the thread pool busy for a moment, so the class runs alone.
+/// ends after that redraw, the points it was computed on are gone; the clustering must be run again on the points shown,
+/// not dropped. The fit is held at the control's fit gate until the redraw has replaced the points, so the order is the
+/// same on every machine.
 /// </summary>
-[Collection(RunsAloneCollection.Name)]
 public class KMeansRedrawRaceTests
 {
     [Fact]
@@ -29,23 +30,47 @@ public class KMeansRedrawRaceTests
         });
         await Sta.RunAsync(() => control.WhenChartIdleAsync());
 
-        // Hold every pool thread for a second, so the fit queued by the switch below waits behind them, well past the
-        // plot's 100 ms resize delay.
-        int busy = 2 * Math.Max(Environment.ProcessorCount, ThreadPool.ThreadCount);
-        var hold = Enumerable.Range(0, busy).Select(_ => Task.Run(() => Thread.Sleep(1000))).ToArray();
+        // The first fit waits here until the test lets it go; the fits after it pass straight through.
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int fits = 0;
+        IReadOnlyList<DataPoint>? pointsOfTheHeldFit = null;
+        var scatter = Sta.Run(() => (ScatterPlotControl)control.FindName("ScatterPlot"));
+        var gate = typeof(PeptideTicControl).GetField("_kmeansFitGate", BindingFlags.Instance | BindingFlags.NonPublic)!;
         Sta.Run(() =>
         {
+            gate.SetValue(control, new Func<Task>(() =>
+            {
+                if (Interlocked.Increment(ref fits) > 1)
+                    return Task.CompletedTask;
+                pointsOfTheHeldFit = scatter.DataPoints;
+                reached.TrySetResult();
+                return release.Task;
+            }));
             var colour = (ComboBox)control.FindName("ColorModeComboBox");
             colour.SelectedItem = colour.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "KMeans");
         });
-        await Sta.RunAsync(() => control.WhenChartIdleAsync());
-        await Task.WhenAll(hold);
+
+        // The fit is held, and while it is the plot's resize redraw replaces the points it was computed on.
+        Assert.Same(reached.Task, await Task.WhenAny(reached.Task, Task.Delay(TimeSpan.FromMinutes(5))));
+        bool redrawn = false;
+        var limit = System.Diagnostics.Stopwatch.StartNew();
+        while (!redrawn && limit.Elapsed < TimeSpan.FromMinutes(5))
+        {
+            redrawn = Sta.Run(() => !ReferenceEquals(scatter.DataPoints, pointsOfTheHeldFit));
+            if (!redrawn) await Task.Delay(20);
+        }
+        Assert.True(redrawn, "The points were not redrawn while the fit was held, so the test proved nothing.");
+
+        release.SetResult();
         await Sta.RunAsync(() => control.WhenChartIdleAsync());
         Sta.WaitForIdle();
+        await Sta.RunAsync(() => control.WhenChartIdleAsync());
 
         var (clusters, status) = Sta.Run(() => (
-            ((ScatterPlotControl)control.FindName("ScatterPlot")).DataPoints.Select(p => p.ClusterId).ToList(),
+            scatter.DataPoints.Select(p => p.ClusterId).ToList(),
             ((TextBlock)control.FindName("KMeansStatusLabel")).Text));
+        Assert.True(fits >= 2, "The held fit's result was not followed by a fit on the redrawn points.");
         Assert.Equal(24, clusters.Count);
         Assert.All(clusters, id => Assert.True(id >= 0, "a point was left without a cluster"));
         Assert.Contains("k=", status);

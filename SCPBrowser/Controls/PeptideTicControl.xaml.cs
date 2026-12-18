@@ -156,9 +156,10 @@ namespace SCPBrowser
         /// <summary>
         /// Makes each ticked set hold the values its category can show now, less the unticked ones. The sets are shared
         /// with the plot's options, so they are filled in place. A ticked list restored from an older project becomes
-        /// unticked values here, once the category has values, and the new form is saved.
+        /// unticked values here, once the category has values, and the new form is saved: the task returned is that save
+        /// (a completed one when nothing was converted).
         /// </summary>
-        private void SyncTickedSets()
+        private Task SyncTickedSets()
         {
             var migrated = new List<HashSet<string>>();
             foreach (var ticked in TickedSets)
@@ -179,8 +180,7 @@ namespace SCPBrowser
                     if (!unticked.Contains(value))
                         ticked.Add(value);
             }
-            if (migrated.Count > 0)
-                SaveLegendCategoriesAsync(migrated);
+            return migrated.Count > 0 ? SaveLegendCategoriesAsync(migrated) : Task.CompletedTask;
         }
 
         /// <summary>The setting keys of one legend category: its unticked values, and the ticked list older versions read.</summary>
@@ -208,8 +208,11 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>Saves the categories an older project's lists were just converted for; no other setting.</summary>
-        private async void SaveLegendCategoriesAsync(IEnumerable<HashSet<string>> categories)
+        /// <summary>
+        /// Saves the categories an older project's lists were just converted for; no other setting. A failure is logged:
+        /// the lists are converted again at the next open.
+        /// </summary>
+        private async Task SaveLegendCategoriesAsync(IEnumerable<HashSet<string>> categories)
         {
             try
             {
@@ -261,6 +264,7 @@ namespace SCPBrowser
                 saved.Add((ticked, unticked, old));
             }
 
+            Task conversionSaved;
             _suppressCheckboxEvents = true;
             try
             {
@@ -288,16 +292,18 @@ namespace SCPBrowser
                         unticked.Clear();
                     }
                 }
-                SyncTickedSets();
+                conversionSaved = SyncTickedSets();
             }
             finally
             {
                 _suppressCheckboxEvents = false;
             }
             ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: false);
+            await conversionSaved;
         }
 
-        private async void SaveCheckedStatesAsync()
+        /// <summary>Saves the legend's ticks and Hide grey dots with the project. A failure is logged.</summary>
+        private async Task SaveCheckedStatesAsync()
         {
             try
             {
@@ -315,7 +321,8 @@ namespace SCPBrowser
             }
         }
 
-        private async void SaveColorMapsAsync()
+        /// <summary>Saves the legend colours of the three categories with the project. A failure is logged.</summary>
+        private async Task SaveColorMapsAsync()
         {
             try
             {
@@ -503,8 +510,9 @@ namespace SCPBrowser
             }
         }
 
-        public void RestoreCheckedStates(HashSet<string> cellTypes, HashSet<string> bioConditions, HashSet<string> plates)
+        public async Task RestoreCheckedStates(HashSet<string> cellTypes, HashSet<string> bioConditions, HashSet<string> plates)
         {
+            Task conversionSaved;
             _suppressCheckboxEvents = true;
             try
             {
@@ -522,7 +530,7 @@ namespace SCPBrowser
                     UntickedOf(ticked).Clear();
                     SetRestoredTicked(ticked, list.Count == 0 ? null : new HashSet<string>(list, StringComparer.Ordinal));
                 }
-                SyncTickedSets();
+                conversionSaved = SyncTickedSets();
             }
             finally
             {
@@ -530,6 +538,7 @@ namespace SCPBrowser
             }
 
             ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: false);
+            await conversionSaved;
         }
 
         public PeptideTicControl()
@@ -571,7 +580,8 @@ namespace SCPBrowser
         /// Updates the plate color map and refreshes the chart and legend.
         /// Called when the user changes a plate color via the PlateFilterControl.
         /// </summary>
-        public void UpdatePlateColors(Dictionary<string, Color> colorMap)
+        /// <summary>Takes the plates' colours, redraws with them, and saves them; the task ends once they are saved.</summary>
+        public async Task UpdatePlateColors(Dictionary<string, Color> colorMap)
         {
             _plateColorMap = colorMap;
 
@@ -587,7 +597,7 @@ namespace SCPBrowser
             }
 
             RefreshChart();
-            SaveColorMapsAsync();
+            await SaveColorMapsAsync();
         }
 
         private void ViewModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1457,7 +1467,7 @@ namespace SCPBrowser
                     Tag = item.Key
                 };
 
-                checkBox.Checked += (s, e) =>
+                checkBox.Checked += async (s, e) =>
                 {
                     if (_suppressCheckboxEvents)
                         return;
@@ -1466,11 +1476,11 @@ namespace SCPBrowser
                     {
                         _checkedPlates.Add(key);
                         NoteLegendTick(_checkedPlates, key, isTicked: true);
-                        OnLegendChecksChanged();
+                        await OnLegendChecksChanged();
                     }
                 };
 
-                checkBox.Unchecked += (s, e) =>
+                checkBox.Unchecked += async (s, e) =>
                 {
                     if (_suppressCheckboxEvents)
                         return;
@@ -1479,7 +1489,7 @@ namespace SCPBrowser
                     {
                         _checkedPlates.Remove(key);
                         NoteLegendTick(_checkedPlates, key, isTicked: false);
-                        OnLegendChecksChanged();
+                        await OnLegendChecksChanged();
                     }
                 };
 
@@ -1926,7 +1936,7 @@ namespace SCPBrowser
                     Tag = item.Key
                 };
 
-                checkBox.Checked += (s, e) =>
+                checkBox.Checked += async (s, e) =>
                 {
                     if (_suppressCheckboxEvents)
                         return;
@@ -1935,11 +1945,11 @@ namespace SCPBrowser
                     {
                         checkedItems.Add(key);
                         NoteLegendTick(checkedItems, key, isTicked: true);
-                        OnLegendChecksChanged();
+                        await OnLegendChecksChanged();
                     }
                 };
 
-                checkBox.Unchecked += (s, e) =>
+                checkBox.Unchecked += async (s, e) =>
                 {
                     if (_suppressCheckboxEvents)
                         return;
@@ -1948,7 +1958,7 @@ namespace SCPBrowser
                     {
                         checkedItems.Remove(key);
                         NoteLegendTick(checkedItems, key, isTicked: false);
-                        OnLegendChecksChanged();
+                        await OnLegendChecksChanged();
                     }
                 };
 
@@ -2028,7 +2038,7 @@ namespace SCPBrowser
                 };
 
                 Color capturedColor = paletteColor;
-                swatch.MouseLeftButtonUp += (s, e) =>
+                swatch.MouseLeftButtonUp += async (s, e) =>
                 {
                     // Update the color map
                     colorMap[itemKey] = capturedColor;
@@ -2040,7 +2050,7 @@ namespace SCPBrowser
                     _colorPickerPopup.IsOpen = false;
                     if (_currentData != null)
                         RefreshChart();
-                    SaveColorMapsAsync();
+                    await SaveColorMapsAsync();
                 };
 
                 // Hover highlight
@@ -2194,7 +2204,9 @@ namespace SCPBrowser
         {
             // Each category's ticked set: every value it can show now less the unticked ones, so new values arrive
             // ticked. An empty set is not read as "all": it means nothing is ticked, and the plot greys accordingly.
-            SyncTickedSets();
+            // This stage is synchronous (the chart pipeline runs it); the save of converted older lists goes on after it
+            // and logs its own failure.
+            _ = SyncTickedSets();
 
             // The k selector is only relevant in k-means mode.
             KMeansPanel.Visibility = colorMode == "KMeans" ? Visibility.Visible : Visibility.Collapsed;
@@ -2834,8 +2846,9 @@ namespace SCPBrowser
             }
         }
 
-        private void SelectAllButton_Click(object sender, RoutedEventArgs e)
+        private async void SelectAllButton_Click(object sender, RoutedEventArgs e)
         {
+            Task conversionSaved = Task.CompletedTask;
             _suppressCheckboxEvents = true;
 
             try
@@ -2843,7 +2856,7 @@ namespace SCPBrowser
                 // Every category, not only the one on screen: a population unticked under another colour mode would
                 // otherwise stay greyed after Select All.
                 TickAll();
-                SyncTickedSets();
+                conversionSaved = SyncTickedSets();
                 RebuildLegend(RefreshCheckboxUI);
                 if (LegendChecksDefineEmbeddingCohort())
                 {
@@ -2865,7 +2878,8 @@ namespace SCPBrowser
             {
                 _suppressCheckboxEvents = false;
             }
-            SaveCheckedStatesAsync();
+            await conversionSaved;
+            await SaveCheckedStatesAsync();
         }
 
         /// <summary>
@@ -2873,7 +2887,8 @@ namespace SCPBrowser
         /// populations decide which cells build the embedding, so the change goes through the refresh path, which
         /// recomputes the embedding from the cells left; otherwise only the greying changes.
         /// </summary>
-        private void OnLegendChecksChanged()
+        /// <summary>Applies a legend tick and saves the ticks; the task ends once they are saved.</summary>
+        private async Task OnLegendChecksChanged()
         {
             if (LegendChecksDefineEmbeddingCohort())
             {
@@ -2885,7 +2900,7 @@ namespace SCPBrowser
                 ScatterPlot.UpdateSelectionWithFilters(_checkedCellTypes, _checkedBioConditions, _checkedPlates, userInteraction: true);
                 UpdateExcludedRunsGrid();
             }
-            SaveCheckedStatesAsync();
+            await SaveCheckedStatesAsync();
         }
 
         /// <summary>True when the legend's checked populations decide which cells enter the embedding on screen.</summary>
@@ -2906,7 +2921,7 @@ namespace SCPBrowser
             ScatterPlot.SetHideUnselected(HideGreyDotsCheckBox.IsChecked == true);
 
             // Sticky per project: this is part of the cohort definition, not a transient view toggle.
-            SaveCheckedStatesAsync();
+            await SaveCheckedStatesAsync();
 
             // In PCA/UMAP the greyed cells are not merely dimmed - they were used to BUILD the axes. Hiding them
             // therefore has to rebuild the embedding from the remaining cells, otherwise the survivors are shown

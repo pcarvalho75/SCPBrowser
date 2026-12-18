@@ -325,16 +325,9 @@ namespace SCPBrowser
             {
                 if (_databaseService == null) return;
 
-                static string SerializeColorMap(Dictionary<string, Color> map)
-                {
-                    if (map == null || map.Count == 0) return string.Empty;
-                    return string.Join(",", map.Select(kvp =>
-                        $"{Uri.EscapeDataString(kvp.Key)}={kvp.Value.R:X2}{kvp.Value.G:X2}{kvp.Value.B:X2}"));
-                }
-
-                await _databaseService.SetSettingAsync("CellTypeColors", SerializeColorMap(_cellTypeColorMap));
-                await _databaseService.SetSettingAsync("BioConditionColors", SerializeColorMap(_bioConditionColorMap));
-                await _databaseService.SetSettingAsync("PlateColors", SerializeColorMap(_plateColorMap));
+                await _databaseService.SetSettingAsync("CellTypeColors", ColorMapper.FormatSavedColors(_cellTypeColorMap));
+                await _databaseService.SetSettingAsync("BioConditionColors", ColorMapper.FormatSavedColors(_bioConditionColorMap));
+                await _databaseService.SetSettingAsync("PlateColors", ColorMapper.FormatSavedColors(_plateColorMap));
             }
             catch (Exception ex)
             {
@@ -344,35 +337,9 @@ namespace SCPBrowser
 
         public void RestoreColorMaps(string cellTypeColors, string bioConditionColors, string plateColors)
         {
-            static Dictionary<string, Color> Deserialize(string raw)
-            {
-                var map = new Dictionary<string, Color>();
-                if (string.IsNullOrEmpty(raw)) return map;
-                foreach (var entry in raw.Split(','))
-                {
-                    var eq = entry.LastIndexOf('=');
-                    if (eq < 0) continue;
-                    var key = Uri.UnescapeDataString(entry.Substring(0, eq));
-                    var hex = entry.Substring(eq + 1);
-                    if (hex.Length != 6) continue;
-                    if (!byte.TryParse(hex.Substring(0, 2), System.Globalization.NumberStyles.HexNumber,
-                            System.Globalization.CultureInfo.InvariantCulture, out var r) ||
-                        !byte.TryParse(hex.Substring(2, 2), System.Globalization.NumberStyles.HexNumber,
-                            System.Globalization.CultureInfo.InvariantCulture, out var g) ||
-                        !byte.TryParse(hex.Substring(4, 2), System.Globalization.NumberStyles.HexNumber,
-                            System.Globalization.CultureInfo.InvariantCulture, out var b))
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[RestoreColorMaps] Skipping malformed hex for key '{key}': '{hex}'");
-                        continue;
-                    }
-                    map[key] = Color.FromRgb(r, g, b);
-                }
-                return map;
-            }
-
-            var ct = Deserialize(cellTypeColors);
-            var bc = Deserialize(bioConditionColors);
-            var pl = Deserialize(plateColors);
+            var ct = ColorMapper.ParseSavedColors(cellTypeColors);
+            var bc = ColorMapper.ParseSavedColors(bioConditionColors);
+            var pl = ColorMapper.ParseSavedColors(plateColors);
 
             // Merge saved colors over generated defaults - only override keys that exist in both
             if (ct.Count > 0 && _cellTypeColorMap != null)

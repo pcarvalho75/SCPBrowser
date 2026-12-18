@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Windows.Media;
 
 namespace SCPBrowser
@@ -79,6 +82,44 @@ namespace SCPBrowser
             }
 
             return Color.FromRgb(r, g, b);
+        }
+
+        /// <summary>
+        /// A colour map as the project saves it ("CellTypeColors", "BioConditionColors", "PlateColors"): comma separated
+        /// "key=RRGGBB" entries, the key escaped so that a comma or an equals sign in a name survives. Empty for no map.
+        /// </summary>
+        public static string FormatSavedColors(IReadOnlyDictionary<string, Color>? map)
+        {
+            if (map == null || map.Count == 0) return string.Empty;
+            return string.Join(",", map.Select(kvp =>
+                $"{Uri.EscapeDataString(kvp.Key)}={kvp.Value.R:X2}{kvp.Value.G:X2}{kvp.Value.B:X2}"));
+        }
+
+        /// <summary>
+        /// Reads a colour map written by <see cref="FormatSavedColors"/>. An entry with no "=", or whose colour is not
+        /// six hexadecimal digits, is skipped; a key given twice keeps its last colour. Empty for null or empty text.
+        /// </summary>
+        public static Dictionary<string, Color> ParseSavedColors(string? saved)
+        {
+            var map = new Dictionary<string, Color>();
+            if (string.IsNullOrEmpty(saved)) return map;
+            foreach (var entry in saved.Split(','))
+            {
+                var eq = entry.LastIndexOf('=');
+                if (eq < 0) continue;
+                string key = Uri.UnescapeDataString(entry.Substring(0, eq));
+                string hex = entry.Substring(eq + 1);
+                if (hex.Length != 6) continue;
+                if (!byte.TryParse(hex.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) ||
+                    !byte.TryParse(hex.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) ||
+                    !byte.TryParse(hex.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[ParseSavedColors] Skipping malformed hex for '{key}': '{hex}'");
+                    continue;
+                }
+                map[key] = Color.FromRgb(r, g, b);
+            }
+            return map;
         }
     }
 }

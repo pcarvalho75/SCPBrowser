@@ -1,0 +1,102 @@
+using System.IO;
+using OrionMS.OrnReading;
+using Parquet;
+
+namespace SCPBrowser.Services
+{
+    /// <summary>
+    /// What a file picked for import is: an Orion result, a DIA-NN report, or neither, with the reason. Orion's package
+    /// decides whether a file is an Orion result (it opens only the result format it reads); a Parquet file with DIA-NN's
+    /// Run, Protein.Group and Precursor.Quantity columns is a DIA-NN report.
+    /// </summary>
+    public sealed class SearchResultFormat
+    {
+        /// <summary>The extension of Orion's result files.</summary>
+        public const string OrionExtension = ".orn";
+
+        /// <summary>The columns that make a Parquet file a DIA-NN report: the run, the protein group and the precursor quantity.</summary>
+        public static readonly IReadOnlyList<string> DiannColumns = ColumnsOf(ColumnMapping.CreateDiannDefault());
+
+        private static IReadOnlyList<string> ColumnsOf(ColumnMapping diann) =>
+            [diann.RawFileColumn, diann.ProteinGroupColumn, diann.TotalIonCurrentColumn];
+
+        private SearchResultFormat(string path, string? engine, string? refusal)
+        {
+            Path = path;
+            Engine = engine;
+            Refusal = refusal;
+        }
+
+        /// <summary>The file.</summary>
+        public string Path { get; }
+
+        /// <summary>The engine whose result the file is (<see cref="SearchEngines.Orion"/> or <see cref="SearchEngines.DiaNn"/>), or null when it is neither.</summary>
+        public string? Engine { get; }
+
+        /// <summary>Why the file cannot be imported, naming it and what was found; null when it is a result of either engine.</summary>
+        public string? Refusal { get; }
+
+        public bool IsOrion => Engine == SearchEngines.Orion;
+
+        public bool IsDiaNn => Engine == SearchEngines.DiaNn;
+
+        /// <summary>
+        /// Reads what <paramref name="path"/> is. An .orn file the package refuses is refused with the package's own message
+        /// after the path; any other file that is neither engine's result is refused with what it is (not a Parquet file, or
+        /// a Parquet file without DIA-NN's columns). A file that cannot be read at all (missing, locked) throws, as reading
+        /// it would.
+        /// </summary>
+        public static SearchResultFormat Detect(string path)
+        {
+            string orionRefusal;
+            try
+            {
+                using var orion = OrnFile.Open(path);
+                return new SearchResultFormat(path, SearchEngines.Orion, null);
+            }
+            catch (Exception ex) when (ex is not (IOException or UnauthorizedAccessException or OperationCanceledException))
+            {
+                orionRefusal = ex.Message;
+            }
+
+            var columns = ParquetColumns(path);
+            if (columns != null && DiannColumns.All(columns.Contains))
+                return new SearchResultFormat(path, SearchEngines.DiaNn, null);
+
+            string refusal;
+            if (string.Equals(System.IO.Path.GetExtension(path), OrionExtension, StringComparison.OrdinalIgnoreCase))
+                refusal = $"{path}: {orionRefusal}";
+            else if (columns == null)
+                refusal = $"{path} is neither an Orion result nor a DIA-NN report: it is not a Parquet file.";
+            else
+            {
+                var missing = DiannColumns.Where(c => !columns.Contains(c)).ToList();
+                const int Shown = 8;
+                string found = columns.Count == 0 ? "no columns"
+                    : string.Join(", ", columns.Take(Shown)) + (columns.Count > Shown ? $" and {columns.Count - Shown} more" : "");
+                refusal = $"{path} is neither an Orion result nor a DIA-NN report: it is a Parquet file without DIA-NN's " +
+                          $"{string.Join(", ", missing)} (its columns: {found}).";
+            }
+            return new SearchResultFormat(path, null, refusal);
+        }
+
+        /// <summary>The column names of a Parquet file, in file order, or null when the file is not a Parquet file.</summary>
+        private static List<string>? ParquetColumns(string path)
+        {
+            using var stream = File.OpenRead(path);   // a file that cannot be opened throws here, not as "not Parquet"
+            try
+            {
+                // Parquet.Net reads asynchronously; on the thread pool, so no caller's context is waited on.
+                return Task.Run(async () =>
+                {
+                    await using var reader = await ParquetReader.CreateAsync(stream);
+                    return reader.Schema.GetDataFields().Select(f => f.Name).ToList();
+                }).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return null;
+            }
+        }
+    }
+}

@@ -27,9 +27,9 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
     /// <paramref name="file"/> imported into a new project as the import dialog writes it (the runs as its reader lists
     /// them, then the record, the runs and the quantities in one transaction), then loaded as the project open loads it.
     /// </summary>
-    private async Task<Imported> ImportAndReopenAsync(string file, string engine)
+    private async Task<Imported> ImportAndReopenAsync(string file, string engine, ImportOptions? options = null)
     {
-        string folder = Path.Combine(_scratch.Path, Path.GetFileNameWithoutExtension(file));
+        string folder = Path.Combine(_scratch.Path, Path.GetFileNameWithoutExtension(file) + (options == null ? "" : "-options"));
         Directory.CreateDirectory(folder);
         string project = Path.Combine(folder, "project.db");
         await new ProjectDatabaseService(project).CreateProjectAsync(Path.GetFileName(file), "");
@@ -41,7 +41,7 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         await service.WriteImportAsync(new ParquetImportInfo
             {
                 PlateId = plate, FileName = Path.GetFileName(file), FileHash = Path.GetFileName(file), ImportTimestamp = DateTime.Now,
-                CellCount = runs.Count, Engine = engine,
+                CellCount = runs.Count, Engine = engine, ImportOptionsJson = options?.ToJson(),
                 ColumnMappingJson = engine == SearchEngines.Orion ? "{}" : JsonSerializer.Serialize(ColumnMapping.CreateDiannDefault()),
             },
             runs.Select(run => new RawFileInfo { RawFileName = run, PlateId = plate, BiologicalCondition = "sample" }).ToList(),
@@ -154,5 +154,39 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(1, diann.StoredRuns);
         Assert.True(diann.Reopened.TotalProteinGroups > 0);
         Assert.Equal(orion.Reopened.RawFileNames, diann.Reopened.RawFileNames);
+    }
+
+    /// <summary>
+    /// The 30-cell Parallax result: 30 runs, 334,292 identifications of which 17,582 were added by Parallax, 5,310
+    /// protein groups; with "Exclude IDs added by Parallax" stored on the import, the project's load reads 316,710.
+    /// Each run is named by its stem, its own cleaned name.
+    /// </summary>
+    [OrionDataFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    public async Task TheThirtyCellResultGivesPatternLabsCountsWithAndWithoutTheIdsParallaxAdded()
+    {
+        string orn = OrionData.PathOf(OrionData.ThirtyCells);
+        var exclude = new ImportOptions { ExcludeParallaxAdded = true };
+
+        var kept = await ImportAndReopenAsync(orn, SearchEngines.Orion);
+        var excluded = await ImportAndReopenAsync(orn, SearchEngines.Orion, exclude);
+        Report("Orion r89-p669, IDs added by Parallax kept", kept);
+        Report("Orion r89-p669, IDs added by Parallax excluded", excluded);
+        output.WriteLine(kept.Reopened.DescribeParallax());
+        output.WriteLine(excluded.Reopened.DescribeParallax());
+
+        Assert.Equal(30, kept.Reopened.RawFileNames.Count);
+        Assert.Equal(30, kept.StoredRuns);
+        Assert.All(kept.Reopened.RawFileNames, run => Assert.Equal(run, RunIdentity.CleanName(run)));
+        Assert.Equal(334_292, Identifications(orn));
+        Assert.Equal(17_582, kept.Reopened.ParallaxAddedPerFile.Values.Sum());
+        Assert.Equal("17,582 IDs added by Parallax (included)", kept.Reopened.DescribeParallax());
+        Assert.Equal(5_310, kept.Reopened.TotalProteinGroups);
+
+        Assert.Equal(316_710, Identifications(orn, exclude));
+        Assert.True(ImportOptions.FromJson(excluded.Record.ImportOptionsJson)!.ExcludeParallaxAdded);
+        Assert.Equal("17,582 IDs added by Parallax (excluded)", excluded.Reopened.DescribeParallax());
+        Assert.All(kept.Reopened.RawFileNames, run =>
+            Assert.True(excluded.Reopened.PeptideCountPerFile[run] <= kept.Reopened.PeptideCountPerFile[run]));
     }
 }

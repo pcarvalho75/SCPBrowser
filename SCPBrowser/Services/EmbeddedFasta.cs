@@ -57,33 +57,41 @@ namespace SCPBrowser.Services
                 return orn.ReadEmbeddedFasta(MaxBytes, cancellation);
             }, cancellation);
 
+            if (existingPath.Length > 0 || existingAnnotations > 0)
+            {
+                if (existingPath.Length > 0 && !string.IsNullOrWhiteSpace(fasta.Sha256) && File.Exists(existingPath) &&
+                    await SameAsync(existingPath, fasta.Sha256, cancellation))
+                    return new EmbeddedFastaOutcome(EmbeddedFastaResult.AlreadyThere, null, existingAnnotations, existingPath);
+                string kept = existingPath.Length > 0 ? $"its search database, {Path.GetFileName(existingPath)}" : "the protein annotations it holds";
+                string detail = !string.IsNullOrWhiteSpace(fasta.Name)
+                    ? $"{ornName} was searched with {SafeFileName(fasta.Name)}, which was not imported."
+                    : $"{ornName} does not include an embedded search database.";
+                return new EmbeddedFastaOutcome(EmbeddedFastaResult.KeptExisting,
+                    $"The project keeps {kept}. {detail}",
+                    existingAnnotations, existingPath.Length > 0 ? existingPath : null);
+            }
+
             if (!fasta.IsAvailable)
                 return new EmbeddedFastaOutcome(EmbeddedFastaResult.Unavailable,
                     $"{ornName} does not include the search database (FASTA) it was searched with: {fasta.Reason}\n\n" +
                     "Protein names and sequence coverage need it. Choose the FASTA file the search used.");
 
             string embeddedName = SafeFileName(fasta.Name);
-            if (existingPath.Length > 0 || existingAnnotations > 0)
-            {
-                if (existingPath.Length > 0 && File.Exists(existingPath) && await SameAsync(existingPath, fasta.Sha256, cancellation))
-                    return new EmbeddedFastaOutcome(EmbeddedFastaResult.AlreadyThere, null, existingAnnotations, existingPath);
-                string kept = existingPath.Length > 0 ? $"its search database, {Path.GetFileName(existingPath)}" : "the protein annotations it holds";
-                return new EmbeddedFastaOutcome(EmbeddedFastaResult.KeptExisting,
-                    $"The project keeps {kept}. {ornName} was searched with {embeddedName}, which was not imported.",
-                    existingAnnotations, existingPath.Length > 0 ? existingPath : null);
-            }
-
             string folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(projectDbPath))!, "imports");
             Directory.CreateDirectory(folder);
             // The file goes under its recorded name, or, when another file of that name is there, beside it named by its
             // checksum; a file already there with the same checksum is used as it is.
-            string sha = fasta.Sha256 ?? "";
+            string sha = !string.IsNullOrWhiteSpace(fasta.Sha256)
+                ? fasta.Sha256
+                : Convert.ToHexString(SHA256.HashData(fasta.Bytes.Span));
+            string stem = Path.GetFileNameWithoutExtension(embeddedName);
+            string ext = Path.GetExtension(embeddedName);
+            string shortSha = sha[..Math.Min(8, sha.Length)];
             string target = Path.Combine(folder, embeddedName);
-            if (File.Exists(target) && !await SameAsync(target, sha, cancellation))
-                target = Path.Combine(folder, Path.GetFileNameWithoutExtension(embeddedName) + "-" + sha[..Math.Min(8, sha.Length)] +
-                                              Path.GetExtension(embeddedName));
+            for (int suffix = 0; File.Exists(target) && !await SameAsync(target, sha, cancellation); suffix++)
+                target = Path.Combine(folder, suffix == 0 ? $"{stem}-{shortSha}{ext}" : $"{stem}-{shortSha}-{suffix + 1}{ext}");
             bool written = false;
-            if (!File.Exists(target) || !await SameAsync(target, sha, cancellation))
+            if (!File.Exists(target))
             {
                 progress?.Report($"Writing {Path.GetFileName(target)}...");
                 await WriteNewAsync(target, fasta.Bytes, cancellation);

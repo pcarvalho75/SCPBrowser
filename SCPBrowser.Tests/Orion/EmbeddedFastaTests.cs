@@ -141,4 +141,49 @@ public sealed class EmbeddedFastaTests : IDisposable
         Assert.StartsWith("fixture-", Path.GetFileName(outcome.FastaPath));
         Assert.Equal(OrnFixture.FastaText(), File.ReadAllText(outcome.FastaPath!, Encoding.ASCII));
     }
+
+    [Fact]
+    public async Task AProjectWithASearchDatabaseKeepsItWhenAResultHasNoEmbeddedDatabase()
+    {
+        string project = await ProjectAsync("kept-twin");
+        string other = Path.Combine(_scratch.Path, "human.fasta");
+        File.WriteAllText(other, ">sp|P04264|K2C1_HUMAN Keratin, type II cytoskeletal 1 OS=Homo sapiens OX=9606 GN=KRT1 PE=1 SV=6\nMSRQFSSRSGYRSGGGFSSGSAGIINYQRR\n");
+        await new FastaParserService(project).ImportFastaAsync(other);
+        string orn = Result("twin.orn", OrnFixture.WriteTwin);
+
+        var outcome = await EmbeddedFasta.ImportAsync(project, orn);
+        var (annotations, fastaPath) = await StoredAsync(project);
+
+        Assert.Equal(EmbeddedFastaResult.KeptExisting, outcome.Result);
+        Assert.Equal("The project keeps its search database, human.fasta. twin.orn does not include an embedded search database.", outcome.Message);
+        Assert.Equal(["P04264"], annotations.Keys);
+        Assert.Equal(other, fastaPath);
+        Assert.False(Directory.Exists(Path.Combine(Path.GetDirectoryName(project)!, "imports")));
+    }
+
+    [Fact]
+    public async Task AnotherFileAtTheChecksumFallbackNameIsLeftAloneAndTheDatabaseGetsANewName()
+    {
+        string project = await ProjectAsync("beside-collision");
+        string orn = Result("cells.orn", p => OrnFixture.Write(p));
+        string sha;
+        using (var file = OrnFile.Open(orn))
+            sha = file.ReadEmbeddedFasta(EmbeddedFasta.MaxBytes).Sha256!;
+
+        string imports = Path.Combine(Path.GetDirectoryName(project)!, "imports");
+        Directory.CreateDirectory(imports);
+        string unrelated1 = Path.Combine(imports, OrnFixture.FastaName);
+        string unrelated2 = Path.Combine(imports, $"fixture-{sha[..8]}.fasta");
+        File.WriteAllText(unrelated1, "unrelated 1\n");
+        File.WriteAllText(unrelated2, "unrelated 2\n");
+
+        var outcome = await EmbeddedFasta.ImportAsync(project, orn);
+        SqlitePools.Release(project);
+
+        Assert.Equal(EmbeddedFastaResult.Imported, outcome.Result);
+        Assert.Equal("unrelated 1\n", File.ReadAllText(unrelated1));
+        Assert.Equal("unrelated 2\n", File.ReadAllText(unrelated2));
+        Assert.Equal(Path.Combine(imports, $"fixture-{sha[..8]}-2.fasta"), outcome.FastaPath);
+        Assert.Equal(OrnFixture.FastaText(), File.ReadAllText(outcome.FastaPath!, Encoding.ASCII));
+    }
 }

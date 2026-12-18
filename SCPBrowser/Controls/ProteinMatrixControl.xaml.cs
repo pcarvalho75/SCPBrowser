@@ -1203,7 +1203,7 @@ namespace SCPBrowser
             ApplySearchNow();
         }
 
-        private void ExportButton_Click(object sender, RoutedEventArgs e)
+        private async void ExportButton_Click(object sender, RoutedEventArgs e)
         {
             if (_fullDataTable == null || _fullDataTable.DefaultView.Count == 0)
             {
@@ -1215,7 +1215,7 @@ namespace SCPBrowser
             {
                 Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
                 Title = "Export Protein Matrix to CSV",
-                FileName = "protein_matrix.csv"
+                FileName = SearchEngines.SuggestedFileName("protein_matrix.csv", await SearchEngines.DescribeForExportAsync(_projectDbPath))
             };
 
             if (dialog.ShowDialog() != true)

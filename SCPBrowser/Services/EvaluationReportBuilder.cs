@@ -33,10 +33,11 @@ namespace SCPBrowser.Services
         private const string Critical = "#d03b3b";
         private const string Good = "#0ca30c";
 
-        public static string Build(ClassifierEvaluationService.Report r, string datasetName = null)
+        /// <param name="searchEngines">The search engines of the project (Orion or DIA-NN, with versions), named in the subtitle; none when null.</param>
+        public static string Build(ClassifierEvaluationService.Report r, string datasetName = null, string searchEngines = null)
         {
             var sb = new StringBuilder();
-            sb.Append(Head(r, datasetName));
+            sb.Append(Head(r, datasetName, searchEngines));
             sb.Append(HeroStats(r));
             sb.Append(Summary(r));
             sb.Append(ConfusionFigure(r));
@@ -52,7 +53,7 @@ namespace SCPBrowser.Services
 
         // ---------------------------------------------------------------------------------------------------------
 
-        private static string Head(ClassifierEvaluationService.Report r, string dataset)
+        private static string Head(ClassifierEvaluationService.Report r, string dataset, string searchEngines)
         {
             return $@"<!doctype html>
 <html lang=""en""><head><meta charset=""utf-8"">
@@ -98,9 +99,13 @@ namespace SCPBrowser.Services
   text {{ font-family: inherit; }}
 </style></head><body><div class=""wrap"">
 <h1>Cell-type classification — cross-validated benchmark</h1>
-<p class=""sub"">{TextEscape.Markup(dataset ?? "")}{(dataset == null ? "" : " · ")}{r.TotalCells} cells · {r.Labels.Count} classes ·
+<p class=""sub"">{TextEscape.Markup(dataset ?? "")}{(dataset == null ? "" : " · ")}{SearchEngineInSubtitle(searchEngines)}{r.TotalCells} cells · {r.Labels.Count} classes ·
 scorer: {TextEscape.Markup(r.ScorerName)}</p>";
         }
+
+        /// <summary>"Search engine: Orion 1.0.0.7 · " for a subtitle, empty when no engine is named; shared by the HTML reports.</summary>
+        internal static string SearchEngineInSubtitle(string searchEngines) =>
+            string.IsNullOrWhiteSpace(searchEngines) ? "" : $"Search engine: {TextEscape.Markup(searchEngines)} · ";
 
         private static string HeroStats(ClassifierEvaluationService.Report r)
         {

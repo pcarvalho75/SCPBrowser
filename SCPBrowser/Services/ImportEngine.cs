@@ -1,4 +1,6 @@
+using System.IO;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 
 namespace SCPBrowser.Services
 {
@@ -12,6 +14,37 @@ namespace SCPBrowser.Services
 
         /// <summary>DIA-NN, whose results are report.parquet files. Every import recorded before the engine was is DIA-NN's.</summary>
         public const string DiaNn = "DIA-NN";
+
+        /// <summary>
+        /// The name a Save dialog suggests for an export of a project whose imports <paramref name="searchEngines"/>
+        /// describes (<see cref="ParquetDataService.DescribeSearchEnginesAsync"/>): "_Orion" before the extension when an
+        /// import is Orion's ("protein_matrix_Orion.csv"); the name as it is for a DIA-NN project, or when none is known.
+        /// The file's contents do not change.
+        /// </summary>
+        public static string SuggestedFileName(string fileName, string? searchEngines)
+        {
+            bool orion = (searchEngines ?? "").Split(';').Select(engine => engine.Trim().Split(' ')[0]).Contains(Orion, StringComparer.Ordinal);
+            return orion ? Path.GetFileNameWithoutExtension(fileName) + "_" + Orion + Path.GetExtension(fileName) : fileName;
+        }
+
+        /// <summary>
+        /// The search engines of the project at <paramref name="projectDbPath"/> for the name or the header of an export
+        /// (<see cref="ParquetDataService.DescribeSearchEnginesAsync"/>), or empty when there is no project file or its records
+        /// cannot be read: naming the engine never stops an export.
+        /// </summary>
+        public static async Task<string> DescribeForExportAsync(string? projectDbPath)
+        {
+            if (string.IsNullOrEmpty(projectDbPath) || !File.Exists(projectDbPath))
+                return string.Empty;   // never creates a database where none is
+            try
+            {
+                return await new ParquetDataService(projectDbPath).DescribeSearchEnginesAsync();
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
+            {
+                return string.Empty;
+            }
+        }
     }
 
     /// <summary>

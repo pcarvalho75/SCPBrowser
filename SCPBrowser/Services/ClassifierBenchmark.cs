@@ -316,8 +316,11 @@ namespace SCPBrowser.Services
         /// Writes one self-contained HTML page: the accuracy table (a row per scorer or channel, a column per regime,
         /// the review's port value under a number when there is one) and the leave-one-class-out table.
         /// </summary>
-        public static void WriteHtml(IReadOnlyList<Row> rows, IReadOnlyList<OpenSetRow> openSet, string path, string subtitle)
+        public static void WriteHtml(IReadOnlyList<Row> rows, IReadOnlyList<OpenSetRow> openSet, string path, string subtitle,
+            string? searchEngines = null)
         {
+            if (!string.IsNullOrWhiteSpace(searchEngines))
+                subtitle = $"Search engine: {searchEngines} \u00b7 {subtitle}";
             var regimes = rows.Select(r => r.Regime.Name).Distinct().ToList();
             var regimeOf = rows.GroupBy(r => r.Regime.Name).ToDictionary(g => g.Key, g => g.First().Regime);
             var names = rows.Select(r => r.ScorerName).Distinct().ToList();

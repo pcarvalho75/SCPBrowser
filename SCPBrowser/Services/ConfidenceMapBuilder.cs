@@ -219,7 +219,8 @@ namespace SCPBrowser.Services
             "#3987e5", "#2a78d6", "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"
         };
 
-        public static string BuildHtml(Result r, string datasetName = null)
+        /// <param name="searchEngines">The search engines of the project (Orion or DIA-NN, with versions), named in the subtitle; none when null.</param>
+        public static string BuildHtml(Result r, string datasetName = null, string searchEngines = null)
         {
             string svg = HeatmapSvg(r, out int svgW, out int svgH);
             string margin = MarginSvg(r);
@@ -246,7 +247,7 @@ namespace SCPBrowser.Services
  text {{ font-family:inherit; }}
 </style></head><body><div class=""wrap"">
 <h1>Classification confidence</h1>
-<p class=""sub"">{TextEscape.Markup(datasetName ?? "")}{(datasetName == null ? "" : " · ")}{r.Rows.Count} cells · {r.Classes.Count} classes · {TextEscape.Markup(r.ScorerLabel)}</p>
+<p class=""sub"">{TextEscape.Markup(datasetName ?? "")}{(datasetName == null ? "" : " · ")}{EvaluationReportBuilder.SearchEngineInSubtitle(searchEngines)}{r.Rows.Count} cells · {r.Classes.Count} classes · {TextEscape.Markup(r.ScorerLabel)}</p>
 
 <div class=""note""><strong>What this shows.</strong> {(r.ScoresAreProbabilities ? "Relative assignment scores (softmax-normalised across classes), <em>not</em> calibrated probabilities." : "The Spearman correlation of each cell with each class profile, not a probability; a class the cell could not be scored against is hatched.")} Each cell is scored against per-class references built from the loaded dataset: a display of the
 classification on its own reference, <strong>distinct from held-out accuracy</strong> (which comes from the cross-validated benchmark).

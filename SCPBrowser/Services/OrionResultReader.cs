@@ -31,16 +31,26 @@ namespace SCPBrowser.Services
         /// </summary>
         public static ProteomicsData Read(string path, ImportOptions? options = null, CancellationToken cancellation = default)
         {
+            var gather = new Gathering();
+            var runs = ReadCountedRows(path, options, gather.Row, cancellation);
+            return gather.Data(runs);
+        }
+
+        /// <summary>
+        /// Calls <paramref name="onRow"/> with the run, protein group, cleaned peptide, genes (each empty when the row has
+        /// none) and precursor amount (NaN when missing) of every row that counts in its run, in the file's order, one row
+        /// group at a time; returns the runs the file lists. The one reading of an Orion result's rows: the data
+        /// (<see cref="Read"/>) and the protein coverage take the same rows.
+        /// </summary>
+        public static IReadOnlyList<string> ReadCountedRows(string path, ImportOptions? options,
+            Action<string, string, string, string, double> onRow, CancellationToken cancellation = default)
+        {
             using var orn = Open(path, cancellation);
             var present = orn.Columns.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
             string[] columns = Wanted.Where(present.Contains).ToArray();
             int Index(string id) => Array.IndexOf(columns, id);
             int proteinAt = Index(OrnColumnCatalog.ProteinGroup.Id), peptideAt = Index(OrnColumnCatalog.CleanedPeptide.Id),
                 genesAt = Index(OrnColumnCatalog.Genes.Id), quantityAt = Index(OrnColumnCatalog.Quantity.Id);
-
-            var gather = new Gathering();
-            foreach (var run in orn.Runs)
-                gather.Run(run.Name);
 
             var pool = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var group in orn.ReadRowGroups(columns, OrnRowMode.Identified, cancellation))
@@ -55,11 +65,11 @@ namespace SCPBrowser.Services
                 {
                     if (!CountsInRun(group, i))
                         continue;
-                    gather.Row(run, Pooled(protein?.Text(i), pool), Pooled(peptide?.Text(i), pool), Pooled(genes?.Text(i), pool),
+                    onRow(run, Pooled(protein?.Text(i), pool), Pooled(peptide?.Text(i), pool), Pooled(genes?.Text(i), pool),
                         PrecursorAmount(quantity, i));
                 }
             }
-            return gather.Data(orn.Runs.Select(r => r.Name));
+            return orn.Runs.Select(r => r.Name).ToList();
         }
 
         // The decisions on a row and its cells, each made in one place, where the package's own rules

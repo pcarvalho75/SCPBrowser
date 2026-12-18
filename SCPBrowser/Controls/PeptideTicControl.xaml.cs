@@ -709,7 +709,8 @@ namespace SCPBrowser
         public void InitializeProteinCoverage(
             string fastaPath,
             List<string> parquetPaths,
-            Dictionary<string, FastaParserService.ProteinAnnotation> annotations)
+            Dictionary<string, FastaParserService.ProteinAnnotation> annotations,
+            string? projectDbPath = null)
         {
             if (_currentData == null)
                 return;
@@ -719,7 +720,8 @@ namespace SCPBrowser
                 parquetPaths,
                 _currentData,
                 annotations,
-                () => GetSelectedRunNames());
+                () => GetSelectedRunNames(),
+                projectDbPath);
         }
 
         private void ApplySettingsToUI(DimensionReductionSettings s)

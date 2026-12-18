@@ -183,8 +183,10 @@ namespace SCPBrowser.Controls
             List<string> parquetPaths,
             ProteomicsData proteomicsData,
             Dictionary<string, FastaParserService.ProteinAnnotation> annotations,
-            Func<HashSet<string>> getSelectedRuns)
+            Func<HashSet<string>> getSelectedRuns,
+            string? projectDbPath = null)
         {
+            _coverageService.ProjectDatabasePath = projectDbPath;   // an Orion result is read with its import's options
             _fastaPath = fastaPath;
             _parquetPaths = parquetPaths;
             _proteomicsData = proteomicsData;

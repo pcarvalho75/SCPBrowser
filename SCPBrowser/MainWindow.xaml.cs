@@ -1249,7 +1249,7 @@ namespace SCPBrowser
                 var annotations = await fastaService.GetAllAnnotationsAsync();
 
                 if (StillCurrent())
-                    PeptideTicTab.InitializeProteinCoverage(fastaPath, parquetPaths, annotations);
+                    PeptideTicTab.InitializeProteinCoverage(fastaPath, parquetPaths, annotations, session.ProjectPath);
 
 
             }

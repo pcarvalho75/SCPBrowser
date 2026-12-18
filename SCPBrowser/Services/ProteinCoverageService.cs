@@ -356,6 +356,13 @@ namespace SCPBrowser.Services
             }
         }
 
+        /// <summary>
+        /// The project whose files the coverage reads. An Orion result is read with the options its import recorded there
+        /// (the Parallax choice and the q settings), as the project's data was; with no project, with this service's q
+        /// settings.
+        /// </summary>
+        public string? ProjectDatabasePath { get; set; }
+
         /// <summary>Precursor-level q-value cutoff (Q.Value) of the rows read; the report reader's, unless told otherwise.</summary>
         public double QValueThreshold { get; set; } = ParquetDataService.DefaultQValueThreshold;
 
@@ -420,7 +427,8 @@ namespace SCPBrowser.Services
             // The thresholds are read once: the key and every report of a build use these values, whatever the
             // properties are set to meanwhile.
             double qValueThreshold = QValueThreshold, proteinQValueThreshold = ProteinQValueThreshold;
-            string thresholds = string.Format(CultureInfo.InvariantCulture, "|q={0:R}|pgq={1:R}", qValueThreshold, proteinQValueThreshold);
+            string? project = ProjectDatabasePath;
+            string thresholds = string.Format(CultureInfo.InvariantCulture, "|q={0:R}|pgq={1:R}|project={2}", qValueThreshold, proteinQValueThreshold, project);
             int generation = Volatile.Read(ref _generation);
             await _peptideGate.WaitAsync();
             try
@@ -463,7 +471,7 @@ namespace SCPBrowser.Services
 
                     index.ReportCount++;
                     reportKeys.Add(IsOrionResult(parquetPath)
-                        ? await ReadOrionRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow)
+                        ? await ReadOrionRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, project, AddRow)
                         : await ReadRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow));
                     if (_afterReportRead != null)
                         await _afterReportRead();
@@ -488,10 +496,11 @@ namespace SCPBrowser.Services
         /// intensity (0 when missing, as an unreadable DIA-NN quantity is). Returns the file's key, read before its rows.
         /// </summary>
         private static async Task<string> ReadOrionRowsAsync(string path, double qValueThreshold, double proteinQValueThreshold,
-            Action<string, string, string, double> onRow)
+            string? project, Action<string, string, string, double> onRow)
         {
             string key = ReportKey(path);
-            var options = new ImportOptions { PrecursorQ = qValueThreshold, ProteinQ = proteinQValueThreshold };
+            var options = (project == null ? null : await new ParquetDataService(project).StoredOrionOptionsAsync(path))
+                ?? new ImportOptions { PrecursorQ = qValueThreshold, ProteinQ = proteinQValueThreshold };
             await Task.Run(() => OrionResultReader.ReadCountedRows(path, options, row =>
             {
                 if (row.Run.Length > 0 && row.ProteinGroup.Length > 0 && row.Peptide.Length > 0)

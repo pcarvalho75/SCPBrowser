@@ -110,9 +110,14 @@ namespace SCPBrowser.Services
             public bool PointsAtMoreThanOne(IReadOnlySet<int> cellDrops) =>
                 Wells.Count > 1 || DropIds.Count(cellDrops.Contains) > 1;
 
+            /// <summary>
+            /// The evidence of a run's name, read from its cleaned name (<see cref="RunIdentity.CleanName"/>): the folder
+            /// and the acquisition file's extension a name may carry say nothing about the cell, so "x.raw", "x.d" and "x"
+            /// give the same evidence whichever engine named the run.
+            /// </summary>
             public static NameEvidence Read(string name)
             {
-                var tokens = Tokenize(name).ToList();
+                var tokens = Tokenize(RunIdentity.CleanName(name)).ToList();
                 var evidence = new NameEvidence();
                 var notDrop = new bool[tokens.Count];
                 for (int i = 0; i < tokens.Count; i++)

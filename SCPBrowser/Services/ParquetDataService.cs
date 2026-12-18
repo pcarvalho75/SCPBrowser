@@ -148,6 +148,33 @@ namespace SCPBrowser.Services
         public string IdentificationFilter { get; set; } = string.Empty;
 
         /// <summary>
+        /// For an Orion result that records Parallax provenance: how many identifications Parallax added to each run,
+        /// counted whether or not they were left out. Empty when no file of this data records provenance (every DIA-NN
+        /// report, an Orion result without Parallax).
+        /// </summary>
+        public Dictionary<string, int> ParallaxAddedPerFile { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>The runs whose identifications added by Parallax were left out of every count (the import's choice).</summary>
+        public HashSet<string> ParallaxExcludedRuns { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>Whether this data records which identifications Parallax added.</summary>
+        public bool HasParallaxProvenance => ParallaxAddedPerFile.Count > 0;
+
+        /// <summary>
+        /// The identifications Parallax added, in words, for example "17,582 IDs added by Parallax (included)"; empty
+        /// when this data records no provenance.
+        /// </summary>
+        public string DescribeParallax()
+        {
+            if (!HasParallaxProvenance)
+                return string.Empty;
+            int added = ParallaxAddedPerFile.Values.Sum();
+            int excluded = ParallaxAddedPerFile.Keys.Count(ParallaxExcludedRuns.Contains);
+            string choice = excluded == 0 ? "included" : excluded == ParallaxAddedPerFile.Count ? "excluded" : "excluded in some runs";
+            return $"{added.ToString("N0", CultureInfo.InvariantCulture)} {(added == 1 ? "ID" : "IDs")} added by Parallax ({choice})";
+        }
+
+        /// <summary>
         /// Which identifications the counts of this data include, for captions and tooltips: the reader's filter, or
         /// for a gene matrix the values as DIA-NN exported them.
         /// </summary>
@@ -605,6 +632,9 @@ namespace SCPBrowser.Services
                     mergedData.PeptidesPerFile[kvp.Key] = kvp.Value;
                 foreach (var kvp in additionalData.PeptideProteinGroupsPerFile)
                     mergedData.PeptideProteinGroupsPerFile[kvp.Key] = kvp.Value;
+                foreach (var kvp in additionalData.ParallaxAddedPerFile)
+                    mergedData.ParallaxAddedPerFile[kvp.Key] = kvp.Value;
+                mergedData.ParallaxExcludedRuns.UnionWith(additionalData.ParallaxExcludedRuns);
 
                 // Merge TotalIonCurrentPerFile (the guard above rules out a key collision)
                 foreach (var kvp in additionalData.TotalIonCurrentPerFile)

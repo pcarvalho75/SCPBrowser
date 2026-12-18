@@ -131,15 +131,17 @@ namespace SCPBrowser
             Plates = new ObservableCollection<PlateInfo>();
             ConditionNames = new ObservableCollection<string>();
 
-            // Add some debugging
-
-
-
             // Load plates and existing conditions
-            LoadPlatesAndConditionsAsync();
+            Loading = LoadPlatesAndConditionsAsync();
         }
 
-        private async void LoadPlatesAndConditionsAsync()
+        /// <summary>
+        /// The load of the project's plates and conditions the dialog starts when it is built (a constructor cannot wait
+        /// for it); it ends once both are shown, and reports its own failure.
+        /// </summary>
+        public Task Loading { get; }
+
+        private async Task LoadPlatesAndConditionsAsync()
         {
             try
             {

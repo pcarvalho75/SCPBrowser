@@ -173,6 +173,9 @@ namespace SCPBrowser
         /// </summary>
         private string _partialDataNote;
 
+        /// <summary>The imports the last load did not find, by the names it looked for; the analysis report lists them.</summary>
+        private List<string> _missingImports = new();
+
 
         // Public properties for controls to access
         public bool HasOpenProject => _hasOpenProject;
@@ -612,6 +615,7 @@ namespace SCPBrowser
         /// </summary>
         private void ReportMissingImports(List<string> missing, int expectedCount, int loadedCount)
         {
+            _missingImports = missing?.ToList() ?? new List<string>();
             _partialDataNote = (missing != null && missing.Count > 0)
                 ? $"PARTIAL DATA ({loadedCount} of {expectedCount} imports)"
                 : null;
@@ -1425,6 +1429,7 @@ namespace SCPBrowser
 
             _currentProjectName = null;
             _partialDataNote = null;
+            _missingImports = new List<string>();
             UpdateWindowTitle();
 
 
@@ -2265,7 +2270,9 @@ namespace SCPBrowser
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
                 MainControlTab.BackgroundRemoval,
                 DescribeAnalysisCohort(),   // what the panel's report states about its runs
-                thresholds);                // and the thresholds that made its labels
+                thresholds,                 // the thresholds that made its labels
+                new AnalysisOutcome(        // and what the load and the last UMAP layout actually did
+                    _missingImports.ToList(), PeptideTicTab.ScatterPlot?.UmapEngineUsed, PeptideTicTab.ScatterPlot?.UmapEngineWarning));
         }
 
         /// <summary>

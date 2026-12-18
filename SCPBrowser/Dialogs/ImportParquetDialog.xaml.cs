@@ -23,6 +23,8 @@ namespace SCPBrowser
         private string _selectedParquetPath;
         private string _previewFileHash;
         private string _importTargetPath;
+        // The engine whose result the picked file is (SearchEngines), checked against the project's at pick and write.
+        private string _pickedEngine;
         private string _currentFilter = string.Empty;
 
         // True only while Import_Click is writing to the database. Cancel/Esc/the close box must not
@@ -224,6 +226,21 @@ namespace SCPBrowser
             try
             {
                 string fileName = Path.GetFileName(filePath);
+
+                // One search engine per project: a result of the other engine is refused before anything is asked.
+                string engine = (await System.Threading.Tasks.Task.Run(() => SearchResultFormat.Detect(filePath))).Engine;
+                if (!IsCurrentPick(generation))
+                    return;
+                string engineRefusal = engine == null ? null : await OneEnginePerProject.RefusalAsync(_parquetService, engine, fileName);
+                if (!IsCurrentPick(generation))
+                    return;
+                if (engineRefusal != null)
+                {
+                    ClearPick();
+                    ShowMessage(engineRefusal, OneEnginePerProject.Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
                 string importsPath = Path.Combine(_projectDirectory, "imports");
                 string expectedPath = Path.Combine(importsPath, fileName);
 
@@ -368,6 +385,7 @@ namespace SCPBrowser
                     return;   // a later pick or Import began meanwhile: this preview is stale
 
                 _selectedParquetPath = filePath;
+                _pickedEngine = engine;
                 _previewFileHash = fileHash;
                 _importTargetPath = expectedPath;
                 _replacedImportId = replacedImportId;
@@ -515,6 +533,7 @@ namespace SCPBrowser
         private void ClearPick()
         {
             _selectedParquetPath = null;
+            _pickedEngine = null;
             _previewFileHash = null;
             _importTargetPath = null;
             _replacedImportId = null;
@@ -1079,6 +1098,14 @@ namespace SCPBrowser
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
 
+                    return false;
+                }
+
+                // And the engine rule, for an import that came into the project after the pick.
+                string engineRefusal = await OneEnginePerProject.RefusalAsync(_parquetService, _pickedEngine ?? SearchEngines.DiaNn, fileName);
+                if (engineRefusal != null)
+                {
+                    ShowMessage(engineRefusal, OneEnginePerProject.Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
                     return false;
                 }
 

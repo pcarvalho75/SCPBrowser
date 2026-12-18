@@ -14,6 +14,10 @@ namespace SCPBrowser
         public event EventHandler DataLoaded;
 
         private readonly ParquetDataService _dataService;
+
+        /// <summary>The reader of the project's files: one that knows the project, so an Orion result is read with its import's options.</summary>
+        private ParquetDataService ProjectDataService() =>
+            string.IsNullOrEmpty(_projectDatabasePath) ? _dataService : new ParquetDataService(_projectDatabasePath);
         private readonly CellTypeClassificationManager _cellTypeClassificationManager;
         private ProteomicsData _currentData;
         private ProteomicsData? _loadedData;
@@ -421,11 +425,11 @@ namespace SCPBrowser
                         {
                             mainWindow.LoadingOverlay.SetProgress($"Loading {_allParquetFilePaths.Count} result files...");
                         }
-                        _currentData = await _dataService.LoadMultipleParquetFilesAsync(_allParquetFilePaths, mapping);
+                        _currentData = await ProjectDataService().LoadMultipleParquetFilesAsync(_allParquetFilePaths, mapping);
                     }
                     else
                     {
-                        _currentData = await _dataService.LoadParquetFileAsync(_currentFilePath, mapping);
+                        _currentData = await ProjectDataService().LoadParquetFileAsync(_currentFilePath, mapping);
                     }
 
                     perf.Detail = $"format={(isXlsx ? "xlsx" : "parquet")} files={loadPaths.Count} "

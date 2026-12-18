@@ -791,17 +791,21 @@ namespace SCPBrowser.Services
         /// import file's name is unique in a project), or the reader's defaults when this service has no project or the
         /// project has no Orion import of that name (a file being previewed).
         /// </summary>
-        private async Task<ProteomicsData> ReadOrionResultAsync(string path)
+        private async Task<ProteomicsData> ReadOrionResultAsync(string path) =>
+            await OrionResultReader.ReadAsync(path, await StoredOrionOptionsAsync(path));
+
+        /// <summary>
+        /// The options the project's Orion import of <paramref name="path"/> recorded, found by the file's name (unique in a
+        /// project); null when this service has no project or the project has no Orion import of that name.
+        /// </summary>
+        public async Task<ImportOptions?> StoredOrionOptionsAsync(string path)
         {
-            ImportOptions? options = null;
-            if (!string.IsNullOrEmpty(DatabasePath) && File.Exists(DatabasePath))
-            {
-                string name = Path.GetFileName(path);
-                var record = (await GetImportRecordsAsync()).LastOrDefault(r =>
-                    r.Engine == SearchEngines.Orion && string.Equals(r.FileName, name, StringComparison.OrdinalIgnoreCase));
-                options = ImportOptions.FromJson(record?.ImportOptionsJson);
-            }
-            return await OrionResultReader.ReadAsync(path, options);
+            if (string.IsNullOrEmpty(DatabasePath) || !File.Exists(DatabasePath))
+                return null;
+            string name = Path.GetFileName(path);
+            var record = (await GetImportRecordsAsync()).LastOrDefault(r =>
+                r.Engine == SearchEngines.Orion && string.Equals(r.FileName, name, StringComparison.OrdinalIgnoreCase));
+            return ImportOptions.FromJson(record?.ImportOptionsJson);
         }
 
         // The columns of one row group as the gathering loop reads them, converted once.

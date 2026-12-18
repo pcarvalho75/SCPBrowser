@@ -1135,11 +1135,39 @@ namespace SCPBrowser
             }
             else
             {
-                // Escape single quotes to prevent RowFilter injection
-                var escaped = searchText.Replace("'", "''");
+                var pattern = LiteralLikeText(searchText);
                 _fullDataTable.DefaultView.RowFilter =
-                    $"[Protein Group] LIKE '%{escaped}%' OR [Description] LIKE '%{escaped}%' OR [Gene] LIKE '%{escaped}%'";
+                    $"[Protein Group] LIKE '%{pattern}%' OR [Description] LIKE '%{pattern}%' OR [Gene] LIKE '%{pattern}%'";
             }
+        }
+
+        /// <summary>
+        /// The text as a DataColumn LIKE pattern that matches it literally: a quote is doubled, and the wildcards (* and %)
+        /// and the brackets are each enclosed in brackets. Typed as it stands, a * or % inside the text, or an unbalanced
+        /// bracket, makes the filter expression invalid.
+        /// </summary>
+        public static string LiteralLikeText(string text)
+        {
+            var pattern = new System.Text.StringBuilder(text.Length + 8);
+            foreach (char c in text)
+            {
+                switch (c)
+                {
+                    case '\'':
+                        pattern.Append("''");
+                        break;
+                    case '*':
+                    case '%':
+                    case '[':
+                    case ']':
+                        pattern.Append('[').Append(c).Append(']');
+                        break;
+                    default:
+                        pattern.Append(c);
+                        break;
+                }
+            }
+            return pattern.ToString();
         }
 
         private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e)

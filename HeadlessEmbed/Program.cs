@@ -370,7 +370,7 @@ internal static class Program
     private static Dictionary<string, RunMeta> LoadRunMetadata(string dbPath)
     {
         var d = new Dictionary<string, RunMeta>(StringComparer.Ordinal);
-        using var c = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
+        using var c = new SqliteConnection(SCPBrowser.Services.DatabaseServiceBase.ConnectionStringFor(dbPath, SqliteOpenMode.ReadOnly));
         c.Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText =
@@ -390,7 +390,7 @@ internal static class Program
     private static HashSet<string> MarkerProteins(string dbPath, ProteomicsData data)
     {
         var genes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var c = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly"))
+        using (var c = new SqliteConnection(SCPBrowser.Services.DatabaseServiceBase.ConnectionStringFor(dbPath, SqliteOpenMode.ReadOnly)))
         {
             c.Open();
             using var cmd = c.CreateCommand();

@@ -351,9 +351,9 @@ namespace SCPBrowser.Services
             // Honor user-flagged contaminants (the same protein_contaminants table the PCA/UMAP/profile analyses and
             // the PLP export use) so a flagged protein group is excluded from marker classification too.
             var pdb = new ProjectDatabaseService(_projectDbPath);
-            await pdb.EnsureProteinContaminantsTableExistsAsync();
             await pdb.EnsureExcludedRunsTableExistsAsync();   // an excluded run is not scored (read in the query below)
-            var contaminants = new HashSet<string>(await pdb.LoadContaminantsAsync(), StringComparer.OrdinalIgnoreCase);
+            // The same list the profile classifier leaves out (one reader for both).
+            var contaminants = await new CellTypeClassificationService(_projectDbPath).GetAppliedContaminantsAsync();
 
             progress?.Report("Reading protein intensities per cell...");
             var removal = BackgroundRemoval;

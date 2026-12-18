@@ -176,8 +176,8 @@ namespace SCPBrowser.Services
 
         private static void BackupSqliteDatabase(string sourceDbPath, string destDbPath)
         {
-            using (var source = new SqliteConnection($"Data Source={sourceDbPath}"))
-            using (var dest = new SqliteConnection($"Data Source={destDbPath}"))
+            using (var source = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(sourceDbPath)))
+            using (var dest = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(destDbPath)))
             {
                 source.Open();
                 dest.Open();

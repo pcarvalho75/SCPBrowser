@@ -74,8 +74,14 @@ namespace SCPBrowser.Controls
             YAxisCombo.SelectedIndex = 3; // Intensity
         }
 
-        /// <summary>Loads the runs-with-cells for a project and selects the first.</summary>
-        public async void Initialize(string projectDbPath)
+        // The load of the run last selected, so Initialize can end when the first run is shown.
+        private Task _runLoad = Task.CompletedTask;
+
+        // Tests only: awaited before a run is read, as a read from a slow disk would wait.
+        private Func<Task>? _beforeRunReadForTest;
+
+        /// <summary>Loads the runs-with-cells for a project and selects the first; the task ends once that run is shown.</summary>
+        public async Task Initialize(string projectDbPath)
         {
             _projectDbPath = projectDbPath;
             _query = new CellenOneQueryService(projectDbPath);
@@ -86,7 +92,11 @@ namespace SCPBrowser.Controls
                 await new ProjectDatabaseService(projectDbPath).EnsureCellenOneTablesExistAsync();
                 var runs = await _query.GetRunsWithCellsAsync();
                 RunCombo.ItemsSource = runs;
-                if (runs.Count > 0) RunCombo.SelectedIndex = 0;
+                if (runs.Count > 0)
+                {
+                    RunCombo.SelectedIndex = 0;
+                    await _runLoad;
+                }
                 else InfoText.Text = "No cellenONE runs with cells in this project. Import one via Import ▸ Plate Metadata.";
             }
             catch (Exception ex) { InfoText.Text = "Error loading runs: " + ex.Message; }
@@ -96,7 +106,8 @@ namespace SCPBrowser.Controls
         {
             if (RunCombo.SelectedItem is not CellRunSummary run) return;
             _currentRun = run;
-            await LoadRunAsync(run);
+            _runLoad = LoadRunAsync(run);
+            await _runLoad;
         }
 
         /// <summary>
@@ -109,6 +120,8 @@ namespace SCPBrowser.Controls
             if (_query == null) return;
             try
             {
+                if (_beforeRunReadForTest != null)
+                    await _beforeRunReadForTest();
                 var cells = await _query.GetCellsAsync(run.CellenOneRunId);
                 var thumbs = await _query.GetThumbnailsAsync(run.CellenOneRunId, "Trans");
                 var raws = await _query.GetRawFilesForPlateAsync(run.PlateId);
@@ -164,7 +177,7 @@ namespace SCPBrowser.Controls
                 border.Child = content;
                 StyleTile(cell, border); // border colour + doublet/review badges from current state
 
-                border.MouseLeftButtonUp += (s, _) => { if ((s as Border)?.Tag is IsolatedCell c) SelectCell(c); };
+                border.MouseLeftButtonUp += async (s, _) => { if ((s as Border)?.Tag is IsolatedCell c) await SelectCellAsync(c); };
                 GridCanvas.Children.Add(border);
                 _tiles[cell.CellId] = border;
             }
@@ -278,7 +291,7 @@ namespace SCPBrowser.Controls
             GatingChart.Refresh();
         }
 
-        private void GatingChart_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        private async void GatingChart_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             var pts = _cells.Where(c => _xGet(c).HasValue && _yGet(c).HasValue).ToList();
             if (pts.Count == 0) return;
@@ -298,10 +311,11 @@ namespace SCPBrowser.Controls
                 double d = dx * dx + dy * dy;
                 if (d < bestDist) { bestDist = d; best = c; }
             }
-            if (best != null) SelectCell(best);
+            if (best != null) await SelectCellAsync(best);
         }
 
-        private async void SelectCell(IsolatedCell cell)
+        /// <summary>Selects <paramref name="cell"/> and shows its details; the task ends once its images are shown.</summary>
+        private async Task SelectCellAsync(IsolatedCell cell)
         {
             // Update tile highlight (restore the previous tile's normal border first).
             if (_selected != null && _tiles.TryGetValue(_selected.CellId, out var prev))
@@ -317,7 +331,7 @@ namespace SCPBrowser.Controls
 
             DetailHint.Visibility = Visibility.Collapsed;
             string link = cell.RawFileId != null && _rawById.TryGetValue(cell.RawFileId.Value, out var rf)
-                ? $"{rf.RawFileName}  ({cell.LinkMethod}, conf {cell.LinkConfidence:F2})"
+                ? $"{rf.RawFileName}  ({cell.LinkMethod}{(cell.LinkConfidence is double confidence ? $", conf {confidence:F2}" : "")})"
                 : "(not linked)";
             DetailText.Text =
                 $"Drop #:      {cell.DropNo}\n" +
@@ -358,22 +372,27 @@ namespace SCPBrowser.Controls
             catch { /* image / feature load failure shouldn't break selection */ }
         }
 
-        private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+        private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (_selected == null) return;
             // Don't hijack keys while the run picker, size slider, or the note box has focus.
             if (e.OriginalSource is System.Windows.Controls.Primitives.Selector || e.OriginalSource is Slider || e.OriginalSource is TextBox) return;
-            switch (e.Key)
+            Func<Task>? action = e.Key switch
             {
-                case Key.Left: MoveSelection(-1, 0); e.Handled = true; break;
-                case Key.Right: MoveSelection(1, 0); e.Handled = true; break;
-                case Key.Up: MoveSelection(0, -1); e.Handled = true; break;
-                case Key.Down: MoveSelection(0, 1); e.Handled = true; break;
-                case Key.F: SetSelectedReview("flag"); e.Handled = true; break;
-                case Key.K: SetSelectedReview("keep"); e.Handled = true; break;
-                case Key.D: SetSelectedReview("discard"); e.Handled = true; break;
-                case Key.Back: SetSelectedReview(null); e.Handled = true; break;
-            }
+                Key.Left => () => MoveSelectionAsync(-1, 0),
+                Key.Right => () => MoveSelectionAsync(1, 0),
+                Key.Up => () => MoveSelectionAsync(0, -1),
+                Key.Down => () => MoveSelectionAsync(0, 1),
+                Key.F => () => SetSelectedReviewAsync("flag"),
+                Key.K => () => SetSelectedReviewAsync("keep"),
+                Key.D => () => SetSelectedReviewAsync("discard"),
+                Key.Back => () => SetSelectedReviewAsync(null),
+                _ => null,
+            };
+            if (action == null) return;
+            // The key is taken now, before the work waits; set afterwards, it would come too late for the key's route.
+            e.Handled = true;
+            await action();
         }
 
         /// <summary>
@@ -382,19 +401,19 @@ namespace SCPBrowser.Controls
         /// comparison, co-located cells had a zero offset and were skipped outright, and a run whose YPos is constant
         /// had no Up/Down candidate at all.
         /// </summary>
-        private void MoveSelection(int dx, int dy)
+        private async Task MoveSelectionAsync(int dx, int dy)
         {
             var ordered = DisplayOrder();
             if (ordered.Count == 0) return;
             var sel = _selected;
-            if (sel == null) { SelectCell(ordered[0]); return; }
+            if (sel == null) { await SelectCellAsync(ordered[0]); return; }
 
             int idx = ordered.FindIndex(c => c.CellId == sel.CellId);
-            if (idx < 0) { SelectCell(ordered[0]); return; } // the filter hid the selection — re-enter at the start
+            if (idx < 0) { await SelectCellAsync(ordered[0]); return; } // the filter hid the selection: re-enter at the start
 
             int next = idx + (dx != 0 ? dx : dy * Math.Max(1, _cols));
             if (next < 0 || next >= ordered.Count) return;
-            SelectCell(ordered[next]);
+            await SelectCellAsync(ordered[next]);
         }
 
         /// <summary>Doublet count = the larger of the instrument's object count and the image blob count.</summary>
@@ -416,13 +435,15 @@ namespace SCPBrowser.Controls
             ReviewPanel.Visibility = Visibility.Collapsed;
         }
 
-        private void ReconcileButton_Click(object sender, RoutedEventArgs e)
+        private async void ReconcileButton_Click(object sender, RoutedEventArgs e)
         {
             if (_projectDbPath == null || _currentRun == null) return;
             var dlg = new ReconcileCellsDialog { Owner = Window.GetWindow(this) };
-            dlg.Initialize(_projectDbPath, _currentRun.CellenOneRunId);
+            // The dialog loads its run while it is shown; its load ends before the links are read back.
+            var loading = dlg.Initialize(_projectDbPath, _currentRun.CellenOneRunId);
             dlg.ShowDialog();
-            _ = LoadRunAsync(_currentRun); // refresh link state
+            await loading;
+            await LoadRunAsync(_currentRun); // refresh link state
         }
 
         /// <summary>Resets this run's automatic doublet flags and re-runs the image-based detector in place (no re-import; manual keep/discard kept).</summary>
@@ -621,8 +642,6 @@ namespace SCPBrowser.Controls
             ReviewNoteBox.Text = cell.ReviewNote ?? "";
         }
 
-        private async void SetSelectedReview(string? status) => await SetSelectedReviewAsync(status);
-
         /// <summary>
         /// Saves the selected cell's disposition with the note in the box, and only once the save has succeeded shows it:
         /// the cell, its tile, the detail panel and the counts. A save that fails changes nothing on screen (the panel is
@@ -659,10 +678,10 @@ namespace SCPBrowser.Controls
             RefreshFilterAndCounts();
         }
 
-        private void FlagBtn_Click(object sender, RoutedEventArgs e) => SetSelectedReview("flag");
-        private void KeepBtn_Click(object sender, RoutedEventArgs e) => SetSelectedReview("keep");
-        private void DiscardBtn_Click(object sender, RoutedEventArgs e) => SetSelectedReview("discard");
-        private void ClearReviewBtn_Click(object sender, RoutedEventArgs e) => SetSelectedReview(null);
+        private async void FlagBtn_Click(object sender, RoutedEventArgs e) => await SetSelectedReviewAsync("flag");
+        private async void KeepBtn_Click(object sender, RoutedEventArgs e) => await SetSelectedReviewAsync("keep");
+        private async void DiscardBtn_Click(object sender, RoutedEventArgs e) => await SetSelectedReviewAsync("discard");
+        private async void ClearReviewBtn_Click(object sender, RoutedEventArgs e) => await SetSelectedReviewAsync(null);
 
         private async void ReviewNoteBox_LostFocus(object sender, RoutedEventArgs e) => await SaveReviewNoteAsync();
 

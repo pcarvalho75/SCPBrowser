@@ -385,18 +385,19 @@ namespace SCPBrowser.Controls
             return $"{proteinName}_coverage_{dpi}dpi.png";
         }
 
-        private void ProteinComboBox_KeyDown(object sender, KeyEventArgs e)
+        private async void ProteinComboBox_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter)
-                LoadCoverage();
+                await LoadCoverage();
         }
 
-        private void LoadButton_Click(object sender, RoutedEventArgs e)
-        {
-            LoadCoverage();
-        }
+        private async void LoadButton_Click(object sender, RoutedEventArgs e) => await LoadCoverage();
 
-        private async void LoadCoverage()
+        /// <summary>
+        /// Draws the coverage of the protein in the box; the task ends once it is drawn or the failure shown. (Tests reach it
+        /// by this name.)
+        /// </summary>
+        private async Task LoadCoverage()
         {
             if (_isLoading)
                 return;

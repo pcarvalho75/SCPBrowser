@@ -49,18 +49,6 @@ namespace SCPBrowser {
         
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
-        [global::System.Configuration.DefaultSettingValueAttribute("")]
-        public string ReferenceDatabasePath {
-            get {
-                return ((string)(this["ReferenceDatabasePath"]));
-            }
-            set {
-                this["ReferenceDatabasePath"] = value;
-            }
-        }
-        
-        [global::System.Configuration.UserScopedSettingAttribute()]
-        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         public global::System.Collections.Specialized.StringCollection RecentProjects {
             get {
                 return ((global::System.Collections.Specialized.StringCollection)(this["RecentProjects"]));

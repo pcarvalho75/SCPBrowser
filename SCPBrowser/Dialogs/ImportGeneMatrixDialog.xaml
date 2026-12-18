@@ -108,7 +108,7 @@
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="🏷️ Samples &amp; conditions (double-click a condition to edit — e.g. relabel a control)"
+                <TextBlock Grid.Row="0" Text="🏷️ Samples &amp; conditions (double-click a condition to edit, e.g. relabel a control)"
                            FontSize="13" FontWeight="Bold" Foreground="#0f172a" Margin="0,0,0,8"/>
                 <DataGrid Grid.Row="1" x:Name="RawFilesDataGrid" AutoGenerateColumns="False"
                           CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column"
@@ -122,7 +122,7 @@
                     </DataGrid.Columns>
                 </DataGrid>
                 <TextBlock Grid.Row="2" Margin="0,8,0,0" FontSize="10" Foreground="#64748b" FontStyle="Italic"
-                           Text="Note: gene-matrix intensities are not comparable to a parquet import's TIC — keep xlsx and parquet projects separate."/>
+                           Text="Note: gene-matrix intensities are not comparable to the quantities of imported search results; keep gene-matrix and search-result projects separate."/>
             </Grid>
         </Border>
 

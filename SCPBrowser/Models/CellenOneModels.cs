@@ -181,7 +181,7 @@ namespace SCPBrowser.Models
         public int? SedimentationBound { get; set; }
 
         public override string ToString()
-            => $"{PlateName ?? "(plate?)"} — {RunUid ?? "run"} ({CellCount} cells)";
+            => $"{PlateName ?? "(plate?)"} · {RunUid ?? "run"} ({CellCount} cells)";
     }
 
     /// <summary>Lightweight reference to a DIA-NN raw file (a candidate target for cell↔run reconciliation).</summary>

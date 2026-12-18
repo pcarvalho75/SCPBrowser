@@ -408,7 +408,7 @@ namespace SCPBrowser.Controls
 
             if (string.IsNullOrEmpty(_fastaPath) || _parquetPaths == null || _parquetPaths.Count == 0)
             {
-                ProteinInfoText.Text = "FASTA or parquet files not available.";
+                ProteinInfoText.Text = "FASTA or search result files not available.";
                 return;
             }
 

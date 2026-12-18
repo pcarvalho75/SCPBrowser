@@ -1442,7 +1442,7 @@ namespace SCPBrowser
                 $"  Protein quant rows: {deleteResult.DeletedProteinQuantRows:N0}\n" +
                 $"  Cell type classifications: {deleteResult.DeletedClassifications:N0}\n" +
                 $"  Run exclusions: {deleteResult.DeletedExclusions:N0}\n" +
-                $"  Orphan parquet imports: {deleteResult.DeletedOrphanImports:N0}\n\n" +
+                $"  Orphan imports: {deleteResult.DeletedOrphanImports:N0}\n\n" +
                 $"Backup saved to:\n{backupResult.BackupPath}",
                 "Delete Complete",
                 MessageBoxButton.OK,

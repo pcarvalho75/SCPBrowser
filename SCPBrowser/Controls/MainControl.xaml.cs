@@ -193,7 +193,7 @@ namespace SCPBrowser
                         // Name the menu path that actually exists: there is no "Reference" menu, the importer lives
                         // under Import. Guidance that points at a menu the user cannot find reads as a dead end on
                         // the one step that gates the whole classification half of the pipeline.
-                        StatusText.Text = "No reference profiles imported — use Import → Omic Profile... to import omic data.";
+                        StatusText.Text = "No reference profiles imported: use Import → Omic Profile... to import omic data.";
                     }
                 }
                 catch (Exception ex)
@@ -251,8 +251,8 @@ namespace SCPBrowser
             {
                 // No data has been imported yet, or the last of it was deleted: nothing of an earlier load stays.
                 ClearLoadedData();
-                StatusText.Text = "Project open — no data yet. Start with Import ▸ Import Plate Metadata... "
-                                + "(a plate must exist before a parquet file can be imported).";
+                StatusText.Text = "Project open, no data yet. Start with Import ▸ Import Plate Metadata... "
+                                + "(a plate must exist before search results can be imported).";
 
                 // Step 1 is registering a PLATE, not importing the parquet: the parquet dialog's Import button
                 // stays disabled until a plate exists, so the previous wording sent every new user into a dead
@@ -369,7 +369,7 @@ namespace SCPBrowser
 
                 if (mainWindow != null)
                 {
-                    mainWindow.LoadingOverlay.SetMessage(loadingXlsx ? "Loading Excel Gene Matrix..." : "Loading Parquet Files...");
+                    mainWindow.LoadingOverlay.SetMessage(loadingXlsx ? "Loading Excel Gene Matrix..." : "Loading Search Results...");
                     mainWindow.LoadingOverlay.SetProgress("Reading data structure...");
                     mainWindow.LoadingOverlay.Show();
                 }
@@ -419,7 +419,7 @@ namespace SCPBrowser
                     {
                         if (mainWindow != null)
                         {
-                            mainWindow.LoadingOverlay.SetProgress($"Loading {_allParquetFilePaths.Count} parquet files...");
+                            mainWindow.LoadingOverlay.SetProgress($"Loading {_allParquetFilePaths.Count} result files...");
                         }
                         _currentData = await _dataService.LoadMultipleParquetFilesAsync(_allParquetFilePaths, mapping);
                     }
@@ -578,7 +578,7 @@ namespace SCPBrowser
                 if (!_cellTypeClassificationManager.IsLoaded)
                     missing.Add("no reference profile imported (Import → Omic Profile...)");
                 StatusText.Text = missing.Count > 0
-                    ? $"{loadSummary} — {string.Join("; ", missing)}"
+                    ? $"{loadSummary}; {string.Join("; ", missing)}"
                     : loadSummary;
                 string? removal = BackgroundRemoval?.Describe();
                 if (!string.IsNullOrEmpty(removal))

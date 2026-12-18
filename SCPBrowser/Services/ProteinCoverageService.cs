@@ -433,8 +433,14 @@ namespace SCPBrowser.Services
             await _peptideGate.WaitAsync();
             try
             {
+                var orionOptions = new Dictionary<string, ImportOptions>(StringComparer.OrdinalIgnoreCase);
+                foreach (string path in parquetPaths)
+                    if (IsOrionResult(path) && File.Exists(path) && !orionOptions.ContainsKey(path))
+                        orionOptions[path] = await OrionOptionsAsync(path, qValueThreshold, proteinQValueThreshold, project);
+                string CurrentKey(string path) =>
+                    orionOptions.TryGetValue(path, out var options) ? ReportKey(path) + ":opts=" + options.ToJson() : ReportKey(path);
                 if (_peptideIndex != null && _peptideIndex.Generation == generation
-                    && _peptideIndex.Key == string.Join("|", parquetPaths.Select(ReportKey)) + thresholds)
+                    && _peptideIndex.Key == string.Join("|", parquetPaths.Select(CurrentKey)) + thresholds)
                     return (_peptideIndex, false);
                 _peptideIndex = null; // the old index goes before the new one is read
 
@@ -471,7 +477,11 @@ namespace SCPBrowser.Services
 
                     index.ReportCount++;
                     reportKeys.Add(IsOrionResult(parquetPath)
-                        ? await ReadOrionRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, project, AddRow)
+                        ? await ReadOrionRowsAsync(parquetPath,
+                            orionOptions.TryGetValue(parquetPath, out var options)
+                                ? options
+                                : await OrionOptionsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, project),
+                            AddRow)
                         : await ReadRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow));
                     if (_afterReportRead != null)
                         await _afterReportRead();
@@ -490,17 +500,20 @@ namespace SCPBrowser.Services
         private static bool IsOrionResult(string path) =>
             string.Equals(Path.GetExtension(path), SearchResultFormat.OrionExtension, StringComparison.OrdinalIgnoreCase);
 
+        private static async Task<ImportOptions> OrionOptionsAsync(string path, double qValueThreshold, double proteinQValueThreshold,
+            string? project) =>
+            (string.IsNullOrEmpty(project) ? null : await new ParquetDataService(project).StoredOrionOptionsAsync(path))
+            ?? new ImportOptions { PrecursorQ = qValueThreshold, ProteinQ = proteinQValueThreshold };
+
         /// <summary>
         /// As <see cref="ReadRowsAsync"/> for an Orion result: the rows its reader counts (<see cref="OrionResultReader.ReadCountedRows"/>,
-        /// with these q settings), those that name a run, a protein group and a peptide, with the precursor amount as the
-        /// intensity (0 when missing, as an unreadable DIA-NN quantity is). Returns the file's key, read before its rows.
+        /// with these options), those that name a run, a protein group and a peptide, with the precursor amount as the
+        /// intensity (0 when missing, as an unreadable DIA-NN quantity is). Returns the file's key and options, read before its rows.
         /// </summary>
-        private static async Task<string> ReadOrionRowsAsync(string path, double qValueThreshold, double proteinQValueThreshold,
-            string? project, Action<string, string, string, double> onRow)
+        private static async Task<string> ReadOrionRowsAsync(string path, ImportOptions options,
+            Action<string, string, string, double> onRow)
         {
-            string key = ReportKey(path);
-            var options = (project == null ? null : await new ParquetDataService(project).StoredOrionOptionsAsync(path))
-                ?? new ImportOptions { PrecursorQ = qValueThreshold, ProteinQ = proteinQValueThreshold };
+            string key = ReportKey(path) + ":opts=" + options.ToJson();
             await Task.Run(() => OrionResultReader.ReadCountedRows(path, options, row =>
             {
                 if (row.Run.Length > 0 && row.ProteinGroup.Length > 0 && row.Peptide.Length > 0)

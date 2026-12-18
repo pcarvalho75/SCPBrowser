@@ -181,6 +181,46 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
     }
 
     /// <summary>
+    /// Every one of the 30 cells against the Orion desk's own run of OrionMS.OrnReader 3.1.0's matrix rules
+    /// (ornreader-3.1.0-reference-counts.txt in the data folder's orion folder): the rows SCPBrowser counts in the run,
+    /// the protein groups that count there (OrnMatrix.IncludesGroupRow) and the protein cells it fills
+    /// (OrnMatrix.ProteinCell); and the 32,343 distinct precursors over the rows the package lists for the matrices.
+    /// </summary>
+    [OrionDataFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    public void EachOfTheThirtyCellsHasTheOrionDesksCountsUnderTheMatrixRules()
+    {
+        string orn = OrionData.PathOf(OrionData.ThirtyCells);
+        var expected = new Dictionary<string, (int Rows, int Groups, int Cells)>(StringComparer.Ordinal);
+        foreach (string line in File.ReadLines(TestData.RequireFile(OrionData.Folder, "ornreader-3.1.0-reference-counts.txt")))
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(line, @"^\s*RUN (\S+): rows (\d+), groups (\d+), protein cells (\d+)");
+            if (match.Success)
+                expected[match.Groups[1].Value] = (int.Parse(match.Groups[2].Value), int.Parse(match.Groups[3].Value), int.Parse(match.Groups[4].Value));
+        }
+
+        var rows = new Dictionary<string, int>(StringComparer.Ordinal);
+        OrionResultReader.ReadCountedRows(orn, null, row => rows[row.Run] = rows.GetValueOrDefault(row.Run) + 1);
+        var data = OrionResultReader.Read(orn);
+        var actual = data.RawFileNames.ToDictionary(run => run,
+            run => (rows.GetValueOrDefault(run), data.ProteinCountPerFile[run], data.ProteinQuantMatrix.Values.Count(cells => cells.ContainsKey(run))),
+            StringComparer.Ordinal);
+        foreach (var (run, counts) in actual.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            output.WriteLine($"{run}: rows {counts.Item1:N0}, groups {counts.Item2:N0}, protein cells {counts.Item3:N0}");
+
+        Assert.Equal(30, expected.Count);
+        Assert.Equal(expected.OrderBy(kv => kv.Key, StringComparer.Ordinal), actual.OrderBy(kv => kv.Key, StringComparer.Ordinal));
+        Assert.Equal((331_929, 61_491), (actual.Values.Sum(c => c.Item1), actual.Values.Sum(c => c.Item3)));
+
+        using var file = OrnFile.Open(orn);
+        var precursors = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in file.ReadRowGroups([OrnColumnCatalog.Precursor.Id], OrnRowMode.Matrix, CancellationToken.None))
+            for (int i = 0; i < group.StoredRowOrdinals.Length; i++)
+                precursors.Add(group.Columns[0].Flat.Text(i) ?? "");
+        Assert.Equal(32_343, precursors.Count);
+    }
+
+    /// <summary>
     /// The 30-cell Parallax result: Identified mode gives PatternLab's 334,292 identifications, 17,582 of them added by
     /// Parallax, and 5,310 protein groups; SCPBrowser counts the Orion desk's 331,929 rows and 4,008 groups (run 14533:
     /// 11,517 rows, 1,973 groups), of which Parallax added 17,458; with "Exclude IDs added by Parallax" stored on the

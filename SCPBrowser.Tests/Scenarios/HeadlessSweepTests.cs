@@ -38,7 +38,7 @@ public class HeadlessSweepTests
         var sweep = Program().GetMethod("Sweep", BindingFlags.Static | BindingFlags.NonPublic)!;
         Func<UmapEngineKind, double, double, int, (float[][], string, string, string)> fitter = (e, md, sp, nn) => fit(e, md, sp, nn);
         Action<string, float[][]> write = writeFit ?? ((path, layout) => File.WriteAllText(path, $"cells,{layout.Length}"));
-        return (int)sweep.Invoke(null, [dir, DimensionReductionSettings.CreateDefaults(), fitter, write, null, null])!;
+        return (int)sweep.Invoke(null, [dir, DimensionReductionSettings.CreateDefaults(), fitter, write, null, null, null])!;
     }
 
     private static readonly float[][] Layout = [[0f, 1f], [1f, 0f]];

@@ -5,6 +5,7 @@ using SCPBrowser.Models;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
 using SCPBrowser.Tests.Load;
+using SCPBrowser.Tests.State;
 
 namespace SCPBrowser.Tests.Orion;
 
@@ -133,5 +134,77 @@ public sealed class ParallaxChoiceTests
         Assert.True(seen.Written);
         var (options, _) = await StoredAsync(project);
         Assert.False(options.ExcludeParallaxAdded);
+    }
+}
+
+/// <summary>
+/// The Parallax choice survives a reopen: an Orion result imported with "Exclude IDs added by Parallax" ticked opens
+/// in the main window with the counts the import wrote, the added identification still left out.
+/// </summary>
+[Collection(TimingLogCollection.Name)] // serial with the other tests that open the main window
+public sealed class ParallaxChoiceReopenTests
+{
+    private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    [Fact]
+    public async Task AnImportWithTheExclusionReopensWithTheCountsAsImported()
+    {
+        string folder = TestData.NewScratchFolder("parallax-reopen");
+        string project = Path.Combine(folder, "project.db");
+        await new ProjectDatabaseService(project).CreateProjectAsync("parallax reopen", "");
+        await new PlateService(project).CreatePlateAsync(new PlateInfo { PlateName = "Plate 1" });
+        SqlitePools.Release(project);
+        string orn = Path.Combine(TestData.NewScratchFolder("parallax-reopen-file"), "cells.orn");
+        OrnFixture.Write(orn);
+
+        // Imported with the box ticked.
+        await Sta.RunAsync(async () =>
+        {
+            var dialog = new ImportParquetDialog(new ParquetDataService(project), new PlateService(project), folder);
+            try
+            {
+                dialog.ShowMessage = (_, _, _, _) => MessageBoxResult.Yes;
+                dialog.PickFasta = () => null;
+                await dialog.Loading;
+                Assert.True(await LoadProject.UntilAsync(() => dialog.SelectedPlate != null), "The dialog did not load its plates.");
+                await (Task)typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)!.Invoke(dialog, [orn])!;
+                var counted = new TaskCompletionSource();
+                typeof(ImportParquetDialog).GetField("_afterParallaxCountsForTest", Private)!
+                    .SetValue(dialog, new Func<Task>(() => { counted.TrySetResult(); return Task.CompletedTask; }));
+                ((CheckBox)dialog.FindName("ExcludeParallaxCheckBox")).IsChecked = true;
+                await counted.Task;
+                foreach (var run in dialog.RawFiles)
+                    run.BiologicalCondition = "A";
+                Assert.True(await (Task<bool>)typeof(ImportParquetDialog).GetMethod("WriteImportAsync", Private)!.Invoke(dialog, [])!);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+        var stored = (await new ParquetDataService(project).GetRawFilesAsync())
+            .ToDictionary(r => r.RawFileName, r => (r.ProteinCount, r.PeptideCount));
+        SqlitePools.Release(project);
+
+        // Closed and opened again in the main window.
+        var (opened, parallax) = await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await LoadProject.OpenAsync(window, project);
+                var data = ProjectWindow.Field<MainControl>(window, "MainControlTab").LoadedData!;
+                return (data.RawFileNames.ToDictionary(run => run, run => (data.ProteinCountPerFile[run], data.PeptideCountPerFile[run])),
+                    data.DescribeParallax());
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+        SqlitePools.Release(project);
+
+        Assert.Equal(stored, opened);
+        Assert.Equal("1 ID added by Parallax (excluded)", parallax);
     }
 }

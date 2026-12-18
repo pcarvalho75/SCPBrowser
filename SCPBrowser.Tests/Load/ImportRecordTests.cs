@@ -67,6 +67,23 @@ public sealed class ImportRecordTests : IDisposable
     }
 
     [Fact]
+    public async Task AProjectWithARowCountDefaultUsesItForAnImport()
+    {
+        var (project, plate) = await ProjectAsync();
+        Execute(project, @"PRAGMA foreign_keys = OFF; DROP TABLE parquet_imports;
+            CREATE TABLE parquet_imports (import_id INTEGER PRIMARY KEY AUTOINCREMENT, plate_id INTEGER NOT NULL,
+                file_name TEXT NOT NULL, file_hash TEXT NOT NULL, import_timestamp TEXT NOT NULL,
+                row_count INTEGER NOT NULL DEFAULT 7, protein_count INTEGER NOT NULL, cell_count INTEGER NOT NULL,
+                column_mapping TEXT NOT NULL, FOREIGN KEY (plate_id) REFERENCES plates(plate_id));");
+        int id = await new ParquetDataService(project).InsertParquetImportAsync(new ParquetImportInfo
+        {
+            PlateId = plate, FileName = "a.parquet", FileHash = "h", ImportTimestamp = DateTime.Now, ColumnMappingJson = "{}",
+        });
+        SqlitePools.Release(project);
+        Assert.Equal("7", Scalar(project, $"SELECT row_count FROM parquet_imports WHERE import_id = {id}"));
+    }
+
+    [Fact]
     public async Task ADeletesPreviewAndTheDeleteTakeTheSameEmptiedImports()
     {
         var (project, plate) = await ProjectAsync();

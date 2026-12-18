@@ -935,13 +935,17 @@ namespace SCPBrowser.Services
         {
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
-            // row_count is read by nothing. Older databases declare it NOT NULL with no default (SQLite cannot add one to
-            // an existing column), so it is written as 0 for them; a new database also has 0 as its default.
-            command.CommandText = @"
+            command.CommandText = "SELECT dflt_value FROM pragma_table_info('parquet_imports') WHERE name = 'row_count'";
+            object? rowCountDefault = await command.ExecuteScalarAsync();
+            bool hasRowCountDefault = rowCountDefault != null && rowCountDefault != DBNull.Value;
+            string rowCountColumn = hasRowCountDefault ? "" : ", row_count";
+            string rowCountValue = hasRowCountDefault ? "" : ", 0";
+            // Older projects declare row_count NOT NULL without a default. Write 0 only there; newer projects use the default.
+            command.CommandText = $@"
                 INSERT INTO parquet_imports
-                (plate_id, file_name, file_hash, import_timestamp, row_count, protein_count, cell_count, column_mapping)
+                (plate_id, file_name, file_hash, import_timestamp{rowCountColumn}, protein_count, cell_count, column_mapping)
                 VALUES
-                (@plateId, @fileName, @fileHash, @timestamp, 0, @proteinCount, @cellCount, @mapping);
+                (@plateId, @fileName, @fileHash, @timestamp{rowCountValue}, @proteinCount, @cellCount, @mapping);
                 SELECT last_insert_rowid();";
             command.Parameters.AddWithValue("@plateId", importInfo.PlateId);
             command.Parameters.AddWithValue("@fileName", importInfo.FileName);

@@ -62,7 +62,7 @@
                   IsEnabled="False"
                   ToolTip="Attach a cellenONE isolation run (cells + images) to a plate that already exists"/>
                 <Separator/>
-                <MenuItem Header="_Parquet File..."
+                <MenuItem Header="Search _Results (Orion or DIA-NN)..."
                   x:Name="ImportParquetMenuItem"
                   Click="ImportParquet_Click"
                   IsEnabled="False"/>
@@ -288,12 +288,13 @@
         Margin="0,0,0,30"/>
 
                                 <!-- Info Text -->
-                                <TextBlock TextWrapping="Wrap"
+                                <TextBlock x:Name="GetStartedText"
+                                   TextWrapping="Wrap"
                                    FontSize="13"
                                    Foreground="#64748b"
                                    TextAlignment="Center"
                                    Margin="0,0,0,0">
-                            <Run Text="Get started by creating a new project or opening an existing one."/>
+                            <Run Text="Get started by creating a new project or opening an existing one. A project takes search results from Orion or DIA-NN."/>
                                 </TextBlock>
                             </StackPanel>
                         </Border>

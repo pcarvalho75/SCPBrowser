@@ -260,10 +260,10 @@ namespace SCPBrowser
                 MessageBox.Show(
                     "This project has no data yet.\n\n" +
                     "To get started:\n" +
-                    "1. Import ▸ Import Plate Metadata...  — register a plate\n" +
+                    "1. Import ▸ Import Plate Metadata... to register a plate\n" +
                     "     (you can attach a cellenONE isolation run here, or later via\n" +
                     "      Import ▸ Import cellenONE Run into Existing Plate...)\n" +
-                    "2. Import ▸ Parquet File...  — select your DIA-NN parquet\n" +
+                    "2. Import ▸ Search Results (Orion or DIA-NN)... to select your search results\n" +
                     "3. Assign each run's plate and biological condition\n" +
                     "4. Click Import",
                     "No Data Available",

@@ -1211,9 +1211,9 @@ namespace SCPBrowser.Services
             // Every attempted cell has a row: one that got no call has a blank predicted label and blank scores.
             foreach (var p in report.PerCell.Concat(report.Unclassified))
             {
-                sb.Append(Csv(p.RunName)).Append(',')
-                  .Append(Csv(p.TrueLabel)).Append(',')
-                  .Append(Csv(p.PredictedLabel)).Append(',')
+                sb.Append(TextEscape.CsvField(p.RunName)).Append(',')
+                  .Append(TextEscape.CsvField(p.TrueLabel)).Append(',')
+                  .Append(TextEscape.CsvField(p.PredictedLabel)).Append(',')
                   .Append(p.Correct ? "1" : "0").Append(',')
                   .Append(p.Repeat.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(p.Fold.ToString(CultureInfo.InvariantCulture)).Append(',')
@@ -1621,10 +1621,5 @@ namespace SCPBrowser.Services
         }
 
         private static string Sanitize(string s) => (s ?? "").Replace(",", "_").Replace("\"", "");
-        private static string Csv(string s)
-        {
-            s ??= "";
-            return s.Contains(",") || s.Contains("\"") ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
-        }
     }
 }

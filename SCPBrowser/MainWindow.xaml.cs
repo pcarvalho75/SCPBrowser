@@ -1,5 +1,4 @@
 ﻿using Microsoft.Win32;
-using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using System;
@@ -1378,10 +1377,6 @@ namespace SCPBrowser
 
         private async Task SeedProjectSettingsAsync(ProjectDatabaseService db)
         {
-            if (await db.GetSettingAsync("GOPValueCutoff") == null)
-                await db.SetSettingAsync("GOPValueCutoff", PersistedNumber.Write(Settings.Default.GOPValueCutoff));
-            if (await db.GetSettingAsync("GOMinimumOverlap") == null)
-                await db.SetSettingAsync("GOMinimumOverlap", PersistedNumber.Write(Settings.Default.GOMinimumOverlap));
             if (await db.GetSettingAsync("ClassificationConfidenceThreshold") == null)
                 await db.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(Settings.Default.ClassificationConfidenceThreshold));
         }
@@ -2925,13 +2920,8 @@ namespace SCPBrowser
                 bool cellTypeAvailable = MainControlTab.IsTranscriptomicDatabaseLoaded();
                 PeptideTicTab.EnableCellTypeClassification(cellTypeAvailable);
 
-                // Pass GO enrichment results to PeptideTicTab
-                var goResults = MainControlTab.GetGoEnrichmentResults();
-                var goColorMap = MainControlTab.GetGoTermColorMap();
                 var currentData = MainControlTab.GetCurrentData();
                 PeptideTicTab.EnableBioConditionClassification(currentData != null && currentData.BiologicalConditionPerFile.Count > 0);
-
-                PeptideTicTab.SetGoEnrichmentResults(goResults, goColorMap);
 
 
 

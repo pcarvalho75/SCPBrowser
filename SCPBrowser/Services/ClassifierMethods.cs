@@ -72,10 +72,12 @@ namespace SCPBrowser.Services
         /// True when the confidence threshold control applies to this result: for every method whose confidence is a
         /// probability (<see cref="ConfidenceThresholdApplies(string)"/>), and for a Profile result read on its reference's
         /// own scale, whose confidence is then the margin percentile of its call, between 0 and 1. A Profile result
-        /// without that scale keeps its raw decision margin, which the control does not measure.
+        /// without that scale keeps its raw decision margin, which the control does not measure. A call with no
+        /// runner-up has no margin, so a percentile stored from the old 0 does not put it on the scale.
         /// </summary>
         public static bool ConfidenceThresholdAppliesTo(CellTypePredictionResult result) =>
-            result != null && (ConfidenceThresholdApplies(result.ScorerMethod) || !double.IsNaN(result.MarginPercentile));
+            result != null && !HasNoMargin(result)
+            && (ConfidenceThresholdApplies(result.ScorerMethod) || !double.IsNaN(result.MarginPercentile));
 
         /// <summary>
         /// False for the Profile method, which applies no prior weights (a prior adjustment of a Profile result was never
@@ -119,7 +121,8 @@ namespace SCPBrowser.Services
             string text = HasNoMargin(result) ? "no decision margin" : "decision margin " + margin.ToString("F3", inv);
             var (call, callScore) = Ranked(result, 0);
             // On the reference's own scale the confidence is the margin's percentile: said as such, before the raw margin.
-            if (!double.IsNaN(result.MarginPercentile))
+            // A call with no runner-up has no margin, so a percentile stored from the old 0 is not shown.
+            if (!HasNoMargin(result) && !double.IsNaN(result.MarginPercentile))
                 text = "margin percentile " + result.MarginPercentile.ToString("F3", inv)
                        + (call == null ? "" : " among the reference cells of " + call) + "; " + text;
             if (call == null) return text;

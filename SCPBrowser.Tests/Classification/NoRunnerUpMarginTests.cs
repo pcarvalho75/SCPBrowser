@@ -48,6 +48,45 @@ public sealed class NoRunnerUpMarginTests
     }
 
     [Fact]
+    public async Task AStoredZeroThatAlsoHasAPercentileShowsNoMargin()
+    {
+        // A reference with its own scale stored the percentile of that 0 beside it. Reopening still shows no margin.
+        var (data, path, _) = await ClassifiedProjectAsync();
+        await ScalarAsync(path,
+            "UPDATE raw_file_cell_type_classifications SET decision_margin = 0, confidence = 0.25, margin_percentile = 0.25");
+
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+        var reopened = await manager.GetOrComputePredictionsAsync(data, path, importId: 1);
+
+        Assert.All(reopened.Values, p =>
+        {
+            Assert.Equal(0.25, p.MarginPercentile);
+            Assert.True(ClassifierMethods.HasNoMargin(p));
+            string hover = ClassifierMethods.DescribeConfidence(p);
+            Assert.StartsWith("no decision margin (", hover);
+            Assert.DoesNotContain("percentile", hover);
+            Assert.False(ClassifierMethods.ConfidenceThresholdAppliesTo(p));
+        });
+
+        string file = Path.Combine(TestData.NewScratchFolder("no-runner-up-percentile"), "diagnostics.tsv");
+        await manager.ExportClassificationDiagnosticsAsync(file, reopened, data, null, path);
+        SqlitePools.Release(path);
+        var lines = File.ReadAllLines(file).Where(l => l.Length > 0).ToList();
+        var header = lines[0].Split('\t');
+        int confidence = Array.IndexOf(header, "Confidence");
+        int margin = Array.IndexOf(header, "DecisionMargin");
+        int percentile = Array.IndexOf(header, "MarginPercentile");
+        Assert.All(lines.Skip(1), line =>
+        {
+            var cells = line.Split('\t');
+            Assert.Equal("", cells[confidence]);
+            Assert.Equal("", cells[margin]);
+            Assert.Equal("", cells[percentile]);
+        });
+    }
+
+    [Fact]
     public void TheConfidenceMapDrawsNoMarginForSuchACall()
     {
         var (data, _) = TestProjects.OwnGenesOnly();

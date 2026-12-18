@@ -1098,9 +1098,10 @@ namespace SCPBrowser
                     // A call with fewer than two scored classes has no runner-up, so no margin was measured: blank.
                     double.IsNaN(result.DecisionMargin) || ClassifierMethods.HasNoMargin(result)
                         ? "" : result.DecisionMargin.ToString("F4", CultureInfo.InvariantCulture),
-                    // The margin's percentile on the reference's own scale (blank without one), and the class the cell
-                    // resembles most, which an outcome label (Unassigned, Undetermined) does not name.
-                    double.IsNaN(result.MarginPercentile) ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),
+                    // The margin's percentile on the reference's own scale (blank without one, and blank when the call
+                    // has no margin), and the class the cell resembles most, which an outcome label does not name.
+                    ClassifierMethods.HasNoMargin(result) || double.IsNaN(result.MarginPercentile)
+                        ? "" : result.MarginPercentile.ToString("F4", CultureInfo.InvariantCulture),
                     // "yes" when the not-in-reference rank flags the cell, whether it is shown marked or as Unassigned.
                     ConfidenceThresholdView.IsMarked(result) ? "yes" : "",
                     ClassifierMethods.BestClass(result).Class ?? "",

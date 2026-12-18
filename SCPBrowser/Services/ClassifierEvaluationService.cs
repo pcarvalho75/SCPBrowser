@@ -255,6 +255,8 @@ namespace SCPBrowser.Services
             public bool TrueClassInReference { get; set; } = true;
             /// <summary>The class left out of the reference this prediction was made with, or null.</summary>
             public string LeftOutClass { get; set; }
+            /// <summary>True for an attempted cell that got no call (no detected gene, or the scorer gave none).</summary>
+            public bool Unclassified { get; set; }
             public bool Correct =>
                 PredictedLabel != null && string.Equals(PredictedLabel, TrueLabel, StringComparison.OrdinalIgnoreCase);
         }
@@ -273,6 +275,10 @@ namespace SCPBrowser.Services
             public int ReferenceCellsPerClass { get; set; }
             public double Accuracy { get; set; }
             public int Evaluated { get; set; }
+            /// <summary>Attempted predictions that got no call; they are not in <see cref="Accuracy"/>.</summary>
+            public int Unclassified { get; set; }
+            /// <summary>Correct predictions over every attempted one, calls or not.</summary>
+            public double AccuracyOverEligible { get; set; }
         }
 
         public sealed class Report
@@ -303,6 +309,20 @@ namespace SCPBrowser.Services
             public double BalancedAccuracy { get; set; }
             public List<ClassMetrics> PerClass { get; set; } = new List<ClassMetrics>();
 
+            // --- Every attempted cell has an outcome ------------------------------------------------------------
+            // A cell that gets no call is recorded here, not dropped: the accuracies above and below count classified
+            // predictions; coverage and the accuracy over every eligible prediction count the attempts as well.
+            /// <summary>Attempted predictions of the primary evaluation that got no call.</summary>
+            public List<CellPrediction> Unclassified { get; set; } = new List<CellPrediction>();
+            /// <summary>Attempted predictions with an in-scope class that got no call (pooled over repeats).</summary>
+            public int UnclassifiedTotal { get; set; }
+            /// <summary>Classified predictions over attempted ones (pooled).</summary>
+            public double Coverage { get; set; } = 1.0;
+            /// <summary>Correct predictions over attempted ones, calls or not (pooled).</summary>
+            public double AccuracyOverEligible { get; set; }
+            public int SinglePassUnclassified { get; set; }
+            public double SinglePassAccuracyOverEligible { get; set; }
+
             // --- Honest uncertainty -------------------------------------------------------------------------
             // A CI must be built on INDEPENDENT units. The 90 cells are independent; the 10 repeats are NOT —
             // they re-score the same 90 cells under different fold shuffles. Taking sd across repeats and
@@ -327,6 +347,10 @@ namespace SCPBrowser.Services
             public double LoocvCiHigh { get; set; }
             /// <summary>Every leave-one-out prediction (Repeat = -1), for per-channel and per-cell analysis.</summary>
             public List<CellPrediction> LoocvPerCell { get; set; } = new List<CellPrediction>();
+            /// <summary>Leave-one-out cells that got no call.</summary>
+            public List<CellPrediction> LoocvUnclassified { get; set; } = new List<CellPrediction>();
+            /// <summary>Correct leave-one-out calls over every attempted cell.</summary>
+            public double? LoocvAccuracyOverEligible { get; set; }
             public List<LearningCurvePoint> LearningCurve { get; set; } = new List<LearningCurvePoint>();
 
             /// <summary>run → fraction of protein-subsets agreeing with that cell's modal call.</summary>
@@ -353,6 +377,8 @@ namespace SCPBrowser.Services
             public double LeaveOnePlateOutCiHigh { get; set; }
             public int PlateCount { get; set; }
             public List<CellPrediction> LeaveOnePlateOutPerCell { get; set; } = new List<CellPrediction>();
+            /// <summary>Leave-one-plate-out cells that got no call.</summary>
+            public List<CellPrediction> LeaveOnePlateOutUnclassified { get; set; } = new List<CellPrediction>();
 
             /// <summary>Why leave-one-plate-out was not run although plates were given; null otherwise.</summary>
             public string LeaveOnePlateOutNote { get; set; }
@@ -436,7 +462,8 @@ namespace SCPBrowser.Services
                     draws.Add(DrawReference(byClass, perClass, new Random(options.Seed * 31 + perClass * 7 + rep)));
                 progress?.Report($"{draws.Count} reference draws ({perClass} cells per class)...");
                 allPredictions = Merge(report, InParallel(draws.Count, rep =>
-                    ScoreCells(cache, draws[rep].train, draws[rep].test, labelMap, rep, 0, options.MinPercentExpressing, options)));
+                    ScoreCells(cache, draws[rep].train, draws[rep].test, labelMap, rep, 0, options.MinPercentExpressing, options)),
+                    report.Unclassified);
             }
             else
             {
@@ -458,7 +485,8 @@ namespace SCPBrowser.Services
                 }
                 progress?.Report($"Cross-validation: {options.Repeats} repeats x {options.Folds} folds...");
                 allPredictions = Merge(report, InParallel(jobs.Count, i =>
-                    ScoreCells(cache, jobs[i].train, jobs[i].test, labelMap, jobs[i].rep, jobs[i].fold, options.MinPercentExpressing, options)));
+                    ScoreCells(cache, jobs[i].train, jobs[i].test, labelMap, jobs[i].rep, jobs[i].fold, options.MinPercentExpressing, options)),
+                    report.Unclassified);
             }
 
             report.PerCell = allPredictions;
@@ -481,11 +509,13 @@ namespace SCPBrowser.Services
                                            .ToDictionary(kv => kv.Key, kv => kv.Value);
                     return ScoreCells(cache, trainMap, testRuns, labelMap, -1, -1, options.MinPercentExpressing, options);
                 });
-                report.LoocvPerCell.AddRange(Merge(report, results));
+                report.LoocvPerCell.AddRange(Merge(report, results, report.LoocvUnclassified));
                 int correct = report.LoocvPerCell.Count(p => p.Correct), n = report.LoocvPerCell.Count;
                 report.LoocvCorrect = correct;
                 report.LoocvTotal = n;
                 report.LoocvAccuracy = n > 0 ? (double)correct / n : (double?)null;
+                int attempted = n + report.LoocvUnclassified.Count;
+                report.LoocvAccuracyOverEligible = attempted > 0 ? (double)correct / attempted : (double?)null;
                 if (n > 0)
                 {
                     var (lo, hi) = WilsonInterval(correct, n);
@@ -522,13 +552,16 @@ namespace SCPBrowser.Services
                     continue;
                 }
                 var ofSize = Enumerable.Range(0, curveJobs.Count).Where(i => curveJobs[i].k == k).Select(i => curveResults[i]).ToList();
-                var preds = Merge(report, ofSize);
+                var noCall = new List<CellPrediction>();
+                var preds = Merge(report, ofSize, noCall);
                 int correct = preds.Count(p => p.Correct), total = preds.Count;
                 report.LearningCurve.Add(new LearningCurvePoint
                 {
                     ReferenceCellsPerClass = k,
                     Accuracy = total > 0 ? (double)correct / total : 0,
                     Evaluated = total,
+                    Unclassified = noCall.Count,
+                    AccuracyOverEligible = total + noCall.Count > 0 ? (double)correct / (total + noCall.Count) : 0,
                 });
             }
 
@@ -622,8 +655,8 @@ namespace SCPBrowser.Services
             return parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count == 0 ? null : TranscriptomicDatabase.FromParsed(parsed);
         }
 
-        /// <summary>What scoring one fold gave: its predictions and its warning, if any.</summary>
-        private sealed record FoldResult(List<CellPrediction> Predictions, string Warning);
+        /// <summary>What scoring one fold gave: its predictions, its warning, if any, and the attempted cells that got no call.</summary>
+        private sealed record FoldResult(List<CellPrediction> Predictions, string Warning, List<CellPrediction> Unclassified = null);
 
         /// <summary>Runs <paramref name="count"/> independent jobs on all processors; the results keep the job order.</summary>
         /// <summary>
@@ -665,7 +698,7 @@ namespace SCPBrowser.Services
                 var train = labelMap.Where(kv => !test.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
                 return ScoreCells(cache, train, test, labelMap, -3, i, options.MinPercentExpressing, options);
             });
-            report.LeaveOnePlateOutPerCell.AddRange(Merge(report, results));
+            report.LeaveOnePlateOutPerCell.AddRange(Merge(report, results, report.LeaveOnePlateOutUnclassified));
             int correct = report.LeaveOnePlateOutPerCell.Count(p => p.Correct), n = report.LeaveOnePlateOutPerCell.Count;
             report.LeaveOnePlateOutCorrect = correct;
             report.LeaveOnePlateOutTotal = n;
@@ -683,13 +716,17 @@ namespace SCPBrowser.Services
             return results;
         }
 
-        /// <summary>Adds the folds' warnings to the report in job order and returns their predictions.</summary>
-        private static List<CellPrediction> Merge(Report report, IEnumerable<FoldResult> results)
+        /// <summary>
+        /// Adds the folds' warnings to the report in job order and returns their predictions; their cells that got no
+        /// call go to <paramref name="unclassified"/>, so every attempted cell has an outcome.
+        /// </summary>
+        private static List<CellPrediction> Merge(Report report, IEnumerable<FoldResult> results, List<CellPrediction> unclassified = null)
         {
             var all = new List<CellPrediction>();
             foreach (var r in results)
             {
                 all.AddRange(r.Predictions);
+                if (unclassified != null && r.Unclassified != null) unclassified.AddRange(r.Unclassified);
                 if (r.Warning != null) report.Warnings.Add(r.Warning);
             }
             return all;
@@ -734,6 +771,19 @@ namespace SCPBrowser.Services
             bool useProfile = optionsForCalibration?.UseProfileMethod == true && candidate == CandidateScorer.None;
             bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None && !useProfile;
             var results = new List<CellPrediction>();
+            var noCall = new List<CellPrediction>();
+            // An attempted cell that gets no call is recorded, not dropped.
+            CellPrediction NoCall(string run, int detectedGenes) => new CellPrediction
+            {
+                RunName = run,
+                TrueLabel = labelMap.TryGetValue(run, out var truth) ? truth : "",
+                Repeat = repeat,
+                Fold = fold,
+                Confidence = double.NaN,
+                TopScore = double.NaN,
+                DetectedGenes = detectedGenes,
+                Unclassified = true,
+            };
             var db = BuildReference(cache, trainMap);
             if (db == null)
                 return new FoldResult(results, $"Fold {fold} (repeat {repeat}) produced an empty reference and was skipped.");
@@ -764,7 +814,7 @@ namespace SCPBrowser.Services
                                           CutRandom(optionsForCalibration.Seed, repeat, run));
                 // A cell with more detected genes than the reference holds is scored like any other: the Standard
                 // scorer counts only the detected genes the reference holds in its hypergeometric test.
-                if (abundances.Count == 0) continue;
+                if (abundances.Count == 0) { noCall.Add(NoCall(run, 0)); continue; }
 
                 CellPrediction cp;
 
@@ -798,7 +848,7 @@ namespace SCPBrowser.Services
                 {
                     // Exactly what the app's Profile method calls, with no key markers, exclusions or priors.
                     var pr = profile.PredictCellType(abundances, null, null, null);
-                    if (pr?.TopCellType == null) continue;
+                    if (pr?.TopCellType == null) { noCall.Add(NoCall(run, abundances.Count)); continue; }
                     cp = new CellPrediction
                     {
                         RunName = run,
@@ -819,7 +869,7 @@ namespace SCPBrowser.Services
                 else if (useQuant)
                 {
                     var qr = quant.Score(abundances);
-                    if (qr?.TopClass == null) continue;
+                    if (qr?.TopClass == null) { noCall.Add(NoCall(run, abundances.Count)); continue; }
                     cp = new CellPrediction
                     {
                         RunName = run,
@@ -836,7 +886,7 @@ namespace SCPBrowser.Services
                 else
                 {
                     var prediction = predictor.PredictCellType(abundances);
-                    if (prediction?.TopCellType == null) continue;
+                    if (prediction?.TopCellType == null) { noCall.Add(NoCall(run, abundances.Count)); continue; }
 
                     cp = new CellPrediction
                     {
@@ -863,7 +913,7 @@ namespace SCPBrowser.Services
                 results.Add(cp);
             }
 
-            return new FoldResult(results, null);
+            return new FoldResult(results, null, noCall);
         }
 
         /// <summary>
@@ -895,12 +945,12 @@ namespace SCPBrowser.Services
             var results = InParallel(jobs.Count, i =>
                 ScoreCells(cache, jobs[i].train, jobs[i].test, labelMap, jobs[i].ci, -1, options.MinPercentExpressing, options));
             for (int i = 0; i < jobs.Count; i++)
-                foreach (var p in results[i].Predictions)
+                foreach (var p in results[i].Predictions.Concat(results[i].Unclassified ?? new List<CellPrediction>()))
                 {
                     p.TrueClassInReference = jobs[i].known;
                     p.LeftOutClass = jobs[i].left;
                 }
-            return Merge(report, results);
+            return Merge(report, results, report.Unclassified);
         }
 
         /// <summary>Per class left out: what its cells were called and how well known cells stand apart from them.</summary>
@@ -989,6 +1039,13 @@ namespace SCPBrowser.Services
             }
             report.Confusion = cm;
             report.Accuracy = all.Count > 0 ? (double)all.Count(p => p.Correct) / all.Count : 0;
+            // Coverage and the accuracy over every eligible prediction count the attempts that got no call as well.
+            var noCall = report.Unclassified.Where(p => p.TrueClassInReference).ToList();
+            report.UnclassifiedTotal = noCall.Count;
+            int attempted = all.Count + noCall.Count;
+            report.Coverage = attempted > 0 ? (double)all.Count / attempted : 1.0;
+            report.AccuracyOverEligible = attempted > 0 ? (double)all.Count(p => p.Correct) / attempted : 0;
+            report.SinglePassUnclassified = noCall.Count(p => p.Repeat == 0);
 
             // Wilson score interval on ONE pass = one vote per cell, so n is the number of independent cells.
             var single = all.Where(p => p.Repeat == 0).ToList();
@@ -997,6 +1054,7 @@ namespace SCPBrowser.Services
             if (report.SinglePassTotal > 0)
             {
                 report.SinglePassAccuracy = (double)report.SinglePassCorrect / report.SinglePassTotal;
+                report.SinglePassAccuracyOverEligible = (double)report.SinglePassCorrect / (report.SinglePassTotal + report.SinglePassUnclassified);
                 var (lo, hi) = WilsonInterval(report.SinglePassCorrect, report.SinglePassTotal);
                 report.SinglePassCiLow = lo;
                 report.SinglePassCiHigh = hi;
@@ -1150,7 +1208,8 @@ namespace SCPBrowser.Services
             foreach (var l in labels) sb.Append(",score_").Append(Sanitize(l));
             sb.AppendLine();
 
-            foreach (var p in report.PerCell)
+            // Every attempted cell has a row: one that got no call has a blank predicted label and blank scores.
+            foreach (var p in report.PerCell.Concat(report.Unclassified))
             {
                 sb.Append(Csv(p.RunName)).Append(',')
                   .Append(Csv(p.TrueLabel)).Append(',')
@@ -1158,7 +1217,7 @@ namespace SCPBrowser.Services
                   .Append(p.Correct ? "1" : "0").Append(',')
                   .Append(p.Repeat.ToString(CultureInfo.InvariantCulture)).Append(',')
                   .Append(p.Fold.ToString(CultureInfo.InvariantCulture)).Append(',')
-                  .Append(margin && double.IsNaN(p.Confidence) ? "" : p.Confidence.ToString("R", CultureInfo.InvariantCulture)).Append(',');
+                  .Append((margin || p.Unclassified) && double.IsNaN(p.Confidence) ? "" : p.Confidence.ToString("R", CultureInfo.InvariantCulture)).Append(',');
                 if (margin)
                     sb.Append(double.IsNaN(p.TopScore) ? "" : p.TopScore.ToString("R", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(p.DetectedGenes.ToString(CultureInfo.InvariantCulture)).Append(',')
@@ -1188,20 +1247,39 @@ namespace SCPBrowser.Services
             sb.AppendLine($"Cells in scope  : {r.TotalCells}   evaluated: {r.EvaluatedCells}   predictions: {r.PredictionsTotal}");
             sb.AppendLine($"Classes         : {r.Labels.Count} ({string.Join(", ", r.Labels)})");
             if (r.EvaluatedCells < r.TotalCells)
-                sb.AppendLine($"  !! {r.TotalCells - r.EvaluatedCells} cell(s) produced no prediction and are EXCLUDED from every metric below.");
+                sb.AppendLine($"  !! {r.TotalCells - r.EvaluatedCells} cell(s) produced no prediction; the accuracies among classified predictions leave them out, coverage and the accuracies over eligible predictions count them.");
             sb.AppendLine();
 
-            sb.AppendLine($"Accuracy (pooled over {r.RepeatAccuracies.Count} repeats) : {r.Accuracy:P2}   [{r.PredictionsTotal} predictions]");
+            if (r.UnclassifiedTotal > 0)
+            {
+                // Some attempted predictions got no call: coverage, accuracy among classified and accuracy over every
+                // eligible prediction are three different numbers, so each is printed.
+                int attempted = r.PredictionsTotal + r.UnclassifiedTotal;
+                sb.AppendLine($"Coverage                             : {r.Coverage:P2}   [{r.PredictionsTotal} of {attempted} attempted predictions got a call; {r.UnclassifiedTotal} got none]");
+                sb.AppendLine($"Accuracy over every eligible prediction : {r.AccuracyOverEligible:P2}");
+                sb.AppendLine($"Accuracy among classified (pooled over {r.RepeatAccuracies.Count} repeats) : {r.Accuracy:P2}   [{r.PredictionsTotal} predictions]");
+            }
+            else
+                sb.AppendLine($"Accuracy (pooled over {r.RepeatAccuracies.Count} repeats) : {r.Accuracy:P2}   [{r.PredictionsTotal} predictions]");
             sb.AppendLine($"Balanced accuracy                    : {r.BalancedAccuracy:P2}");
             sb.AppendLine();
             sb.AppendLine("Uncertainty (binomial on independent cells — NOT on repeats):");
             sb.AppendLine($"  single CV pass : {r.SinglePassAccuracy:P2}  ({r.SinglePassCorrect}/{r.SinglePassTotal})  Wilson 95% CI [{r.SinglePassCiLow:P1}, {r.SinglePassCiHigh:P1}]");
+            if (r.SinglePassUnclassified > 0)
+                sb.AppendLine($"                   over every eligible cell: {r.SinglePassAccuracyOverEligible:P2}  ({r.SinglePassCorrect}/{r.SinglePassTotal + r.SinglePassUnclassified}; {r.SinglePassUnclassified} got no call)");
             if (r.LoocvAccuracy.HasValue)
                 sb.AppendLine($"  LOOCV          : {r.LoocvAccuracy.Value:P2}  ({r.LoocvCorrect}/{r.LoocvTotal})  Wilson 95% CI [{r.LoocvCiLow:P1}, {r.LoocvCiHigh:P1}]");
+            if (r.LoocvUnclassified.Count > 0)
+                sb.AppendLine($"                   over every eligible cell: {r.LoocvAccuracyOverEligible:P2}  ({r.LoocvCorrect}/{r.LoocvTotal + r.LoocvUnclassified.Count}; {r.LoocvUnclassified.Count} got no call)");
             if (r.LeaveOnePlateOutAccuracy.HasValue)
             {
                 sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutAccuracy.Value:P2}  ({r.LeaveOnePlateOutCorrect}/{r.LeaveOnePlateOutTotal})  Wilson 95% CI [{r.LeaveOnePlateOutCiLow:P1}, {r.LeaveOnePlateOutCiHigh:P1}]");
                 sb.AppendLine($"                   (reference from the other {r.PlateCount - 1} of {r.PlateCount} plates only; the lines above draw it from every plate, the scored cell's own included)");
+                if (r.LeaveOnePlateOutUnclassified.Count > 0)
+                {
+                    int eligible = r.LeaveOnePlateOutTotal + r.LeaveOnePlateOutUnclassified.Count;
+                    sb.AppendLine($"                   over every eligible cell: {(double)r.LeaveOnePlateOutCorrect / eligible:P2}  ({r.LeaveOnePlateOutCorrect}/{eligible}; {r.LeaveOnePlateOutUnclassified.Count} got no call)");
+                }
             }
             else if (r.LeaveOnePlateOutNote != null)
                 sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutNote}");
@@ -1232,7 +1310,8 @@ namespace SCPBrowser.Services
             {
                 sb.AppendLine("Learning curve (reference cells/class -> accuracy):");
                 foreach (var p in r.LearningCurve)
-                    sb.AppendLine($"  k={p.ReferenceCellsPerClass,-3} {p.Accuracy,7:P1}   ({p.Evaluated} predictions)");
+                    sb.AppendLine($"  k={p.ReferenceCellsPerClass,-3} {p.Accuracy,7:P1}   ({p.Evaluated} predictions" +
+                                  (p.Unclassified > 0 ? $"; {p.Unclassified} got no call, {p.AccuracyOverEligible:P1} over every cell)" : ")"));
                 sb.AppendLine();
             }
 

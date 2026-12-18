@@ -463,36 +463,10 @@ namespace SCPBrowser
                 // Find and load ALL imported parquet files
                 LoadingOverlay.SetProgress("Finding associated data...");
 
-                List<string> parquetPaths = new List<string>();
-                int expectedImportCount = allImportedFiles?.Count ?? 0;
-
-                if (expectedImportCount > 0)
-                {
-                    string projectDirectory = Path.GetDirectoryName(_currentProjectPath);
-                    var resolved = await ResolveImportPathsAsync(allImportedFiles, projectDirectory);
-                    parquetPaths = resolved.Paths;
-
-                    // Don't leave the wait screen up underneath a modal the user has to answer.
-                    if (resolved.Missing.Count > 0)
-                        LoadingOverlay.Hide();
-
-                    ReportMissingImports(resolved.Missing, expectedImportCount, parquetPaths.Count);
-
-                    if (resolved.Missing.Count > 0)
-                    {
-                        LoadingOverlay.SetMessage("Opening Project");
-                        LoadingOverlay.Show();
-                    }
-
-                    LoadingOverlay.SetProgress(parquetPaths.Count > 0
-                        ? $"Loading data from {parquetPaths.Count} file(s)..."
-                        : "No data files could be loaded.");
-                }
-                else
-                {
-                    ReportMissingImports(null, 0, 0);
-                    LoadingOverlay.SetProgress("No data imported yet. Please import a Parquet file.");
-                }
+                var (parquetPaths, expectedImportCount) = await ResolveAndReportImportsAsync("Opening Project", allImportedFiles);
+                LoadingOverlay.SetProgress(expectedImportCount == 0 ? "No data imported yet. Please import a Parquet file."
+                    : parquetPaths.Count > 0 ? $"Loading data from {parquetPaths.Count} file(s)..."
+                    : "No data files could be loaded.");
 
                 // Load data into MainControlTab
                 // This will trigger the DataLoaded event which populates other tabs
@@ -576,7 +550,7 @@ namespace SCPBrowser
         /// imports folder, and reports which of them are not on disk. Only the pure filename component is
         /// used so a stored absolute path or ".." segment cannot escape the imports folder.
         /// </summary>
-        private static async Task<(List<string> Paths, List<string> Missing)> ResolveImportPathsAsync(
+        private async Task<(List<string> Paths, List<string> Missing)> ResolveImportPathsAsync(
             List<string> importedFileNames, string projectDirectory)
         {
             var paths = new List<string>();
@@ -596,13 +570,96 @@ namespace SCPBrowser
                 }
 
                 string importPath = Path.Combine(projectDirectory, "imports", safeName);
-                if (await Task.Run(() => File.Exists(importPath)))
+                if (await _importFileExistsAsync(importPath))
                     paths.Add(importPath);
                 else
                     missing.Add(safeName);
             }
 
             return (paths, missing);
+        }
+
+        // A test can hold a file lookup while the window opens another project.
+        private Func<string, Task<bool>> _importFileExistsAsync = path => Task.Run(() => File.Exists(path));
+
+        /// <summary>
+        /// The one way every route that reads the project's imports finds them: the project open, the reload, the refresh
+        /// after an import, and the coverage panel. It resolves the imports the database lists (<paramref name="recorded"/>
+        /// when the caller has already read them) to files under the project's imports folder and, unless
+        /// <paramref name="report"/> is false, reports those not on disk (<see cref="ReportMissingImports"/>), with the
+        /// wait screen taken down while the user answers and put back under <paramref name="overlayTitle"/>.
+        /// Returns the files found and how many the project lists.
+        /// </summary>
+        private async Task<(List<string> Paths, int Expected)> ResolveAndReportImportsAsync(string overlayTitle,
+            List<string>? recorded = null, bool report = true, bool clearNoteIfNoImports = true)
+        {
+            recorded ??= await _parquetService.GetAllImportedParquetFilesAsync();
+            int expected = recorded?.Count ?? 0;
+            if (expected == 0)
+            {
+                if (report && clearNoteIfNoImports)
+                    ReportMissingImports(null, 0, 0);
+                return (new List<string>(), 0);
+            }
+
+            var resolved = await ResolveImportPathsAsync(recorded, Path.GetDirectoryName(_currentProjectPath));
+            if (report)
+            {
+                // Don't leave the wait screen up underneath a modal the user has to answer.
+                if (resolved.Missing.Count > 0)
+                    LoadingOverlay.Hide();
+                ReportMissingImports(resolved.Missing, expected, resolved.Paths.Count);
+                if (resolved.Missing.Count > 0)
+                {
+                    LoadingOverlay.SetMessage(overlayTitle);
+                    LoadingOverlay.Show();
+                }
+            }
+            return (resolved.Paths, expected);
+        }
+
+        /// <summary>
+        /// After an import (a report or a gene matrix) has been written: reads the plates and every import of the project
+        /// again and loads them, through <see cref="ResolveAndReportImportsAsync"/>. A failure is shown, never thrown: the
+        /// import itself is already stored.
+        /// </summary>
+        private async Task RefreshAfterImportAsync()
+        {
+            try
+            {
+                LoadingOverlay.SetMessage("Refreshing Data");
+                LoadingOverlay.SetProgress("Reloading plates...");
+                LoadingOverlay.Show();
+
+                await PlateFilterControl.LoadPlatesAsync(_currentProjectPath);
+                PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
+                MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
+
+                // Same rule as project open: a shortened list must never pass for the whole project.
+                var (paths, expected) = await ResolveAndReportImportsAsync("Refreshing Data", clearNoteIfNoImports: false);
+                if (expected > 0)
+                {
+                    if (paths.Count > 0)
+                    {
+                        LoadingOverlay.SetProgress($"Loading {paths.Count} import(s)...");
+                        ThrowIfLoadFailed(await LoadProjectDataAsync(paths));
+                    }
+                    else
+                        ShowNoProjectData();   // no data file is on disk: nothing of the earlier load stays on screen
+                }
+
+                LoadingOverlay.Hide();
+                await UpdatePipelineStatusAsync();
+            }
+            catch (Exception ex)
+            {
+                LoadingOverlay.Hide();
+                MessageBox.Show(
+                    $"Data imported but error refreshing display:\n\n{ex.Message}\n\nTry closing and reopening the project.",
+                    "Refresh Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
         }
 
         /// <summary>
@@ -1149,15 +1206,25 @@ namespace SCPBrowser
             }
         }
 
+        private long _coverageRequest;
+
         /// <summary>
         /// Initializes the protein coverage panel with FASTA path, parquet paths, and annotations.
         /// </summary>
         private async Task InitializeProteinCoverageAsync()
         {
+            var session = _session;
+            if (session == null)
+                return;
+
+            // A background file check can finish after another coverage request or project open.
+            long request = ++_coverageRequest;
+            bool StillCurrent() => request == _coverageRequest && IsCurrent(session);
             try
             {
-                // Get FASTA path from project settings
-                string fastaPath = await _projectDatabaseService.GetSettingAsync("fasta_path", "");
+                string fastaPath = await session.Database.GetSettingAsync("fasta_path", "");
+                if (!StillCurrent())
+                    return;
 
                 if (string.IsNullOrEmpty(fastaPath) || !System.IO.File.Exists(fastaPath))
                 {
@@ -1173,36 +1240,24 @@ namespace SCPBrowser
                 // A previous project (or a previous state of this one) may have left the no-FASTA notice up.
                 SetProteinCoveragePlaceholder("Select a protein and click Load to view sequence coverage.");
 
-                // Build parquet paths
-                var allImportedFiles = await _parquetService.GetAllImportedParquetFilesAsync();
-                var parquetPaths = new List<string>();
-                string projectDirectory = Path.GetDirectoryName(_currentProjectPath);
+                // Coverage uses the same path rules as the load and leaves missing-file reporting to the load.
+                var (parquetPaths, _) = await ResolveAndReportImportsAsync("", report: false);
+                if (!StillCurrent())
+                    return;
 
-                if (allImportedFiles != null)
-                {
-                    foreach (var fileName in allImportedFiles)
-                    {
-                        string safeName = Path.GetFileName(fileName ?? string.Empty);
-                        if (string.IsNullOrEmpty(safeName)) continue;
-                        string path = Path.Combine(projectDirectory, "imports", safeName);
-                        if (System.IO.File.Exists(path))
-                            parquetPaths.Add(path);
-                    }
-                }
-
-                // Get annotations from ProteinMatrixTab
-                var fastaService = new FastaParserService(_currentProjectPath);
+                var fastaService = new FastaParserService(session.ProjectPath);
                 var annotations = await fastaService.GetAllAnnotationsAsync();
 
-                // Initialize the coverage panel
-                PeptideTicTab.InitializeProteinCoverage(fastaPath, parquetPaths, annotations);
+                if (StillCurrent())
+                    PeptideTicTab.InitializeProteinCoverage(fastaPath, parquetPaths, annotations);
 
 
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[InitializeProteinCoverageAsync] {ex}");
-                SetProteinCoveragePlaceholder("Protein coverage could not be initialised:\n" + ex.Message);
+                if (StillCurrent())
+                    SetProteinCoveragePlaceholder("Protein coverage could not be initialised:\n" + ex.Message);
             }
         }
 
@@ -1723,58 +1778,8 @@ namespace SCPBrowser
 
             if (dialog.ShowDialog() == true)
             {
-                // Refresh UI after successful import
-                try
-                {
-                    LoadingOverlay.SetMessage("Refreshing Data");
-                    LoadingOverlay.SetProgress("Reloading plates...");
-                    LoadingOverlay.Show();
-
-                    // Refresh plate filter
-                    await PlateFilterControl.LoadPlatesAsync(_currentProjectPath);
-                    PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
-                    MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
-
-                    // Get ALL imported parquet files and reload data
-                    var allImportedFiles = await _parquetService.GetAllImportedParquetFilesAsync();
-                    int expectedImportCount = allImportedFiles?.Count ?? 0;
-                    if (expectedImportCount > 0)
-                    {
-                        var resolved = await ResolveImportPathsAsync(allImportedFiles, projectDirectory);
-
-                        // Same rule as project open: a shortened list must never pass for the whole project.
-                        if (resolved.Missing.Count > 0)
-                            LoadingOverlay.Hide();
-
-                        ReportMissingImports(resolved.Missing, expectedImportCount, resolved.Paths.Count);
-
-                        if (resolved.Missing.Count > 0)
-                        {
-                            LoadingOverlay.SetMessage("Refreshing Data");
-                            LoadingOverlay.Show();
-                        }
-
-                        if (resolved.Paths.Count > 0)
-                        {
-                            LoadingOverlay.SetProgress($"Loading {resolved.Paths.Count} parquet file(s)...");
-                            ThrowIfLoadFailed(await LoadProjectDataAsync(resolved.Paths));
-                        }
-                        else
-                            ShowNoProjectData();   // no data file is on disk: nothing of the earlier load stays on screen
-                    }
-
-                    LoadingOverlay.Hide();
-                    await UpdatePipelineStatusAsync();
-                }
-                catch (Exception ex)
-                {
-                    LoadingOverlay.Hide();
-                    MessageBox.Show(
-                        $"Data imported but error refreshing display:\n\n{ex.Message}\n\nTry closing and reopening the project.",
-                        "Refresh Error",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-                }
+                // The plates and every import read again and loaded (a failure is shown, not thrown).
+                await RefreshAfterImportAsync();
             }
         }
 
@@ -1981,56 +1986,8 @@ namespace SCPBrowser
 
             if (dialog.ShowDialog() == true)
             {
-                // Reuse the exact parquet post-import refresh path (the reload glob is format-agnostic).
-                try
-                {
-                    LoadingOverlay.SetMessage("Refreshing Data");
-                    LoadingOverlay.SetProgress("Reloading plates...");
-                    LoadingOverlay.Show();
-
-                    await PlateFilterControl.LoadPlatesAsync(_currentProjectPath);
-                    PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
-                    MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
-
-                    var allImportedFiles = await _parquetService.GetAllImportedParquetFilesAsync();
-                    int expectedImportCount = allImportedFiles?.Count ?? 0;
-                    if (expectedImportCount > 0)
-                    {
-                        var resolved = await ResolveImportPathsAsync(allImportedFiles, projectDirectory);
-
-                        // Same rule as project open: a shortened list must never pass for the whole project.
-                        if (resolved.Missing.Count > 0)
-                            LoadingOverlay.Hide();
-
-                        ReportMissingImports(resolved.Missing, expectedImportCount, resolved.Paths.Count);
-
-                        if (resolved.Missing.Count > 0)
-                        {
-                            LoadingOverlay.SetMessage("Refreshing Data");
-                            LoadingOverlay.Show();
-                        }
-
-                        if (resolved.Paths.Count > 0)
-                        {
-                            LoadingOverlay.SetProgress($"Loading {resolved.Paths.Count} import(s)...");
-                            ThrowIfLoadFailed(await LoadProjectDataAsync(resolved.Paths));
-                        }
-                        else
-                            ShowNoProjectData();   // no data file is on disk: nothing of the earlier load stays on screen
-                    }
-
-                    LoadingOverlay.Hide();
-                    await UpdatePipelineStatusAsync();
-                }
-                catch (Exception ex)
-                {
-                    LoadingOverlay.Hide();
-                    MessageBox.Show(
-                        $"Data imported but error refreshing display:\n\n{ex.Message}\n\nTry closing and reopening the project.",
-                        "Refresh Error",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-                }
+                // The same refresh as after a report import (it reads every import, whatever its format).
+                await RefreshAfterImportAsync();
             }
         }
 
@@ -3795,33 +3752,10 @@ namespace SCPBrowser
                     await _dataFilterService.LoadStoredExclusionsAsync(_projectDatabaseService);
                 }
 
-                // 2. Resolve the surviving parquet imports back to disk paths. Imports the database lists but
-                //    that are not on disk are reported, never silently dropped - the reload would otherwise
-                //    quietly shrink the dataset behind every count and figure on screen.
-                var allImportedFiles = await _parquetService.GetAllImportedParquetFilesAsync();
-                var parquetPaths = new List<string>();
-                int expectedImportCount = allImportedFiles?.Count ?? 0;
-                if (expectedImportCount > 0)
-                {
-                    string projectDirectory = Path.GetDirectoryName(_currentProjectPath);
-                    var resolved = await ResolveImportPathsAsync(allImportedFiles, projectDirectory);
-                    parquetPaths = resolved.Paths;
-
-                    if (resolved.Missing.Count > 0)
-                        LoadingOverlay.Hide();
-
-                    ReportMissingImports(resolved.Missing, expectedImportCount, parquetPaths.Count);
-
-                    if (resolved.Missing.Count > 0)
-                    {
-                        LoadingOverlay.SetMessage("Reloading Project Data");
-                        LoadingOverlay.Show();
-                    }
-                }
-                else
-                {
-                    ReportMissingImports(null, 0, 0);
-                }
+                // 2. Resolve the surviving imports back to disk paths. Imports the database lists but that are not
+                //    on disk are reported, never silently dropped - the reload would otherwise quietly shrink the
+                //    dataset behind every count and figure on screen.
+                var (parquetPaths, expectedImportCount) = await ResolveAndReportImportsAsync("Reloading Project Data");
 
                 // 3. Push refreshed data through MainControlTab; its existing DataLoaded
                 //    event chain refreshes ScatterPlot, PeptideTic, ProteinMatrix, etc.

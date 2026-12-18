@@ -1,30 +1,67 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SCPBrowser.Services
 {
+    /// <summary>A UniProt lookup that failed (the network, the service or its answer), as opposed to a protein UniProt does not have.</summary>
+    public sealed class UniProtLookupException : Exception
+    {
+        public UniProtLookupException(string message, Exception inner = null) : base(message, inner) { }
+    }
+
+    /// <summary>
+    /// What a batch lookup found: the entries by the id asked for, the ids UniProt has no entry for, and the ids whose
+    /// lookup failed, with the reason.
+    /// </summary>
+    public sealed class UniProtBatchResult
+    {
+        public Dictionary<string, UniProtEntry> Found { get; } = new();
+        public List<string> NotFound { get; } = new();
+        public Dictionary<string, string> Failed { get; } = new();
+
+        /// <summary>One plain line on the outcome, for a status bar.</summary>
+        public string Describe()
+        {
+            string text = $"Loaded info for {Found.Count} protein{(Found.Count == 1 ? "" : "s")}";
+            if (NotFound.Count > 0)
+                text += $"; {NotFound.Count} not in UniProt";
+            if (Failed.Count > 0)
+                text += $"; {Failed.Count} could not be fetched ({Failed.Values.First()})";
+            return text;
+        }
+    }
+
     /// <summary>
     /// Service for fetching protein information from UniProt REST API.
     /// Results are cached to avoid repeated network calls.
     /// </summary>
     public class UniProtService
     {
-        private static readonly HttpClient _httpClient = new HttpClient();
+        private static readonly HttpClient SharedClient = NewClient(null);
+        private readonly HttpClient _httpClient;
         private readonly ConcurrentDictionary<string, UniProtEntry> _cache = new();
 
         private const string UniProtApiBase = "https://rest.uniprot.org/uniprotkb/";
         private const string UniProtWebBase = "https://www.uniprot.org/uniprotkb/";
 
-        static UniProtService()
+        public UniProtService() => _httpClient = SharedClient;
+
+        /// <summary>A service that sends its requests through <paramref name="handler"/> (a test's stand-in for the network).</summary>
+        public UniProtService(HttpMessageHandler handler) => _httpClient = NewClient(handler);
+
+        private static HttpClient NewClient(HttpMessageHandler handler)
         {
-            _httpClient.DefaultRequestHeaders.Add("Accept", "application/json");
-            _httpClient.DefaultRequestHeaders.Add("User-Agent", "SCPBrowser/1.0 (Proteomics Analysis Tool)");
-            _httpClient.Timeout = TimeSpan.FromSeconds(15);
+            var client = handler == null ? new HttpClient() : new HttpClient(handler);
+            client.DefaultRequestHeaders.Add("Accept", "application/json");
+            client.DefaultRequestHeaders.Add("User-Agent", "SCPBrowser/1.0 (Proteomics Analysis Tool)");
+            client.Timeout = TimeSpan.FromSeconds(15);
+            return client;
         }
 
         /// <summary>
@@ -32,8 +69,11 @@ namespace SCPBrowser.Services
         /// - UniProt accession (P36578)
         /// - UniProt mnemonic (RPL4_HUMAN)
         /// - Full FASTA header (sp|P36578|RL4_HUMAN)
+        /// Returns null when UniProt has no such protein. A lookup that fails (no network, a timeout, an error status
+        /// other than not found, an answer that cannot be read) throws <see cref="UniProtLookupException"/>, and a
+        /// cancelled one throws <see cref="OperationCanceledException"/>: neither is reported as a missing protein.
         /// </summary>
-        public async Task<UniProtEntry> GetProteinInfoAsync(string proteinId)
+        public async Task<UniProtEntry> GetProteinInfoAsync(string proteinId, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(proteinId))
                 return null;
@@ -45,35 +85,51 @@ namespace SCPBrowser.Services
             if (_cache.TryGetValue(normalizedId, out var cached))
                 return cached;
 
+            UniProtEntry entry;
             try
             {
-                var entry = await FetchFromUniProtAsync(normalizedId);
-                if (entry != null)
-                {
-                    _cache[normalizedId] = entry;
-                    // Also cache by accession and entry name for faster lookups
-                    if (!string.IsNullOrEmpty(entry.AccessionId))
-                        _cache[entry.AccessionId] = entry;
-                    if (!string.IsNullOrEmpty(entry.EntryName))
-                        _cache[entry.EntryName] = entry;
-                }
-                return entry;
+                entry = await FetchFromUniProtAsync(normalizedId, cancellationToken);
             }
-            catch (Exception)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-
-                return null;
+                throw;
             }
+            catch (OperationCanceledException ex)
+            {
+                throw new UniProtLookupException("UniProt did not answer in time", ex);
+            }
+            catch (HttpRequestException ex)
+            {
+                throw new UniProtLookupException($"UniProt could not be reached: {ex.Message}", ex);
+            }
+            catch (JsonException ex)
+            {
+                throw new UniProtLookupException("UniProt's answer could not be read", ex);
+            }
+
+            if (entry != null)
+            {
+                _cache[normalizedId] = entry;
+                // Also cache by accession and entry name for faster lookups
+                if (!string.IsNullOrEmpty(entry.AccessionId))
+                    _cache[entry.AccessionId] = entry;
+                if (!string.IsNullOrEmpty(entry.EntryName))
+                    _cache[entry.EntryName] = entry;
+            }
+            return entry;
         }
 
         /// <summary>
-        /// Batch fetch multiple proteins with progress reporting.
+        /// Batch fetch multiple proteins with progress reporting. Each id is found, not in UniProt, or failed
+        /// (<see cref="UniProtBatchResult"/>); a cancellation stops the batch and throws.
         /// </summary>
-        public async Task<Dictionary<string, UniProtEntry>> GetProteinInfoBatchAsync(
+        public async Task<UniProtBatchResult> GetProteinInfoBatchAsync(
             IEnumerable<string> proteinIds,
-            IProgress<(int Current, int Total, string ProteinId)> progress = null)
+            IProgress<(int Current, int Total, string ProteinId)> progress = null,
+            CancellationToken cancellationToken = default)
         {
-            var results = new Dictionary<string, UniProtEntry>();
+            var batch = new UniProtBatchResult();
+            var results = batch.Found;
             var toFetch = new List<string>();
 
             // Check cache first
@@ -94,21 +150,33 @@ namespace SCPBrowser.Services
             int completed = results.Count;
             int total = completed + toFetch.Count;
 
-            using var semaphore = new System.Threading.SemaphoreSlim(5);
+            using var semaphore = new SemaphoreSlim(5);
             var tasks = toFetch.Select(async id =>
             {
-                await semaphore.WaitAsync();
+                await semaphore.WaitAsync(cancellationToken);
                 try
                 {
-                    var entry = await GetProteinInfoAsync(id);
+                    UniProtEntry entry = null;
+                    string failure = null;
+                    try
+                    {
+                        entry = await GetProteinInfoAsync(id, cancellationToken);
+                    }
+                    catch (UniProtLookupException ex)
+                    {
+                        failure = ex.Message;
+                    }
                     lock (results)
                     {
-                        if (entry != null)
+                        if (failure != null)
+                            batch.Failed[id] = failure;
+                        else if (entry != null)
                             results[id] = entry;
+                        else
+                            batch.NotFound.Add(id);
                         completed++;
                         progress?.Report((completed, total, id));
                     }
-                    return (id, entry);
                 }
                 finally
                 {
@@ -117,107 +185,106 @@ namespace SCPBrowser.Services
             });
 
             await Task.WhenAll(tasks);
-            return results;
+            return batch;
         }
 
-        private async Task<UniProtEntry> FetchFromUniProtAsync(string proteinId)
+        private async Task<UniProtEntry> FetchFromUniProtAsync(string proteinId, CancellationToken cancellationToken)
         {
-            string url = $"{UniProtApiBase}{proteinId}";
+            string url = $"{UniProtApiBase}{Uri.EscapeDataString(proteinId)}";
 
-            var response = await _httpClient.GetAsync(url);
+            using var response = await _httpClient.GetAsync(url, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
                 // Try search if direct lookup fails (for mnemonics like RPL4_HUMAN)
                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
                 {
-                    return await SearchUniProtAsync(proteinId);
+                    return await SearchUniProtAsync(proteinId, cancellationToken);
                 }
-                return null;
+                throw new UniProtLookupException($"UniProt answered {(int)response.StatusCode} ({response.ReasonPhrase})");
             }
 
-            var json = await response.Content.ReadAsStringAsync();
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
             return ParseUniProtResponse(json);
         }
 
-        private async Task<UniProtEntry> SearchUniProtAsync(string query)
+        private async Task<UniProtEntry> SearchUniProtAsync(string query, CancellationToken cancellationToken)
         {
-            // Search by ID or mnemonic
-            string url = $"{UniProtApiBase}search?query=(id:{query} OR mnemonic:{query})&size=1";
+            // Search by ID or mnemonic, the query encoded for the URL.
+            string url = $"{UniProtApiBase}search?query={Uri.EscapeDataString($"(id:{query} OR mnemonic:{query})")}&size=1";
 
-            var response = await _httpClient.GetAsync(url);
-            if (!response.IsSuccessStatusCode)
+            using var response = await _httpClient.GetAsync(url, cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
                 return null;
+            if (!response.IsSuccessStatusCode)
+                throw new UniProtLookupException($"UniProt answered {(int)response.StatusCode} ({response.ReasonPhrase})");
 
-            var json = await response.Content.ReadAsStringAsync();
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
             return ParseSearchResponse(json);
         }
 
+        /// <summary>
+        /// Reads one UniProt entry. An answer that is not JSON throws <see cref="JsonException"/>; a field it lacks is
+        /// left empty.
+        /// </summary>
         private UniProtEntry ParseUniProtResponse(string json)
         {
-            try
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new JsonException("The answer is not a UniProt entry.");
+
+            var entry = new UniProtEntry
             {
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
+                AccessionId = GetFirstAccession(root),
+                SecondaryAccessions = GetSecondaryAccessions(root),
+                EntryName = GetStringProperty(root, "uniProtkbId"),
+                ProteinName = GetProteinName(root),
+                AlternativeNames = GetAlternativeNames(root),
+                GeneName = GetGeneName(root),
+                GeneNameSynonyms = GetGeneNameSynonyms(root),
+                Organism = GetOrganism(root),
+                OrganismId = GetOrganismId(root),
+                Function = GetFunction(root),
+                SubcellularLocations = GetSubcellularLocations(root),
+                TissueSpecificity = GetTissueSpecificity(root),
+                Involvement = GetInvolvement(root),
+                SequenceLength = GetSequenceLength(root),
+                MolecularWeight = GetMolecularWeight(root),
+                Keywords = GetKeywords(root),
+                GoTerms = GetGoTerms(root),
+                PdbIds = GetPdbIds(root),
+                InterProDomains = GetInterProDomains(root),
+                PathwayIds = GetPathwayIds(root),
+                PubMedIds = GetPubMedIds(root),
+                ProteinExistence = GetProteinExistence(root),
+                LastModified = GetLastModified(root),
+                SequenceString = GetSequenceString(root),
+                Features = GetFeatures(root)
+            };
 
-                var entry = new UniProtEntry
-                {
-                    AccessionId = GetFirstAccession(root),
-                    SecondaryAccessions = GetSecondaryAccessions(root),
-                    EntryName = GetStringProperty(root, "uniProtkbId"),
-                    ProteinName = GetProteinName(root),
-                    AlternativeNames = GetAlternativeNames(root),
-                    GeneName = GetGeneName(root),
-                    GeneNameSynonyms = GetGeneNameSynonyms(root),
-                    Organism = GetOrganism(root),
-                    OrganismId = GetOrganismId(root),
-                    Function = GetFunction(root),
-                    SubcellularLocations = GetSubcellularLocations(root),
-                    TissueSpecificity = GetTissueSpecificity(root),
-                    Involvement = GetInvolvement(root),
-                    SequenceLength = GetSequenceLength(root),
-                    MolecularWeight = GetMolecularWeight(root),
-                    Keywords = GetKeywords(root),
-                    GoTerms = GetGoTerms(root),
-                    PdbIds = GetPdbIds(root),
-                    InterProDomains = GetInterProDomains(root),
-                    PathwayIds = GetPathwayIds(root),
-                    PubMedIds = GetPubMedIds(root),
-                    ProteinExistence = GetProteinExistence(root),
-                    LastModified = GetLastModified(root),
-                    SequenceString = GetSequenceString(root),
-                    Features = GetFeatures(root)
-                };
-
-                return entry;
-            }
-            catch (Exception)
-            {
-
-                return null;
-            }
+            return entry;
         }
 
+        /// <summary>The first entry a search found, or null when it found none. An answer that is not JSON throws.</summary>
         private UniProtEntry ParseSearchResponse(string json)
         {
-            try
-            {
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
 
-                if (root.TryGetProperty("results", out var results) && results.GetArrayLength() > 0)
+            if (root.TryGetProperty("results", out var results))
+            {
+                if (results.ValueKind != JsonValueKind.Array)
+                    throw new JsonException("The search results are not an array.");
+                if (results.GetArrayLength() > 0)
                 {
                     var firstResult = results[0];
                     // Re-parse the first result using the main parser
                     return ParseUniProtResponse(firstResult.GetRawText());
                 }
+            }
 
-                return null;
-            }
-            catch
-            {
-                return null;
-            }
+            return null;
         }
 
         #region JSON Parsing Helpers

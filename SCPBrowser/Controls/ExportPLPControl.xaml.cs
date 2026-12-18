@@ -560,7 +560,9 @@ namespace SCPBrowser
 
             ExportButton.IsEnabled = summary.TotalRuns > 0 && summary.ClassBreakdown.Count > 0;
 
-            if (summary.SkippedRuns > 0)
+            if (summary.ClassNameConflict != null)
+                StatusText.Text = $"⚠ {summary.ClassNameConflict}";
+            else if (summary.SkippedRuns > 0)
                 // SkipReason already carries its own run counts per label mode, and the total sits in the
                 // Skipped Runs row above, so repeating the total here would just read as two numbers.
                 StatusText.Text = $"⚠ {summary.SkipReason}";
@@ -809,11 +811,7 @@ namespace SCPBrowser
         {
             try
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "http://patternlabforproteomics.org",
-                    UseShellExecute = true
-                });
+                AppShell.Open("http://patternlabforproteomics.org");
             }
             catch { }
         }
@@ -1158,21 +1156,28 @@ namespace SCPBrowser
             sb.AppendLine("Classification");
             sb.AppendLine("--------------");
 
-            string classificationMethod = db != null ? await ReadSettingAsync(db, "classification_method") : null;
-            if (string.IsNullOrEmpty(classificationMethod) || classificationMethod == NotRecorded)
+            // The method of the labels this export carries (those of the selected runs), never the project's preferred
+            // profile method: a project classified by its marker panels exports marker labels, and says so. The setting
+            // is named beside it when it names another method; it is the method only when no label is exported.
+            string setting = db != null ? await ReadSettingAsync(db, "classification_method") : null;
+            if (setting == NotRecorded) setting = null;
+            var exportedMethods = selectedRuns
+                .Select(run => _cellTypePredictions != null && _cellTypePredictions.TryGetValue(run, out var p) ? p : null)
+                .Where(p => p != null && !string.IsNullOrEmpty(p.ScorerMethod))
+                .Select(p => ProjectClassificationMethod.StoredRowMethod(p.ScorerMethod))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(m => m, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            string classificationMethod;
+            if (exportedMethods.Count > 0)
             {
-                // No explicit setting: state what actually produced the predictions in memory instead of
-                // printing the resolution default, which may not be the method that ran.
-                var scorers = _cellTypePredictions?.Values
-                    .Where(p => p != null && !string.IsNullOrEmpty(p.ScorerMethod))
-                    .Select(p => p.ScorerMethod)
-                    .Distinct()
-                    .OrderBy(m => m, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                classificationMethod = scorers != null && scorers.Count > 0
-                    ? string.Join(", ", scorers) + " (from the loaded predictions; not stored as a project setting)"
-                    : NotRecorded;
+                classificationMethod = string.Join(", ", exportedMethods) + " (the method of the exported labels)";
+                if (!string.IsNullOrEmpty(setting) && !exportedMethods.Contains(setting, StringComparer.OrdinalIgnoreCase))
+                    classificationMethod += $"; the project's classifier setting is {setting}";
+            }
+            else
+            {
+                classificationMethod = string.IsNullOrEmpty(setting) ? NotRecorded : setting;
             }
 
             sb.AppendLine(ReportLine("Classifier method", classificationMethod));
@@ -1220,9 +1225,16 @@ namespace SCPBrowser
                     sb.AppendLine($"    {merge.Key} -> {merge.Value}");
             }
 
+            if (summary.ClassNameConflict != null)
+                sb.AppendLine(ReportLine("Class names", summary.ClassNameConflict));
+
+            // Each class name with the label pair it stands for, so a name whose labels hold "_" reads back to one pair.
             sb.AppendLine(ReportLine("Classes", summary.ClassBreakdown.Count.ToString(inv)));
             foreach (var cls in summary.ClassBreakdown.OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase))
-                sb.AppendLine($"    [{cls.Key}]    {cls.Value.ToString(inv)} run(s)");
+            {
+                var labels = summary.ClassLabels[cls.Key];
+                sb.AppendLine($"    [{cls.Key}]    {cls.Value.ToString(inv)} run(s)    primary: {labels.Primary}    secondary: {labels.Secondary}");
+            }
 
             // --- Run list ---
             sb.AppendLine();

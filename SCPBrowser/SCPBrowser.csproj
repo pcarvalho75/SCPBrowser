@@ -11,7 +11,6 @@
 
   <ItemGroup>
     <None Remove="images\logo.png" />  
-    <None Remove="images\Logo2.png" />  
     <None Remove="images\PLV.png" /></ItemGroup>
 
   <ItemGroup>
@@ -27,9 +26,6 @@
     <Content Include="Help\SCPBrowserHelp.html">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Resource Include="images\logo2.png">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Resource>
   </ItemGroup>
 
   <ItemGroup>

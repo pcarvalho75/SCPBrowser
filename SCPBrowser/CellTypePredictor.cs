@@ -136,10 +136,6 @@ namespace SCPBrowser
         {
             var markers = new Dictionary<string, HashSet<string>>();
 
-            //Console.WriteLine($"[DEBUG-MARKERS] Starting marker definition with threshold: {specificityThreshold}");
-            //Console.WriteLine($"[DEBUG-MARKERS] Total cell types: {_database.CellTypeProfiles.Count}");
-            //Console.WriteLine($"[DEBUG-MARKERS] Total genes in specificity map: {_geneSpecificity.Count}");
-
             foreach (var (cellType, median) in _medianByClass)
             {
                 var percent = _percentByClass[cellType];
@@ -589,8 +585,6 @@ namespace SCPBrowser
             // k = overlap (how many detected proteins are markers for this cell type); already a subset of the
             // universe, since markers are drawn from the reference profiles.
             int k = detectedProteins.Count(p => _cellTypeMarkers[cellType].Contains(p));
-
-            //Console.WriteLine($"[DEBUG-HYPER] CellType: {cellType}, N={N}, K={K}, n={n}, k={k}");
 
             if (K == 0 || n == 0)
             { 

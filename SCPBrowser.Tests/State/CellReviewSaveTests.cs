@@ -69,7 +69,7 @@ public sealed class CellReviewSaveTests : IDisposable
     private async Task<(CellPlateViewerControl Viewer, IsolatedCell Cell)> ViewerAsync()
     {
         var viewer = new CellPlateViewerControl();
-        viewer.Initialize(ProjectPath);
+        await viewer.Initialize(ProjectPath);
         Assert.True(await LoadProject.UntilAsync(() => Cells(viewer).Count == 2), "The viewer did not load its run.");
         var cell = Cells(viewer).OrderBy(c => c.CellId).First();
         typeof(CellPlateViewerControl).GetField("_selected", Private)!.SetValue(viewer, cell);

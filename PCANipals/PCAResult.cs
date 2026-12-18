@@ -76,13 +76,17 @@ namespace PCANipals
         public double ResidualSse { get; set; }
 
         /// <summary>
-        /// Projects new data using the learned loadings.
-        /// Applies same centering/scaling as training data.
+        /// Projects new data the way the fit scored its own rows, so that transforming the training matrix gives back
+        /// <see cref="Scores"/>: each value is preprocessed as recorded (the column mean subtracted only when
+        /// <see cref="WasCentered"/>, divided by the column deviation only when <see cref="WasScaled"/>); each component's
+        /// score is taken over the row's observed values from what the earlier components left (sequential deflation),
+        /// and is 0 when fewer than <see cref="MinimumSupport"/> values are observed or the loading has no weight on them.
         /// </summary>
         /// <param name="newData">New data matrix (m samples × p variables). NaN allowed.</param>
         /// <returns>Projected scores (m samples × k components).</returns>
         public double[,] Transform(double[,] newData)
         {
+            if (newData == null) throw new ArgumentNullException(nameof(newData));
             int m = newData.GetLength(0);
             int p = newData.GetLength(1);
             int k = Loadings.GetLength(1);
@@ -91,25 +95,51 @@ namespace PCANipals
                 throw new ArgumentException($"New data has {p} variables but model expects {Loadings.GetLength(0)}");
 
             double[,] scores = new double[m, k];
+            double[] x = new double[p];
 
             for (int i = 0; i < m; i++)
             {
+                for (int j = 0; j < p; j++)
+                {
+                    double v = newData[i, j];
+                    if (!double.IsNaN(v))
+                    {
+                        if (WasCentered) v -= Means[j];
+                        if (WasScaled) v /= StandardDeviations[j];
+                    }
+                    x[j] = v;
+                }
+
                 for (int h = 0; h < k; h++)
                 {
-                    double num = 0;
-                    double denom = 0;
+                    double num = 0.0;
+                    double denom = 0.0;
+                    int support = 0;
 
                     for (int j = 0; j < p; j++)
                     {
-                        if (!double.IsNaN(newData[i, j]))
+                        double v = x[j];
+                        if (!double.IsNaN(v))
                         {
-                            double centered = (newData[i, j] - Means[j]) / StandardDeviations[j];
-                            num += centered * Loadings[j, h];
-                            denom += Loadings[j, h] * Loadings[j, h];
+                            double pj = Loadings[j, h];
+                            num += v * pj;
+                            denom += pj * pj;
+                            support++;
                         }
                     }
 
-                    scores[i, h] = denom > 1e-10 ? num / denom : 0;
+                    double t = support < MinimumSupport || denom <= 1e-15 ? 0.0 : num / denom;
+                    scores[i, h] = t;
+
+                    // What this component leaves for the next, as the fit deflated its residual.
+                    if (Math.Abs(t) > 1e-15)
+                    {
+                        for (int j = 0; j < p; j++)
+                        {
+                            if (!double.IsNaN(x[j]))
+                                x[j] -= t * Loadings[j, h];
+                        }
+                    }
                 }
             }
 

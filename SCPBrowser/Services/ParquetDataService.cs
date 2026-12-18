@@ -482,6 +482,8 @@ namespace SCPBrowser.Services
             {
             // Load the first file as the base
             var mergedData = await loads[0];
+            // The merged runs as a set, so adding each file's runs is one lookup a run, not a walk of the list.
+            var mergedRuns = new HashSet<string>(mergedData.RawFileNames, StringComparer.Ordinal);
 
             foreach (var rawFile in mergedData.RawFileNames)
                 runSourceFile[rawFile] = distinctPaths[0];
@@ -526,7 +528,7 @@ namespace SCPBrowser.Services
                 // Merge RawFileNames
                 foreach (var rawFile in additionalData.RawFileNames)
                 {
-                    if (!mergedData.RawFileNames.Contains(rawFile))
+                    if (mergedRuns.Add(rawFile))
                         mergedData.RawFileNames.Add(rawFile);
                 }
 
@@ -1511,9 +1513,10 @@ namespace SCPBrowser.Services
                 "SELECT raw_file_name, biological_condition FROM raw_files",
                 reader => (Name: reader.GetString(0), Condition: reader.IsDBNull(1) ? null : reader.GetString(1)));
 
+            var runs = new HashSet<string>(data.RawFileNames, StringComparer.Ordinal);
             foreach (var (name, condition) in rows)
             {
-                if (data.RawFileNames.Contains(name))
+                if (runs.Contains(name))
                     data.BiologicalConditionPerFile[name] = condition;
             }
 

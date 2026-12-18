@@ -15,6 +15,7 @@ internal sealed class TestMessages : IReadOnlyList<AppMessage>, IDisposable
     private static readonly AsyncLocal<TestMessages?> Current = new();
     private readonly List<AppMessage> _messages = new();
     private readonly TestMessages? _outer;
+    private bool _closed;
 
     static TestMessages() => AppMessageBox.Recorded += message => Current.Value?.Add(message);
 
@@ -30,7 +31,11 @@ internal sealed class TestMessages : IReadOnlyList<AppMessage>, IDisposable
 
     private void Add(AppMessage message)
     {
-        lock (_messages) _messages.Add(message);
+        lock (_messages)
+        {
+            if (!_closed)
+                _messages.Add(message);
+        }
         _outer?.Add(message);
     }
 
@@ -56,6 +61,8 @@ internal sealed class TestMessages : IReadOnlyList<AppMessage>, IDisposable
     /// <summary>Ends this record in the flow: later messages go to the record that was current before it.</summary>
     public void Dispose()
     {
+        // A queued callback may still hold this record in its captured execution context.
+        lock (_messages) _closed = true;
         if (ReferenceEquals(Current.Value, this))
             Current.Value = _outer;
     }

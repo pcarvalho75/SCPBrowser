@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Threading;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
 
@@ -71,5 +72,47 @@ public sealed class TestMessagesTests
 
         Assert.Equal(["in the helper"], helper);
         Assert.Equal(["in the helper", "after the helper"], Texts(ownMessages));
+    }
+
+    [Fact]
+    public async Task ADispatcherTimerStartedInTheScopeRecordsItsMessage()
+    {
+        using var record = TestMessages.Start();
+        await Sta.RunAsync(async () =>
+        {
+            var ticked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                Raise("from the timer");
+                ticked.SetResult();
+            };
+            timer.Start();
+            try { await ticked.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
+            finally { timer.Stop(); }
+        });
+
+        Assert.Equal(["from the timer"], Texts(record));
+    }
+
+    [Fact]
+    public async Task WorkResumingAfterAnInnerRecordClosesOnlyReachesTheOpenOuterRecord()
+    {
+        using var outer = TestMessages.Start();
+        using var inner = TestMessages.Start();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task queued = Task.Run(async () =>
+        {
+            await release.Task;
+            Raise("after the inner record closed");
+        });
+
+        inner.Dispose();
+        release.SetResult();
+        await queued;
+
+        Assert.Empty(inner);
+        Assert.Equal(["after the inner record closed"], Texts(outer));
     }
 }

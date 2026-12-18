@@ -74,26 +74,88 @@ public sealed class TestMessagesTests
         Assert.Equal(["in the helper", "after the helper"], Texts(ownMessages));
     }
 
+    /// <summary>
+    /// Starts a timer in this flow on the shared dispatcher and waits until its tick, which raises
+    /// <paramref name="text"/>, has run. The tick is queued at Normal priority, in turn with the other tests' work on that
+    /// dispatcher: at a timer's default, Background, it runs only once the dispatcher has nothing else to do, and a
+    /// suite that keeps the dispatcher busy put that off past any short limit. The wait ends with the tick; its limit
+    /// (<see cref="LoadProject.Ceiling"/>) is reached only by a hang. Priority does not change what the timer carries:
+    /// its tick runs in the flow it was started in.
+    /// </summary>
+    private static Task TimerRaisesAsync(string text) => Sta.RunAsync(async () =>
+    {
+        var ticked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.Zero };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            Raise(text);
+            ticked.TrySetResult();
+        };
+        timer.Start();
+        try { await ticked.Task.WaitAsync(LoadProject.Ceiling); }
+        finally { timer.Stop(); }
+    });
+
     [Fact]
     public async Task ADispatcherTimerStartedInTheScopeRecordsItsMessage()
     {
         using var record = TestMessages.Start();
-        await Sta.RunAsync(async () =>
-        {
-            var ticked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1) };
-            timer.Tick += (_, _) =>
-            {
-                timer.Stop();
-                Raise("from the timer");
-                ticked.SetResult();
-            };
-            timer.Start();
-            try { await ticked.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
-            finally { timer.Stop(); }
-        });
+        await TimerRaisesAsync("from the timer");
 
         Assert.Equal(["from the timer"], Texts(record));
+    }
+
+    /// <summary>
+    /// Keeps the shared dispatcher busy, as a full suite does: a queue of short jobs at <paramref name="priority"/>,
+    /// refilled from a thread of its own until disposed.
+    /// </summary>
+    private sealed class DispatcherFlood : IDisposable
+    {
+        private volatile bool _stop;
+        private int _queued;
+        private readonly Thread _thread;
+
+        public DispatcherFlood(DispatcherPriority priority, int depth = 50)
+        {
+            _thread = new Thread(() =>
+            {
+                while (!_stop)
+                {
+                    if (Volatile.Read(ref _queued) >= depth)
+                    {
+                        Thread.Sleep(0);
+                        continue;
+                    }
+                    Interlocked.Increment(ref _queued);
+                    Sta.Dispatcher.BeginInvoke(priority, () =>
+                    {
+                        Thread.SpinWait(20_000);
+                        Interlocked.Decrement(ref _queued);
+                    });
+                }
+            }) { IsBackground = true, Name = "Dispatcher flood" };
+            _thread.Start();
+        }
+
+        public void Dispose()
+        {
+            _stop = true;
+            _thread.Join();
+        }
+    }
+
+    [BenchmarkFact]
+    public async Task ADispatcherTimerStartedInTheScopeRecordsItsMessageTwentyTimesOnAFloodedDispatcher()
+    {
+        using var normal = new DispatcherFlood(DispatcherPriority.Normal);
+        using var render = new DispatcherFlood(DispatcherPriority.Render);
+        for (int i = 0; i < 20; i++)
+        {
+            using var record = TestMessages.Start();
+            await TimerRaisesAsync($"tick {i}");
+            Assert.Equal([$"tick {i}"], Texts(record));
+        }
     }
 
     [Fact]

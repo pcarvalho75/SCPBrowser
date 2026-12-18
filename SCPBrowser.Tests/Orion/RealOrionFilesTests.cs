@@ -128,4 +128,31 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Assert.True(diann.Reopened.TotalProteinGroups > 0);
         Assert.Equal(orion.Reopened.RawFileNames, diann.Reopened.RawFileNames);   // one RAW file, one run name in both
     }
+
+    /// <summary>
+    /// r90-f1 (Waters Xevo, 500 ng K562, one run): 70,143 identifications, 6,029 protein groups, 5,573 at group_q 0.01,
+    /// as PatternLab's O9 table has them; DIA-NN 2.5.1's report of the same RAW file imports beside it with its own counts.
+    /// </summary>
+    [OrionDataFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    public async Task TheK562ResultGivesPatternLabsCountsAndItsDiannReportImportsBesideIt()
+    {
+        string orn = OrionData.PathOf(OrionData.K562), report = OrionData.PathOf(OrionData.K562DiaNn);
+
+        var orion = await ImportAndReopenAsync(orn, SearchEngines.Orion);
+        var diann = await ImportAndReopenAsync(report, SearchEngines.DiaNn);
+        Report("Orion r90-f1", orion);
+        Report("DIA-NN f1", diann);
+
+        Assert.Equal(70_143, Identifications(orn));
+        Assert.Equal(6_029, orion.Reopened.TotalProteinGroups);
+        Assert.Equal(5_573, GroupsAtTheFilesLimit(orn));
+        Assert.Equal(SearchEngines.Orion, orion.Record.Engine);
+        Assert.Equal(1, orion.StoredRuns);
+
+        Assert.Equal(SearchEngines.DiaNn, diann.Record.Engine);
+        Assert.Equal(1, diann.StoredRuns);
+        Assert.True(diann.Reopened.TotalProteinGroups > 0);
+        Assert.Equal(orion.Reopened.RawFileNames, diann.Reopened.RawFileNames);
+    }
 }

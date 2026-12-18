@@ -33,8 +33,10 @@ namespace HeadlessEmbed;
 ///   --new-project-defaults       open the copy with the embedding settings a new project starts with, in place of the
 ///                                project's own (the options above still apply on top)
 ///   --pca-out FILE               also write the stored PCA scores: one row per cell, every component, in the CSV's order
-///   --settings-out FILE          also write every embedding setting the run used, as JSON
-///   --sweep                      fit a grid of UMAP settings from the Explorer's PCA; out.csv's folder receives one file each
+///   --settings-out FILE          also write every embedding setting the run used, as JSON, with the UMAP engine that ran
+///   --sweep                      fit a grid of UMAP settings from the Explorer's PCA; out.csv's folder receives one file
+///                                each, named by the engine asked for (and the one that ran, when it fell back), and
+///                                sweep_manifest.json, which records every fit; a fit that fails makes the exit code 3
 ///   --ui-roundtrip               self-test of the dimensionality-reduction dialog wiring (no project needed)
 /// </summary>
 internal static class Program
@@ -80,10 +82,11 @@ internal static class Program
     private static async Task<int> RunAsync(string[] args, string projectDir, string outCsv, string dbPath)
     {
         string work = Path.Combine(Path.GetTempPath(), "HeadlessEmbed", Guid.NewGuid().ToString("N"));
-        string copy = PrivateCopy(projectDir, work);
         MainWindow window = null;
         try
         {
+            // Inside the cleanup scope, so a copy that fails part way leaves no folder behind.
+            string copy = PrivateCopy(projectDir, work);
             // ---- settings, exactly as the application persists them, then per-run overrides into the copy ----------
             var settings = args.Contains("--new-project-defaults")
                 ? DimensionReductionSettings.NewProjectDefaults()
@@ -115,10 +118,6 @@ internal static class Program
                               $"norm={settings.Normalization} missing={settings.MissingValues} depth={settings.RegressDepth} " +
                               $"smooth={settings.SmoothingNeighbors}x{settings.SmoothingSteps} combat={settings.ApplyBatchCorrection} " +
                               $"hvp={settings.UseHvpFilter} observedScaling={settings.ScaleOnObservedValues} observedCombat={settings.CombatOnObservedValues}");
-            if (OptStr(args, "--settings-out", null) is string settingsOut)
-                File.WriteAllText(settingsOut, System.Text.Json.JsonSerializer.Serialize(settings,
-                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } }));
-
             // ---- the application: open, show the Explorer, UMAP view, as a user (or a script) does -----------------
             window = MainWindow.CreateHidden();
             var host = (IScriptHost)window;
@@ -140,8 +139,34 @@ internal static class Program
                 stored = kept;
             }
 
+            // The settings the run used, written once the embedding has said which UMAP engine actually ran.
+            if (OptStr(args, "--settings-out", null) is string settingsOut)
+            {
+                var written = System.Text.Json.JsonSerializer.SerializeToNode(settings, JsonOptions)!.AsObject();
+                written["UmapEngineUsed"] = stored.UmapEngineUsed;
+                written["UmapEngineWarning"] = stored.UmapEngineWarning;
+                File.WriteAllText(settingsOut, written.ToJsonString(JsonOptions));
+            }
+
             if (args.Contains("--sweep"))
-                return Sweep(stored, data, settings, meta, Path.GetDirectoryName(Path.GetFullPath(outCsv)));
+            {
+                var sweepRuns = stored.DimRedRawFiles;
+                var options = stored.Options;
+                var common = options.DimRedSettings ?? settings;
+                return Sweep(Path.GetDirectoryName(Path.GetFullPath(outCsv)), common,
+                    (engine, md, sp, nn) =>
+                    {
+                        // The engine copies its settings when it is made, so each fit gets its own engine over the shared PCA.
+                        var fs = common.Clone();
+                        fs.UmapEngine = engine; fs.UmapMinDist = md; fs.UmapSpread = sp; fs.UmapNeighbors = nn;
+                        options.DimRedSettings = fs;
+                        var fit = EmbeddingEngine.ContinueFrom(stored, options);
+                        fit.ComputeUmap(data);
+                        return (fit.UmapResult, fit.UmapEngineUsed, fit.UmapEngineWarning,
+                            fit.UmapResult == null ? fit.EmbeddingFailure(true) ?? "UMAP gave no layout" : null);
+                    },
+                    (path, e) => WriteCsv(path, sweepRuns, e, data, meta));
+            }
 
             var umap = stored.UmapResult
                        ?? throw new InvalidOperationException("UMAP returned null: " + (stored.EmbeddingFailure(true) ?? "cohort too small or PCA failed") + ".");
@@ -201,14 +226,16 @@ internal static class Program
     }
 
     /// <summary>
-    /// project.db copied into <paramref name="work"/>, with an imports folder whose files are hard links to the project's
-    /// (copies when a link cannot be made), so the application opens it as it opens the project itself.
+    /// project.db copied into <paramref name="work"/> with SQLite's online backup, which takes a consistent snapshot also
+    /// while the application writes to the project (a plain file copy can miss what its journal holds), the project
+    /// opened read-only; with an imports folder whose files are hard links to the project's (copies when a link cannot
+    /// be made), so the application opens it as it opens the project itself.
     /// </summary>
     private static string PrivateCopy(string projectDir, string work)
     {
         Directory.CreateDirectory(work);
         string copy = Path.Combine(work, "project.db");
-        File.Copy(Path.Combine(projectDir, "project.db"), copy);
+        ProjectBackupService.BackupSqliteDatabase(Path.Combine(projectDir, "project.db"), copy, readOnlySource: true);
         string imports = Path.Combine(projectDir, "imports");
         if (Directory.Exists(imports))
         {
@@ -227,41 +254,97 @@ internal static class Program
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateHardLink(string newFileName, string existingFileName, IntPtr securityAttributes);
 
+    private static readonly System.Text.Json.JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+    };
+
+    /// <summary>One fit of a sweep: what was asked, the engine that ran, the file it gave (null when it failed) and why not.</summary>
+    internal sealed record SweepFit(string RequestedEngine, string EngineUsed, bool FellBack, double MinDist, double Spread,
+        int Neighbors, string File, string Warning, string Failure);
+
     /// <summary>
-    /// Fits a grid of UMAP settings from the Explorer's PCA, each through the application's ComputeUmap, so the only thing
-    /// that varies between output files is the UMAP layout itself.
+    /// Fits a grid of UMAP settings, each through <paramref name="fit"/> (the application's ComputeUmap over the
+    /// Explorer's PCA), so the only thing that varies between output files is the UMAP layout itself. A file is named by
+    /// the engine asked for and, when uwot could not run and the legacy engine ran instead, by that too. Every fit, its
+    /// effective parameters, the engine that ran, its warning or its failure, goes into sweep_manifest.json, written also
+    /// when fits fail. Returns 0 when every fit gave its file, 3 when any did not.
     /// </summary>
-    private static int Sweep(EmbeddingEngine pca, ProteomicsData data, DimensionReductionSettings s,
-                             Dictionary<string, RunMeta> meta, string dir)
+    private static int Sweep(string dir, DimensionReductionSettings common,
+        Func<UmapEngineKind, double, double, int, (float[][] Layout, string EngineUsed, string Warning, string Failure)> fit,
+        Action<string, float[][]> write)
     {
         Directory.CreateDirectory(dir);
-        var used = pca.DimRedRawFiles;
-        var options = pca.Options;
-        int n = 0;
-        void Fit(UmapEngineKind engine, double md, double sp, int nn, string name)
+        var fits = new List<SweepFit>();
+        void Fit(UmapEngineKind engine, double md, double sp, int nn)
         {
-            // The engine copies its settings when it is made, so each fit gets its own engine over the shared PCA.
-            var fs = (options.DimRedSettings ?? s).Clone();
-            fs.UmapEngine = engine; fs.UmapMinDist = md; fs.UmapSpread = sp; fs.UmapNeighbors = nn;
-            options.DimRedSettings = fs;
-            var fit = EmbeddingEngine.ContinueFrom(pca, options);
-            fit.ComputeUmap(data);
-            var e = fit.UmapResult;
-            if (e == null) return;
-            WriteCsv(Path.Combine(dir, name), used, e, data, meta);
-            n++;
+            float[][] layout = null;
+            string used = null, warning = null, failure = null, file = null;
+            try
+            {
+                (layout, used, warning, failure) = fit(engine, md, sp, nn);
+                if (layout == null)
+                    failure ??= "UMAP gave no layout";
+                else
+                {
+                    file = SweepFileName(engine, used, md, sp, nn);
+                    write(Path.Combine(dir, file), layout);
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex.GetBaseException().Message;
+                file = null;
+            }
+            if (failure != null)
+                Console.WriteLine($"sweep failed   : {SweepFileName(engine, engine.ToString(), md, sp, nn)}: {failure}");
+            fits.Add(new SweepFit(engine.ToString(), used, FellBack(engine, used), md, sp, nn, failure == null ? file : null, warning, failure));
         }
         foreach (var nn in new[] { 10, 15, 30, 50 })
         {
-            Fit(UmapEngineKind.Legacy, 0, 1, nn, $"legacy_nn{nn}.csv");
+            Fit(UmapEngineKind.Legacy, 0, 1, nn);
             foreach (var md in new[] { 0.1, 0.25, 0.4, 0.6, 0.8 })
                 foreach (var sp in new[] { 1.0, 1.5, 2.5 })
                     if (md < sp)
-                        Fit(UmapEngineKind.Uwot, md, sp, nn,
-                            string.Format(Inv, "uwot_md{0}_sp{1}_nn{2}.csv", md, sp, nn));
+                        Fit(UmapEngineKind.Uwot, md, sp, nn);
         }
-        Console.WriteLine($"sweep          : wrote {n} embeddings to {dir}");
-        return 0;
+
+        int written = fits.Count(f => f.File != null);
+        int fellBack = fits.Count(f => f.FellBack);
+        File.WriteAllText(Path.Combine(dir, SweepManifestName), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            requested = fits.Count,
+            written,
+            failed = fits.Count - written,
+            fellBack,
+            seed = common.UmapSeed,
+            pcsForUmap = common.NumPcsForUmap,
+            pcaComponents = common.NumPcaComponents,
+            fits,
+        }, JsonOptions));
+        Console.WriteLine($"sweep          : wrote {written} of {fits.Count} embeddings to {dir}" +
+                          (fellBack > 0 ? $"; {fellBack} fell back to the legacy engine" : "") + $"; manifest {SweepManifestName}");
+        return written == fits.Count ? 0 : 3;
+    }
+
+    /// <summary>The file every sweep writes beside its embeddings, recording each fit.</summary>
+    internal const string SweepManifestName = "sweep_manifest.json";
+
+    /// <summary>True when uwot was asked for and the legacy engine ran.</summary>
+    private static bool FellBack(UmapEngineKind requested, string engineUsed) =>
+        requested == UmapEngineKind.Uwot && engineUsed != null && engineUsed.StartsWith("legacy", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The file of one fit: the engine asked for and its parameters, and "_ran_legacy" when uwot was asked for and the
+    /// legacy engine ran, so a file never claims a layout another engine made.
+    /// </summary>
+    internal static string SweepFileName(UmapEngineKind requested, string engineUsed, double md, double sp, int nn)
+    {
+        string name = requested == UmapEngineKind.Legacy
+            ? string.Format(Inv, "legacy_nn{0}", nn)
+            : string.Format(Inv, "uwot_md{0}_sp{1}_nn{2}", md, sp, nn);
+        return name + (FellBack(requested, engineUsed) ? "_ran_legacy" : "") + ".csv";
     }
 
     /// <summary>

@@ -141,7 +141,7 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
 
     /// <summary>
     /// GroundTruth2 through HeadlessEmbed.exe on the settings a new project starts with: the settings file it writes is
-    /// those settings, the PCA file holds every cell of the coordinates file in the same order with every component,
+    /// those settings and names the UMAP engine that ran, the PCA file holds every cell of the coordinates file in the same order with every component,
     /// and the project file is not changed. About half a minute, opt-in.
     /// </summary>
     [BenchmarkFact]
@@ -163,6 +163,9 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
         var used = System.Text.Json.JsonSerializer.Deserialize<Models.DimensionReductionSettings>(File.ReadAllText(settings),
             new System.Text.Json.JsonSerializerOptions { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } })!;
         Assert.False(Models.DimensionReductionSettings.NewProjectDefaults().DiffersFrom(used));
+        // Written once the embedding ran, the file also names the UMAP engine that made it.
+        using (var written = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settings)))
+            Assert.False(string.IsNullOrEmpty(written.RootElement.GetProperty("UmapEngineUsed").GetString()));
 
         var cells = File.ReadAllLines(csv).Skip(1).Select(l => l.Split(',')[0]).ToList();
         var pcaLines = File.ReadAllLines(pca);

@@ -43,6 +43,9 @@ namespace SCPBrowser
         /// Whether what the list was made from (the data, the negative-control settings, the applied removal) is still in
         /// force; when it is not, the window says it is out of date and exports nothing. Null: always current.
         /// </param>
+        /// <summary>The search engines of the project's imports, for the suggested name of the CSV export; none when null.</summary>
+        public Func<Task<string>>? SearchEnginesSource { get; init; }
+
         public RunProteinsWindow(string run, List<RunProteinRow> rows, bool showRemoved, string scopeNote, Func<bool>? stillCurrent = null)
         {
             _run = run;
@@ -198,17 +201,18 @@ namespace SCPBrowser
             _shown.Text = $"{rows.Count:N0} shown";
         }
 
-        private void ExportCsv()
+        private async void ExportCsv()
         {
             if (!CheckStillCurrent())
             {
                 MessageBox.Show(this, OutOfDateText, "Export", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+            string engines = SearchEnginesSource == null ? "" : await SearchEnginesSource();
             var dialog = new SaveFileDialog
             {
                 Filter = "CSV file|*.csv",
-                FileName = $"{string.Concat(_run.Split(Path.GetInvalidFileNameChars()))}_proteins.csv"
+                FileName = SearchEngines.SuggestedFileName($"{string.Concat(_run.Split(Path.GetInvalidFileNameChars()))}_proteins.csv", engines)
             };
             if (dialog.ShowDialog(this) != true)
                 return;

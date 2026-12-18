@@ -161,16 +161,19 @@ namespace SCPBrowser.Services
         public bool HasParallaxProvenance => ParallaxAddedPerFile.Count > 0;
 
         /// <summary>
-        /// The identifications Parallax added, in words, for example "17,582 IDs added by Parallax (included)"; empty
-        /// when this data records no provenance.
+        /// The identifications Parallax added, in words, for example "17,582 IDs added by Parallax (included)": over every
+        /// run, or over <paramref name="runs"/> when given (one import's runs). Empty when none of those runs records
+        /// provenance.
         /// </summary>
-        public string DescribeParallax()
+        public string DescribeParallax(IEnumerable<string>? runs = null)
         {
-            if (!HasParallaxProvenance)
+            var counted = (runs ?? ParallaxAddedPerFile.Keys).Distinct(StringComparer.Ordinal)
+                .Where(ParallaxAddedPerFile.ContainsKey).ToList();
+            if (counted.Count == 0)
                 return string.Empty;
-            int added = ParallaxAddedPerFile.Values.Sum();
-            int excluded = ParallaxAddedPerFile.Keys.Count(ParallaxExcludedRuns.Contains);
-            string choice = excluded == 0 ? "included" : excluded == ParallaxAddedPerFile.Count ? "excluded" : "excluded in some runs";
+            int added = counted.Sum(run => ParallaxAddedPerFile[run]);
+            int excluded = counted.Count(ParallaxExcludedRuns.Contains);
+            string choice = excluded == 0 ? "included" : excluded == counted.Count ? "excluded" : "excluded in some runs";
             return $"{added.ToString("N0", CultureInfo.InvariantCulture)} {(added == 1 ? "ID" : "IDs")} added by Parallax ({choice})";
         }
 
@@ -521,6 +524,58 @@ namespace SCPBrowser.Services
                 });
             return records;
         });
+
+        /// <summary>
+        /// The search engines of the project's imports in words, for the header of an export: each engine once, in the
+        /// order of the imports, with the versions its imports record ("Orion 1.0.0.7", "DIA-NN", "Orion 1.0.0.7 and
+        /// 1.0.0.9"; two engines joined by "; "). Empty when the project has no import.
+        /// </summary>
+        public async Task<string> DescribeSearchEnginesAsync()
+        {
+            var records = await GetImportRecordsAsync();
+            return string.Join("; ", records.GroupBy(r => r.Engine, StringComparer.Ordinal).Select(engine =>
+            {
+                var versions = engine.Select(r => r.EngineVersion).Where(v => !string.IsNullOrWhiteSpace(v))
+                    .Distinct(StringComparer.Ordinal).ToList();
+                return versions.Count == 0 ? engine.Key : engine.Key + " " + string.Join(" and ", versions);
+            }));
+        }
+
+        /// <summary>
+        /// What each import of the project holds, one line per import, oldest first, for the Project Browser: its file, the
+        /// search engine and its version, its runs, the search's own q limit when recorded, and the identifications Parallax
+        /// added to its runs as <paramref name="loaded"/> (the data as loaded) counts them, for example
+        /// "cells.orn: Orion 1.0.0.7, 30 runs, q 1%, 17,582 IDs added by Parallax (included)" or "report.parquet: DIA-NN, 113 runs".
+        /// </summary>
+        public async Task<List<string>> DescribeImportsAsync(ProteomicsData? loaded)
+        {
+            var records = await GetImportRecordsAsync();
+            var runsOfImport = (await GetRawFilesAsync()).GroupBy(run => run.ImportId)
+                .ToDictionary(group => group.Key, group => group.Select(run => run.RawFileName).ToList());
+            var lines = new List<string>();
+            foreach (var record in records)
+            {
+                var runs = runsOfImport.GetValueOrDefault(record.ImportId) ?? [];
+                var parts = new List<string>
+                {
+                    string.IsNullOrWhiteSpace(record.EngineVersion) ? record.Engine : $"{record.Engine} {record.EngineVersion}",
+                    $"{runs.Count.ToString("N0", CultureInfo.InvariantCulture)} {(runs.Count == 1 ? "run" : "runs")}",
+                };
+                if (SearchQLimit(record) is double q)
+                    parts.Add("q " + (q * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%");
+                if (loaded?.DescribeParallax(runs) is { Length: > 0 } parallax)
+                    parts.Add(parallax);
+                lines.Add($"{record.FileName}: {string.Join(", ", parts)}");
+            }
+            return lines;
+        }
+
+        /// <summary>The search's q limit an import's options record; null when none is recorded or the options cannot be read.</summary>
+        private static double? SearchQLimit(ParquetImportInfo record)
+        {
+            try { return ImportOptions.FromJson(record.ImportOptionsJson)?.SearchQLimit; }
+            catch (System.Text.Json.JsonException) { return null; }
+        }
 
         /// <summary>An import's stored time; text no version of the program wrote reads as no time rather than failing the list.</summary>
         private static DateTime StoredTimestamp(string text) =>

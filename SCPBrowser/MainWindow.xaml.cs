@@ -1804,7 +1804,11 @@ namespace SCPBrowser
             // and the report was branded with the method that was never used to classify it.
             string method = await ProjectClassificationMethodAsync();
 
-            var dialog = new ClassifierEvaluationDialog(data, datasetName) { Owner = this };
+            var dialog = new ClassifierEvaluationDialog(data, datasetName)
+            {
+                Owner = this,
+                ProjectSearchEngines = await SearchEngines.DescribeForExportAsync(_hasOpenProject ? _currentProjectPath : null),
+            };
             dialog.PreselectScorer(method);
             dialog.SetRunPlates(_dataFilterService?.RawFileToPlateId, _dataFilterService?.PlateIdToName);
             var removal = MainControlTab.BackgroundRemoval;
@@ -1936,7 +1940,8 @@ namespace SCPBrowser
                 if (dlg.ShowDialog() != true) return;
 
                 // The name carries the cohort and the negative controls, as the benchmark report's does.
-                string html = Services.ConfidenceMapBuilder.BuildHtml(result, map.Value.DatasetName);
+                string html = Services.ConfidenceMapBuilder.BuildHtml(result, map.Value.DatasetName,
+                    await SearchEngines.DescribeForExportAsync(_hasOpenProject ? _currentProjectPath : null));
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
                 // Sibling standalone SVG of the heatmap for vector editing / PNG conversion.

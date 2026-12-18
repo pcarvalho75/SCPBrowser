@@ -198,7 +198,8 @@ namespace SCPBrowser
                 stillCurrent: () => ReferenceEquals(LoadedDataSource?.Invoke(), data) && _draft.SameAs(draft)
                                     && _savedSettings.SameAs(saved) && ReferenceEquals(AppliedRemovalSource?.Invoke(), applied))
             {
-                Owner = Window.GetWindow(this)
+                Owner = Window.GetWindow(this),
+                SearchEnginesSource = () => SearchEngines.DescribeForExportAsync(_databasePath),
             };
         }
 
@@ -1262,7 +1263,7 @@ namespace SCPBrowser
                 ApplyBlankProteinFilter();
         }
 
-        private void ExportBlankProteinsButton_Click(object sender, RoutedEventArgs e)
+        private async void ExportBlankProteinsButton_Click(object sender, RoutedEventArgs e)
         {
             if (_blankProteinsStale)
                 RefreshBlankProteins();
@@ -1274,7 +1275,7 @@ namespace SCPBrowser
             var dialog = new SaveFileDialog
             {
                 Filter = "CSV file|*.csv",
-                FileName = "negative_control_proteins.csv"
+                FileName = SearchEngines.SuggestedFileName("negative_control_proteins.csv", await SearchEngines.DescribeForExportAsync(_databasePath))
             };
             if (dialog.ShowDialog(Window.GetWindow(this)) != true)
                 return;

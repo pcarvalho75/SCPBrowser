@@ -28,7 +28,8 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
     {
         var text = new StringBuilder();
         text.Append(FormatSummary(report)).Append(AnalyzeChannels(report)).Append(AnalyzeChannelCombinations(report));
-        string csv = Path.Combine(TestData.NewScratchFolder("report"), "cells.csv");
+        using var scratch = TestData.Scratch("report");
+        string csv = Path.Combine(scratch.Path, "cells.csv");
         WritePerCellCsv(report, csv);
         text.Append(File.ReadAllText(csv));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));

@@ -106,12 +106,25 @@ scorer: {Esc(r.ScorerName)}</p>";
         {
             string ci = $"95% CI {Pct(r.SinglePassCiLow, 1)}–{Pct(r.SinglePassCiHigh, 1)}";
             var sb = new StringBuilder(@"<div class=""tiles"">");
-            sb.Append(Tile("Accuracy", Pct(r.Accuracy, 2), $"{r.PredictionsTotal} held-out predictions"));
+            if (r.UnclassifiedTotal > 0)
+            {
+                // Attempted predictions with no call: coverage and the accuracy over every eligible prediction stand
+                // beside the accuracy among classified ones.
+                int attempted = r.PredictionsTotal + r.UnclassifiedTotal;
+                sb.Append(Tile("Coverage", Pct(r.Coverage, 2), $"{r.PredictionsTotal} of {attempted} attempted predictions got a call"));
+                sb.Append(Tile("Accuracy over eligible", Pct(r.AccuracyOverEligible, 2), $"correct over all {attempted} attempted predictions"));
+                sb.Append(Tile("Accuracy among classified", Pct(r.Accuracy, 2), $"{r.PredictionsTotal} held-out predictions with a call"));
+            }
+            else
+                sb.Append(Tile("Accuracy", Pct(r.Accuracy, 2), $"{r.PredictionsTotal} held-out predictions"));
             sb.Append(Tile("Balanced accuracy", Pct(r.BalancedAccuracy, 2), "mean per-class recall"));
             sb.Append(Tile("Single CV pass", Pct(r.SinglePassAccuracy, 2), $"{r.SinglePassCorrect}/{r.SinglePassTotal} · {ci}"));
             if (r.LoocvAccuracy.HasValue)
                 sb.Append(Tile("Leave-one-out", Pct(r.LoocvAccuracy.Value, 2),
                     $"{r.LoocvCorrect}/{r.LoocvTotal} · 95% CI {Pct(r.LoocvCiLow, 1)}–{Pct(r.LoocvCiHigh, 1)}"));
+            if (r.LoocvUnclassified.Count > 0)
+                sb.Append(Tile("Leave-one-out over eligible", Pct(r.LoocvAccuracyOverEligible ?? 0, 2),
+                    $"{r.LoocvCorrect}/{r.LoocvTotal + r.LoocvUnclassified.Count} · {r.LoocvUnclassified.Count} cells got no call"));
             // Beside the results whose reference holds cells of the scored cell's plate: the reference from the other plates only.
             if (r.LeaveOnePlateOutAccuracy.HasValue)
                 sb.Append(Tile("Leave one plate out", Pct(r.LeaveOnePlateOutAccuracy.Value, 2),
@@ -119,6 +132,12 @@ scorer: {Esc(r.ScorerName)}</p>";
                     $"95% CI {Pct(r.LeaveOnePlateOutCiLow, 1)} to {Pct(r.LeaveOnePlateOutCiHigh, 1)}"));
             else if (r.LeaveOnePlateOutNote != null)
                 sb.Append(Tile("Leave one plate out", "not run", r.LeaveOnePlateOutNote));
+            if (r.LeaveOnePlateOutAccuracy.HasValue && r.LeaveOnePlateOutUnclassified.Count > 0)
+            {
+                int eligible = r.LeaveOnePlateOutTotal + r.LeaveOnePlateOutUnclassified.Count;
+                sb.Append(Tile("Leave one plate out over eligible", Pct((double)r.LeaveOnePlateOutCorrect / eligible, 2),
+                    $"{r.LeaveOnePlateOutCorrect}/{eligible} · {r.LeaveOnePlateOutUnclassified.Count} cells got no call"));
+            }
             sb.Append("</div>");
             return sb.ToString();
         }
@@ -151,6 +170,14 @@ scorer: {Esc(r.ScorerName)}</p>";
             string headline = r.LoocvAccuracy.HasValue
                 ? $"{Pct(r.LoocvAccuracy.Value, 1)} leave-one-out accuracy ({r.LoocvCorrect}/{r.LoocvTotal})"
                 : $"{Pct(r.SinglePassAccuracy, 1)} single-pass accuracy ({r.SinglePassCorrect}/{r.SinglePassTotal})";
+            // A cell with no call is named beside the accuracy, which counts only the cells that got one.
+            int noCall = r.LoocvAccuracy.HasValue ? r.LoocvUnclassified.Count : r.SinglePassUnclassified;
+            if (noCall > 0)
+            {
+                int eligible = (r.LoocvAccuracy.HasValue ? r.LoocvTotal : r.SinglePassTotal) + noCall;
+                double overEligible = r.LoocvAccuracy.HasValue ? r.LoocvAccuracyOverEligible ?? 0 : r.SinglePassAccuracyOverEligible;
+                headline += $" among the cells that got a call; {noCall} of {eligible} cells got none, so over every cell it is {Pct(overEligible, 1)}";
+            }
 
             return $@"<div class=""explain"">
 <strong>In brief.</strong> Across {r.Labels.Count} conditions and {r.TotalCells} cells, the classifier reaches {headline},
@@ -206,7 +233,10 @@ and how stable each call is to the proteins measured.</div>
                 for (int j = 0; j < n; j++)
                     if (i != j && r.Confusion[i, j] > 0)
                         offDiag.Add($"{r.Labels[i]}→{r.Labels[j]} ({r.Confusion[i, j]})");
-            sb.Append($@"<p class=""cap"">{(offDiag.Count == 0 ? "No off-diagonal predictions: every cell was assigned to its true condition."
+            string allRight = r.UnclassifiedTotal > 0
+                ? $"No off-diagonal predictions: every prediction with a call was its true condition; {r.UnclassifiedTotal} attempted prediction(s) got no call and are not in the matrix."
+                : "No off-diagonal predictions: every cell was assigned to its true condition.";
+            sb.Append($@"<p class=""cap"">{(offDiag.Count == 0 ? Esc(allRight)
                 : "Off-diagonal: " + Esc(string.Join(", ", offDiag)) + ".")}</p>");
             sb.Append("</div>");
             return sb.ToString();
@@ -448,8 +478,6 @@ and how stable each call is to the proteins measured.</div>
             if (r.RepeatAccuracies.Count > 1)
                 sb.Append($"Across-repeat spread (fold-partition variability, not sampling uncertainty) was {Pct(r.FoldPartitionSd, 2)}. ");
             sb.Append($"Scored without key markers, priors or cell-type exclusions, i.e. the unaided classifier. Scorer: {Esc(r.ScorerName)}.");
-            if (r.SkippedNGreaterThanN > 0)
-                sb.Append($" {r.SkippedNGreaterThanN} prediction(s) were skipped (detected genes exceeded the reference universe).");
             foreach (var wn in r.Warnings) sb.Append($"<br><strong>Warning.</strong> {Esc(wn)}");
             sb.Append("</div>");
             return sb.ToString();

@@ -1,5 +1,4 @@
 ﻿using Microsoft.Win32;
-using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using System;
@@ -172,6 +171,9 @@ namespace SCPBrowser
         /// fact rides in the window title and the status strip for the whole session.
         /// </summary>
         private string _partialDataNote;
+
+        /// <summary>The imports the last load did not find, by the names it looked for; the analysis report lists them.</summary>
+        private List<string> _missingImports = new();
 
 
         // Public properties for controls to access
@@ -612,6 +614,7 @@ namespace SCPBrowser
         /// </summary>
         private void ReportMissingImports(List<string> missing, int expectedCount, int loadedCount)
         {
+            _missingImports = missing?.ToList() ?? new List<string>();
             _partialDataNote = (missing != null && missing.Count > 0)
                 ? $"PARTIAL DATA ({loadedCount} of {expectedCount} imports)"
                 : null;
@@ -1378,10 +1381,6 @@ namespace SCPBrowser
 
         private async Task SeedProjectSettingsAsync(ProjectDatabaseService db)
         {
-            if (await db.GetSettingAsync("GOPValueCutoff") == null)
-                await db.SetSettingAsync("GOPValueCutoff", PersistedNumber.Write(Settings.Default.GOPValueCutoff));
-            if (await db.GetSettingAsync("GOMinimumOverlap") == null)
-                await db.SetSettingAsync("GOMinimumOverlap", PersistedNumber.Write(Settings.Default.GOMinimumOverlap));
             if (await db.GetSettingAsync("ClassificationConfidenceThreshold") == null)
                 await db.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(Settings.Default.ClassificationConfidenceThreshold));
         }
@@ -1425,6 +1424,7 @@ namespace SCPBrowser
 
             _currentProjectName = null;
             _partialDataNote = null;
+            _missingImports = new List<string>();
             UpdateWindowTitle();
 
 
@@ -1824,10 +1824,10 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The data the classifier benchmark runs on, and the name its report carries. The cells are those the filters
-        /// keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the Explorer's embedding;
-        /// the proteins are all those the classifier sees, so the analysis data is cut to those runs. The main tab's
-        /// own copy ignored every filter but the plates, so moving a cutoff did not change the benchmark.
+        /// The data the classifier benchmark and the confidence map run on, and the name their reports carry. The cells
+        /// are those the filters keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the
+        /// Explorer's embedding; the proteins are all those the classifier sees, so the analysis data is cut to those
+        /// runs. The main tab's own copy ignored every filter but the plates, so moving a cutoff did not change either.
         /// </summary>
         private (ProteomicsData? Data, string? DatasetName) EvaluationInput()
         {
@@ -1837,13 +1837,61 @@ namespace SCPBrowser
                 return (null, null);
 
             var data = _dataFilterService!.SubsetRuns(analysis, filtered.RawFileNames);
+            return (data, EvaluationCohortName());
+        }
 
-            // The report names the cells it was run on, and the negative controls that cleaned them.
-            string name = $"{_currentProjectName}, {_dataFilterService.DescribeCohort()}";
+        /// <summary>
+        /// The name the benchmark and the confidence map reports carry: the project, the cells the filters keep and the
+        /// negative controls that cleaned them.
+        /// </summary>
+        private string EvaluationCohortName()
+        {
+            string name = $"{_currentProjectName}, {_dataFilterService?.DescribeCohort()}";
             string note = MainControlTab?.BackgroundRemoval?.ShortNote() ?? string.Empty;
             if (note.Length > 0)
                 name += $", {note}";
-            return (data, name);
+            return name;
+        }
+
+        /// <summary>
+        /// The confidence map of the cells the classifier benchmark runs on (<see cref="EvaluationInput"/>), scored with
+        /// the project's classifier and classification settings, and the name its report carries; null when no data is
+        /// loaded. The map once took the main tab's copy, which ignored every filter but the plates, so runs below the
+        /// protein cutoff, above the contaminant ratio or excluded by hand built its reference.
+        /// </summary>
+        private async Task<(Services.ConfidenceMapBuilder.Result Result, string? DatasetName)?> BuildConfidenceMapAsync()
+        {
+            // Named before the data is read, with no wait between them, so the name describes those cells.
+            string datasetName = EvaluationCohortName();
+            var data = await ConfidenceMapDataAsync();
+            if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
+                return null;
+
+            // The method the classifier uses, so the figure matches what the app actually classifies with.
+            string method = await ProjectClassificationMethodAsync();
+
+            // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
+            // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
+            var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+            var keyMarkers = classification.MarkersToApply;
+            var excludedCellTypes = classification.ExcludedCellTypes;
+            var priorWeights = classification.PriorWeights;
+
+            var result = await System.Threading.Tasks.Task.Run(() =>
+                Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
+            return (result, datasetName);
+        }
+
+        /// <summary>
+        /// The data the confidence map classifies: the cells of <see cref="EvaluationInput"/> without the protein groups
+        /// the project marks as contaminants, the input both classifiers read. Null without data.
+        /// </summary>
+        private async Task<ProteomicsData?> ConfidenceMapDataAsync()
+        {
+            var data = EvaluationInput().Data;
+            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return data;
+            return CellTypeClassificationManager.WithoutProteinGroups(data,
+                await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync());
         }
 
         /// <summary>
@@ -1851,28 +1899,8 @@ namespace SCPBrowser
         /// selected classifier, writes a self-contained HTML report + a standalone SVG, and opens the report.
         /// Read-only: builds references in memory, persists nothing.
         /// </summary>
-        /// <summary>
-        /// The data the confidence map classifies: the current data without the protein groups the project marks as
-        /// contaminants, the input both classifiers read. Null without data.
-        /// </summary>
-        private async Task<ProteomicsData?> ConfidenceMapDataAsync()
-        {
-            var data = MainControlTab?.GetCurrentData();
-            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return data;
-            return CellTypeClassificationManager.WithoutProteinGroups(data,
-                await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync());
-        }
-
         private async void ConfidenceMap_Click(object sender, RoutedEventArgs e)
         {
-            var data = MainControlTab?.GetCurrentData();
-            if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
-            {
-                MessageBox.Show("Load a project with imported data first.", "Classification Confidence Map",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
             try
             {
                 System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
@@ -1880,22 +1908,18 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Scoring cells and running held-out validation…");
                 LoadingOverlay.Show();
 
-                // The method the classifier uses, so the figure matches what the app actually classifies with.
-                string method = await ProjectClassificationMethodAsync();
-
-                // Score with the same key markers / excluded types / priors the live classifier uses, so the map's
-                // predicted labels and held-out ticks agree with the app rather than showing an unaided classifier.
-                var classification = await ClassificationSettingsStore.CurrentAsync(_projectReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
-                var keyMarkers = classification.MarkersToApply;
-                var excludedCellTypes = classification.ExcludedCellTypes;
-                var priorWeights = classification.PriorWeights;
-
-                var input = await ConfidenceMapDataAsync() ?? data;
-                var result = await System.Threading.Tasks.Task.Run(() =>
-                    Services.ConfidenceMapBuilder.Compute(input, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
+                var map = await BuildConfidenceMapAsync();
 
                 LoadingOverlay.Hide();
                 System.Windows.Input.Mouse.OverrideCursor = null;
+
+                if (map == null)
+                {
+                    MessageBox.Show("Load a project with imported data first.", "Classification Confidence Map",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                var result = map.Value.Result;
 
                 var dlg = new Microsoft.Win32.SaveFileDialog
                 {
@@ -1905,10 +1929,8 @@ namespace SCPBrowser
                 };
                 if (dlg.ShowDialog() != true) return;
 
-                string confidenceNote = MainControlTab.BackgroundRemoval?.ShortNote() ?? string.Empty;
-                string html = Services.ConfidenceMapBuilder.BuildHtml(result,
-                    System.IO.Path.GetFileNameWithoutExtension(_currentProjectPath)
-                    + (confidenceNote.Length > 0 ? " (" + confidenceNote + ")" : ""));
+                // The name carries the cohort and the negative controls, as the benchmark report's does.
+                string html = Services.ConfidenceMapBuilder.BuildHtml(result, map.Value.DatasetName);
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
                 // Sibling standalone SVG of the heatmap for vector editing / PNG conversion.
@@ -2268,7 +2290,9 @@ namespace SCPBrowser
                 checkedBioConditions, checkedCellTypes, checkedPlates, selectedRunNames, kmeansLabels,
                 MainControlTab.BackgroundRemoval,
                 DescribeAnalysisCohort(),   // what the panel's report states about its runs
-                thresholds);                // and the thresholds that made its labels
+                thresholds,                 // the thresholds that made its labels
+                new AnalysisOutcome(        // and what the load and the last UMAP layout actually did
+                    _missingImports.ToList(), PeptideTicTab.ScatterPlot?.UmapEngineUsed, PeptideTicTab.ScatterPlot?.UmapEngineWarning));
         }
 
         /// <summary>
@@ -2918,20 +2942,12 @@ namespace SCPBrowser
                 ProteinMatrixTab.ContaminantsUpdated -= ProteinMatrixTab_ContaminantsUpdated;
                 ProteinMatrixTab.ContaminantsUpdated += ProteinMatrixTab_ContaminantsUpdated;
 
-                // Set image base directory
-                PeptideTicTab.SetImageBaseDirectory(MainControlTab.GetCurrentFileDirectory());
-
                 // Enable cell type classification if transcriptomic database is loaded
                 bool cellTypeAvailable = MainControlTab.IsTranscriptomicDatabaseLoaded();
                 PeptideTicTab.EnableCellTypeClassification(cellTypeAvailable);
 
-                // Pass GO enrichment results to PeptideTicTab
-                var goResults = MainControlTab.GetGoEnrichmentResults();
-                var goColorMap = MainControlTab.GetGoTermColorMap();
                 var currentData = MainControlTab.GetCurrentData();
                 PeptideTicTab.EnableBioConditionClassification(currentData != null && currentData.BiologicalConditionPerFile.Count > 0);
-
-                PeptideTicTab.SetGoEnrichmentResults(goResults, goColorMap);
 
 
 
@@ -3198,7 +3214,7 @@ namespace SCPBrowser
                 // Also restore plate colors to PlateFilterControl (button rectangles)
                 if (!string.IsNullOrEmpty(plateColors))
                 {
-                    var plateColorMap = ParseSavedColours(plateColors);
+                    var plateColorMap = ColorMapper.ParseSavedColors(plateColors);
                     if (plateColorMap.Count > 0)
                     {
                         PlateFilterControl.RestorePlateColors(plateColorMap);
@@ -3224,36 +3240,6 @@ namespace SCPBrowser
             // One redraw at the end, with the legend, colours, view and colour mode all in place: when the view and
             // colour mode did not change, nothing else would draw the restored colours.
             PeptideTicTab.RefreshAfterRestore();
-        }
-
-        /// <summary>
-        /// A colour map as the project saves it ("CellTypeColors", "BioConditionColors", "PlateColors"): comma separated
-        /// "key=RRGGBB" entries with escaped keys. Malformed entries are skipped.
-        /// </summary>
-        private static Dictionary<string, System.Windows.Media.Color> ParseSavedColours(string? saved)
-        {
-            var map = new Dictionary<string, System.Windows.Media.Color>();
-            if (string.IsNullOrEmpty(saved)) return map;
-            foreach (var entry in saved.Split(','))
-            {
-                var eq = entry.LastIndexOf('=');
-                if (eq < 0) continue;
-                string key = Uri.UnescapeDataString(entry.Substring(0, eq));
-                string hex = entry.Substring(eq + 1);
-                if (hex.Length != 6) continue;
-                if (!byte.TryParse(hex.Substring(0, 2), System.Globalization.NumberStyles.HexNumber,
-                        System.Globalization.CultureInfo.InvariantCulture, out var r) ||
-                    !byte.TryParse(hex.Substring(2, 2), System.Globalization.NumberStyles.HexNumber,
-                        System.Globalization.CultureInfo.InvariantCulture, out var g) ||
-                    !byte.TryParse(hex.Substring(4, 2), System.Globalization.NumberStyles.HexNumber,
-                        System.Globalization.CultureInfo.InvariantCulture, out var b))
-                {
-                    System.Diagnostics.Debug.WriteLine($"[ParseSavedColours] Skipping malformed hex for '{key}': '{hex}'");
-                    continue;
-                }
-                map[key] = System.Windows.Media.Color.FromRgb(r, g, b);
-            }
-            return map;
         }
 
         /// <summary>
@@ -3575,7 +3561,7 @@ namespace SCPBrowser
                 return;
             if (colorMap != null)
             {
-                var saved = ParseSavedColours(await _readSavedCellTypeColours(session!));
+                var saved = ColorMapper.ParseSavedColors(await _readSavedCellTypeColours(session!));
                 // Another project opened during the read: these labels and colours are not written into it.
                 if (!IsCurrent(session))
                     return;
@@ -3869,7 +3855,14 @@ namespace SCPBrowser
             }
         }
 
-        private async void ProjectBrowserDialog_ReclassifyRequested(object? sender, ReclassifyRequestedEventArgs e)
+        private async void ProjectBrowserDialog_ReclassifyRequested(object? sender, ReclassifyRequestedEventArgs e) =>
+            await ReclassifyFromBrowserAsync(e);
+
+        /// <summary>
+        /// What the reference browser's reclassification does, to its end: classifies every run again under the wait
+        /// screen and tells the user the outcome. A pass overtaken by a newer one, or by another project, says nothing.
+        /// </summary>
+        private async Task ReclassifyFromBrowserAsync(ReclassifyRequestedEventArgs e)
         {
             var session = _session;
             try

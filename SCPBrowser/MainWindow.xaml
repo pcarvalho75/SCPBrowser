@@ -141,18 +141,6 @@
         </Menu>
 
         <!-- Main Content Area (Grid.Row="1") -->
-        <!-- 
-Replace the "Main Content Area (Grid.Row="1")" section in MainWindow.xaml
-This adds the PlateFilterControl above the TabControl
--->
-
-        <!-- Main Content Area (Grid.Row="1") -->
-        <!-- 
-Replace the "Main Content Area (Grid.Row="1")" section in MainWindow.xaml
-This adds the PlateFilterControl above the TabControl
--->
-
-        <!-- Main Content Area (Grid.Row="1") -->
         <Grid Grid.Row="1">
             <!-- Define rows for PlateFilter and TabControl -->
             <Grid.RowDefinitions>

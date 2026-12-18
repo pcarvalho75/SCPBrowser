@@ -446,12 +446,60 @@ namespace SCPBrowser.Services
             return mappings;
         }
 
-        public async Task<List<string>> GetAllImportedParquetFilesAsync()
+        /// <summary>
+        /// The file names of the project's imports, oldest first. The project open lists them, so a project made before
+        /// the engine was recorded gains the record's engine columns here (<see cref="GetImportRecordsAsync"/>).
+        /// </summary>
+        public Task<List<string>> GetAllImportedParquetFilesAsync() => WithConnectionAsync(async connection =>
         {
-            return await QueryAsync(
-                "SELECT file_name FROM parquet_imports ORDER BY import_timestamp ASC",
-                reader => reader.GetString(0));
-        }
+            await ProjectDatabaseService.EnsureImportRecordColumnsAsync(connection);
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT file_name FROM parquet_imports ORDER BY import_timestamp ASC";
+            var names = new List<string>();
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                names.Add(reader.GetString(0));
+            return names;
+        });
+
+        /// <summary>
+        /// The project's import records, oldest first: each file with its engine, the engine's version and the options it
+        /// was read with. A project made before the engine was recorded gains those columns first, and its imports are
+        /// DIA-NN's.
+        /// </summary>
+        public Task<List<ParquetImportInfo>> GetImportRecordsAsync() => WithConnectionAsync(async connection =>
+        {
+            await ProjectDatabaseService.EnsureImportRecordColumnsAsync(connection);
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT import_id, plate_id, file_name, file_hash, import_timestamp, protein_count, cell_count, column_mapping,
+                       engine, engine_version, import_options
+                FROM parquet_imports ORDER BY import_timestamp ASC, import_id ASC";
+            var records = new List<ParquetImportInfo>();
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                records.Add(new ParquetImportInfo
+                {
+                    ImportId = reader.GetInt32(0),
+                    PlateId = reader.GetInt32(1),
+                    FileName = reader.GetString(2),
+                    FileHash = reader.GetString(3),
+                    ImportTimestamp = StoredTimestamp(reader.GetString(4)),
+                    ProteinCount = reader.GetInt32(5),
+                    CellCount = reader.GetInt32(6),
+                    ColumnMappingJson = reader.GetString(7),
+                    Engine = reader.GetString(8),
+                    EngineVersion = reader.IsDBNull(9) ? null : reader.GetString(9),
+                    ImportOptionsJson = reader.IsDBNull(10) ? null : reader.GetString(10),
+                });
+            return records;
+        });
+
+        /// <summary>An import's stored time; text no version of the program wrote reads as no time rather than failing the list.</summary>
+        private static DateTime StoredTimestamp(string text) =>
+            MachineText.TryParseRoundTripDate(text, out var date) ? date
+            : DateTime.TryParse(text, CultureInfo.CurrentCulture, DateTimeStyles.None, out date) ? date
+            : default;
 
         /// <summary>
         /// Loads multiple parquet files and merges them into a single ProteomicsData object
@@ -929,10 +977,17 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<int> InsertParquetImportAsync(ParquetImportInfo importInfo)
         {
-            return await WithConnectionAsync(connection => InsertParquetImportRowAsync(connection, null, importInfo));
+            return await WithConnectionAsync(async connection =>
+            {
+                await ProjectDatabaseService.EnsureImportRecordColumnsAsync(connection);
+                return await InsertParquetImportRowAsync(connection, null, importInfo);
+            });
         }
 
-        /// <summary>Inserts an import record on <paramref name="connection"/>, in <paramref name="transaction"/> if one is open.</summary>
+        /// <summary>
+        /// Inserts an import record on <paramref name="connection"/>, in <paramref name="transaction"/> if one is open; the
+        /// record's engine columns must exist (<see cref="ProjectDatabaseService.EnsureImportRecordColumnsAsync"/>).
+        /// </summary>
         private static async Task<int> InsertParquetImportRowAsync(SqliteConnection connection, SqliteTransaction transaction,
             ParquetImportInfo importInfo)
         {
@@ -946,9 +1001,11 @@ namespace SCPBrowser.Services
             // Older projects declare row_count NOT NULL without a default. Write 0 only there; newer projects use the default.
             command.CommandText = $@"
                 INSERT INTO parquet_imports
-                (plate_id, file_name, file_hash, import_timestamp{rowCountColumn}, protein_count, cell_count, column_mapping)
+                (plate_id, file_name, file_hash, import_timestamp{rowCountColumn}, protein_count, cell_count, column_mapping,
+                 engine, engine_version, import_options)
                 VALUES
-                (@plateId, @fileName, @fileHash, @timestamp{rowCountValue}, @proteinCount, @cellCount, @mapping);
+                (@plateId, @fileName, @fileHash, @timestamp{rowCountValue}, @proteinCount, @cellCount, @mapping,
+                 @engine, @engineVersion, @importOptions);
                 SELECT last_insert_rowid();";
             command.Parameters.AddWithValue("@plateId", importInfo.PlateId);
             command.Parameters.AddWithValue("@fileName", importInfo.FileName);
@@ -957,6 +1014,9 @@ namespace SCPBrowser.Services
             command.Parameters.AddWithValue("@proteinCount", importInfo.ProteinCount);
             command.Parameters.AddWithValue("@cellCount", importInfo.CellCount);
             command.Parameters.AddWithValue("@mapping", importInfo.ColumnMappingJson);
+            command.Parameters.AddWithValue("@engine", importInfo.Engine);
+            command.Parameters.AddWithValue("@engineVersion", (object?)importInfo.EngineVersion ?? DBNull.Value);
+            command.Parameters.AddWithValue("@importOptions", (object?)importInfo.ImportOptionsJson ?? DBNull.Value);
             return Convert.ToInt32(await command.ExecuteScalarAsync());
         }
 
@@ -1077,6 +1137,7 @@ namespace SCPBrowser.Services
 
             return await WithConnectionAsync(async connection =>
             {
+                await ProjectDatabaseService.EnsureImportRecordColumnsAsync(connection);
                 using (var transaction = connection.BeginTransaction())
                 {
                     try
@@ -1167,6 +1228,7 @@ namespace SCPBrowser.Services
         {
             return await WithConnectionAsync(async connection =>
             {
+                await ProjectDatabaseService.EnsureImportRecordColumnsAsync(connection);
                 using (var transaction = connection.BeginTransaction())
                 {
                     try

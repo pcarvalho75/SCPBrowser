@@ -31,7 +31,7 @@ public sealed class ImportMenuTests
                 var opened = messages.Skip(seen).ToList();
 
                 Renders.Save(Renders.TakeContent(window), "import-menu-welcome", 1400, 900);
-                Renders.Save(SubmenuOf(import), "import-menu");
+                Renders.Save(Renders.SubmenuOf(import), "import-menu");
                 return (headers, getStarted, opened);
             }
             finally
@@ -45,23 +45,5 @@ public sealed class ImportMenuTests
         Assert.Contains("A project takes search results from Orion or DIA-NN.", getStarted);
         var message = Assert.Single(opened);
         Assert.Equal(("No Project Open", "Please open or create a project first."), (message.Caption, message.Text));
-    }
-
-    /// <summary>
-    /// The items of a menu moved into a context menu that is laid out on its own, never opened: the submenu as the
-    /// user sees it with a project open, every item enabled.
-    /// </summary>
-    private static FrameworkElement SubmenuOf(MenuItem parent)
-    {
-        var items = parent.Items.Cast<object>().ToList();
-        parent.Items.Clear();
-        var menu = new ContextMenu();
-        foreach (object item in items)
-        {
-            if (item is MenuItem menuItem)
-                menuItem.IsEnabled = true;
-            menu.Items.Add(item);
-        }
-        return menu;
     }
 }

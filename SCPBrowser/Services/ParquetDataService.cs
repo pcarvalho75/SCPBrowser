@@ -1079,7 +1079,8 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Writes a DIA-NN report's import in one transaction. The import it replaces, if any, goes first, so that runs
+        /// Writes an import in one transaction: a DIA-NN report's, or an Orion result's when <paramref name="importInfo"/>
+        /// names Orion as its engine (see <see cref="ReadImportFileAsync"/>). The import it replaces, if any, goes first, so that runs
         /// which keep their names do not clash with its runs (run names are unique in nearly every project); then the
         /// import record, its runs and their protein quantities, read from <paramref name="parquetPath"/>, are written,
         /// and <paramref name="beforeCommit"/> runs last (the importer puts the new file in place there). If any of it
@@ -1128,11 +1129,36 @@ namespace SCPBrowser.Services
         // Lets a test see where the quantity rows of an import are written, just before they are.
         private static Action _beforeQuantityRowsForTest;
 
+        /// <summary>
+        /// The file of an import, read as its engine reads it: a DIA-NN report through the DIA-NN reader, an Orion result
+        /// through <see cref="OrionResultReader"/> with the import's options. An Orion import's record gets the Orion
+        /// version the file records and, when it holds no options, the defaults: Orion's protein-group quantity, the
+        /// reader's q settings, Parallax's identifications kept, and the search's own q limit.
+        /// </summary>
+        private async Task<ProteomicsData> ReadImportFileAsync(ParquetImportInfo importInfo, string path, IProgress<string> progress)
+        {
+            if (importInfo.Engine != SearchEngines.Orion)
+            {
+                progress?.Report("Loading parquet file...");
+                return await LoadParquetFileAsync(path, ColumnMapping.CreateDiannDefault());
+            }
+            progress?.Report("Reading the Orion result...");
+            var description = await Task.Run(() => OrionResultReader.Describe(path));
+            importInfo.EngineVersion ??= description.OrionVersion;
+            importInfo.ImportOptionsJson ??= new ImportOptions
+            {
+                ProteinQuantity = ImportOptions.ProteinGroupQuantity,
+                PrecursorQ = QValueThreshold,
+                ProteinQ = ProteinQValueThreshold,
+                SearchQLimit = description.IdentificationQ,
+            }.ToJson();
+            return await OrionResultReader.ReadAsync(path, ImportOptions.FromJson(importInfo.ImportOptionsJson));
+        }
+
         private async Task<int> WriteImportCoreAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles, string parquetPath,
             int? replacedImportId, Func<Task> beforeCommit, IProgress<string> progress)
         {
-            progress?.Report("Loading parquet file...");
-            var data = await LoadParquetFileAsync(parquetPath, ColumnMapping.CreateDiannDefault());
+            var data = await ReadImportFileAsync(importInfo, parquetPath, progress);
             CheckRunsAreTheReports(rawFiles, data, parquetPath);
 
             return await WithConnectionAsync(async connection =>

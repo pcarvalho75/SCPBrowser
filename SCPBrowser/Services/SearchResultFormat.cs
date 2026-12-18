@@ -80,6 +80,22 @@ namespace SCPBrowser.Services
             return new SearchResultFormat(path, null, refusal);
         }
 
+        /// <summary>
+        /// A path that does not exist yet beside <paramref name="path"/>, for a copy staged or set aside while an import is
+        /// written: the suffix (".importing", ".replaced") follows the name ("report.parquet.importing", then
+        /// "report.parquet.importing2"), except for an Orion result, where it goes before the extension
+        /// ("cells.importing.orn"), because Orion's package opens only names that end in .orn.
+        /// </summary>
+        public static string FreeSiblingPath(string path, string suffix)
+        {
+            bool orion = string.Equals(System.IO.Path.GetExtension(path), OrionExtension, StringComparison.OrdinalIgnoreCase);
+            string Candidate(string mark) => orion ? System.IO.Path.ChangeExtension(path, null) + mark + OrionExtension : path + mark;
+            string candidate = Candidate(suffix);
+            for (int i = 2; File.Exists(candidate); i++)
+                candidate = Candidate($"{suffix}{i}");
+            return candidate;
+        }
+
         /// <summary>The column names of a Parquet file, in file order, or null when the file is not a Parquet file.</summary>
         private static List<string>? ParquetColumns(string path)
         {

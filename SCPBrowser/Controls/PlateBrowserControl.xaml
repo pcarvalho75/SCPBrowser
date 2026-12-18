@@ -122,6 +122,15 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                         </StackPanel>
                     </Border>
                 </Grid>
+
+                <!-- Each import: its search engine and version, runs, the search's q limit and the IDs Parallax added -->
+                <TextBlock x:Name="ImportsText"
+                           Margin="0,10,0,0"
+                           FontSize="12"
+                           Foreground="#334155"
+                           TextWrapping="Wrap"
+                           Visibility="Collapsed"
+                           ToolTip="Each import: the search engine that made it and its version, its runs, the search's q limit and the identifications Parallax added"/>
             </StackPanel>
         </Border>
 

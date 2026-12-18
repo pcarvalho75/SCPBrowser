@@ -117,6 +117,10 @@ namespace SCPBrowser
                 .Count();
             TotalConditionsText.Text = uniqueConditions.ToString("N0");
 
+            var imports = await _parquetService.DescribeImportsAsync(LoadedDataSource?.Invoke());
+            ImportsText.Text = string.Join(Environment.NewLine, imports);
+            ImportsText.Visibility = imports.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
             // Each plate's count is its runs in raw_files. The plate record's own count is of the report files
             // imported under it, and a report whose runs were assigned to two plates belongs to only one of them.
             var runsPerPlate = allRawFiles

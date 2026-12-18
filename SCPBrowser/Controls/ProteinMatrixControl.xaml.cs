@@ -44,31 +44,6 @@ namespace SCPBrowser
         /// </summary>
         public HashSet<string> ContaminantIds => _contaminantIds;
 
-        // cRAP-style accessions bundled with the app so the contaminant-ratio QC can actually fire without a
-        // user hand-ticking rows in a 3000-protein matrix. Deliberately a conservative subset of cRAP: skin
-        // keratins but NOT the epithelial cytokeratins K7/K8/K18/K19, which are real biology in cell lines;
-        // digestion enzymes; affinity reagents; and the serum/milk proteins that dominate FBS culture.
-        // Applying it is opt-in, every match is listed for confirmation, and nothing is excluded from the
-        // analysis until Apply Contaminants is pressed.
-        private static readonly string[] BundledContaminantAccessions =
-        {
-            // Human skin/hair keratins (dust, handling)
-            "P04264", "P35908", "P19013", "P13647", "P02538", "P04259",
-            "P35527", "P13645", "P13646", "P02533", "P08779", "Q04695",
-            // Digestion enzymes
-            "P00761", "P00760", "P00766", "Q7M135",
-            // Serum albumin (bovine, human)
-            "P02769", "P02768",
-            // Other abundant human serum/plasma carry-over
-            "P02787", "P01857", "P01834",
-            // Bovine milk proteins (fetal bovine serum)
-            "P02662", "P02663", "P02666", "P02668", "P00711", "P02754",
-            // Other bovine carry-over
-            "P01966", "P02070", "P00921",
-            // Affinity reagents
-            "P22629", "P02701"
-        };
-
         public ProteinMatrixControl()
         {
             InitializeComponent();
@@ -896,9 +871,13 @@ namespace SCPBrowser
 
         private void MarkBundledContaminants_Click(object sender, RoutedEventArgs e)
         {
-            MarkContaminantsByAccession(
-                new HashSet<string>(BundledContaminantAccessions, StringComparer.OrdinalIgnoreCase),
-                "bundled cRAP subset");
+            // By accession, and for the list's human proteins by gene too: the search engine's genes and the FASTA's.
+            MarkContaminants(row =>
+            {
+                string proteinGroup = row["Protein Group"].ToString();
+                string engineGenes = _currentData?.ProteinToGeneMap.GetValueOrDefault(proteinGroup);
+                return BundledContaminants.Matches(proteinGroup, new[] { engineGenes, row["Gene"]?.ToString() });
+            }, "bundled cRAP subset");
         }
 
         private void LoadContaminantList_Click(object sender, RoutedEventArgs e)
@@ -977,7 +956,17 @@ namespace SCPBrowser
         /// </summary>
         private void MarkContaminantsByAccession(HashSet<string> accessions, string sourceDescription)
         {
-            if (_fullDataTable == null || accessions == null || accessions.Count == 0)
+            MarkContaminants(row => BundledContaminants.AccessionTokens(row["Protein Group"].ToString()).Any(accessions.Contains),
+                sourceDescription);
+        }
+
+        /// <summary>
+        /// Marks every protein group whose row <paramref name="matches"/>, after showing the user exactly what will be
+        /// marked. Matching runs over the whole table, not just the filtered view.
+        /// </summary>
+        private void MarkContaminants(Func<DataRow, bool> matches, string sourceDescription)
+        {
+            if (_fullDataTable == null)
             {
                 MessageBox.Show("Load a protein matrix first.", "Mark Contaminants",
                     MessageBoxButton.OK, MessageBoxImage.Information);
@@ -994,7 +983,7 @@ namespace SCPBrowser
                 if (string.IsNullOrEmpty(proteinGroup))
                     continue;
 
-                if (AccessionTokens(proteinGroup).Any(accessions.Contains))
+                if (matches(row))
                     matched.Add(row);
             }
 
@@ -1011,6 +1000,8 @@ namespace SCPBrowser
             {
                 string group = matchedRow["Protein Group"]?.ToString();
                 string gene = matchedRow["Gene"]?.ToString();
+                if (string.IsNullOrEmpty(gene))
+                    gene = _currentData?.ProteinToGeneMap.GetValueOrDefault(group);   // the search engine's, without a FASTA
                 return string.IsNullOrEmpty(gene) ? "  " + group : "  " + group + "  (" + gene + ")";
             }).ToList();
             if (matched.Count > 15)
@@ -1033,26 +1024,6 @@ namespace SCPBrowser
 
             ProteinMatrixGrid.Items.Refresh();
             UpdateContaminantStatusText();
-        }
-
-        /// <summary>
-        /// Yields the accession-like tokens of a protein group, plus the base form of any isoform suffix, so
-        /// that 'sp|P02768|ALBU_HUMAN' and 'P02768-2' both match a bare 'P02768'.
-        /// </summary>
-        private static IEnumerable<string> AccessionTokens(string proteinGroup)
-        {
-            foreach (var part in proteinGroup.Split(new[] { ';', '|', ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var token = part.Trim();
-                if (token.Length == 0)
-                    continue;
-
-                yield return token;
-
-                int dash = token.IndexOf('-');
-                if (dash > 0)
-                    yield return token.Substring(0, dash);
-            }
         }
 
         private void ProteinMatrixGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)

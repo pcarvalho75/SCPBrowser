@@ -39,11 +39,18 @@ namespace SCPBrowser
             MatchGrid.ItemsSource = Rows;
         }
 
-        /// <summary>Loads runs and (optionally) preselects one.</summary>
-        public async void Initialize(string dbPath, int? preselectRunId = null)
+        // The load of the run last selected, so Initialize can end when the first run is shown.
+        private Task _runLoad = Task.CompletedTask;
+
+        // Tests only: awaited before a run is read, as a read from a slow disk would wait.
+        private Func<Task>? _beforeRunReadForTest;
+
+        /// <summary>
+        /// Loads runs and (optionally) preselects one; the task ends once that run's cells are shown. A failure (a locked
+        /// project.db, missing tables) is reported in the dialog, never thrown.
+        /// </summary>
+        public async Task Initialize(string dbPath, int? preselectRunId = null)
         {
-            // async void on a dialog entry point: an unhandled failure here (locked project.db, missing tables)
-            // would otherwise escape to the dispatcher instead of being reported in the dialog that caused it.
             try
             {
                 _dbPath = dbPath;
@@ -63,6 +70,7 @@ namespace SCPBrowser
 
                 int idx = preselectRunId.HasValue ? runs.FindIndex(r => r.CellenOneRunId == preselectRunId.Value) : 0;
                 RunCombo.SelectedIndex = idx < 0 ? 0 : idx;
+                await _runLoad;
             }
             catch (Exception ex)
             {
@@ -72,6 +80,13 @@ namespace SCPBrowser
         }
 
         private async void RunCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            _runLoad = LoadSelectedRunAsync();
+            await _runLoad;
+        }
+
+        /// <summary>Loads the selected run, reporting a failure in the dialog.</summary>
+        private async Task LoadSelectedRunAsync()
         {
             try
             {
@@ -87,6 +102,8 @@ namespace SCPBrowser
         private async Task LoadRunAsync()
         {
             if (RunCombo.SelectedItem is not CellRunSummary run || _query == null) return;
+            if (_beforeRunReadForTest != null)
+                await _beforeRunReadForTest();
 
             _cells = await _query.GetCellsAsync(run.CellenOneRunId);
             _raws = await _query.GetRawFilesForPlateAsync(run.PlateId);

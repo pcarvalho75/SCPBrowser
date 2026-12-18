@@ -162,21 +162,7 @@ public sealed class ConfidenceMeasureTests
     [Fact]
     public async Task TheDiagnosticsExportLeavesTheMarginOfACallWithNoRunnerUpBlank()
     {
-        const int genes = 300;
-        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 4, genes: genes, seed: 7);
-        // Each cell keeps only the genes of its own class, and each class profile holds only its own genes.
-        for (int g = 0; g < genes; g++)
-            foreach (string run in data.RawFileNames)
-                if (data.BiologicalConditionPerFile[run] != $"C{g % 3}")
-                    data.ProteinQuantMatrix[$"P{g:D4}"].Remove(run);
-        var reference = TestProjects.Reference(Enumerable.Range(0, genes).Select(TestProjects.Gene).ToList(), ["C0", "C1", "C2"]);
-        foreach (var (name, profile) in reference.CellTypeProfiles)
-            foreach (int g in Enumerable.Range(0, genes).Where(g => $"C{g % 3}" != name))
-            {
-                profile.MedianExpression.Remove(TestProjects.Gene(g));
-                profile.MeanExpression.Remove(TestProjects.Gene(g));
-                profile.PercentExpressing.Remove(TestProjects.Gene(g));
-            }
+        var (data, reference) = TestProjects.OwnGenesOnly();
         string path = await TestProjects.CreateWithReferenceAsync(reference);
         await TestProjects.AddRunsAsync(path, data.RawFileNames, ClassifierMethods.Profile);
         var manager = new CellTypeClassificationManager();

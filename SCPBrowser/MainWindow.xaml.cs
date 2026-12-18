@@ -766,7 +766,7 @@ namespace SCPBrowser
                 }
 
                 string fastaPath = _projectDatabaseService != null
-                    ? await _projectDatabaseService.GetSettingAsync("fasta_path", "")
+                    ? await _projectDatabaseService.GetFastaPathAsync()
                     : "";
                 bool hasFasta = !string.IsNullOrEmpty(fastaPath) && File.Exists(fastaPath);
 
@@ -1222,7 +1222,7 @@ namespace SCPBrowser
             bool StillCurrent() => request == _coverageRequest && IsCurrent(session);
             try
             {
-                string fastaPath = await session.Database.GetSettingAsync("fasta_path", "");
+                string fastaPath = await session.Database.GetFastaPathAsync();
                 if (!StillCurrent())
                     return;
 
@@ -2280,6 +2280,19 @@ namespace SCPBrowser
                     "User Guide", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+
+        /// <summary>
+        /// The Help menu's Orion item says Get Orion or Open Orion as the welcome screen's button does, looking again
+        /// each time the menu opens.
+        /// </summary>
+        private void HelpMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+        {
+            WelcomeOrionButton.Refresh();
+            OrionMenuItem.Header = WelcomeOrionButton.OrionInstalled ? "Open _Orion" : "Get _Orion";
+            OrionMenuItem.ToolTip = OrionLaunch.Description(WelcomeOrionButton.OrionInstalled);
+        }
+
+        private void OrionMenuItem_Click(object sender, RoutedEventArgs e) => OrionLaunch.Open(WelcomeOrionButton.LocalAppData);
 
         private void About_Click(object sender, RoutedEventArgs e)
         {

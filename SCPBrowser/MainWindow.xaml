@@ -6,6 +6,7 @@
         xmlns:local="clr-namespace:SCPBrowser"
         xmlns:biotessera="clr-namespace:BioTessera;assembly=BioTessera"
         xmlns:converters="clr-namespace:SCPBrowser.Converters"
+        xmlns:controls="clr-namespace:SCPBrowser.Controls"
         mc:Ignorable="d"
         Title="SCP Browser" Height="900" Width="1400" MinHeight="640" MinWidth="900">
     <Window.Resources>
@@ -129,12 +130,15 @@
       Click="ClearCellTypeClassifications_Click"
       IsEnabled="False"/>
             </MenuItem>
-            <MenuItem Header="_Help">
+            <MenuItem Header="_Help" SubmenuOpened="HelpMenu_SubmenuOpened">
                 <MenuItem Header="_User Guide"
                           x:Name="UserGuideMenuItem"
                           Click="UserGuide_Click"
                           InputGestureText="F1"
                           ToolTip="Open the built-in user guide: workflow, cellenONE image QC, classification, dimensionality reduction, export"/>
+                <MenuItem Header="Get _Orion"
+                          x:Name="OrionMenuItem"
+                          Click="OrionMenuItem_Click"/>
                 <Separator/>
                 <MenuItem Header="_About" Click="About_Click"/>
             </MenuItem>
@@ -296,6 +300,11 @@
                                    Margin="0,0,0,0">
                             <Run Text="Get started by creating a new project or opening an existing one. A project takes search results from Orion or DIA-NN."/>
                                 </TextBlock>
+
+                                <!-- Get Orion when Orion is not installed for this user, Open Orion when it is -->
+                                <controls:OrionButton x:Name="WelcomeOrionButton"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,16,0,0"/>
                             </StackPanel>
                         </Border>
                     </Grid>

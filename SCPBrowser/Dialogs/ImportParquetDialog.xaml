@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:controls="clr-namespace:SCPBrowser.Controls"
         mc:Ignorable="d"
         Title="Import DIA-NN Parquet File" 
         Height="750" 
@@ -121,6 +122,9 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
+        <!-- Get Orion or Open Orion sits at the right of the title -->
+        <controls:OrionButton Grid.Row="0" x:Name="OrionButton"
+                              HorizontalAlignment="Right" VerticalAlignment="Top"/>
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <TextBlock Text="Import DIA-NN Parquet File" 
                   

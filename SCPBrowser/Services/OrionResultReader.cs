@@ -13,11 +13,12 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class OrionResultReader
     {
-        /// <summary>The columns read when the file has them.</summary>
+        /// <summary>The columns read when the file has them, besides each row group's precursor amount column.</summary>
         private static readonly string[] Wanted =
         [
-            OrnColumnCatalog.ProteinGroup.Id, OrnColumnCatalog.CleanedPeptide.Id, OrnColumnCatalog.Genes.Id,
-            OrnColumnCatalog.Quantity.Id, OrnColumnCatalog.Provenance.Id,
+            OrnColumnCatalog.Precursor.Id, OrnColumnCatalog.ProteinGroup.Id, OrnColumnCatalog.CleanedPeptide.Id,
+            OrnColumnCatalog.Genes.Id, OrnColumnCatalog.Q.Id, OrnColumnCatalog.GroupQ.Id, OrnColumnCatalog.QuantityState.Id,
+            OrnColumnCatalog.Provenance.Id,
         ];
 
         /// <summary>Reads <paramref name="path"/> on the thread pool; see <see cref="Read"/>.</summary>
@@ -45,45 +46,70 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// One row of an Orion result that counts in its run: its run, its protein group (empty when the row names none or
+        /// the group does not count in the run), its cleaned peptide and genes (empty when none), and its precursor amount:
+        /// the precursor's cell in the run when this row is the first that supplies one, NaN (missing, never zero) otherwise.
+        /// </summary>
+        public readonly record struct CountedRow(string Run, string ProteinGroup, string Peptide, string Genes, double PrecursorAmount);
+
+        /// <summary>
         /// What a reading of an Orion result's rows found besides the rows: the runs the file lists, and, when the file
         /// records Parallax provenance, how many identifications Parallax added to each run (null without provenance).
         /// </summary>
         public sealed record CountedRows(IReadOnlyList<string> Runs, IReadOnlyDictionary<string, int>? AddedByParallax);
 
         /// <summary>
-        /// Calls <paramref name="onRow"/> with the run, protein group, cleaned peptide, genes (each empty when the row has
-        /// none) and precursor amount (NaN when missing) of every row that counts in its run, in the file's order, one row
-        /// group at a time. An identification Parallax added to its run is counted as such, and, when
-        /// <paramref name="options"/> exclude those (<see cref="ImportOptions.ExcludeParallaxAdded"/>), left out before
-        /// anything else sees it. The one reading of an Orion result's rows: the data (<see cref="Read"/>) and the protein
-        /// coverage take the same rows.
+        /// Calls <paramref name="onRow"/> with every row that counts in its run (<see cref="CountedRow"/>), in the file's
+        /// order, one row group at a time, each group read with its own precursor amount column. The rows are those the
+        /// package lists for the matrices (<see cref="OrnRowMode.Matrix"/>) whose run q passes the result's own limit; an
+        /// identification Parallax added to its run is counted as such, and, when <paramref name="options"/> exclude those
+        /// (<see cref="ImportOptions.ExcludeParallaxAdded"/>), left out before anything else sees it. The one reading of an
+        /// Orion result's rows: the data (<see cref="Read"/>) and the protein coverage take the same rows.
         /// </summary>
-        public static CountedRows ReadCountedRows(string path, ImportOptions? options,
-            Action<string, string, string, string, double> onRow, CancellationToken cancellation = default)
+        public static CountedRows ReadCountedRows(string path, ImportOptions? options, Action<CountedRow> onRow,
+            CancellationToken cancellation = default)
         {
             using var orn = Open(path, cancellation);
+            double limit = orn.IdentificationQ
+                ?? throw new InvalidDataException($"{path}: the result records no valid identification q limit.");
             var present = orn.Columns.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
-            string[] columns = Wanted.Where(present.Contains).ToArray();
-            int Index(string id) => Array.IndexOf(columns, id);
-            int proteinAt = Index(OrnColumnCatalog.ProteinGroup.Id), peptideAt = Index(OrnColumnCatalog.CleanedPeptide.Id),
-                genesAt = Index(OrnColumnCatalog.Genes.Id), quantityAt = Index(OrnColumnCatalog.Quantity.Id),
-                provenanceAt = Index(OrnColumnCatalog.Provenance.Id);
+            string[] wanted = Wanted.Where(present.Contains).ToArray();
             bool excludeAdded = options?.ExcludeParallaxAdded == true;
-            var added = provenanceAt < 0 ? null : new Dictionary<string, int>(StringComparer.Ordinal);
+            var added = present.Contains(OrnColumnCatalog.Provenance.Id) ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
 
             var pool = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var group in orn.ReadRowGroups(columns, OrnRowMode.Identified, cancellation))
+            string? currentRun = null;
+            var precursorsWithAmount = new HashSet<string>(StringComparer.Ordinal);   // in the current run
+            for (int index = 0; index < orn.RowGroupCount; index++)
             {
-                int count = group.StoredRowOrdinals.Length;
-                var protein = proteinAt < 0 ? null : group.Columns[proteinAt].Flat;
-                var peptide = peptideAt < 0 ? null : group.Columns[peptideAt].Flat;
-                var genes = genesAt < 0 ? null : group.Columns[genesAt].Flat;
-                var quantity = quantityAt < 0 ? null : group.Columns[quantityAt].Flat;
-                var provenance = provenanceAt < 0 ? null : group.Columns[provenanceAt].Flat;
-                string run = Pooled(group.Run, pool);
-                for (int i = 0; i < count; i++)
+                string? amountColumn = orn.GetMatrixPrecursorQuantityColumn(index);
+                string[] columns = amountColumn == null || wanted.Contains(amountColumn) ? wanted : [.. wanted, amountColumn];
+                var rowGroup = orn.ReadRowGroup(index, columns, OrnRowMode.Matrix, cancellation);
+                OrnLeafValues? Column(string? id)
                 {
-                    if (!CountsInRun(group, i))
+                    int at = id == null ? -1 : Array.IndexOf(columns, id);
+                    return at < 0 ? null : rowGroup.Columns[at].Flat;
+                }
+                var precursor = Column(OrnColumnCatalog.Precursor.Id);
+                var protein = Column(OrnColumnCatalog.ProteinGroup.Id);
+                var peptide = Column(OrnColumnCatalog.CleanedPeptide.Id);
+                var genes = Column(OrnColumnCatalog.Genes.Id);
+                var q = Column(OrnColumnCatalog.Q.Id);
+                var groupQ = Column(OrnColumnCatalog.GroupQ.Id);
+                var state = Column(OrnColumnCatalog.QuantityState.Id);
+                var amount = Column(amountColumn);
+                var provenance = Column(OrnColumnCatalog.Provenance.Id);
+
+                string run = Pooled(rowGroup.Run, pool);
+                if (!string.Equals(run, currentRun, StringComparison.Ordinal))
+                {
+                    currentRun = run;
+                    precursorsWithAmount.Clear();
+                }
+                for (int i = 0; i < rowGroup.StoredRowOrdinals.Length; i++)
+                {
+                    double runQ = Number(q, i);
+                    if (!CountsInRun(runQ, limit))
                         continue;
                     if (provenance != null && OrnProvenance.IsAddedByParallax(provenance.Text(i)))
                     {
@@ -91,22 +117,34 @@ namespace SCPBrowser.Services
                         if (excludeAdded)
                             continue;
                     }
-                    onRow(run, Pooled(protein?.Text(i), pool), Pooled(peptide?.Text(i), pool), Pooled(genes?.Text(i), pool),
-                        PrecursorAmount(quantity, i));
+                    string group = Pooled(protein?.Text(i), pool);
+                    bool groupCounts = group.Length > 0 && GroupCounts(runQ, groupQ == null ? null : Number(groupQ, i), limit);
+                    double precursorAmount = PrecursorAmount(runQ, Number(amount, i), Number(state, i), limit);
+                    // The first eligible amount of each precursor in a run; a later row of the same precursor adds none.
+                    if (double.IsFinite(precursorAmount) && precursor != null && !precursorsWithAmount.Add(precursor.Text(i) ?? ""))
+                        precursorAmount = double.NaN;
+                    onRow(new CountedRow(run, groupCounts ? group : "", Pooled(peptide?.Text(i), pool), Pooled(genes?.Text(i), pool),
+                        precursorAmount));
                 }
             }
             return new CountedRows(orn.Runs.Select(r => r.Name).ToList(), added);
         }
 
-        // The decisions on a row and its cells, each made in one place, where the package's own rules
-        // (OrionMS.OrnReader 3.1.0: the row rule, the precursor cell rule, the protein cell rule) take over.
+        /// <summary>A number of a projected column, NaN when the column is absent or the cell is null.</summary>
+        private static double Number(OrnLeafValues? column, int row) => column == null || column.IsNull(row) ? double.NaN : column.Number(row);
 
-        /// <summary>Whether an identified row counts in its run: every row the package's Identified mode returns.</summary>
-        private static bool CountsInRun(OrnRowGroup group, int row) => true;
+        // The decisions on a row and its cells, each one call to the rule Orion's package publishes (OrnMatrix), so that
+        // a change of the rule is a package update, not code here.
 
-        /// <summary>What a row adds to its run's total: its precursor quantity, or NaN (missing, never zero) when it has none.</summary>
-        private static double PrecursorAmount(OrnLeafValues? quantity, int row) =>
-            quantity == null || quantity.IsNull(row) ? double.NaN : quantity.Number(row);
+        /// <summary>Whether a listed row counts in its run: its run q passes the limit (OrnMatrix.IncludesGroupRow without a group).</summary>
+        private static bool CountsInRun(double runQ, double limit) => OrnMatrix.IncludesGroupRow(runQ, null, limit);
+
+        /// <summary>Whether a row counts toward its protein group in its run: its run q and its group q pass (OrnMatrix.IncludesGroupRow).</summary>
+        private static bool GroupCounts(double runQ, double? groupQ, double limit) => OrnMatrix.IncludesGroupRow(runQ, groupQ, limit);
+
+        /// <summary>A row's precursor cell (OrnMatrix.PrecursorCell): the amount when it is positive, finite and reported, NaN for an empty cell.</summary>
+        private static double PrecursorAmount(double runQ, double amount, double quantityState, double limit) =>
+            OrnMatrix.PrecursorCell(runQ, amount, quantityState, limit) ?? double.NaN;
 
         /// <summary>A row's share of its protein group's value in its run: its precursor amount, summed as the DIA-NN reader sums.</summary>
         private static void AddToProteinCell(Dictionary<string, double> group, string run, double amount)
@@ -116,8 +154,9 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// What an Orion result says about itself, without reading its rows: the Orion version that wrote it, the
-        /// search's identification q limit, whether it records Parallax provenance, and its runs.
+        /// What an Orion result says about itself, without reading its rows: the Orion version that wrote it (the
+        /// package's OrnFile.OrionVersion), the search's identification q limit, whether it records Parallax provenance,
+        /// and its runs.
         /// </summary>
         public sealed record Description(string? OrionVersion, double? IdentificationQ, bool HasProvenance, IReadOnlyList<string> Runs);
 
@@ -125,33 +164,8 @@ namespace SCPBrowser.Services
         public static Description Describe(string path, CancellationToken cancellation = default)
         {
             using var orn = Open(path, cancellation);
-            return new Description(OrionVersion(orn), orn.IdentificationQ,
+            return new Description(orn.OrionVersion, orn.IdentificationQ,
                 orn.Columns.Any(c => c.Name == OrnColumnCatalog.Provenance.Id), orn.Runs.Select(r => r.Name).ToList());
-        }
-
-        /// <summary>
-        /// The Orion version that wrote the result, as its run metadata records it (context.build.version), or null when
-        /// it records none. The one place the version is read.
-        /// </summary>
-        private static string? OrionVersion(OrnFile orn)
-        {
-            string? metadata = orn.GetFooter("orionms.run_metadata");
-            if (string.IsNullOrEmpty(metadata))
-                return null;
-            try
-            {
-                using var json = System.Text.Json.JsonDocument.Parse(metadata);
-                return json.RootElement.TryGetProperty("context", out var context)
-                       && context.TryGetProperty("build", out var build)
-                       && build.TryGetProperty("version", out var version)
-                       && version.ValueKind == System.Text.Json.JsonValueKind.String
-                    ? version.GetString()
-                    : null;
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                return null;
-            }
         }
 
         /// <summary>Opens a result through the package; a refusal keeps the package's message, with the path in front.</summary>
@@ -202,8 +216,9 @@ namespace SCPBrowser.Services
                 _totals.TryAdd(run, 0);
             }
 
-            public void Row(string run, string protein, string peptide, string genes, double amount)
+            public void Row(CountedRow counted)
             {
+                var (run, protein, peptide, genes, amount) = (counted.Run, counted.ProteinGroup, counted.Peptide, counted.Genes, counted.PrecursorAmount);
                 Run(run);
                 var runPeptides = _peptides[run];
                 bool hasAmount = double.IsFinite(amount);

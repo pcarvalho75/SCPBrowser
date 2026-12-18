@@ -492,10 +492,10 @@ namespace SCPBrowser.Services
         {
             string key = ReportKey(path);
             var options = new ImportOptions { PrecursorQ = qValueThreshold, ProteinQ = proteinQValueThreshold };
-            await Task.Run(() => OrionResultReader.ReadCountedRows(path, options, (run, protein, peptide, _, amount) =>
+            await Task.Run(() => OrionResultReader.ReadCountedRows(path, options, row =>
             {
-                if (run.Length > 0 && protein.Length > 0 && peptide.Length > 0)
-                    onRow(run, protein, peptide, double.IsFinite(amount) ? amount : 0);
+                if (row.Run.Length > 0 && row.ProteinGroup.Length > 0 && row.Peptide.Length > 0)
+                    onRow(row.Run, row.ProteinGroup, row.Peptide, double.IsFinite(row.PrecursorAmount) ? row.PrecursorAmount : 0);
             }));
             return key;
         }

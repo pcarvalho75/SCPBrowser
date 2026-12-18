@@ -22,22 +22,23 @@ public class ProjectSwitchViewsTests
 {
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-    private static string Hash(string path)
-    {
-        SqlitePools.Release(path);
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        return Convert.ToHexString(SHA256.HashData(stream));
-    }
-
     /// <summary>
-    /// What a database holds, table by table (its schema included): each table's rows sorted, as text. Compared between
-    /// two copies of a file, it names what a write changed.
+    /// What a database holds, read through SQLite: its schema, its user_version, and each table's rows sorted, as text.
+    /// Two readings compared name what a write changed. The test compares these, not the file's bytes: SQLite rewrites
+    /// a page and the header's change counter for a write that leaves every value as it was, and a byte read made
+    /// outside SQLite's locks can meet a commit halfway.
     /// </summary>
     private static Dictionary<string, string> Content(string path)
     {
+        SqlitePools.Release(path);
         var content = new Dictionary<string, string>();
         using var connection = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
         connection.Open();
+        using (var version = connection.CreateCommand())
+        {
+            version.CommandText = "PRAGMA user_version";
+            content["(user_version)"] = Convert.ToString(version.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) ?? "";
+        }
         var tables = new List<string>();
         using (var list = connection.CreateCommand())
         {
@@ -67,7 +68,7 @@ public class ProjectSwitchViewsTests
         return content;
     }
 
-    /// <summary>The tables of <paramref name="after"/> that differ from <paramref name="before"/>, with rows gone (-) and added (+).</summary>
+    /// <summary>What differs between two readings (schema, user_version, or a table), with rows gone (-) and added (+).</summary>
     private static string Changes(Dictionary<string, string> before, Dictionary<string, string> after)
     {
         var changes = new List<string>();
@@ -79,7 +80,7 @@ public class ProjectSwitchViewsTests
             var added = b.Split('\n').Except(a.Split('\n')).Take(5);
             changes.Add($"{table}: -[{string.Join("; ", gone)}] +[{string.Join("; ", added)}]");
         }
-        return changes.Count == 0 ? "no table, row or schema changed (only the file's bytes)" : string.Join("\n", changes);
+        return string.Join("\n", changes);
     }
 
     [Fact]
@@ -90,7 +91,6 @@ public class ProjectSwitchViewsTests
         await new ProjectDatabaseService(projectB).CreateProjectAsync("empty project", "");
         SqlitePools.Release(projectA, projectB);
 
-        string copyA = Path.Combine(Path.GetDirectoryName(projectA)!, "project-at-switch.db");
         var result = await Sta.RunAsync(async () =>
         {
             MainWindow window = ProjectWindow.Create();
@@ -108,8 +108,7 @@ public class ProjectSwitchViewsTests
                 var grid = (DataGrid)matrix.FindName("ProteinMatrixGrid");
                 ((DataRowView)grid.Items[0]).Row["Contaminant"] = true;
                 var before = window.DescribeViews().ToDictionary(v => v.View, v => v.RunsShown.Count);
-                string hashA = Hash(projectA);
-                File.Copy(projectA, copyA, overwrite: true);
+                var contentA = Content(projectA);
 
                 // B opened the same way: whatever its open sets going has ended too, so a write it makes into A is seen.
                 await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "open", Project = projectB });
@@ -117,7 +116,7 @@ public class ProjectSwitchViewsTests
 
                 // Apply Contaminants on the matrix now: nothing of A may be written into A's file.
                 await matrix.ApplyContaminantsAsync();
-                return (Before: before, After: after, HashBefore: hashA, HashAfter: Hash(projectA),
+                return (Before: before, After: after, ChangesInA: Changes(contentA, Content(projectA)),
                         ExportOpen: export.Visibility == Visibility.Visible, Errors: window.ProjectResetErrors);
             }
             finally
@@ -136,9 +135,9 @@ public class ProjectSwitchViewsTests
         Assert.Equal(0, result.After["Protein Matrix"]);
         Assert.Equal(0, result.After["Export"]);
         Assert.False(result.ExportOpen);
-        // A write into A after the switch fails the test with what it changed, so the writer can be found.
-        if (result.HashBefore != result.HashAfter)
-            Assert.Fail("Project A's file changed after the switch:\n" + Changes(Content(copyA), Content(projectA)));
+        // Nothing of A is written into A after the switch; a write that is fails the test with what it changed (schema,
+        // user_version, or the table and its rows), so the writer can be found.
+        Assert.True(result.ChangesInA.Length == 0, "Project A changed after the switch:\n" + result.ChangesInA);
     }
 
     [Fact]

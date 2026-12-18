@@ -183,6 +183,7 @@ namespace SCPBrowser
                     "Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
+                throw;
             }
         }
 

@@ -52,7 +52,14 @@ namespace SCPBrowser
         {
             if (TopNComboBox.SelectedItem is ComboBoxItem item && int.TryParse(item.Content.ToString(), out int topN))
             {
-                await UpdateLoadingsDisplay(topN);
+                try
+                {
+                    await UpdateLoadingsDisplay(topN);
+                }
+                catch (Exception)
+                {
+                    // The lookup has already put its failure on screen; Fetching stays faulted for any caller to observe.
+                }
             }
         }
 
@@ -150,7 +157,7 @@ namespace SCPBrowser
                 // A failed lookup is said apart from a protein UniProt does not have.
                 FetchStatusText.Text = results.Describe();
                 if (results.Failed.Count > 0)
-                    return;
+                    throw new InvalidOperationException(results.Describe());
 
                 // Hide status after 2 seconds; the lookup itself is over.
                 var hide = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -168,6 +175,7 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 FetchStatusText.Text = $"Error fetching protein info: {ex.Message}";
+                throw;
             }
         }
 

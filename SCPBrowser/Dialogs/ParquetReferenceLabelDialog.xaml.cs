@@ -136,6 +136,7 @@ namespace SCPBrowser
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
                 Close();
+                throw;
             }
         }
 

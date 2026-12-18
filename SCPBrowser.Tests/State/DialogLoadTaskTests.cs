@@ -114,4 +114,101 @@ public sealed class DialogLoadTaskTests : IDisposable
 
         Assert.Equal("Loaded info for 1 protein; 1 not in UniProt", status);
     }
+
+    [Fact]
+    public async Task TheImportDialogsLoadingFaultsAndShowsAFailedRead()
+    {
+        string project = Path.Combine(_folder, "missing.db");
+        string message = await Sta.RunAsync(async () =>
+        {
+            string shown = null;
+            void OnMessage(AppMessage m)
+            {
+                if (m.Caption == "Error") shown = m.Text;
+            }
+            AppMessageBox.Recorded += OnMessage;
+            try
+            {
+                var dialog = new ImportParquetDialog(new ParquetDataService(project), new PlateService(project), _folder);
+                try
+                {
+                    await Assert.ThrowsAnyAsync<Exception>(() => dialog.Loading);
+                    return shown;
+                }
+                finally
+                {
+                    dialog.Close();
+                }
+            }
+            finally
+            {
+                AppMessageBox.Recorded -= OnMessage;
+            }
+        });
+        SqlitePools.Release(project);
+
+        Assert.Contains("Error loading data", message);
+    }
+
+    [Fact]
+    public async Task TheReferenceDialogsLoadingFaultsAndShowsAFailedRead()
+    {
+        string message = await Sta.RunAsync(async () =>
+        {
+            string shown = null;
+            void OnMessage(AppMessage m)
+            {
+                if (m.Caption == "Load Error") shown = m.Text;
+            }
+            AppMessageBox.Recorded += OnMessage;
+            try
+            {
+                var dialog = new ParquetReferenceLabelDialog(Path.Combine(_folder, "missing.parquet"));
+                try
+                {
+                    await Assert.ThrowsAnyAsync<Exception>(() => dialog.Loading);
+                    return shown;
+                }
+                finally
+                {
+                    dialog.Close();
+                }
+            }
+            finally
+            {
+                AppMessageBox.Recorded -= OnMessage;
+            }
+        });
+
+        Assert.Contains("Error loading parquet file", message);
+    }
+
+    private sealed class FailingUniProt : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(new HttpRequestException("network down"));
+    }
+
+    [Fact]
+    public async Task ThePcaDialogsLookupFaultsAndShowsAFailedRead()
+    {
+        var names = new List<string> { "P11111" };
+        var loadings = new double[,] { { 0.8, 0.1 } };
+
+        string status = await Sta.RunAsync(async () =>
+        {
+            var dialog = new PcaLoadingsDialog(names, loadings, [0.6, 0.3], new UniProtService(new FailingUniProt()));
+            try
+            {
+                await Assert.ThrowsAnyAsync<Exception>(() => dialog.Fetching);
+                return ((TextBlock)dialog.FindName("FetchStatusText")).Text;
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+
+        Assert.Contains("could not be fetched", status);
+    }
 }

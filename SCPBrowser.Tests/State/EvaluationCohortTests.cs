@@ -17,10 +17,9 @@ public sealed class EvaluationCohortTests : IDisposable
         try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    private static (ProteomicsData Data, string? Name) Input(MainWindow window)
+    private static async Task<(ProteomicsData Data, string? Name)> InputAsync(MainWindow window)
     {
-        object result = typeof(MainWindow).GetMethod("EvaluationInput", Private)!.Invoke(window, null)!;
-        var tuple = ((ProteomicsData?, string?))result;
+        var tuple = await (Task<(ProteomicsData?, string?)>)typeof(MainWindow).GetMethod("EvaluationInputAsync", Private)!.Invoke(window, null)!;
         return (tuple.Item1 ?? throw new InvalidOperationException("No data to evaluate."), tuple.Item2);
     }
 
@@ -38,7 +37,7 @@ public sealed class EvaluationCohortTests : IDisposable
             try
             {
                 await ProjectWindow.OpenAsync(window, project);
-                ProteomicsData atOpen = Input(window).Data;
+                ProteomicsData atOpen = (await InputAsync(window)).Data;
                 runsAtOpen = atOpen.RawFileNames.Count;
 
                 // A cutoff near the median protein count, so that about half of the runs fall below it.
@@ -49,7 +48,7 @@ public sealed class EvaluationCohortTests : IDisposable
                 // The path the Max/Min Proteins spinner takes once its debounce fires.
                 await (Task)typeof(MainWindow).GetMethod("ApplyProteinCutoffAsync", Private)!.Invoke(window, [cutoff])!;
                 await Task.Delay(100);
-                (cohort, name) = Input(window);
+                (cohort, name) = await InputAsync(window);
             }
             finally
             {

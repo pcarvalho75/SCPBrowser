@@ -105,6 +105,7 @@ namespace SCPBrowser.Tests.Plot.Views
         [Fact]
         public async Task Export_WhenTheProjectChangesWhileTheFileIsChosen_WritesNothingAndSaysWhy()
         {
+            using var ownMessages = TestMessages.Start();
             var first = TenRuns(502);
             var second = TenRuns(503);
             ProteomicsData current = first;
@@ -115,7 +116,7 @@ namespace SCPBrowser.Tests.Plot.Views
             {
                 Sta.Run(() => panel.FollowSession(session, () => Task.FromResult(Content(current, () => "T1"))));
                 Assert.True(await Sta.RunAsync(() => panel.OpenAsync()));
-                AppMessageBox.ClearRecorded();
+                int seen = ownMessages.Count;
 
                 async Task<bool> ExportWhileChanging(Func<ExportPLPControl, Func<Task<string>>, Task<bool>> export, string path)
                 {
@@ -139,7 +140,7 @@ namespace SCPBrowser.Tests.Plot.Views
                 Assert.False(File.Exists(Path.ChangeExtension(plp, ".settings.txt")));
                 Assert.False(wroteReport);
                 Assert.False(File.Exists(report));
-                Assert.Equal(2, AppMessageBox.RecordedMessages.Count(m => m.Text.Contains("The project changed while preparing the export")));
+                Assert.Equal(2, ownMessages.Skip(seen).Count(m => m.Text.Contains("The project changed while preparing the export")));
             }
             finally
             {

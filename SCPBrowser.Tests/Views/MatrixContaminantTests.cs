@@ -219,6 +219,7 @@ public class MatrixContaminantTests
     [Fact]
     public async Task WhenTheSaveFailsNothingIsAppliedAndTheUserIsTold()
     {
+        using var ownMessages = TestMessages.Start();
         string project = await LoadProject.CreateTwoPlateProjectAsync(TestData.NewScratchFolder("matrixcontaminants"), contaminatedRuns: true);
 
         var result = await Sta.RunAsync(async () =>
@@ -235,9 +236,9 @@ public class MatrixContaminantTests
 
                 // The database refuses the new rows, as a full disk would: the save's transaction rolls back.
                 await ExecuteAsync(project, "CREATE TRIGGER refuse_contaminants BEFORE INSERT ON protein_contaminants BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
-                int messagesBefore = AppMessageBox.RecordedMessages.Count;
+                int messagesBefore = ownMessages.Count;
                 await matrix.ApplyContaminantsAsync();
-                var messages = AppMessageBox.RecordedMessages.Skip(messagesBefore).ToList();
+                var messages = ownMessages.Skip(messagesBefore).ToList();
                 var inUse = matrix.ContaminantIds.OrderBy(p => p).ToArray();
                 int updatesAfterFailure = updates;
                 bool tickKept = (bool)Row(grid, Ticked)["Contaminant"];

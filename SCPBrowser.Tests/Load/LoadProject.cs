@@ -162,9 +162,9 @@ internal static class LoadProject
     /// </summary>
     public static async Task OpenAsync(MainWindow window, string projectDbPath)
     {
-        int before = AppMessageBox.RecordedMessages.Count;
+        using var openMessages = TestMessages.Start();
         await ProjectWindow.OpenAsync(window, projectDbPath);
-        var problems = AppMessageBox.RecordedMessages.Skip(before).Where(m => m.IsProblem).ToList();
+        var problems = openMessages.Where(m => m.IsProblem).ToList();
         if (problems.Count > 0)
             throw new InvalidOperationException("The open raised: " + string.Join(" | ", problems.Select(m => $"{m.Caption}: {m.Text}")));
     }

@@ -90,9 +90,21 @@ public sealed class GeneMatrixImportTests : IDisposable
         return path;
     }
 
+    /// <summary>
+    /// An error another test class raises meanwhile on the shared dispatcher, in a flow of its own (Views/MatrixContaminantTests
+    /// raises this one when it makes the contaminants' save fail).
+    /// </summary>
+    private static Task AnotherTestRaisesAnErrorAsync()
+    {
+        using (ExecutionContext.SuppressFlow())
+            return Task.Run(() => Sta.Run(() => AppMessageBox.Show("The contaminants could not be saved in the project: disk full",
+                "Apply Contaminants", MessageBoxButton.OK, MessageBoxImage.Error)));
+    }
+
     [Fact]
     public async Task AnImportThatFailsMidwayLeavesTheEarlierImportOfItsFileNameAndNoPlate()
     {
+        using var ownMessages = TestMessages.Start();
         var (project, _) = await ProjectWithAnEarlierImportAsync();
         // Its first sample has the name of a run already in the project: the run rows cannot be written.
         string source = MatrixFile("s1.raw", "s3.raw");
@@ -111,10 +123,11 @@ public sealed class GeneMatrixImportTests : IDisposable
                 typeof(ImportGeneMatrixDialog).GetField("_parsedData", Private)!.SetValue(dialog, data);
                 typeof(ImportGeneMatrixDialog).GetMethod("PopulateGrid", Private)!.Invoke(dialog, [data]);
 
-                int seen = AppMessageBox.RecordedMessages.Count;
+                int seen = ownMessages.Count;
                 typeof(ImportGeneMatrixDialog).GetMethod("Import_Click", Private)!.Invoke(dialog, [dialog, new RoutedEventArgs()]);
-                Assert.True(await LoadProject.UntilAsync(() => AppMessageBox.RecordedMessages.Count > seen), "The import did not end.");
-                problems = AppMessageBox.RecordedMessages.Skip(seen).Select(m => $"{m.Caption}: {m.Text.Split('\n')[0]}").ToList();
+                await AnotherTestRaisesAnErrorAsync();
+                Assert.True(await LoadProject.UntilAsync(() => ownMessages.Count > seen), "The import did not end.");
+                problems = ownMessages.Skip(seen).Select(m => $"{m.Caption}: {m.Text.Split('\n')[0]}").ToList();
             }
             finally
             {

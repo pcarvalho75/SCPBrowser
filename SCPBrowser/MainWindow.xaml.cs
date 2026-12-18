@@ -3885,7 +3885,14 @@ namespace SCPBrowser
             }
         }
 
-        private async void ProjectBrowserDialog_ReclassifyRequested(object? sender, ReclassifyRequestedEventArgs e)
+        private async void ProjectBrowserDialog_ReclassifyRequested(object? sender, ReclassifyRequestedEventArgs e) =>
+            await ReclassifyFromBrowserAsync(e);
+
+        /// <summary>
+        /// What the reference browser's reclassification does, to its end: classifies every run again under the wait
+        /// screen and tells the user the outcome. A pass overtaken by a newer one, or by another project, says nothing.
+        /// </summary>
+        private async Task ReclassifyFromBrowserAsync(ReclassifyRequestedEventArgs e)
         {
             var session = _session;
             try

@@ -144,7 +144,8 @@ public class ParallelParseTests(ITestOutputHelper output)
     {
         // The hashes of these loads from the reading that took one row group, and one report, after another, run
         // before the change.
-        var paths = await TwoReportsAsync(TestData.NewScratchFolder("parse-same"));
+        using var scratch = TestData.Scratch("parse-same");
+        var paths = await TwoReportsAsync(scratch.Path);
         var loaded = await LoadAsync(paths.Take(reports).ToList());
         Assert.Equal(hashBefore, ContentHash(loaded.Data, loaded.Filtered));
         Assert.True(loaded.Filtered > 0, "no row failed a q-value");
@@ -161,7 +162,8 @@ public class ParallelParseTests(ITestOutputHelper output)
         // load cannot fail them: the read runs on another thread; the window's thread has its task back while the read is
         // still held, so the call did not make it wait for the read; and once the read is let go, it ends while the
         // window's thread is blocked, so no part of it comes back to that thread.
-        string path = Path.Combine(TestData.NewScratchFolder("parse-ui"), "big.parquet");
+        using var scratch = TestData.Scratch("parse-ui");
+        string path = Path.Combine(scratch.Path, "big.parquet");
         long rows = await WriteReportAsync(path, 160, 2400, 1, 13);
 
         var load = await LoadOnWindowThreadAsync(path);
@@ -250,7 +252,8 @@ public class ParallelParseTests(ITestOutputHelper output)
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public async Task GeneratedReportParseTimeAndHash()
     {
-        string folder = TestData.NewScratchFolder("parse-large");
+        using var scratch = TestData.Scratch("parse-large");
+        string folder = scratch.Path;
         await LargeProject.CreateAsync(folder);
         string report = Path.Combine(folder, "imports", "report.parquet");
         foreach (var round in new[] { "first", "second" })

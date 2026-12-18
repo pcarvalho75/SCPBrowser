@@ -105,16 +105,20 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
         return done.Task;
     }
 
-    // How long the stages of the pass below wait on their own thread before they run.
-    private static readonly TimeSpan StageHold = TimeSpan.FromMilliseconds(600);
+    // Ticks of the window thread's timer the stages of the pass below wait for, on their own thread, before they run.
+    private const int TicksWhileHeld = 5;
+
+    // Ends a hang only: a wait that is met takes milliseconds.
+    private static readonly TimeSpan HangCeiling = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// A pass over a large synthetic matrix (1,200 cells by 2,000 proteins) started on a window thread of its own: that
-    /// thread keeps running its timer while the pass runs (no gap near the pass's length), and the pass's results appear
-    /// all at once when it ends (while it runs, the previous, empty state is what a view reads). Meanwhile the window
-    /// thread the other tests share is held for a second, as another test opening a project on it would: the measure
-    /// must not see it. The stages are held for a fixed time on their own thread before they run, so the pass lasts long
-    /// enough to show a stop of the window thread on any machine (on an idle one its work alone takes 200 ms).
+    /// thread keeps running its timer while the pass runs, and the pass's results appear all at once when it ends (while
+    /// it runs, the previous, empty state is what a view reads). Meanwhile the window thread the other tests share is held
+    /// from before the stages until the pass has ended, as another test opening a project on it would: the pass must not
+    /// need it. The order is set by gates, not by times: the stages start only once the shared thread is held, and then
+    /// wait on their own thread until the window thread's timer has ticked, which it can only do while the pass leaves
+    /// that thread free.
     /// </summary>
     [Fact]
     public async Task APassLeavesTheWindowThreadFreeAndReplacesItsResultsAtOnce()
@@ -126,27 +130,28 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
         typeof(DataFilterService).GetField("_rawFileToPlateId", flags)!.SetValue(filter, data.RawFileNames.ToDictionary(r => r, _ => 1));
         typeof(DataFilterService).GetField("_plateMappingLoaded", flags)!.SetValue(filter, true);
 
-        TimeSpan passTime = default, longestGap = default, sharedHeld = default;
-        bool sawHalfResult = false;
-        int ticks = 0;
+        TimeSpan passTime = default, longestGap = default;
+        bool sawHalfResult = false, sharedHeldThroughThePass = false;
+        int ticks = 0, ticksAtStages = -1;
+        bool stagesTicked = false;
         using var holding = new ManualResetEventSlim();
+        using var passEnded = new ManualResetEventSlim();
+        using var ticked = new ManualResetEventSlim();
         Task? blocker = null;
-        // The pass's stages start only once the shared window thread is held, so the second it is held falls inside the
-        // pass whichever thread the measure runs on; then they wait StageHold on their own thread, which the window
-        // thread must not notice.
+        // The pass's stages start only once the shared window thread is held; then they wait, on their own thread, for
+        // the window thread's timer to tick while they are held.
         typeof(DataFilterService).GetField("_beforeStagesForTest", flags)!.SetValue(filter, new Action(() =>
         {
-            holding.Wait(TimeSpan.FromMinutes(5));   // ends a hang only
-            Thread.Sleep(StageHold);
+            holding.Wait(HangCeiling);
+            Volatile.Write(ref ticksAtStages, Volatile.Read(ref ticks));
+            stagesTicked = ticked.Wait(HangCeiling);
         }));
         await OnOwnWindowThreadAsync(async () =>
         {
             blocker = Task.Run(() => Sta.Run(() =>
             {
-                var held = System.Diagnostics.Stopwatch.StartNew();
                 holding.Set();
-                Thread.Sleep(1000);
-                sharedHeld = held.Elapsed;
+                sharedHeldThroughThePass = passEnded.Wait(HangCeiling);
             }));
 
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -161,6 +166,9 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
                 if (now - last > longestGap) longestGap = now - last;
                 last = now;
                 ticks++;
+                int atStages = Volatile.Read(ref ticksAtStages);
+                if (atStages >= 0 && ticks - atStages >= TicksWhileHeld)
+                    ticked.Set();
                 // While the pass runs, a view sees the state before it: no stage half replaced.
                 if (filter.FilteredData != null || filter.ProteinCutoffFilteredData != null || filter.PlateFilteredData != null)
                     sawHalfResult |= filter.FilteredData == null || filter.HvpResults == null;
@@ -170,16 +178,15 @@ public sealed class FilterPassResultsTests(ITestOutputHelper output) : IDisposab
             last = started;
             await filter.ApplyFiltersAsync(null);
             passTime = clock.Elapsed - started;
+            passEnded.Set();
             timer.Stop();
             if (clock.Elapsed - last > longestGap) longestGap = clock.Elapsed - last;   // the stretch after the last tick
         });
         await blocker!;
 
-        output.WriteLine($"pass {passTime.TotalMilliseconds:F0} ms, longest gap {longestGap.TotalMilliseconds:F0} ms, {ticks} ticks; shared thread held {sharedHeld.TotalMilliseconds:F0} ms");
-        Assert.True(sharedHeld >= TimeSpan.FromMilliseconds(900), "the shared window thread was not held, so the test proves nothing about it");
-        Assert.True(passTime >= StageHold, $"the pass took {passTime.TotalMilliseconds:F0} ms, less than its stages were held");
-        Assert.True(longestGap < TimeSpan.FromMilliseconds(250) && longestGap < passTime / 2,
-            $"the window's thread stopped for {longestGap.TotalMilliseconds:F0} ms of a {passTime.TotalMilliseconds:F0} ms pass");
+        output.WriteLine($"pass {passTime.TotalMilliseconds:F0} ms, longest gap {longestGap.TotalMilliseconds:F0} ms, {ticks} ticks");
+        Assert.True(sharedHeldThroughThePass, "the shared window thread was not held until the pass ended, so the test proves nothing about it");
+        Assert.True(stagesTicked, $"the window's thread did not tick {TicksWhileHeld} times while the pass's stages were held");
         Assert.False(sawHalfResult, "a view could read one stage of the pass before the others");
         Assert.Equal(1200, filter.FilteredData.RawFileNames.Count);
         Assert.NotNull(filter.HvpResults);

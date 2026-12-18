@@ -109,6 +109,11 @@ namespace SCPBrowser
                 var parquetService = new ParquetDataService();
                 var mapping = ColumnMapping.CreateDiannDefault();
 
+                // An Orion result or a DIA-NN report, as the detector says (each read by its own reader); any other file is
+                // refused with what it is.
+                var format = await System.Threading.Tasks.Task.Run(() => SearchResultFormat.Detect(filePath));
+                if (format.Refusal != null)
+                    throw new System.IO.InvalidDataException(format.Refusal);
                 LoadedData = await parquetService.LoadParquetFileAsync(filePath, mapping);
 
                 FileInfoText.Text = $"{System.IO.Path.GetFileName(filePath)}  —  " +

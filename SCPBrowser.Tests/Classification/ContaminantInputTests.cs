@@ -180,6 +180,69 @@ public sealed class ContaminantApplyTests : IDisposable
     private static ProteomicsData MainControlData(MainWindow window) =>
         ProjectWindow.Field<MainControl>(window, "MainControlTab").GetCurrentData();
 
+    /// <summary>What ticking <paramref name="protein"/> in the Protein Matrix and pressing Apply Contaminants does.</summary>
+    private static async Task ApplyContaminantAsync(MainWindow window, string protein)
+    {
+        var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
+        typeof(ProteinMatrixControl).GetField("_draftContaminantIds", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(matrix, new HashSet<string>([protein], StringComparer.OrdinalIgnoreCase));
+        // When the matrix table is built, Apply reads each row's tick: tick the protein's row as well.
+        if (typeof(ProteinMatrixControl).GetField("_fullDataTable", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(matrix) is System.Data.DataTable table)
+            foreach (System.Data.DataRow row in table.Rows)
+                if ((string)row["Protein Group"] == protein)
+                    row["Contaminant"] = true;
+        await matrix.ApplyContaminantsAsync();
+        Assert.Contains(protein, matrix.ContaminantIds);
+    }
+
+    /// <summary>The input Evaluate Classifier and the confidence map classify, and its name.</summary>
+    private static Task<(ProteomicsData?, string?)> EvaluationInputAsync(MainWindow window) =>
+        (Task<(ProteomicsData?, string?)>)typeof(MainWindow).GetMethod("EvaluationInputAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(window, null)!;
+
+    /// <summary>
+    /// With a contaminant applied, Evaluate Classifier reads the input live classification reads: the cells of the
+    /// benchmark's cohort without the contaminant, while the data keeps it. The confidence map reads the same input.
+    /// </summary>
+    [Fact]
+    public async Task EvaluateClassifierReadsTheInputWithoutTheAppliedContaminants()
+    {
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
+        List<string>? cohortRuns = null, inputRuns = null;
+        bool inData = false, inInput = true;
+        int proteins = 0;
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await LoadProject.OpenAsync(window, project);
+                await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
+                await ApplyContaminantAsync(window, "P0001");
+
+                var cohort = ((ProteomicsData?, string?))typeof(MainWindow)
+                    .GetMethod("EvaluationCohort", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
+                var (input, _) = await EvaluationInputAsync(window);
+                cohortRuns = cohort.Item1!.RawFileNames.ToList();
+                inputRuns = input!.RawFileNames.ToList();
+                inData = MainControlData(window).ProteinQuantMatrix.ContainsKey("P0001") && cohort.Item1.ProteinQuantMatrix.ContainsKey("P0001");
+                inInput = input.ProteinQuantMatrix.ContainsKey("P0001");
+                proteins = input.ProteinQuantMatrix.Count;
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+        SqlitePools.Release(project);
+
+        Assert.True(inData, "the contaminant should stay in the data");
+        Assert.False(inInput, "Evaluate Classifier read the applied contaminant");
+        Assert.True(proteins > 0);
+        Assert.Equal(cohortRuns, inputRuns);
+    }
+
     [Fact]
     public async Task ApplyingANewContaminantListClearsTheLabelsAndTheNextClassificationMakesThemAgain()
     {
@@ -197,27 +260,10 @@ public sealed class ContaminantApplyTests : IDisposable
                 Assert.True(await LoadProject.UntilAsync(() => session.Predictions is { Count: > 0 }), "the open classified nothing");
                 shownBefore = session.Predictions!.Count;
 
-                // What ticking a protein in the Protein Matrix and pressing Apply Contaminants does.
-                var matrix = ProjectWindow.Field<ProteinMatrixControl>(window, "ProteinMatrixTab");
-                typeof(ProteinMatrixControl).GetField("_draftContaminantIds", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .SetValue(matrix, new HashSet<string>(["P0001"], StringComparer.OrdinalIgnoreCase));
-                // When the matrix table is built, Apply reads each row's tick: tick the protein's row as well.
-                if (typeof(ProteinMatrixControl).GetField("_fullDataTable", BindingFlags.Instance | BindingFlags.NonPublic)!
-                        .GetValue(matrix) is System.Data.DataTable table)
-                    foreach (System.Data.DataRow row in table.Rows)
-                        if ((string)row["Protein Group"] == "P0001")
-                            row["Contaminant"] = true;
-                await matrix.ApplyContaminantsAsync();
-                Assert.Contains("P0001", matrix.ContaminantIds);
+                await ApplyContaminantAsync(window, "P0001");
                 Assert.True(await LoadProject.UntilAsync(() => session.Predictions is null or { Count: 0 }), "the labels made from the earlier input are still shown");
                 shownAfterApply = session.Predictions?.Count ?? 0;
                 pending = await new ProjectDatabaseService(project).GetSettingAsync("negctrl.ReclassifyPending");
-
-                // The confidence map reads the same input: the contaminant is in the data, not in what the map classifies.
-                var mapData = await (Task<ProteomicsData?>)typeof(MainWindow)
-                    .GetMethod("ConfidenceMapDataAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
-                Assert.Contains("P0001", MainControlData(window).ProteinQuantMatrix.Keys);
-                Assert.DoesNotContain("P0001", mapData!.ProteinQuantMatrix.Keys);
 
                 // Colouring by Cell Type asks for labels again: they are classified from the new input.
                 await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "setColour", Mode = "BioCondition" });

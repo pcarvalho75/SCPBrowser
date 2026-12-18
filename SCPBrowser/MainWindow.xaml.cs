@@ -1790,7 +1790,7 @@ namespace SCPBrowser
         /// </summary>
         private async void EvaluateClassifier_Click(object sender, RoutedEventArgs e)
         {
-            var (data, datasetName) = EvaluationInput();
+            var (data, datasetName) = await EvaluationInputAsync();
             if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
             {
                 MessageBox.Show(
@@ -1829,12 +1829,13 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The data the classifier benchmark and the confidence map run on, and the name their reports carry. The cells
-        /// are those the filters keep (plates, protein-group range, contaminant ratio, runs excluded by hand), as in the
-        /// Explorer's embedding; the proteins are all those the classifier sees, so the analysis data is cut to those
+        /// The cells the classifier benchmark and the confidence map run on, and the name their reports carry, with every
+        /// protein group of the analysis data. The cells are those the filters keep (plates, protein-group range,
+        /// contaminant ratio, runs excluded by hand), as in the Explorer's embedding, so the analysis data is cut to those
         /// runs. The main tab's own copy ignored every filter but the plates, so moving a cutoff did not change either.
+        /// What they classify is <see cref="EvaluationInputAsync"/>: these cells without the contaminants.
         /// </summary>
-        private (ProteomicsData? Data, string? DatasetName) EvaluationInput()
+        private (ProteomicsData? Data, string? DatasetName) EvaluationCohort()
         {
             var filtered = _dataFilterService?.FilteredData;
             var analysis = MainControlTab?.AnalysisData ?? MainControlTab?.GetCurrentData();
@@ -1859,16 +1860,28 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The confidence map of the cells the classifier benchmark runs on (<see cref="EvaluationInput"/>), scored with
+        /// The input the classifier benchmark and the confidence map classify, and the name their reports carry: the cells
+        /// of <see cref="EvaluationCohort"/> without the protein groups the project marks as contaminants, the input live
+        /// classification reads too, so every classifier reads one input. Null data when no data is loaded. The cells and
+        /// the name are taken together, before the contaminants are read, so the name describes those cells.
+        /// </summary>
+        private async Task<(ProteomicsData? Data, string? DatasetName)> EvaluationInputAsync()
+        {
+            var (data, name) = EvaluationCohort();
+            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return (data, name);
+            var contaminants = await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync();
+            return (CellTypeClassificationManager.WithoutProteinGroups(data, contaminants), name);
+        }
+
+        /// <summary>
+        /// The confidence map of the cells the classifier benchmark runs on (<see cref="EvaluationInputAsync"/>), scored with
         /// the project's classifier and classification settings, and the name its report carries; null when no data is
         /// loaded. The map once took the main tab's copy, which ignored every filter but the plates, so runs below the
         /// protein cutoff, above the contaminant ratio or excluded by hand built its reference.
         /// </summary>
         private async Task<(Services.ConfidenceMapBuilder.Result Result, string? DatasetName)?> BuildConfidenceMapAsync()
         {
-            // Named before the data is read, with no wait between them, so the name describes those cells.
-            string datasetName = EvaluationCohortName();
-            var data = await ConfidenceMapDataAsync();
+            var (data, datasetName) = await EvaluationInputAsync();
             if (data == null || data.RawFileNames == null || data.RawFileNames.Count == 0)
                 return null;
 
@@ -1885,18 +1898,6 @@ namespace SCPBrowser
             var result = await System.Threading.Tasks.Task.Run(() =>
                 Services.ConfidenceMapBuilder.Compute(data, method, null, keyMarkers, excludedCellTypes, priorWeights, classification.MarkerOptions));
             return (result, datasetName);
-        }
-
-        /// <summary>
-        /// The data the confidence map classifies: the cells of <see cref="EvaluationInput"/> without the protein groups
-        /// the project marks as contaminants, the input both classifiers read. Null without data.
-        /// </summary>
-        private async Task<ProteomicsData?> ConfidenceMapDataAsync()
-        {
-            var data = EvaluationInput().Data;
-            if (data == null || string.IsNullOrEmpty(_projectReferenceDatabasePath)) return data;
-            return CellTypeClassificationManager.WithoutProteinGroups(data,
-                await new CellTypeClassificationService(_projectReferenceDatabasePath).GetAppliedContaminantsAsync());
         }
 
         /// <summary>
@@ -3207,6 +3208,59 @@ namespace SCPBrowser
         /// </summary>
         private ProteomicsData? ClassificationData => MainControlTab.AnalysisData;
 
+        /// <summary>What a classification request came to: labels shown, or why none were.</summary>
+        private enum ClassificationRequest { Shown, NoData, NoImport, Superseded, NoLabels }
+
+        /// <summary>
+        /// The one classification request of the window. It classifies the cells of <paramref name="session"/>'s project with
+        /// its reference and the project's classification settings (key markers, excluded types, prior weights, marker
+        /// options), recomputing when a reclassify is pending, and shows the labels in the Explorer
+        /// (<paramref name="selectCellTypeMode"/> turns it to Cell Type; with <paramref name="showNoLabels"/> a pass that
+        /// made none is shown too). Progress goes to <paramref name="progress"/>. When another project becomes current
+        /// meanwhile, nothing is shown or stored. What the user sees around it, the wait screen and the messages, is the
+        /// caller's. A failure is thrown.
+        /// </summary>
+        private async Task<ClassificationRequest> RequestClassificationAsync(ProjectSession? session, IProgressReporter progress,
+            bool selectCellTypeMode, bool showNoLabels)
+        {
+            var proteomicsData = ClassificationData;
+            if (proteomicsData == null)
+                return ClassificationRequest.NoData;
+
+            int? importId = await _parquetService.GetMostRecentImportIdAsync();
+            if (!IsCurrent(session))
+                return ClassificationRequest.Superseded;
+            if (!importId.HasValue)
+                return ClassificationRequest.NoImport;
+
+            // The project's key markers, exclusions and weights, whether or not the reference browser was opened
+            var classification = await ClassificationSettingsStore.CurrentAsync(session!.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
+            bool recompute = await ReclassifyPendingAsync();
+            if (!IsCurrent(session))
+                return ClassificationRequest.Superseded;
+            var predictions = await MainControlTab.GetCellTypePredictionsAsync(
+                proteomicsData,
+                session.ReferenceDatabasePath,
+                importId.Value,
+                progress,
+                classification.MarkersToApply,
+                forceRecompute: recompute,
+                classification.ExcludedCellTypes,
+                classification.PriorWeights,
+                markerOptions: classification.MarkerOptions);
+            // Another project opened while the cells were classified: nothing of this one is written into it.
+            if (!IsCurrent(session))
+                return ClassificationRequest.Superseded;
+            bool made = predictions != null && predictions.Count > 0;
+            if (recompute && made)
+                await SetReclassifyPendingAsync(false);
+
+            if (!made && !showNoLabels)
+                return ClassificationRequest.NoLabels;
+            await ShowPredictionsAsync(session, predictions, MainControlTab.GetCellTypeColorMap(), selectCellTypeMode);
+            return made ? ClassificationRequest.Shown : ClassificationRequest.NoLabels;
+        }
+
         /// <summary>
         /// Automatically runs cell type classification when project loads. With <paramref name="selectCellTypeMode"/>
         /// the Explorer turns to Cell Type colouring once the cells have classes.
@@ -3216,62 +3270,8 @@ namespace SCPBrowser
             var session = _session;
             try
             {
-                var proteomicsData = ClassificationData;
-                if (proteomicsData == null)
-                {
-
-                    return;
-                }
-
-                // Get the most recent import ID
-                int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!importId.HasValue || !IsCurrent(session))
-                {
-
-                    return;
-                }
-
-                // Create a simple progress reporter that doesn't show the overlay
-                var progressReporter = new SilentProgressReporter();
-
-                // Get predictions from MainControl (which uses CellTypeClassificationManager)
-                // The project's key markers, exclusions and weights, whether or not the reference browser was opened
-                var classification = await ClassificationSettingsStore.CurrentAsync(session!.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
-                var keyMarkers = classification.MarkersToApply;
-                var excludedCellTypes = classification.ExcludedCellTypes;
-                var priorWeights = classification.PriorWeights;
-                bool recompute = await ReclassifyPendingAsync();
-                if (!IsCurrent(session))
-                    return;
-                var predictions = await MainControlTab.GetCellTypePredictionsAsync(
-                    proteomicsData,
-                    session.ReferenceDatabasePath,
-                    importId.Value,
-                    progressReporter,
-                    keyMarkers,
-                    forceRecompute: recompute,
-                    excludedCellTypes,
-                    priorWeights,
-                    markerOptions: classification.MarkerOptions);
-                // Another project opened while the cells were classified: nothing of this one is written into it.
-                if (!IsCurrent(session))
-                    return;
-                if (recompute && predictions != null && predictions.Count > 0)
-                    await SetReclassifyPendingAsync(false);
-
-                if (predictions == null || predictions.Count == 0)
-                {
-
-                    return;
-                }
-
-                // Get color map
-                var colorMap = MainControlTab.GetCellTypeColorMap();
-
-                // Pass predictions to PeptideTicTab (this will also select Cell Type mode when asked)
-                await ShowPredictionsAsync(session, predictions, colorMap, selectCellTypeMode);
-
-
+                // A background pass: no wait screen, and nothing said when there is no data, import or label.
+                await RequestClassificationAsync(session, new SilentProgressReporter(), selectCellTypeMode, showNoLabels: false);
             }
             catch (Exception ex)
             {
@@ -3334,71 +3334,13 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Analyzing protein expression patterns...");
                 LoadingOverlay.Show();
 
-                var proteomicsData = ClassificationData;
-                if (proteomicsData == null)
-                {
-                    LoadingOverlay.Hide();
-                    MessageBox.Show("No data loaded.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
-
-                // Get the most recent import ID
-                int? importId = await _parquetService.GetMostRecentImportIdAsync();
-                if (!IsCurrent(session))
-                {
-                    LoadingOverlay.Hide();
-                    return;
-                }
-                if (!importId.HasValue)
-                {
-                    LoadingOverlay.Hide();
-                    MessageBox.Show("No import data found.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
-
-                // Create progress reporter
-                var progressReporter = new LoadingOverlayProgressReporter(LoadingOverlay);
-
-                // Get predictions from MainControl (which uses CellTypeClassificationManager)
-                // The project's key markers, exclusions and weights, whether or not the reference browser was opened
-                var classification = await ClassificationSettingsStore.CurrentAsync(session!.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
-                var keyMarkers = classification.MarkersToApply;
-                var excludedCellTypes = classification.ExcludedCellTypes;
-                var priorWeights = classification.PriorWeights;
-                bool recompute = await ReclassifyPendingAsync();
-                if (!IsCurrent(session))
-                {
-                    LoadingOverlay.Hide();
-                    return;
-                }
-                var predictions = await MainControlTab.GetCellTypePredictionsAsync(
-                    proteomicsData,
-                    session.ReferenceDatabasePath,
-                    importId.Value,
-                    progressReporter,
-                    keyMarkers,
-                    forceRecompute: recompute,
-                    excludedCellTypes,
-                    priorWeights,
-                    markerOptions: classification.MarkerOptions);
-                // Another project opened while the cells were classified: nothing of this one is written into it.
-                if (!IsCurrent(session))
-                {
-                    LoadingOverlay.Hide();
-                    return;
-                }
-                if (recompute && predictions != null && predictions.Count > 0)
-                    await SetReclassifyPendingAsync(false);
-
-                // Get color map
-                var colorMap = MainControlTab.GetCellTypeColorMap();
-
-                // Pass predictions to PeptideTicTab
-                await ShowPredictionsAsync(session, predictions, colorMap);
-
+                var outcome = await RequestClassificationAsync(session, new LoadingOverlayProgressReporter(LoadingOverlay),
+                    selectCellTypeMode: false, showNoLabels: true);
                 LoadingOverlay.Hide();
-
-
+                if (outcome == ClassificationRequest.NoData)
+                    MessageBox.Show("No data loaded.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else if (outcome == ClassificationRequest.NoImport)
+                    MessageBox.Show("No import data found.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             catch (Exception ex)
             {

@@ -24,14 +24,18 @@ namespace SCPBrowser
         // Cancelled when the dialog closes, so no lookup goes on for a window that is gone.
         private readonly System.Threading.CancellationTokenSource _closing = new();
 
-        public PcaLoadingsDialog(List<string> proteinNames, double[,] loadings, double[] varianceExplained)
+        /// <summary>
+        /// Shows the loadings and looks their proteins up in UniProt, through <paramref name="uniProt"/> when given (a test
+        /// gives one that answers without the network).
+        /// </summary>
+        public PcaLoadingsDialog(List<string> proteinNames, double[,] loadings, double[] varianceExplained, UniProtService uniProt = null)
         {
             InitializeComponent();
 
             _proteinNames = proteinNames;
             _loadings = loadings;
             _varianceExplained = varianceExplained;
-            _uniProtService = new UniProtService();
+            _uniProtService = uniProt ?? new UniProtService();
             Closed += (_, _) => _closing.Cancel();
 
             // Display variance explained
@@ -44,13 +48,23 @@ namespace SCPBrowser
             UpdateLoadingsDisplay(10);
         }
 
-        private void TopNComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void TopNComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (TopNComboBox.SelectedItem is ComboBoxItem item && int.TryParse(item.Content.ToString(), out int topN))
             {
-                UpdateLoadingsDisplay(topN);
+                try
+                {
+                    await UpdateLoadingsDisplay(topN);
+                }
+                catch (Exception)
+                {
+                    // The lookup has already put its failure on screen; Fetching stays faulted for any caller to observe.
+                }
             }
         }
+
+        /// <summary>The UniProt lookup of the proteins shown last; it ends once its outcome is shown.</summary>
+        public Task Fetching { get; private set; } = Task.CompletedTask;
 
         /// <summary>Said in place of the PC2 loadings when the PCA has one component (two proteins give one).</summary>
         public const string NoSecondComponent = "No PC2: the PCA has one component";
@@ -79,10 +93,11 @@ namespace SCPBrowser
             return all.OrderByDescending(x => Math.Abs(x.Loading)).Take(topN).ToList();
         }
 
-        private void UpdateLoadingsDisplay(int topN)
+        /// <summary>Shows the top <paramref name="topN"/> loadings and looks their proteins up; the task is that lookup (<see cref="Fetching"/>).</summary>
+        private Task UpdateLoadingsDisplay(int topN)
         {
             if (_loadings == null || _proteinNames == null)
-                return;
+                return Task.CompletedTask;
 
             // The top N of PC1 and of PC2 by absolute loading (none for PC2 when the PCA has one component).
             var topPc1 = TopLoadings(_proteinNames, _loadings, 0, topN);
@@ -103,10 +118,10 @@ namespace SCPBrowser
 
             // Fetch UniProt info for displayed proteins
             var allProteins = topPc1.Select(x => x.Protein).Union(topPc2.Select(x => x.Protein)).Distinct().ToList();
-            FetchProteinInfoAsync(allProteins, pc1Items, pc2Items);
+            return Fetching = FetchProteinInfoAsync(allProteins, pc1Items, pc2Items);
         }
 
-        private async void FetchProteinInfoAsync(List<string> proteinIds, List<LoadingDisplayItem> pc1Items, List<LoadingDisplayItem> pc2Items)
+        private async Task FetchProteinInfoAsync(List<string> proteinIds, List<LoadingDisplayItem> pc1Items, List<LoadingDisplayItem> pc2Items)
         {
             FetchStatusText.Text = "Fetching protein information from UniProt...";
             FetchStatusText.Visibility = Visibility.Visible;
@@ -142,11 +157,16 @@ namespace SCPBrowser
                 // A failed lookup is said apart from a protein UniProt does not have.
                 FetchStatusText.Text = results.Describe();
                 if (results.Failed.Count > 0)
-                    return;
+                    throw new InvalidOperationException(results.Describe());
 
-                // Hide status after 2 seconds
-                await Task.Delay(2000).ConfigureAwait(true);
-                FetchStatusText.Visibility = Visibility.Collapsed;
+                // Hide status after 2 seconds; the lookup itself is over.
+                var hide = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                hide.Tick += (_, _) =>
+                {
+                    hide.Stop();
+                    FetchStatusText.Visibility = Visibility.Collapsed;
+                };
+                hide.Start();
             }
             catch (OperationCanceledException) when (_closing.IsCancellationRequested)
             {
@@ -155,6 +175,7 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 FetchStatusText.Text = $"Error fetching protein info: {ex.Message}";
+                throw;
             }
         }
 

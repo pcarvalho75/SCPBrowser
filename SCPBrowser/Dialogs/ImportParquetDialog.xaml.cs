@@ -131,15 +131,17 @@ namespace SCPBrowser
             Plates = new ObservableCollection<PlateInfo>();
             ConditionNames = new ObservableCollection<string>();
 
-            // Add some debugging
-
-
-
             // Load plates and existing conditions
-            LoadPlatesAndConditionsAsync();
+            Loading = LoadPlatesAndConditionsAsync();
         }
 
-        private async void LoadPlatesAndConditionsAsync()
+        /// <summary>
+        /// The load of the project's plates and conditions the dialog starts when it is built (a constructor cannot wait
+        /// for it); it ends once both are shown, and reports its own failure.
+        /// </summary>
+        public Task Loading { get; }
+
+        private async Task LoadPlatesAndConditionsAsync()
         {
             try
             {
@@ -181,6 +183,7 @@ namespace SCPBrowser
                     "Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
+                throw;
             }
         }
 
@@ -1101,7 +1104,6 @@ namespace SCPBrowser
                     FileName = fileName,
                     FileHash = fileHash,
                     ImportTimestamp = DateTime.Now,
-                    RowCount = 0, // Will be updated after reading parquet
                     // Distinct protein groups in the file. Summing the runs' counts counted a protein once per run
                     // that saw it (the same overcount the plate and condition summaries had).
                     ProteinCount = _previewProteinGroups,

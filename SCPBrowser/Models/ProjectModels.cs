@@ -227,7 +227,6 @@ namespace SCPBrowser.Models
         public string FileName { get; set; } = string.Empty;
         public string FileHash { get; set; } = string.Empty;
         public DateTime ImportTimestamp { get; set; }
-        public int RowCount { get; set; }
         public int ProteinCount { get; set; }
         public int CellCount { get; set; }
         public string ColumnMappingJson { get; set; } = string.Empty;

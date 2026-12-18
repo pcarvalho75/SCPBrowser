@@ -938,17 +938,22 @@ namespace SCPBrowser.Services
         {
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
-            command.CommandText = @"
+            command.CommandText = "SELECT dflt_value FROM pragma_table_info('parquet_imports') WHERE name = 'row_count'";
+            object? rowCountDefault = await command.ExecuteScalarAsync();
+            bool hasRowCountDefault = rowCountDefault != null && rowCountDefault != DBNull.Value;
+            string rowCountColumn = hasRowCountDefault ? "" : ", row_count";
+            string rowCountValue = hasRowCountDefault ? "" : ", 0";
+            // Older projects declare row_count NOT NULL without a default. Write 0 only there; newer projects use the default.
+            command.CommandText = $@"
                 INSERT INTO parquet_imports
-                (plate_id, file_name, file_hash, import_timestamp, row_count, protein_count, cell_count, column_mapping)
+                (plate_id, file_name, file_hash, import_timestamp{rowCountColumn}, protein_count, cell_count, column_mapping)
                 VALUES
-                (@plateId, @fileName, @fileHash, @timestamp, @rowCount, @proteinCount, @cellCount, @mapping);
+                (@plateId, @fileName, @fileHash, @timestamp{rowCountValue}, @proteinCount, @cellCount, @mapping);
                 SELECT last_insert_rowid();";
             command.Parameters.AddWithValue("@plateId", importInfo.PlateId);
             command.Parameters.AddWithValue("@fileName", importInfo.FileName);
             command.Parameters.AddWithValue("@fileHash", importInfo.FileHash);
             command.Parameters.AddWithValue("@timestamp", importInfo.ImportTimestamp.ToString("o"));
-            command.Parameters.AddWithValue("@rowCount", importInfo.RowCount);
             command.Parameters.AddWithValue("@proteinCount", importInfo.ProteinCount);
             command.Parameters.AddWithValue("@cellCount", importInfo.CellCount);
             command.Parameters.AddWithValue("@mapping", importInfo.ColumnMappingJson);
@@ -1191,6 +1196,30 @@ namespace SCPBrowser.Services
                     }
                 }
             });
+        }
+
+        /// <summary>
+        /// The imports that deleting <paramref name="condition"/> leaves without a run: every run of such an import has
+        /// that condition. The one query the delete and its preview of what it removes share.
+        /// </summary>
+        private static async Task<List<int>> OrphanImportIdsAsync(SqliteConnection connection, SqliteTransaction transaction, string condition)
+        {
+            var ids = new List<int>();
+            using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = @"
+                SELECT import_id FROM (
+                    SELECT import_id,
+                           SUM(CASE WHEN biological_condition = @condition THEN 1 ELSE 0 END) AS doomed,
+                           COUNT(*) AS total
+                    FROM raw_files
+                    GROUP BY import_id
+                ) WHERE doomed = total AND doomed > 0";
+            cmd.Parameters.AddWithValue("@condition", condition);
+            using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                ids.Add(reader.GetInt32(0));
+            return ids;
         }
 
         /// <summary>
@@ -1464,15 +1493,6 @@ namespace SCPBrowser.Services
             }
         }
 
-        /// <summary>
-        /// Gets the filename of the most recently imported parquet file
-        /// </summary>
-        public async Task<string> GetLastImportedParquetFileAsync()
-        {
-            return await ExecuteScalarAsync<string>(
-                "SELECT file_name FROM parquet_imports ORDER BY import_timestamp DESC LIMIT 1");
-        }
-
         /// <summary>Copies the inputs the writer needs before leaving the caller's context.</summary>
         internal static List<RawFileInfo> SnapshotImportRuns(List<RawFileInfo> rawFiles) =>
             rawFiles.Select(row => new RawFileInfo
@@ -1573,34 +1593,6 @@ namespace SCPBrowser.Services
             }
         }
 
-        /// <summary>
-        /// Updates biological condition for a raw file
-        /// </summary>
-        public async Task UpdateRawFileConditionAsync(int rawFileId, string biologicalCondition)
-        {
-            await ExecuteNonQueryAsync(@"
-                UPDATE raw_files SET biological_condition = @condition WHERE raw_file_id = @rawFileId",
-                cmd =>
-                {
-                    cmd.Parameters.AddWithValue("@rawFileId", rawFileId);
-                    cmd.Parameters.AddWithValue("@condition", biologicalCondition ?? "");
-                });
-        }
-
-        /// <summary>
-        /// Updates plate assignment for a raw file
-        /// </summary>
-        public async Task UpdateRawFilePlateAsync(int rawFileId, int? plateId)
-        {
-            await ExecuteNonQueryAsync(@"
-                UPDATE raw_files SET plate_id = @plateId WHERE raw_file_id = @rawFileId",
-                cmd =>
-                {
-                    cmd.Parameters.AddWithValue("@rawFileId", rawFileId);
-                    cmd.Parameters.AddWithValue("@plateId", plateId.HasValue ? plateId.Value : DBNull.Value);
-                });
-        }
-
         // ==================== RUN EXCLUSION METHODS ====================
 
         /// <summary>
@@ -1687,35 +1679,6 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Includes a previously excluded run (removes exclusion)
-        /// </summary>
-        public async Task IncludeRunAsync(int rawFileId)
-        {
-            await ExecuteNonQueryAsync(
-                "DELETE FROM excluded_runs WHERE raw_file_id = @rawFileId",
-                cmd => cmd.Parameters.AddWithValue("@rawFileId", rawFileId));
-        }
-
-        /// <summary>
-        /// Clears all run exclusions
-        /// </summary>
-        public async Task ClearAllExclusionsAsync()
-        {
-            await ExecuteNonQueryAsync("DELETE FROM excluded_runs");
-        }
-
-        /// <summary>
-        /// Checks if a specific run is excluded
-        /// </summary>
-        public async Task<bool> IsRunExcludedAsync(int rawFileId)
-        {
-            var count = await ExecuteScalarAsync<int>(
-                "SELECT COUNT(*) FROM excluded_runs WHERE raw_file_id = @rawFileId",
-                cmd => cmd.Parameters.AddWithValue("@rawFileId", rawFileId));
-            return count > 0;
-        }
-
-        /// <summary>
         /// Returns the blast-radius numbers for a biological condition: how many
         /// raw files, plates, classifications, protein quant rows, exclusions, and
         /// parquet imports would be removed by a cascade delete. Read-only.
@@ -1789,24 +1752,7 @@ namespace SCPBrowser.Services
                 }
 
                 // 6. parquet_imports rows that would become orphan after the delete
-                //    (an import is orphaned only when EVERY raw_file under it carries the doomed condition)
-                using (var cmd = connection.CreateCommand())
-                {
-                    cmd.CommandText = @"
-                        SELECT import_id FROM (
-                            SELECT import_id,
-                                   SUM(CASE WHEN biological_condition = @condition THEN 1 ELSE 0 END) AS doomed,
-                                   COUNT(*) AS total
-                            FROM raw_files
-                            GROUP BY import_id
-                        ) WHERE doomed = total AND doomed > 0";
-                    cmd.Parameters.AddWithValue("@condition", condition);
-                    using (var reader = await cmd.ExecuteReaderAsync())
-                    {
-                        while (await reader.ReadAsync())
-                            stats.OrphanImportIdsAfterDelete.Add(reader.GetInt32(0));
-                    }
-                }
+                stats.OrphanImportIdsAfterDelete.AddRange(await OrphanImportIdsAsync(connection, null, condition));
 
                 return stats;
             });
@@ -1833,25 +1779,7 @@ namespace SCPBrowser.Services
                     try
                     {
                         // 1. Capture orphan import IDs BEFORE any raw_files are deleted.
-                        var orphanImportIds = new List<int>();
-                        using (var cmd = connection.CreateCommand())
-                        {
-                            cmd.Transaction = transaction;
-                            cmd.CommandText = @"
-                                SELECT import_id FROM (
-                                    SELECT import_id,
-                                           SUM(CASE WHEN biological_condition = @condition THEN 1 ELSE 0 END) AS doomed,
-                                           COUNT(*) AS total
-                                    FROM raw_files
-                                    GROUP BY import_id
-                                ) WHERE doomed = total AND doomed > 0";
-                            cmd.Parameters.AddWithValue("@condition", condition);
-                            using (var reader = await cmd.ExecuteReaderAsync())
-                            {
-                                while (await reader.ReadAsync())
-                                    orphanImportIds.Add(reader.GetInt32(0));
-                            }
-                        }
+                        var orphanImportIds = await OrphanImportIdsAsync(connection, transaction, condition);
 
                         // 2. Delete child rows that reference doomed raw_files.
                         const string doomedIdsSubquery =

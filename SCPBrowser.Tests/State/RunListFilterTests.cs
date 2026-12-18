@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
@@ -15,7 +16,9 @@ namespace SCPBrowser.Tests.State;
 /// The import dialogs filter their run lists by one rule and assign to the rows shown directly: the Parquet import's
 /// Apply to Filtered (condition and plate) and the reference dialog's cell-type assignment set exactly the runs the
 /// filter shows, on the full list's own rows. The dialogs are built on the shared STA thread, never shown; their boxes
-/// are answered by the test.
+/// are answered by the test. A never-shown window attaches its bindings (the combos' lists) in a dispatcher pass below
+/// Normal priority, which a busy shared thread can hold back behind the tests' own work, so each test lets an idle pass
+/// run before it uses a bound combo, as a shown dialog has before anyone can click it.
 /// </summary>
 public sealed class RunListFilterTests(ITestOutputHelper output) : IDisposable
 {
@@ -88,6 +91,7 @@ public sealed class RunListFilterTests(ITestOutputHelper output) : IDisposable
                 Assert.True(await LoadProject.UntilAsync(() => dialog.SelectedPlate != null), "The import dialog's plates did not load.");
                 await (Task)typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)!.Invoke(dialog, [report])!;
                 Assert.Equal(Runs, dialog.RawFiles.Count);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);   // the combos' lists bound
 
                 ((TextBox)dialog.FindName("FilterTextBox")).Text = "*5";   // the runs ending in 5: one in ten
                 dialog.ConditionNames.Add("Treated");
@@ -140,20 +144,38 @@ public sealed class RunListFilterTests(ITestOutputHelper output) : IDisposable
         string[] runs = ["a1", "b1", "a2", "b2", "b3", "c1"];
         await SyntheticReport.WriteAsync(report, runs.Select((r, i) => new ReportRow(r, "P1", "PEPTIDEA", 10 + i)).ToList());
 
-        var (labelled, status) = await Sta.RunAsync(async () =>
+        var (labelled, status, shown, selected, captions) = await Sta.RunAsync(async () =>
         {
             var dialog = new ParquetReferenceLabelDialog(report);
+            var seen = new List<string>();
+            void OnMessage(AppMessage message) => seen.Add($"{message.Caption}: {message.Answer}");
             try
             {
-                Assert.True(await LoadProject.UntilAsync(() => dialog.AllRuns.Count == runs.Length), "The reference dialog did not load its runs.");
+                // The read the dialog starts when it is built: once it ends, every run is listed. Then an idle pass, after
+                // which the label combo's list is bound.
+                await dialog.Loading;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 ((TextBox)dialog.FindName("FilterTextBox")).Text = "B";
                 dialog.CellTypeLabels.Add("T cell");
-                ((ComboBox)dialog.FindName("CellTypeLabelComboBox")).SelectedItem = "T cell";
+                var labels = (ComboBox)dialog.FindName("CellTypeLabelComboBox");
+                labels.SelectedItem = "T cell";
                 string shownStatus = ((TextBlock)dialog.FindName("FilterStatusText")).Text;
+                int shownRuns = dialog.FilteredRuns.Count;
+                object? selectedLabel = labels.SelectedItem;
 
-                // Its boxes are the program's own (recorded, unattended): Yes to the preview, and Yes to clearing the filter.
-                typeof(ParquetReferenceLabelDialog).GetMethod("ApplyBatchAssignment_Click", Private)!.Invoke(dialog, [dialog, new RoutedEventArgs()]);
-                return (dialog.AllRuns.Where(r => r.CellTypeLabel == "T cell").Select(r => r.RunName).ToList(), shownStatus);
+                // Its boxes are the program's own (recorded, unattended): Yes to the preview, and Yes to clearing the
+                // filter. They are raised on this thread while the handler runs, so these are the handler's alone.
+                AppMessageBox.Recorded += OnMessage;
+                try
+                {
+                    typeof(ParquetReferenceLabelDialog).GetMethod("ApplyBatchAssignment_Click", Private)!.Invoke(dialog, [dialog, new RoutedEventArgs()]);
+                }
+                finally
+                {
+                    AppMessageBox.Recorded -= OnMessage;
+                }
+                return (dialog.AllRuns.Where(r => r.CellTypeLabel == "T cell").Select(r => r.RunName).ToList(), shownStatus,
+                        shownRuns, selectedLabel, seen);
             }
             finally
             {
@@ -161,6 +183,10 @@ public sealed class RunListFilterTests(ITestOutputHelper output) : IDisposable
             }
         });
 
+        // Each step the assignment needs, in order, so a failure names the one that did not hold.
+        Assert.Equal(3, shown);
+        Assert.Equal("T cell", selected);
+        Assert.Equal(["Confirm Batch Assignment: Yes", "Clear Filter: Yes"], captions);
         Assert.Equal(["b1", "b2", "b3"], labelled);
         Assert.Equal("3 of 6 runs shown", status);
     }

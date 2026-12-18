@@ -93,10 +93,16 @@ namespace SCPBrowser
             FilteredRuns = new ObservableCollection<RunLabelInfo>();
             CellTypeLabels = new ObservableCollection<string>();
 
-            LoadParquetAsync(parquetFilePath);
+            Loading = LoadParquetAsync(parquetFilePath);
         }
 
-        private async void LoadParquetAsync(string filePath)
+        /// <summary>
+        /// The read of the report the dialog starts when it is built (a constructor cannot wait for it); it ends once the
+        /// runs are listed, or the failure is shown and the dialog closed.
+        /// </summary>
+        public Task Loading { get; }
+
+        private async Task LoadParquetAsync(string filePath)
         {
             try
             {
@@ -130,6 +136,7 @@ namespace SCPBrowser
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
                 Close();
+                throw;
             }
         }
 

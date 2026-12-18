@@ -958,20 +958,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Deletes all classifications from database and clears cache
-        /// </summary>
-        /// <summary>
-        /// Deletes all classifications from database and clears cache
-        /// </summary>
-        public async Task DeleteAllClassificationsAsync(string projectDatabasePath)
-        {
-            var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
-            await cellTypeService.DeleteAllCellTypeClassificationsAsync();
-            ClearCache();
-
-        }
-
-        /// <summary>
         /// Exports detailed classification diagnostics to a TSV file for analysis
         /// </summary>
         /// <param name="projectDatabasePath">The project the predictions and data are of; when given, the loaded reference

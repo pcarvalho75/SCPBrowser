@@ -174,9 +174,15 @@ namespace SCPBrowser.Services
             return total;
         }
 
-        private static void BackupSqliteDatabase(string sourceDbPath, string destDbPath)
+        /// <summary>
+        /// Copies a project database with SQLite's online backup: a consistent snapshot, also while another connection
+        /// writes to it. With <paramref name="readOnlySource"/> the source is opened read-only, so the copy cannot change it.
+        /// </summary>
+        public static void BackupSqliteDatabase(string sourceDbPath, string destDbPath, bool readOnlySource = false)
         {
-            using (var source = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(sourceDbPath)))
+            using (var source = new SqliteConnection(readOnlySource
+                ? DatabaseServiceBase.ConnectionStringFor(sourceDbPath, SqliteOpenMode.ReadOnly)
+                : DatabaseServiceBase.ConnectionStringFor(sourceDbPath)))
             using (var dest = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(destDbPath)))
             {
                 source.Open();

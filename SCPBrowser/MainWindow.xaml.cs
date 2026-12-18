@@ -1,5 +1,4 @@
 ﻿using Microsoft.Win32;
-using SCPBrowser.GOTools;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using System;
@@ -1382,10 +1381,6 @@ namespace SCPBrowser
 
         private async Task SeedProjectSettingsAsync(ProjectDatabaseService db)
         {
-            if (await db.GetSettingAsync("GOPValueCutoff") == null)
-                await db.SetSettingAsync("GOPValueCutoff", PersistedNumber.Write(Settings.Default.GOPValueCutoff));
-            if (await db.GetSettingAsync("GOMinimumOverlap") == null)
-                await db.SetSettingAsync("GOMinimumOverlap", PersistedNumber.Write(Settings.Default.GOMinimumOverlap));
             if (await db.GetSettingAsync("ClassificationConfidenceThreshold") == null)
                 await db.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(Settings.Default.ClassificationConfidenceThreshold));
         }
@@ -2951,13 +2946,8 @@ namespace SCPBrowser
                 bool cellTypeAvailable = MainControlTab.IsTranscriptomicDatabaseLoaded();
                 PeptideTicTab.EnableCellTypeClassification(cellTypeAvailable);
 
-                // Pass GO enrichment results to PeptideTicTab
-                var goResults = MainControlTab.GetGoEnrichmentResults();
-                var goColorMap = MainControlTab.GetGoTermColorMap();
                 var currentData = MainControlTab.GetCurrentData();
                 PeptideTicTab.EnableBioConditionClassification(currentData != null && currentData.BiologicalConditionPerFile.Count > 0);
-
-                PeptideTicTab.SetGoEnrichmentResults(goResults, goColorMap);
 
 
 
@@ -3224,7 +3214,7 @@ namespace SCPBrowser
                 // Also restore plate colors to PlateFilterControl (button rectangles)
                 if (!string.IsNullOrEmpty(plateColors))
                 {
-                    var plateColorMap = ParseSavedColours(plateColors);
+                    var plateColorMap = ColorMapper.ParseSavedColors(plateColors);
                     if (plateColorMap.Count > 0)
                     {
                         PlateFilterControl.RestorePlateColors(plateColorMap);
@@ -3250,36 +3240,6 @@ namespace SCPBrowser
             // One redraw at the end, with the legend, colours, view and colour mode all in place: when the view and
             // colour mode did not change, nothing else would draw the restored colours.
             PeptideTicTab.RefreshAfterRestore();
-        }
-
-        /// <summary>
-        /// A colour map as the project saves it ("CellTypeColors", "BioConditionColors", "PlateColors"): comma separated
-        /// "key=RRGGBB" entries with escaped keys. Malformed entries are skipped.
-        /// </summary>
-        private static Dictionary<string, System.Windows.Media.Color> ParseSavedColours(string? saved)
-        {
-            var map = new Dictionary<string, System.Windows.Media.Color>();
-            if (string.IsNullOrEmpty(saved)) return map;
-            foreach (var entry in saved.Split(','))
-            {
-                var eq = entry.LastIndexOf('=');
-                if (eq < 0) continue;
-                string key = Uri.UnescapeDataString(entry.Substring(0, eq));
-                string hex = entry.Substring(eq + 1);
-                if (hex.Length != 6) continue;
-                if (!byte.TryParse(hex.Substring(0, 2), System.Globalization.NumberStyles.HexNumber,
-                        System.Globalization.CultureInfo.InvariantCulture, out var r) ||
-                    !byte.TryParse(hex.Substring(2, 2), System.Globalization.NumberStyles.HexNumber,
-                        System.Globalization.CultureInfo.InvariantCulture, out var g) ||
-                    !byte.TryParse(hex.Substring(4, 2), System.Globalization.NumberStyles.HexNumber,
-                        System.Globalization.CultureInfo.InvariantCulture, out var b))
-                {
-                    System.Diagnostics.Debug.WriteLine($"[ParseSavedColours] Skipping malformed hex for '{key}': '{hex}'");
-                    continue;
-                }
-                map[key] = System.Windows.Media.Color.FromRgb(r, g, b);
-            }
-            return map;
         }
 
         /// <summary>
@@ -3601,7 +3561,7 @@ namespace SCPBrowser
                 return;
             if (colorMap != null)
             {
-                var saved = ParseSavedColours(await _readSavedCellTypeColours(session!));
+                var saved = ColorMapper.ParseSavedColors(await _readSavedCellTypeColours(session!));
                 // Another project opened during the read: these labels and colours are not written into it.
                 if (!IsCurrent(session))
                     return;
@@ -3895,7 +3855,14 @@ namespace SCPBrowser
             }
         }
 
-        private async void ProjectBrowserDialog_ReclassifyRequested(object? sender, ReclassifyRequestedEventArgs e)
+        private async void ProjectBrowserDialog_ReclassifyRequested(object? sender, ReclassifyRequestedEventArgs e) =>
+            await ReclassifyFromBrowserAsync(e);
+
+        /// <summary>
+        /// What the reference browser's reclassification does, to its end: classifies every run again under the wait
+        /// screen and tells the user the outcome. A pass overtaken by a newer one, or by another project, says nothing.
+        /// </summary>
+        private async Task ReclassifyFromBrowserAsync(ReclassifyRequestedEventArgs e)
         {
             var session = _session;
             try

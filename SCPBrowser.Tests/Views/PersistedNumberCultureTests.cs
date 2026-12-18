@@ -8,8 +8,7 @@ using SCPBrowser.Tests.Infrastructure;
 namespace SCPBrowser.Tests.Views;
 
 /// <summary>
-/// Numbers a project keeps (the seeded settings, the GO parameters, the classification confidence threshold, the
-/// Settings panel) are written and read the same way on every computer: a project written under en-US and opened under
+/// Numbers a project keeps (the seeded settings, the classification confidence threshold, the Settings panel) are written and read the same way on every computer: a project written under en-US and opened under
 /// pt-BR or de-DE, or written by an older version under pt-BR and opened under en-US, keeps its values ("0.05" never
 /// reads back as 5). A prior weight the user types is read by the typed-number rule, never silently reinterpreted.
 /// Several of these tests read or write the application's user settings, one object for the whole test process, so the
@@ -64,8 +63,7 @@ public class PersistedNumberCultureTests
         var seeded = await Sta.RunAsync(async () =>
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
-            var expected = (P: AppSettings.Get<double>("GOPValueCutoff"), C: AppSettings.Get<double>("ClassificationConfidenceThreshold"),
-                            O: AppSettings.Get<int>("GOMinimumOverlap"));
+            double expected = AppSettings.Get<double>("ClassificationConfidenceThreshold");
             var window = new MainWindow();
             var seed = typeof(MainWindow).GetMethod("SeedProjectSettingsAsync", Private)
                 ?? throw new InvalidOperationException("MainWindow.SeedProjectSettingsAsync not found.");
@@ -75,12 +73,8 @@ public class PersistedNumberCultureTests
         });
 
         // Read as a computer in any other culture reads them: invariant.
-        Assert.Equal(seeded.P,
-            double.Parse((await StoredTextAsync(project, "GOPValueCutoff"))!, NumberStyles.Float, CultureInfo.InvariantCulture));
-        Assert.Equal(seeded.C,
+        Assert.Equal(seeded,
             double.Parse((await StoredTextAsync(project, "ClassificationConfidenceThreshold"))!, NumberStyles.Float, CultureInfo.InvariantCulture));
-        Assert.Equal(seeded.O,
-            int.Parse((await StoredTextAsync(project, "GOMinimumOverlap"))!, NumberStyles.Integer, CultureInfo.InvariantCulture));
     }
 
     [Theory]
@@ -168,40 +162,14 @@ public class PersistedNumberCultureTests
     }
 
     [Theory]
-    [InlineData("pt-BR", "0.05", "3")]
-    [InlineData("de-DE", "0.05", "3")]
-    [InlineData("en-US", "0,05", "3")]
-    public async Task TheGoAnalysisRunsWithTheStoredParameters(string culture, string storedPValue, string storedOverlap)
+    [InlineData("en-US", "0,75")]
+    [InlineData("pt-BR", "0.75")]
+    public async Task TheSettingsPanelShowsTheStoredValuesAndKeepsThemOnAnUnrelatedSave(string culture, string threshold)
     {
         string project = await NewProjectAsync();
-        var db = new ProjectDatabaseService(project);
-        await db.SetSettingAsync("GOPValueCutoff", storedPValue);
-        await db.SetSettingAsync("GOMinimumOverlap", storedOverlap);
+        await new ProjectDatabaseService(project).SetSettingAsync("ClassificationConfidenceThreshold", threshold);
         SqlitePools.Release(project);
-
-        // The parameters LoadGoEnrichmentAsync hands to the enrichment (a GO database is needed past this point).
-        var (pValue, overlap) = await Sta.RunAsync(async () =>
-        {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
-            return await MainControl.ReadGoParametersAsync(new ProjectDatabaseService(project));
-        });
-
-        Assert.Equal(0.05, pValue, 12);
-        Assert.Equal(3, overlap);
-    }
-
-    [Theory]
-    [InlineData("en-US", "0,02", "0,75")]
-    [InlineData("pt-BR", "0.02", "0.75")]
-    public async Task TheSettingsPanelShowsTheStoredValuesAndKeepsThemOnAnUnrelatedSave(string culture, string pValue, string threshold)
-    {
-        string project = await NewProjectAsync();
-        var db = new ProjectDatabaseService(project);
-        await db.SetSettingAsync("GOPValueCutoff", pValue);
-        await db.SetSettingAsync("ClassificationConfidenceThreshold", threshold);
-        SqlitePools.Release(project);
-        var saved = (P: AppSettings.Get<double>("GOPValueCutoff"), O: AppSettings.Get<int>("GOMinimumOverlap"),
-                     C: AppSettings.Get<double>("ClassificationConfidenceThreshold"));
+        double savedThreshold = AppSettings.Get<double>("ClassificationConfidenceThreshold");
 
         try
         {
@@ -211,41 +179,32 @@ public class PersistedNumberCultureTests
                 var panel = new SettingsControl();
                 panel.SetDatabaseService(new ProjectDatabaseService(project));
                 await (Task)typeof(SettingsControl).GetMethod("LoadSettingsAsync", Private)!.Invoke(panel, null)!;
-                var p = ((Xceed.Wpf.Toolkit.DoubleUpDown)panel.FindName("PValueUpDown")).Value;
                 var c = ((Xceed.Wpf.Toolkit.DoubleUpDown)panel.FindName("ConfidenceThresholdUpDown")).Value;
 
                 // An unrelated edit, then Save.
-                var overlap = (Xceed.Wpf.Toolkit.IntegerUpDown)panel.FindName("MinOverlapUpDown");
-                overlap.Value = (overlap.Value ?? 3) + 1;
+                var cutoff = (Xceed.Wpf.Toolkit.IntegerUpDown)panel.FindName("ProteinCutoffUpDown");
+                cutoff.Value = (cutoff.Value ?? DataFilterService.DefaultProteinCutoff) + 1;
                 typeof(SettingsControl).GetMethod("SaveSettings_Click", Private)!.Invoke(panel, [panel, new System.Windows.RoutedEventArgs()]);
-                return (p, c, Overlap: overlap.Value!.Value);
+                return (c, Cutoff: cutoff.Value!.Value);
             });
 
-            // The save writes the p-value, the edited overlap, then the threshold: it has run once the overlap is the
-            // edited one and both numbers read back as stored the same everywhere.
-            string? storedP = null, storedC = null;
-            string newOverlap = shown.Overlap.ToString(CultureInfo.InvariantCulture);
-            static bool Reads(string? text, double expected) =>
-                double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && value == expected;
+            // The save writes the threshold, then the edited cutoff: it has run once the cutoff is the edited one.
+            string? storedC = null;
+            string newCutoff = shown.Cutoff.ToString(CultureInfo.InvariantCulture);
             await ViewWait.UntilAsync(async () =>
             {
-                string? storedO = await StoredTextAsync(project, "GOMinimumOverlap");
-                storedP = await StoredTextAsync(project, "GOPValueCutoff");
+                string? storedCutoff = await StoredTextAsync(project, "ProteinCutoff");
                 storedC = await StoredTextAsync(project, "ClassificationConfidenceThreshold");
-                return storedO == newOverlap && Reads(storedP, 0.02) && Reads(storedC, 0.75);
+                return storedCutoff == newCutoff;
             }, "the settings to be saved");
 
-            Assert.Equal(0.02, shown.p);
             Assert.Equal(0.75, shown.c);
-            Assert.Equal(0.02, double.Parse(storedP!, NumberStyles.Float, CultureInfo.InvariantCulture));
             Assert.Equal(0.75, double.Parse(storedC!, NumberStyles.Float, CultureInfo.InvariantCulture));
         }
         finally
         {
-            // Save also writes the user settings; put them back.
-            AppSettings.Set("GOPValueCutoff", saved.P);
-            AppSettings.Set("GOMinimumOverlap", saved.O);
-            AppSettings.Set("ClassificationConfidenceThreshold", saved.C);
+            // Save also writes the user setting; put it back.
+            AppSettings.Set("ClassificationConfidenceThreshold", savedThreshold);
             AppSettings.Save();
         }
     }

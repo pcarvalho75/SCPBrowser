@@ -148,7 +148,8 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void NewProjectSettingsRunWritesItsSettingsAndPcaScores()
     {
-        string folder = TestData.NewScratchFolder("headless-new-defaults");
+        using var scratch = TestData.Scratch("headless-new-defaults");
+        string folder = scratch.Path;
         string project = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "gt2"));
         string before = Hash(project);
         string csv = Path.Combine(folder, "embedding.csv"), pca = Path.Combine(folder, "pca.csv"), settings = Path.Combine(folder, "settings.json");
@@ -183,7 +184,8 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void StoredGroundTruth2KeepsTheReleasesCoordinates()
     {
-        string folder = TestData.NewScratchFolder("headless-release");
+        using var scratch = TestData.Scratch("headless-release");
+        string folder = scratch.Path;
         string project = ProjectWindow.CopyGroundTruth2(Path.Combine(folder, "gt2"));
         string csv = Path.Combine(folder, "embedding.csv");
 
@@ -202,7 +204,8 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public async Task CoordinatesAreTheOnesTheExplorerStored()
     {
-        var compared = await CompareAsync(TestData.NewScratchFolder("headless"), _ => Task.CompletedTask);
+        using var scratch = TestData.Scratch("headless");
+        var compared = await CompareAsync(scratch.Path, _ => Task.CompletedTask);
         Assert.Equal(113, compared.Stored.Count);
     }
 
@@ -214,7 +217,8 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public async Task SavedSwitchesAreFollowedAndTheCoordinatesAreTheExplorers()
     {
-        var compared = await CompareAsync(TestData.NewScratchFolder("headless-switches"), SaveSwitchesAsync);
+        using var scratch = TestData.Scratch("headless-switches");
+        var compared = await CompareAsync(scratch.Path, SaveSwitchesAsync);
         var cohort = compared.Written.Keys.ToHashSet(StringComparer.Ordinal);
 
         // The run excluded by hand is saved in the project and opened by both; whether the embedding leaves it out is

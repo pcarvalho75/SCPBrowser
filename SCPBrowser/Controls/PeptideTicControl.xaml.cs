@@ -1361,84 +1361,7 @@ namespace SCPBrowser
         {
             var colorMap = GeneratePlateColorMap();
             var counts = GetCategoryCounts("Plate");
-
-            BioConditionCheckboxes.Children.Clear();
-
-            if (colorMap == null || colorMap.Count == 0)
-                return;
-
-
-            // Sort by count descending, then alphabetically as tiebreaker
-            var sortedItems = counts != null && counts.Count > 0
-                ? colorMap.OrderByDescending(kvp => counts.ContainsKey(kvp.Key) ? counts[kvp.Key] : 0)
-                          .ThenBy(kvp => kvp.Key)
-                : colorMap.OrderBy(kvp => kvp.Key);
-
-            foreach (var item in sortedItems)
-            {
-                bool isChecked = !_untickedPlates.Contains(item.Key);
-                if (isChecked)
-                    _checkedPlates.Add(item.Key);
-
-                var checkBox = new CheckBox
-                {
-                    IsChecked = isChecked,
-                    Margin = new Thickness(0, 0, 0, 4),
-                    Tag = item.Key
-                };
-
-                checkBox.Checked += async (s, e) =>
-                {
-                    if (_suppressCheckboxEvents)
-                        return;
-
-                    if (s is CheckBox cb && cb.Tag is string key)
-                    {
-                        _checkedPlates.Add(key);
-                        NoteLegendTick(_checkedPlates, key, isTicked: true);
-                        await OnLegendChecksChanged();
-                    }
-                };
-
-                checkBox.Unchecked += async (s, e) =>
-                {
-                    if (_suppressCheckboxEvents)
-                        return;
-
-                    if (s is CheckBox cb && cb.Tag is string key)
-                    {
-                        _checkedPlates.Remove(key);
-                        NoteLegendTick(_checkedPlates, key, isTicked: false);
-                        await OnLegendChecksChanged();
-                    }
-                };
-
-                var stackPanel = new StackPanel { Orientation = Orientation.Horizontal };
-
-                var colorRect = new Rectangle
-                {
-                    Width = 12,
-                    Height = 12,
-                    Fill = new SolidColorBrush(item.Value),
-                    Stroke = new SolidColorBrush(Colors.Black),
-                    StrokeThickness = 1,
-                    Margin = new Thickness(0, 0, 6, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-
-                var label = new TextBlock
-                {
-                    Text = item.Key,
-                    FontSize = 11,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-
-                stackPanel.Children.Add(colorRect);
-                stackPanel.Children.Add(label);
-                checkBox.Content = stackPanel;
-
-                BioConditionCheckboxes.Children.Add(checkBox);
-            }
+            PopulateColorCheckboxes(colorMap, _checkedPlates, counts, recolourable: false);
         }
 
         // ----- k-means clustering (Color-by = "K-means") -----------------------------------------------------------
@@ -1797,7 +1720,7 @@ namespace SCPBrowser
         private void PopulateCellTypeCheckboxes()
         {
             var counts = GetCategoryCounts("CellType");
-            PopulateColorCheckboxes(_cellTypeColorMap, _checkedCellTypes, counts);
+            PopulateColorCheckboxes(_cellTypeColorMap, _checkedCellTypes, counts, recolourable: true);
         }
 
 
@@ -1806,7 +1729,7 @@ namespace SCPBrowser
         {
             var colorMap = GenerateBioConditionColorMap();
             var counts = GetCategoryCounts("BioCondition");
-            PopulateColorCheckboxes(colorMap, _checkedBioConditions, counts);
+            PopulateColorCheckboxes(colorMap, _checkedBioConditions, counts, recolourable: true);
         }
 
         private static readonly Color[] _colorPalette = new Color[]
@@ -1833,7 +1756,16 @@ namespace SCPBrowser
             Color.FromRgb(180, 180, 180),  // Grey
         };
 
-        private void PopulateColorCheckboxes(Dictionary<string, Color> colorMap, HashSet<string> checkedItems, Dictionary<string, int> counts = null)
+        /// <summary>
+        /// The legend's rows, one per value of <paramref name="colorMap"/>: the most runs in <paramref name="counts"/>
+        /// first, then by name; ticked unless the user unticked it, and a tick or untick updates <paramref name="checkedItems"/>
+        /// and the plot. Each row is a box with a colour swatch and the value. The cell-type and condition legends are
+        /// <paramref name="recolourable"/>: a right-click on the swatch picks its colour, and the label is black. The
+        /// plate legend keeps the plate colours and plain labels. (The counts hold only values with a selected run, so
+        /// a value without one sorts as none.)
+        /// </summary>
+        private void PopulateColorCheckboxes(Dictionary<string, Color> colorMap, HashSet<string> checkedItems, Dictionary<string, int> counts,
+            bool recolourable)
         {
             BioConditionCheckboxes.Children.Clear();
 
@@ -1888,8 +1820,6 @@ namespace SCPBrowser
 
                 var stackPanel = new StackPanel { Orientation = Orientation.Horizontal };
 
-                int itemCount = counts != null && counts.ContainsKey(item.Key) ? counts[item.Key] : -1;
-
                 var colorRect = new Rectangle
                 {
                     Width = 12,
@@ -1898,26 +1828,28 @@ namespace SCPBrowser
                     Stroke = new SolidColorBrush(Colors.Black),
                     StrokeThickness = 1,
                     Margin = new Thickness(0, 0, 6, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Cursor = Cursors.Hand,
-                    ToolTip = "Right-click to change color"
-                };
-
-                // Right-click color picker
-                string itemKey = item.Key;
-                colorRect.MouseRightButtonUp += (s, e) =>
-                {
-                    e.Handled = true;
-                    ShowColorPicker(colorRect, itemKey, colorMap);
+                    VerticalAlignment = VerticalAlignment.Center
                 };
 
                 var label = new TextBlock
                 {
                     Text = item.Key,
                     FontSize = 11,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = itemCount == 0 ? Brushes.LightGray : Brushes.Black
+                    VerticalAlignment = VerticalAlignment.Center
                 };
+
+                if (recolourable)
+                {
+                    colorRect.Cursor = Cursors.Hand;
+                    colorRect.ToolTip = "Right-click to change color";
+                    string itemKey = item.Key;
+                    colorRect.MouseRightButtonUp += (s, e) =>
+                    {
+                        e.Handled = true;
+                        ShowColorPicker(colorRect, itemKey, colorMap);
+                    };
+                    label.Foreground = Brushes.Black;
+                }
 
                 stackPanel.Children.Add(colorRect);
                 stackPanel.Children.Add(label);

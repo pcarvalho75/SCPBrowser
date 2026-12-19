@@ -135,6 +135,74 @@ public sealed class ParallaxChoiceTests
         var (options, _) = await StoredAsync(project);
         Assert.False(options.ExcludeParallaxAdded);
     }
+
+    /// <summary>
+    /// The result is replaced with bytes the reader refuses while the box is ticked, so the second read fails. The box
+    /// returns to unticked, the grid keeps the counts it showed, and the import records those counts with the
+    /// identifications kept.
+    /// </summary>
+    [Fact]
+    public async Task AFailedRereadRestoresTheChoiceSoTheWrittenCountsMatchTheGrid()
+    {
+        var project = await ProjectAsync();
+        string orn = Path.Combine(TestData.NewScratchFolder("parallax-choice-missing"), "cells.orn");
+        OrnFixture.Write(orn);
+
+        var grid = await Sta.RunAsync(async () =>
+        {
+            var dialog = new ImportParquetDialog(new ParquetDataService(project.Path), new PlateService(project.Path), project.Folder);
+            try
+            {
+                dialog.ShowMessage = (_, _, _, _) => MessageBoxResult.Yes;
+                dialog.PickFasta = () => null;
+                await dialog.Loading;
+                Assert.True(await LoadProject.UntilAsync(() => dialog.SelectedPlate != null), "The dialog did not load its plates.");
+                await (Task)typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync", Private)!.Invoke(dialog, [orn])!;
+                List<(string Run, int Proteins, int Peptides)> Rows() =>
+                    dialog.RawFiles.Select(r => (r.RawFileName, r.ProteinCount, r.PeptideCount)).ToList();
+                var before = Rows();
+                var box = (CheckBox)dialog.FindName("ExcludeParallaxCheckBox");
+                Assert.Equal(Visibility.Visible, box.Visibility);
+                Assert.Equal(3, before.Count);
+
+                var counted = new TaskCompletionSource();
+                typeof(ImportParquetDialog).GetField("_afterParallaxCountsForTest", Private)!
+                    .SetValue(dialog, new Func<Task>(() => { counted.TrySetResult(); return Task.CompletedTask; }));
+                byte[] original = File.ReadAllBytes(orn);
+                File.WriteAllBytes(orn, [0x00]);
+                try
+                {
+                    box.IsChecked = true;
+                    await Task.WhenAny(counted.Task, Task.Delay(TimeSpan.FromSeconds(8)));
+                    Assert.True(counted.Task.IsCompleted, "the second read did not finish");
+                }
+                finally
+                {
+                    File.WriteAllBytes(orn, original);
+                }
+
+                Assert.False(box.IsChecked == true);
+                Assert.Equal(before, Rows());
+                foreach (var run in dialog.RawFiles)
+                    run.BiologicalCondition = "A";
+                Assert.True(await (Task<bool>)typeof(ImportParquetDialog).GetMethod("WriteImportAsync", Private)!.Invoke(dialog, [])!);
+                return before;
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+        SqlitePools.Release(project.Path);
+
+        var (options, runs) = await StoredAsync(project);
+        Assert.False(options.ExcludeParallaxAdded);
+        foreach (var row in grid)
+        {
+            var stored = runs.Single(r => r.RawFileName == row.Run);
+            Assert.Equal((row.Proteins, row.Peptides), (stored.ProteinCount, stored.PeptideCount));
+        }
+    }
 }
 
 /// <summary>

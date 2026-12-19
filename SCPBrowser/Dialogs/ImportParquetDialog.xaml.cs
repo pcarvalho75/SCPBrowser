@@ -30,6 +30,8 @@ namespace SCPBrowser
         private bool _pickedHasProvenance;
         // True while the Parallax box is set by the dialog itself, not by the user.
         private bool _settingParallaxBox;
+        // True while that box's re-read is in flight. Import stays off so a write cannot record the new choice against the counts still on the grid.
+        private bool _rereadingParallax;
         private string _currentFilter = string.Empty;
 
         // True only while Import_Click is writing to the database. Cancel/Esc/the close box must not
@@ -613,12 +615,14 @@ namespace SCPBrowser
         /// </summary>
         private async void ExcludeParallax_Changed(object sender, RoutedEventArgs e)
         {
-            if (_settingParallaxBox || _importing || !_pickedHasProvenance || string.IsNullOrEmpty(_selectedParquetPath))
+            if (_settingParallaxBox || _importing || _rereadingParallax || !_pickedHasProvenance || string.IsNullOrEmpty(_selectedParquetPath))
                 return;
             int generation = _previewGeneration;
             string path = _selectedParquetPath;
             bool exclude = ExcludeParallaxCheckBox.IsChecked == true;
+            _rereadingParallax = true;
             ExcludeParallaxCheckBox.IsEnabled = false;
+            ValidateImportButton();
             try
             {
                 var preview = await BuildPreviewAsync(path, SearchEngines.Orion, exclude);
@@ -639,10 +643,20 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 ShowMessage($"Error reading the file again:\n\n{ex.Message}", "Preview Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                // The box already shows the choice the read did not apply. Put it back so a later write records the counts still on the grid.
+                if (!_importing && IsCurrentPick(generation) && ExcludeParallaxCheckBox.IsChecked == exclude)
+                {
+                    _settingParallaxBox = true;
+                    ExcludeParallaxCheckBox.IsChecked = !exclude;
+                    _settingParallaxBox = false;
+                }
             }
             finally
             {
+                _rereadingParallax = false;
                 ExcludeParallaxCheckBox.IsEnabled = true;
+                if (!_importing)
+                    ValidateImportButton();
                 if (_afterParallaxCountsForTest != null)
                     await _afterParallaxCountsForTest();
             }
@@ -1028,7 +1042,7 @@ namespace SCPBrowser
             // Grid virtualisation can raise SelectionChanged from a recycled row while the import is
             // running. Re-enabling the button there would allow a second click mid-write, which is
             // exactly the double-insert this dialog now guards against everywhere else.
-            if (_importing)
+            if (_importing || _rereadingParallax)
             {
                 ImportButton.IsEnabled = false;
                 return;

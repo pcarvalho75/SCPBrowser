@@ -38,7 +38,8 @@ public sealed class AnalysisReportSourceTests : IDisposable
     }
 
     /// <summary>Writes <paramref name="source"/> into the project's imports under <paramref name="fileName"/> and records the import.</summary>
-    private static async Task ImportAsync(string project, int plate, string source, string fileName, IReadOnlyList<string> runs, string engine)
+    private static async Task ImportAsync(string project, int plate, string source, string fileName, IReadOnlyList<string> runs, string engine,
+        string? importOptionsJson = null)
     {
         string target = Path.Combine(Path.GetDirectoryName(project)!, "imports", fileName);
         string staged = SearchResultFormat.FreeSiblingPath(target, ".importing");
@@ -48,7 +49,7 @@ public sealed class AnalysisReportSourceTests : IDisposable
             new ParquetImportInfo
             {
                 PlateId = plate, FileName = fileName, FileHash = service.CalculateFileHash(source), ImportTimestamp = DateTime.Now,
-                CellCount = runs.Count, ColumnMappingJson = "{}", Engine = engine,
+                CellCount = runs.Count, ColumnMappingJson = "{}", Engine = engine, ImportOptionsJson = importOptionsJson,
             },
             runs.Select(run => new RawFileInfo { RawFileName = run, PlateId = plate, BiologicalCondition = "A" }).ToList(),
             staged, replacedImportId: null, beforeCommit: () =>
@@ -162,5 +163,80 @@ public sealed class AnalysisReportSourceTests : IDisposable
         Assert.Contains(Line("Search engine", "Orion 1.0.0.7"), report);
         Assert.Contains(Line("Separate searches", OrionSearches.SeparateSearchesNote), report);
         SqlitePools.Release(project);
+    }
+
+    [Fact]
+    public async Task AMissingFastaFileStillNamesTheRecordedFastaAndMarksItsChecksumNotFound()
+    {
+        var (project, plate) = await ProjectAsync("missingfasta");
+        string source = Path.Combine(_scratch.Path, "missing-cells.orn");
+        OrnFixture.Write(source);
+        await ImportAsync(project, plate, source, "cells.orn", OrnFixture.Runs, SearchEngines.Orion);
+        string missingFasta = Path.Combine(_scratch.Path, "gone", "human_reviewed.fasta");
+        await new ProjectDatabaseService(project).SetSettingAsync("fasta_path", missingFasta);
+        SqlitePools.Release(project);
+
+        string report = await ReportAsync(project);
+        string[] lines = report.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+
+        Assert.Contains(Line("FASTA", "human_reviewed.fasta"), lines);
+        Assert.Contains(Line("FASTA SHA-256", "(file not found)"), lines);
+        SqlitePools.Release(project);
+    }
+
+    [Fact]
+    public async Task AnExportPanelFollowingASessionWritesTheSearchRecordAndKeepsParallaxChoiceAfterBackgroundRemoval()
+    {
+        var (project, plate) = await ProjectAsync("sessionpanel");
+        string source = Path.Combine(_scratch.Path, "session-cells.orn");
+        OrnFixture.Write(source);
+        var options = new ImportOptions { ProteinQuantity = ImportOptions.ProteinGroupQuantity, ExcludeParallaxAdded = true, SearchQLimit = 0.01 };
+        await ImportAsync(project, plate, source, "cells.orn", OrnFixture.Runs, SearchEngines.Orion, options.ToJson());
+        string imported = Path.Combine(Path.GetDirectoryName(project)!, "imports", "cells.orn");
+        var fasta = await EmbeddedFasta.ImportAsync(project, imported);
+        string sha;
+        await using (var stream = File.OpenRead(fasta.FastaPath!))
+            sha = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+
+        var raw = OrionResultReader.Read(imported, options);
+        raw.BiologicalConditionPerFile["Cell_01"] = "Blank";
+        raw.BiologicalConditionPerFile["Cell_02"] = "Cell";
+        raw.BiologicalConditionPerFile["Cell_03"] = "Cell";
+        var bgSettings = new NegativeControlSettings
+        {
+            Conditions = ["Blank"],
+            ExcludeBlankRunsFromAnalysis = true,
+            PerPlate = false,
+            RemovalEnabled = false,
+        };
+        var plan = BackgroundRemovalService.BuildPlan(raw, bgSettings, null, null);
+        var bg = BackgroundRemovalService.Apply(raw, plan);
+        var cleaned = bg.Cleaned!;
+
+        string report = null!;
+        await Sta.RunAsync(async () =>
+        {
+            var session = new ProjectSession(project);
+            var panel = new ExportPLPControl();
+            var content = new ExportPanelContent(
+                cleaned, new HashSet<string>(), new Dictionary<string, CellTypePredictionResult>(),
+                new Dictionary<string, int>(), new Dictionary<int, string>(), new(),
+                new HashSet<string>(), new HashSet<string>(), new HashSet<string>(),
+                cleaned.RawFileNames.ToList(), new Dictionary<string, string>(), bg, null);
+            panel.FollowSession(session, () => Task.FromResult(content));
+            Assert.True(await panel.RebuildNowAsync(), "The export panel found no data.");
+            report = await (Task<string>)typeof(ExportPLPControl)
+                .GetMethod("BuildAnalysisReportAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(panel, null)!;
+        });
+        SqlitePools.Release(project);
+
+        string[] lines = report.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+        Assert.Contains(Line("Search engine", "Orion 1.0.0.7"), lines);
+        Assert.Contains(Line("Identification filter", raw.IdentificationFilter), lines);
+        Assert.Contains(Line("FASTA", OrnFixture.FastaName), lines);
+        Assert.Contains(Line("FASTA SHA-256", sha), lines);
+        Assert.Contains(Line("Parallax", "1 ID added by Parallax (excluded)"), lines);
+        Assert.Contains(Line("Protein values", raw.ProteinQuantityLabel), lines);
     }
 }

@@ -1052,7 +1052,8 @@ namespace SCPBrowser
 
             // The project database is the only per-project store; without it the DB-backed sections below
             // are unavailable and are reported as such instead of falling back to factory defaults.
-            string databasePath = (Window.GetWindow(this) as MainWindow)?.ProjectReferenceDatabasePath;
+            string databasePath = _sessionSync.Session?.ReferenceDatabasePath
+                ?? (Window.GetWindow(this) as MainWindow)?.ProjectReferenceDatabasePath;
             ProjectDatabaseService db = null;
             if (!string.IsNullOrEmpty(databasePath))
             {
@@ -1360,29 +1361,30 @@ namespace SCPBrowser
         /// <summary>The FASTA the project reads, by its file name and the SHA-256 of that file. Neither is invented.</summary>
         private static async Task AppendFastaAsync(StringBuilder sb, ProjectDatabaseService db)
         {
-            string path = null;
-            string sha = null;
+            string fastaName = null, sha = null;
             try
             {
-                path = await db.GetFastaPathAsync();
-                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                string path = await db.GetFastaPathAsync();
+                if (!string.IsNullOrWhiteSpace(path))
                 {
-                    await using var stream = File.OpenRead(path);
-                    sha = Convert.ToHexString(await SHA256.HashDataAsync(stream));
-                }
-                else
-                {
-                    path = null;
+                    fastaName = Path.GetFileName(path.Replace('\\', '/').TrimEnd('/'));
+                    if (!File.Exists(path))
+                        sha = "(file not found)";
+                    else
+                    {
+                        await using var stream = File.OpenRead(path);
+                        sha = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+                    }
                 }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[BuildAnalysisReportAsync] FASTA: {ex}");
-                path = null;
-                sha = null;
+                if (fastaName != null) sha = "(could not be read)";
+                else fastaName = sha = "(could not be read from the project)";
             }
 
-            sb.AppendLine(ReportLine("FASTA", string.IsNullOrEmpty(path) ? null : Path.GetFileName(path)));
+            sb.AppendLine(ReportLine("FASTA", fastaName));
             sb.AppendLine(ReportLine("FASTA SHA-256", sha));
         }
 

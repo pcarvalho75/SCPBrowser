@@ -524,7 +524,9 @@ namespace SCPBrowser.Services
             {
                 IsGeneMatrix = data.IsGeneMatrix,
                 ContaminantIds = new HashSet<string>(data.ContaminantIds, StringComparer.OrdinalIgnoreCase),
-                RawFileNames = keptRuns
+                RawFileNames = keptRuns,
+                IdentificationFilter = data.IdentificationFilter,
+                ProteinQuantityLabel = data.ProteinQuantityLabel,
             } : null;
 
             // For the copy, the proteins kept in each analysed run (null: all of them); the basis of the matrix copy.
@@ -663,6 +665,13 @@ namespace SCPBrowser.Services
                 cleaned.TotalRawFiles = cleaned.RawFileNames.Count;
                 cleaned.TotalProteinGroups = cleaned.ProteinQuantMatrix.Count;
                 cleaned.TotalPeptides = data.IsGeneMatrix ? cleaned.TotalProteinGroups : cleaned.AllPeptideSequences.Count;
+                foreach (string run in cleaned.RawFileNames)
+                {
+                    if (data.ParallaxAddedPerFile.TryGetValue(run, out int added))
+                        cleaned.ParallaxAddedPerFile[run] = added;
+                    if (data.ParallaxExcludedRuns.Contains(run))
+                        cleaned.ParallaxExcludedRuns.Add(run);
+                }
                 result.Cleaned = cleaned;
             }
             return result;

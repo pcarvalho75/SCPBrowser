@@ -6,7 +6,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -1108,6 +1110,8 @@ namespace SCPBrowser
                     Debug.WriteLine($"[BuildAnalysisReportAsync] imported files: {ex}");
                     sb.AppendLine(ReportLine("Imported files", "(could not be read from the project)"));
                 }
+
+                await AppendSearchRecordAsync(sb, db, databasePath);
             }
 
             sb.AppendLine(ReportLine("Runs available to export", (_data.RawFileNames?.Count ?? 0).ToString(inv)));
@@ -1318,6 +1322,66 @@ namespace SCPBrowser
             }
 
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// Where the numbers came from: the search engine and its version, the q limit and the protein filter the data
+        /// was read with, the project's FASTA and its SHA-256, the identifications Parallax added and whether they were
+        /// kept, and what the protein values are. Two or more Orion results also say that their protein values were not
+        /// normalised together. A value the project does not record is marked as such, never filled in.
+        /// </summary>
+        private async Task AppendSearchRecordAsync(StringBuilder sb, ProjectDatabaseService db, string databasePath)
+        {
+            string engine = null;
+            int orionResults = 0;
+            try
+            {
+                var service = new ParquetDataService(databasePath);
+                var records = await service.GetImportRecordsAsync();
+                engine = await service.DescribeSearchEnginesAsync();
+                orionResults = records.Count(r => string.Equals(r.Engine, SearchEngines.Orion, StringComparison.Ordinal));
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[BuildAnalysisReportAsync] search engines: {ex}");
+            }
+
+            sb.AppendLine(ReportLine("Search engine", engine));
+            sb.AppendLine(ReportLine("Identification filter", _data.IdentificationFilter));
+            await AppendFastaAsync(sb, db);
+            sb.AppendLine(ReportLine("Parallax", _data.DescribeParallax()));
+            sb.AppendLine(ReportLine("Protein values", _data.ProteinQuantityLabel));
+            if (orionResults >= 2)
+                sb.AppendLine(ReportLine("Separate searches", OrionSearches.SeparateSearchesNote));
+        }
+
+        /// <summary>The FASTA the project reads, by its file name and the SHA-256 of that file. Neither is invented.</summary>
+        private static async Task AppendFastaAsync(StringBuilder sb, ProjectDatabaseService db)
+        {
+            string path = null;
+            string sha = null;
+            try
+            {
+                path = await db.GetFastaPathAsync();
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    await using var stream = File.OpenRead(path);
+                    sha = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+                }
+                else
+                {
+                    path = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[BuildAnalysisReportAsync] FASTA: {ex}");
+                path = null;
+                sha = null;
+            }
+
+            sb.AppendLine(ReportLine("FASTA", string.IsNullOrEmpty(path) ? null : Path.GetFileName(path)));
+            sb.AppendLine(ReportLine("FASTA SHA-256", sha));
         }
 
         /// <summary>Marker for values the app genuinely does not know, so no default is mistaken for a used value.</summary>

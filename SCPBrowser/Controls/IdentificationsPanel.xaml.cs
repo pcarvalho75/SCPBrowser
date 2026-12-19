@@ -813,7 +813,7 @@ namespace SCPBrowser
         private void SaveWithDialog(string fileName, string filter, Action<string> save)
         {
             var dialog = new SaveFileDialog { FileName = fileName, Filter = filter, Title = "Save Identifications Plot" };
-            if (dialog.ShowDialog(Window.GetWindow(this)) != true)
+            if (!FilePicker.Show(dialog, Window.GetWindow(this)))
                 return;
             try
             {

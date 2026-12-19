@@ -1226,7 +1226,7 @@ namespace SCPBrowser.Controls
                 Title = "Export Coverage Image"
             };
 
-            if (dlg.ShowDialog() != true)
+            if (!FilePicker.Show(dlg))
                 return;
 
             try

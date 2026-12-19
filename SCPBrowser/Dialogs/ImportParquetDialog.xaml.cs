@@ -124,19 +124,17 @@ namespace SCPBrowser
 
         /// <summary>
         /// Picks the search database (FASTA) to import when an Orion result carries none, as Import > Search Database
-        /// (FASTA)... does; null when the user cancels, and while unattended (as in tests), when no picker may open. A
-        /// property so a test can pick instead of a person.
+        /// (FASTA)... does; null when the user cancels (and while unattended, as FilePicker answers). A property so a
+        /// test can pick instead of a person.
         /// </summary>
         public Func<string> PickFasta { get; set; } = () =>
         {
-            if (AppMessageBox.Unattended)
-                return null;
             var dialog = new OpenFileDialog
             {
                 Filter = "FASTA files (*.fasta;*.fa;*.faa)|*.fasta;*.fa;*.faa|All files (*.*)|*.*",
                 Title = "Select Search Database FASTA File"
             };
-            return dialog.ShowDialog() == true ? dialog.FileName : null;
+            return FilePicker.Show(dialog) ? dialog.FileName : null;
         };
 
         /// <summary>The engine of the import this dialog wrote (SearchEngines), or null before one is written.</summary>
@@ -226,7 +224,7 @@ namespace SCPBrowser
         {
             var dialog = NewFilePicker();
 
-            if (dialog.ShowDialog() == true)
+            if (FilePicker.Show(dialog))
             {
                 await ValidateAndLoadParquetFileAsync(dialog.FileName);
             }

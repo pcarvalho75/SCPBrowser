@@ -214,7 +214,7 @@ namespace SCPBrowser
                 Filter = "CSV file|*.csv",
                 FileName = SearchEngines.SuggestedFileName($"{string.Concat(_run.Split(Path.GetInvalidFileNameChars()))}_proteins.csv", engines)
             };
-            if (dialog.ShowDialog(this) != true)
+            if (!FilePicker.Show(dialog, this))
                 return;
             try
             {

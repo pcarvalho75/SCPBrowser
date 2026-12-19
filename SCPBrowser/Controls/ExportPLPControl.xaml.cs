@@ -713,7 +713,7 @@ namespace SCPBrowser
                 FileName = "SCPBrowser_Export.plp",
                 Title = "Save PLP File"
             };
-            return Task.FromResult(saveDialog.ShowDialog() == true ? saveDialog.FileName : null);
+            return Task.FromResult(FilePicker.Show(saveDialog) ? saveDialog.FileName : null);
         }
 
         /// <summary>
@@ -858,7 +858,7 @@ namespace SCPBrowser
                 FileName = "SCPBrowser_AnalysisReport.html",
                 Title = "Save Analysis Report"
             };
-            return Task.FromResult(saveDialog.ShowDialog() == true ? saveDialog.FileName : null);
+            return Task.FromResult(FilePicker.Show(saveDialog) ? saveDialog.FileName : null);
         }
 
         /// <summary>

@@ -888,7 +888,7 @@ namespace SCPBrowser
                 Title = "Load Contaminant Accession List"
             };
 
-            if (dialog.ShowDialog() != true)
+            if (!FilePicker.Show(dialog))
                 return;
 
             HashSet<string> accessions;
@@ -1192,7 +1192,7 @@ namespace SCPBrowser
                 FileName = SearchEngines.SuggestedFileName("protein_matrix.csv", await SearchEngines.DescribeForExportAsync(_projectDbPath))
             };
 
-            if (dialog.ShowDialog() != true)
+            if (!FilePicker.Show(dialog))
                 return;
 
             try

@@ -158,7 +158,7 @@ namespace SCPBrowser
             {
                 Title = "Select a cellenONE isolation .Run folder"
             };
-            if (dlg.ShowDialog() != true)
+            if (!FilePicker.Show(dlg))
                 return;
 
             string folder = dlg.FolderName;

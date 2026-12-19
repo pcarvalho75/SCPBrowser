@@ -1278,7 +1278,7 @@ namespace SCPBrowser
                 Filter = "CSV file|*.csv",
                 FileName = SearchEngines.SuggestedFileName("negative_control_proteins.csv", await SearchEngines.DescribeForExportAsync(_databasePath))
             };
-            if (dialog.ShowDialog(Window.GetWindow(this)) != true)
+            if (!FilePicker.Show(dialog, Window.GetWindow(this)))
                 return;
             try
             {

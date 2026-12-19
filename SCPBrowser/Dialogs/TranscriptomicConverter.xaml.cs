@@ -29,7 +29,7 @@ namespace SCPBrowser
                 Title = "Select Gene Expression Matrix TSV File"
             };
 
-            if (dialog.ShowDialog() == true)
+            if (SCPBrowser.Services.FilePicker.Show(dialog))
             {
                 ExpressionFileTextBox.Text = dialog.FileName;
                 ExpressionFilePath = dialog.FileName;
@@ -53,7 +53,7 @@ namespace SCPBrowser
                 Title = "Select Cell Metadata TSV File"
             };
 
-            if (dialog.ShowDialog() == true)
+            if (SCPBrowser.Services.FilePicker.Show(dialog))
             {
                 MetadataFileTextBox.Text = dialog.FileName;
                 MetadataFilePath = dialog.FileName;
@@ -69,7 +69,7 @@ namespace SCPBrowser
                 FileName = "reference_data.db"
             };
 
-            if (dialog.ShowDialog() == true)
+            if (SCPBrowser.Services.FilePicker.Show(dialog))
             {
                 OutputDirectoryTextBox.Text = dialog.FileName;
                 OutputDatabasePath = dialog.FileName;

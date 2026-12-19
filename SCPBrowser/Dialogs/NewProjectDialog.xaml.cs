@@ -45,7 +45,7 @@ namespace SCPBrowser
                 CheckPathExists = true
             };
 
-            if (dialog.ShowDialog() == true)
+            if (FilePicker.Show(dialog))
             {
                 // Get just the directory part, ignore the filename
                 string selectedPath = Path.GetDirectoryName(dialog.FileName);

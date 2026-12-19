@@ -66,7 +66,7 @@ namespace SCPBrowser
                 Filter = "Excel gene matrix (*.xlsx)|*.xlsx",
                 Title = "Select a DIA-NN gene matrix (.xlsx)"
             };
-            if (dlg.ShowDialog() != true) return;
+            if (!FilePicker.Show(dlg)) return;
 
             try
             {

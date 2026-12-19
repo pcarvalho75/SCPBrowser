@@ -135,6 +135,7 @@
         <TextBlock x:Name="StatusText" 
                    Grid.Row="2" 
                    Margin="0,10,0,0"
+                   TextWrapping="Wrap"
                    Text="Load data to view protein quantification matrix"/>
     </Grid>
 </UserControl>

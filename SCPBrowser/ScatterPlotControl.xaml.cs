@@ -1952,7 +1952,7 @@ namespace SCPBrowser
                 DefaultExt = ".svg",
                 FileName = "plot"
             };
-            if (dlg.ShowDialog() != true)
+            if (!FilePicker.Show(dlg))
                 return;
 
             try
@@ -1995,7 +1995,7 @@ namespace SCPBrowser
                 FileName = "plot"
             };
 
-            if (dlg.ShowDialog() != true)
+            if (!FilePicker.Show(dlg))
                 return;
 
             try

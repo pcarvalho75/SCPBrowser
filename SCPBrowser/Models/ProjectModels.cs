@@ -209,6 +209,12 @@ namespace SCPBrowser.Models
         /// <summary>How the analyses treat this run, for example "Blank, left out"; empty for an ordinary run.</summary>
         public string AnalysisNote { get; set; } = string.Empty;
 
+        /// <summary>
+        /// Identifications Parallax added to this run, shown in the import dialog for an Orion result that records
+        /// provenance; null otherwise.
+        /// </summary>
+        public int? ParallaxAdded { get; set; }
+
         public event PropertyChangedEventHandler PropertyChanged;
 
         protected virtual void OnPropertyChanged(string propertyName)

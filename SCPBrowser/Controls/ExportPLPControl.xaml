@@ -156,6 +156,10 @@ Location: SCPBrowser/Controls/ExportPLPControl.xaml
                                        FontWeight="SemiBold" Foreground="#94a3b8" Text="0"/>
                         </Grid>
 
+                        <!-- What the protein values are, for an Orion result -->
+                        <TextBlock x:Name="ProteinValuesText" FontSize="12" Foreground="#475569"
+                                   TextWrapping="Wrap" Margin="0,2,0,0" Visibility="Collapsed"/>
+
                         <Separator Margin="0,8"/>
 
                         <!-- Class Breakdown -->

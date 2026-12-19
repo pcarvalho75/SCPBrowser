@@ -17,7 +17,7 @@ public sealed class MessageRecordGuardTests
 {
     // Match the record members across line breaks, including when a test uses a type alias.
     private static readonly Regex ProcessWideRead = new(
-        @"\.\s*(?:RecordedMessages|RecordedOpens|ClearRecorded)\b|\.\s*Recorded\s*[+-]=",
+        @"\.\s*(?:RecordedMessages|RecordedOpens|RecordedRequests|ClearRecorded)\b|\.\s*Recorded\s*[+-]=",
         RegexOptions.Compiled);
 
     private static readonly Regex TypeWithBody = new(

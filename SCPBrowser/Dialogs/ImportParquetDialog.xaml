@@ -213,6 +213,14 @@
                                        Foreground="#334155" FontSize="11" TextWrapping="Wrap"/>
                         </Grid>
                     </Border>
+                    <CheckBox x:Name="ExcludeParallaxCheckBox"
+                              Content="Exclude IDs added by Parallax"
+                              Visibility="Collapsed"
+                              Margin="2,6,0,0"
+                              FontSize="11"
+                              Checked="ExcludeParallax_Changed"
+                              Unchecked="ExcludeParallax_Changed"
+                              ToolTip="Parallax matches identifications across runs at the search's own false discovery rate. They are included by default. Ticked, the identifications Parallax added to a run are left out of its counts and of the protein values, and the project keeps that choice."/>
                     <TextBlock
                            x:Name="FileValidationText"
                            Foreground="#dc2626"
@@ -629,6 +637,22 @@ Defaults to the plate chosen above; change it here for runs from another plate."
                                     <Setter Property="TextAlignment" Value="Right"/>
                                 </Style>
 
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <!-- Shown for an Orion result that records which identifications Parallax added -->
+                        <DataGridTextColumn x:Name="ParallaxColumn"
+                                            Header="Added by Parallax"
+                                            Binding="{Binding ParallaxAdded, StringFormat=N0}"
+                                            Width="120"
+                                            IsReadOnly="True"
+                                            Visibility="Collapsed">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Padding" Value="8,0"/>
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="TextAlignment" Value="Right"/>
+                                </Style>
                             </DataGridTextColumn.ElementStyle>
                         </DataGridTextColumn>
                     </DataGrid.Columns>

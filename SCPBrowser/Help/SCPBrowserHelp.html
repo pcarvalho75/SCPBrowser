@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SCPBrowser — User Guide</title>
+<title>SCPBrowser: User Guide</title>
 <style>
   :root{
     --bg:#ffffff; --fg:#16202c; --muted:#5b6b7c; --rule:#e2e8f0; --card:#f8fafc;
@@ -128,7 +128,7 @@ live together and stay linked, so any result can be traced back to the individua
 
 <div class="note"><b>The status strip tells you where you are</b>
 Under the toolbar, a strip shows <code>Plates · MS runs · Reference · Classified · FASTA</code>. Anything not
-yet satisfied is a link — click it to run the step that satisfies it. These are project totals, not
+yet satisfied is a link: click it to run the step that satisfies it. These are project totals, not
 filtered-view counts.</div>
 
 <!-- ───────────────────────────── QUICK START ───────────────────────────── -->
@@ -136,17 +136,19 @@ filtered-view counts.</div>
 <ol class="steps">
   <li><b>Create a project.</b> <span class="path">File ▸ New Project…</span> A project is a single
       <code>.db</code> file plus an <code>imports/</code> folder that holds copies of your data.</li>
-  <li><b>Register a plate.</b> <span class="path">Import ▸ Import Plate Metadata…</span> Do this first —
+  <li><b>Register a plate.</b> <span class="path">Import ▸ Import Plate Metadata…</span> Do this first:
       MS data cannot be imported until at least one plate exists. If you have a cellenONE isolation run,
       attach it here and its cells and images come in with the plate.</li>
-  <li><b>Import your MS quantification.</b> <span class="path">Import ▸ Search Results (Orion or DIA-NN)…</span> for DIA-NN
-      output, or <span class="path">Import ▸ Excel Gene Matrix…</span> for a gene/pg matrix. Assign each
+  <li><b>Import your MS quantification.</b> <span class="path">Import ▸ Search Results (Orion or DIA-NN)…</span> for an
+      Orion result (<code>.orn</code>) or a DIA-NN report (<code>.parquet</code>), or
+      <span class="path">Import ▸ Excel Gene Matrix…</span> for a gene/pg matrix. No Orion yet? <b>Get Orion</b>, on the
+      welcome screen, in the import dialog and in <span class="path">Help</span>, opens its download page. Assign each
       run's plate and biological condition before the Import button enables.</li>
   <li><b>Link cells to runs.</b> <span class="path">Utils ▸ Reconcile Cells ↔ Runs…</span> if you imported
       cellenONE data.</li>
   <li><b>Set quality filters.</b> On the Explorer tab, set the minimum protein count and review the
       contaminant ratio.</li>
-  <li><b>Import a reference profile.</b> <span class="path">Import ▸ Omic Profile…</span> — this defines the
+  <li><b>Import a reference profile.</b> <span class="path">Import ▸ Omic Profile…</span> This defines the
       candidate cell types.</li>
   <li><b>Classify and explore.</b> Colour by Cell Type, switch to PCA or UMAP, run GO enrichment.</li>
   <li><b>Export.</b> <span class="path">Utils ▸ Export to PatternLab (PLP)…</span> and
@@ -156,29 +158,30 @@ filtered-view counts.</div>
 <!-- ───────────────────────────── PROJECTS ───────────────────────────── -->
 <h2 id="projects">Projects</h2>
 <p>A project is self-contained: the SQLite database holds plates, runs, quantities, isolation metadata,
-images, classifications and settings. Imported parquet reports and Excel matrices are copied into the
-project's <code>imports/</code> folder, so the project keeps working if the originals move; a FASTA search
-database is read from where it was when you imported it.</p>
+images, classifications and settings. Imported search results (Orion results and DIA-NN reports) and Excel
+matrices are copied into the project's <code>imports/</code> folder, so the project keeps working if the originals
+move. The search database an Orion result carries is written there too; a FASTA you import yourself is read from
+where it was when you imported it.</p>
 
 <h3>Opening, reloading, closing</h3>
 <ul>
-  <li><span class="path">File ▸ Open Project…</span> — recent projects are also listed on the welcome screen.</li>
-  <li><span class="path">File ▸ Reload Project Data</span> (<code>F5</code>) — re-reads imports from disk. Use
+  <li><span class="path">File ▸ Open Project…</span>: recent projects are also listed on the welcome screen.</li>
+  <li><span class="path">File ▸ Reload Project Data</span> (<code>F5</code>): re-reads imports from disk. Use
       this after restoring a missing file, or if something looks stale.</li>
-  <li><span class="path">File ▸ Close Project</span> — clears the session; nothing is lost.</li>
+  <li><span class="path">File ▸ Close Project</span>: clears the session; nothing is lost.</li>
 </ul>
 
 <div class="warn"><b>If files are missing</b>
 If an imported file is absent from <code>imports/</code> at open time, SCPBrowser names the missing files (up
 to 15, then how many more) and marks the window title <b>PARTIAL DATA</b>. Every count, figure and export then
 reflects only the files that loaded. Restore the missing files and press <code>F5</code>. Do <i>not</i>
-re-import: an Excel matrix would be added a second time, and a parquet report would ask to replace its first
+re-import: an Excel matrix would be added a second time, and a search result would ask to replace its first
 import.</div>
 
 <!-- ───────────────────────────── PLATES ───────────────────────────── -->
 <h2 id="plates">Plates &amp; cellenONE integration</h2>
 <p>A plate represents one physical sample carrier. Every MS run belongs to a plate, which is why a plate must
-exist before a parquet report can be imported. An Excel gene matrix imported with no plate chosen creates a
+exist before search results can be imported. An Excel gene matrix imported with no plate chosen creates a
 plate named after the file.</p>
 
 <h3>Registering a plate</h3>
@@ -189,8 +192,8 @@ images are imported against the new plate.</p>
 
 <h3>Attaching an isolation run later</h3>
 <p><span class="path">Import ▸ Import cellenONE Run into Existing Plate…</span> for when the isolation data
-arrives after the plate was registered. Choose the target plate — the picker shows what each plate already
-holds — and select the <code>.Run</code> folder containing the <code>*_isolated.xls</code> file.</p>
+arrives after the plate was registered. Choose the target plate (the picker shows what each plate already
+holds) and select the <code>.Run</code> folder containing the <code>*_isolated.xls</code> file.</p>
 
 <div class="note"><b>Safeguards</b>
 Importing a byte-identical <code>*_isolated.xls</code> onto the same plate again is recognised and reported
@@ -212,7 +215,7 @@ isolated-cell thumbnails (one tile per drop, in reading order), the isolation me
 gating scatter, and the image-derived cell count.</p>
 
 <h3>Why the image is necessary</h3>
-<p>Standard proteomic quality metrics — peptide count, signal intensity, coefficient of variation — cannot
+<p>Standard proteomic quality metrics (peptide count, signal intensity, coefficient of variation) cannot
 identify wells that received more than one cell. A doublet carries roughly twice the protein and therefore
 <i>scores better</i> on those metrics than a singlet. Discriminating multiplets requires a signal orthogonal
 to the proteomic measurement, and the isolation micrograph provides one at no additional experimental cost.
@@ -239,13 +242,46 @@ traceable to the image of the cell it came from.</p>
 <!-- ───────────────────────────── MS DATA ───────────────────────────── -->
 <h2 id="msdata">Importing MS data</h2>
 
-<h3>DIA-NN parquet</h3>
-<p><span class="path">Import ▸ Search Results (Orion or DIA-NN)…</span> Select the report, then assign every run a plate and a
-biological condition. The Import button stays disabled until the dialog has everything it needs, and it tells
-you what is missing.</p>
+<p><span class="path">Import ▸ Search Results (Orion or DIA-NN)…</span> opens the import dialog. Its Browse opens on
+Orion results (<code>*.orn</code>); DIA-NN reports (<code>*.parquet</code>) are one choice away. Select the file,
+then assign every run a plate and a biological condition. The Import button stays disabled until the dialog has
+everything it needs, and it tells you what is missing. A project holds the results of one search engine: an Orion
+result is refused in a DIA-NN project, and the other way round, because the two engines' quantities are not
+comparable. No Orion on this computer? <b>Get Orion</b> (the button at the dialog's top right, on the welcome
+screen and in <span class="path">Help</span>) opens Orion's download page; once Orion is installed the same button
+reads <b>Open Orion</b> and starts it.</p>
+
+<h3>Orion results</h3>
+<p>After you pick an Orion result, a strip under the file shows Orion's mark, the Orion version the search ran,
+its q limit, whether the result carries its search database, and how many identifications Parallax added. The
+result is read through Orion's own reader.</p>
+<table>
+  <tr><th>Protein values</th><td>Orion's own protein-group quantity, as the result records it: a median-graph
+      (MaxLFQ-like) fit across the result's runs on normalised precursor amounts, or a median rollup within the run
+      for a single-run result. The Protein Matrix, the list of a run's proteins and the PLP export summary say so
+      ("Protein values: Orion protein-group quantity: ..."). These values are per result: protein values from
+      separate Orion searches are not normalised together.</td></tr>
+  <tr><th>Peptide identity</th><td>The cleaned peptide (without modifications)</td></tr>
+  <tr><th>Confidence filter</th><td>The identifications Orion accepted at the search's own q limit (usually 1%),
+      with SCPBrowser's precursor and protein-group q settings where they are stricter.</td></tr>
+  <tr><th>Parallax</th><td>When the result records which identifications Parallax added across runs, the dialog
+      shows each run's added count and <b>Exclude IDs added by Parallax</b>. They are included by default. Ticked,
+      they are left out of the counts and of the protein values; the project keeps the choice when it is opened
+      again.</td></tr>
+  <tr><th>Search database</th><td>An Orion result usually carries the FASTA it was searched with. When the project
+      has none yet, it is imported with the result, so protein names and sequence coverage need no FASTA picked by
+      hand. A project that already has one keeps it and says so. When the result carries none, SCPBrowser names the
+      file and the reason and asks you to choose the FASTA.</td></tr>
+  <tr><th>Several results</th><td>A project may hold several Orion results with different runs; each keeps its own
+      Orion version and q limit. A run already in the project is refused. A result searched at another q limit
+      than the project's other Orion results is imported with a warning that names both limits.</td></tr>
+</table>
+
+<h3>DIA-NN reports</h3>
+<p>A DIA-NN <code>report.parquet</code> imports as before; the strip reads <b>DIA-NN report</b>.</p>
 
 <table>
-  <tr><th>Quantity used</th><td><code>Precursor.Quantity</code> — the same column throughout the app, for the
+  <tr><th>Quantity used</th><td><code>Precursor.Quantity</code>: the same column throughout the app, for the
       stored quantities, the analysis matrix and any parquet-derived reference.</td></tr>
   <tr><th>Peptide identity</th><td><code>Stripped.Sequence</code></td></tr>
   <tr><th>Confidence filter</th><td>Identifications are filtered at <b>1% FDR</b> using <code>Q.Value</code>
@@ -260,7 +296,7 @@ peptide count is filled with its protein count. The Selected Points grid hides i
 Peptides columns show that copied count.</p>
 
 <div class="warn"><b>Formats cannot be mixed</b>
-Parquet and Excel intensities are not comparable, so a project holds one or the other. SCPBrowser refuses the
+Search results and Excel intensities are not comparable, so a project holds one or the other. SCPBrowser refuses the
 second format and explains why.</div>
 
 <h3>Search database</h3>
@@ -276,7 +312,7 @@ connected, so image-based exclusions cannot reach the analysis.</p>
 <ol>
   <li>Choose the isolation run.</li>
   <li><b>Suggest</b> proposes matches using the selected strategy.</li>
-  <li>Correct any row by hand — set a run to <code>(none)</code> to leave a cell unlinked.</li>
+  <li>Correct any row by hand: set a run to <code>(none)</code> to leave a cell unlinked.</li>
   <li><b>Apply links</b> writes the result.</li>
 </ol>
 
@@ -291,7 +327,7 @@ replaces them with what is on screen.</div>
 <h3>Protein-count filters</h3>
 <p>On the Explorer tab, <b>Min. Proteins G.</b> sets the minimum protein groups a cell must have to enter the
 analysis; <b>Max. Proteins G.</b> sets an upper bound (useful for spotting outliers). The minimum is also in
-<span class="path">Utils ▸ Settings</span> and the two stay in step — changing it in either place re-filters
+<span class="path">Utils ▸ Settings</span> and the two stay in step: changing it in either place re-filters
 the open session immediately.</p>
 
 <h3>Contaminants</h3>
@@ -307,12 +343,12 @@ compute a per-cell contaminant ratio, which becomes a colouring mode and an excl
 <div class="note"><b>Nothing is excluded until you apply</b>
 Marking a protein only tags it. The contaminant ratio and any exclusion take effect when you press
 <b>Apply Contaminants</b>. Note that some bundled entries (albumin, transferrin, immunoglobulins) are genuine
-human proteins that are contaminants only in the sense of culture/serum carry-over — judge them for your
+human proteins that are contaminants only in the sense of culture/serum carry-over; judge them for your
 experiment.</div>
 
 <h3>Excluding individual cells</h3>
 <p>Uncheck a run in the selected-points grid, or exclude from the Cell Plate Viewer. <b>Clear Exclusions</b>
-restores every manually excluded run in the project — it is not limited to the current selection, and it
+restores every manually excluded run in the project; it is not limited to the current selection, and it
 cannot be undone.</p>
 
 <!-- ───────────────────────────── NEGATIVE CONTROLS ───────────────────────────── -->
@@ -384,7 +420,7 @@ rules, and leave out contaminated blanks.</div>
 <p>Every analysis uses the cleaned data and is rebuilt after Apply: the Explorer (PCA, UMAP, batch correction,
 highly variable proteins, k-means), the protein matrix, GO enrichment, BioTessera, profile and marker-only
 classification, the PatternLab export (its settings file and the Analysis Report record the blanks, the rules and
-their effect), references built from this project's parquet files, protein coverage (only the runs where the
+their effect), references built from this project's search results, protein coverage (only the runs where the
 protein is kept) and HeadlessEmbed. The Explorer header says when the background was removed. Two things stay as
 loaded on purpose: the Plate Data tab's original columns, and the <b>contaminant ratio</b>, a QC of the sample as
 injected (removal takes out the keratins and trypsin that make a cell look contaminated, so a ratio from the
@@ -397,7 +433,7 @@ cleaned data would switch the contaminant cutoff off).</p>
 <ul>
   <li>a transcriptomic matrix (TSV) plus metadata,</li>
   <li>a <code>.pref</code> proteomic reference,</li>
-  <li>a parquet dataset you label yourself, from which a proteomic reference is built.</li>
+  <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.</li>
 </ul>
 
 <div class="warn"><b>Importing a reference replaces the previous one</b>
@@ -416,7 +452,7 @@ labels.</div>
 <h2 id="classification">Cell-type classification</h2>
 <p>SCPBrowser compares each cell with a reference: one profile per cell type, made of the median level of each gene
 among the cells of that type that detect it (see <a href="#reference">Reference profiles</a>). The reference is built
-from labelled runs of a parquet report, read from a <code>.pref</code> profile file, or made from a TSV cell matrix
+from labelled runs of a search result, read from a <code>.pref</code> profile file, or made from a TSV cell matrix
 with its metadata; only the first keeps the held-out scale described below.</p>
 
 <h3>Three methods</h3>
@@ -462,7 +498,7 @@ score.</p>
   <li><b>Profile:</b> the <b>decision margin</b>, how far the call is ahead of the runner-up (the difference of the
   two correlations, after any key-marker evidence). Hovering a cell shows the raw margin alongside the two
   correlations when both are available. See the measured example under <i>Why a cell got its label</i>.</li>
-  <li><b>Profile, with a reference built from labelled parquet runs:</b> the confidence is read on the reference's own
+  <li><b>Profile, with a reference built from labelled runs:</b> the confidence is read on the reference's own
   scale. Each reference cell is scored as a new cell would be, against the reference built without it (with no key
   markers or exclusions), and those held-out results are stored with the reference. Where the called class has held-out margins, a cell's margin is
   shown as its <b>margin percentile</b> among those margins, between 0 and 1, followed by the raw margin.
@@ -512,7 +548,7 @@ names the scale it acts on:</p>
   <li><b>Min Confidence</b> (QScore, Standard and the marker panels): the share across classes for QScore
   and Standard, or the score relative to the best panel's own maximum for marker panels. The default is
   10%, saved for you and for the project.</li>
-  <li><b>Min margin percentile</b> (the Profile method, classified against a reference built from labelled parquet runs): a
+  <li><b>Min margin percentile</b> (the Profile method, classified against a reference built from labelled runs): a
   threshold of its own, saved with the project and off (0) by default. A class label changes to Undetermined when
   its margin percentile is below the threshold. In a GroundTruth2 test using the earlier Unassigned behavior,
   equivalent to checking <b>Show cells unlike the reference as Unassigned</b>, a threshold of 0.1 marked 9 of 79
@@ -653,11 +689,11 @@ clip → PCA → UMAP.</p>
       option existed.</td></tr>
   <tr><td>Missing values</td><td>Protein mean</td>
       <td>How unquantified proteins are filled in. <code>Zero</code> treats "not measured" as a measured zero,
-      which with 40–70% missingness drags each protein's centre down and inflates its variance.</td></tr>
+      which with 40 to 70% missingness drags each protein's centre down and inflates its variance.</td></tr>
   <tr><td>Min detection</td><td>0% (off)</td>
       <td>Keeps only proteins quantified in at least this share of the cells being embedded. A protein seen in a
       few cells is mostly filled-in values, so its column records <i>which</i> cells detected it (their depth)
-      rather than how much protein they held. On very sparse data, 50–90% is the strongest guard against an
+      rather than how much protein they held. On very sparse data, 50 to 90% is the strongest guard against an
       embedding that is really a detection map.</td></tr>
   <tr><td>Regress out depth</td><td>Off</td>
       <td>Removes the linear trend of each cell's protein count (its whole-proteome depth) from every protein.
@@ -710,7 +746,7 @@ depth strata rather than biology, and the detection floor and depth regression a
 does not change, and that is deliberate: the greyed cells are still shown, so they still legitimately define the
 axes you are looking at.</p>
 
-<p>Ticking <b>Hide Grey Dots</b> removes them from the figure — and then the embedding is <b>recomputed from the
+<p>Ticking <b>Hide Grey Dots</b> removes them from the figure, and then the embedding is <b>recomputed from the
 remaining cells only</b>. This matters because PCA and UMAP axes are derived from the whole cohort: while a
 population is present it contributes to the variance structure, the highly-variable-protein ranking, the
 per-protein z-scores and the UMAP neighbour graph. Leaving it in after you have removed it from view would
@@ -718,13 +754,13 @@ place the surviving cells in a space partly defined by data you had excluded.</p
 
 <table>
   <tr><th>Action</th><th>Cells shown</th><th>Embedding</th></tr>
-  <tr><td>Untick a population in the legend</td><td>Greyed, still visible</td><td>Unchanged — they still define the axes</td></tr>
+  <tr><td>Untick a population in the legend</td><td>Greyed, still visible</td><td>Unchanged: they still define the axes</td></tr>
   <tr><td>Untick, then tick <b>Hide Grey Dots</b></td><td>Removed</td><td><b>Recomputed</b> without them</td></tr>
 </table>
 
 <div class="warn"><b>Two embeddings over different cohorts are not comparable</b>
 Coordinates, cluster shapes and label purity all change when the cohort changes, so a UMAP computed on all cells
-and one computed on a subset cannot be compared point-for-point — even though they look alike. When cells have
+and one computed on a subset cannot be compared point-for-point, even though they look alike. When cells have
 been excluded the plot header says <code>recomputed without N hidden cells</code>; record that alongside the
 figure. If you hide so much that fewer than three cells remain, no embedding can be computed and the header
 says so.</div>
@@ -748,9 +784,9 @@ clusters fitted without it. When every run is excluded, no clusters are made and
 <!-- ───────────────────────────── GO ───────────────────────────── -->
 <h2 id="go">GO enrichment</h2>
 <p>Configure an ontology and species annotations once via <span class="path">Utils ▸ GO Database…</span>. GO is
-optional — everything else works without it, and only GO-dependent views are disabled until it is present.</p>
+optional: everything else works without it, and only GO-dependent views are disabled until it is present.</p>
 
-<p>Enrichment uses a hypergeometric test with Benjamini–Hochberg FDR control. Redundant terms are reduced by
+<p>Enrichment uses a hypergeometric test with Benjamini-Hochberg FDR control. Redundant terms are reduced by
 semantic similarity (a REVIGO port) and rendered as a weighted Voronoi mosaic in the BioTessera tab, where
 tile area encodes the chosen metric and colour encodes fold change.</p>
 
@@ -762,23 +798,23 @@ omitted.</div>
 <!-- ───────────────────────────── EXPORT ───────────────────────────── -->
 <h2 id="export">Export &amp; reporting</h2>
 <ul>
-  <li><b><span class="path">Utils ▸ Export to PatternLab (PLP)…</span></b> — annotated dataset for differential
+  <li><b><span class="path">Utils ▸ Export to PatternLab (PLP)…</span></b>: annotated dataset for differential
       analysis, carrying cell-type and condition labels.</li>
-  <li><b><span class="path">Utils ▸ Export Analysis Report…</span></b> — the settings behind the current
+  <li><b><span class="path">Utils ▸ Export Analysis Report…</span></b>: the settings behind the current
       figures: filters, normalisation, HVP state, batch correction, seeds, excluded runs.</li>
-  <li><b>Figures</b> — the evaluation report and confidence map export as self-contained HTML plus standalone
+  <li><b>Figures</b>: the evaluation report and confidence map export as self-contained HTML plus standalone
       SVG, on a white background for manuscript pages.</li>
-  <li><b>Protein matrix</b> — CSV export of the quantification table.</li>
+  <li><b>Protein matrix</b>: CSV export of the quantification table.</li>
 </ul>
 
 <!-- ───────────────────────────── REPRO ───────────────────────────── -->
 <h2 id="reproducibility">Reproducibility</h2>
 <p>To describe an analysis in a manuscript, or repeat it later:</p>
 <ol>
-  <li>Export the analysis report — it records the parameters that produced the current figures.</li>
+  <li>Export the analysis report: it records the parameters that produced the current figures.</li>
   <li>Record the classifier method, its applicable confidence threshold, whether cells unlike the reference are
   shown as Unassigned, and any key markers, priors or exclusions.</li>
-  <li>Note the reference profile's origin — proteomic or transcriptomic, and which dataset.</li>
+  <li>Note the reference profile's origin: proteomic or transcriptomic, and which dataset.</li>
   <li>Keep the UMAP seed if the embedding is shown; with the same seed and settings it reproduces exactly.</li>
   <li>Report the QC thresholds: minimum protein count, contaminant handling, and any excluded cells.</li>
 </ol>
@@ -807,7 +843,7 @@ omitted.</div>
   <tr><th>Utils</th><td>GO Database… · Settings · Cell Plate Viewer… · Reconcile Cells ↔ Runs… ·
       Evaluate Classifier… · Classification Confidence Map… · Project Browser ·
       Export to PatternLab (PLP)… · Export Analysis Report… · Clear Cell Type Classifications</td></tr>
-  <tr><th>Help</th><td>User Guide (<code>F1</code>) · About</td></tr>
+  <tr><th>Help</th><td>User Guide (<code>F1</code>) · Get Orion / Open Orion · About</td></tr>
 </table>
 
 <!-- ───────────────────────────── TROUBLESHOOTING ───────────────────────────── -->
@@ -825,7 +861,7 @@ With no plate registered the dialog does not open: register one with
 
 <h3>The window title says PARTIAL DATA</h3>
 <p>Imported files are missing from <code>imports/</code>. Restore them and press <code>F5</code>. Do not
-re-import: an Excel matrix would be added a second time, and a parquet report would ask to replace its first
+re-import: an Excel matrix would be added a second time, and a search result would ask to replace its first
 import.</p>
 
 <h3>Cell types disappeared after importing a reference</h3>
@@ -843,7 +879,7 @@ import.</p>
 
 <h3>I excluded a population but the UMAP looks the same</h3>
 <p>Unticking a population greys it; the embedding is deliberately left alone while those cells are still on
-screen. Tick <b>Hide Grey Dots</b> to remove them and recompute without them — the header will then read
+screen. Tick <b>Hide Grey Dots</b> to remove them and recompute without them; the header will then read
 <code>recomputed without N hidden cells</code>. See
 <a href="#excluding">Excluding a population from the embedding</a>.</p>
 
@@ -858,7 +894,7 @@ the two modes). The pre-existing behaviours remain selectable
 (<code>None</code>, <code>Zero</code>, HVP off) if you need to reproduce an earlier figure.</p>
 
 <footer>
-SCPBrowser — single-cell proteomics analysis platform.
+SCPBrowser: single-cell proteomics analysis platform.
 Source: <a href="https://github.com/pcarvalho75/SCPBrowser">github.com/pcarvalho75/SCPBrowser</a>.
 Image-based multiplet detection follows the rationale of Loi <i>et al.</i>,
 <a href="https://doi.org/10.64898/2025.12.01.691577">doi.org/10.64898/2025.12.01.691577</a> (2025).

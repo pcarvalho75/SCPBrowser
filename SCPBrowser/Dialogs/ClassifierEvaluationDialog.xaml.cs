@@ -224,7 +224,7 @@ namespace SCPBrowser
                 FileName = "classifier_evaluation_report.html",
                 Title = "Export evaluation report"
             };
-            if (dlg.ShowDialog() != true) return;
+            if (!FilePicker.Show(dlg)) return;
 
             try
             {
@@ -260,7 +260,7 @@ namespace SCPBrowser
                 FileName = SearchEngines.SuggestedFileName("classifier_evaluation_per_cell.csv", ProjectSearchEngines),
                 Title = "Export per-cell evaluation"
             };
-            if (dlg.ShowDialog() != true) return;
+            if (!FilePicker.Show(dlg)) return;
 
             try
             {

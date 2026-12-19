@@ -25,6 +25,11 @@ namespace SCPBrowser
         private string _importTargetPath;
         // The engine whose result the picked file is (SearchEngines), checked against the project's at pick and write.
         private string _pickedEngine;
+        // For an Orion pick: the search's q limit and whether the file records which identifications Parallax added.
+        private double? _pickedSearchQ;
+        private bool _pickedHasProvenance;
+        // True while the Parallax box is set by the dialog itself, not by the user.
+        private bool _settingParallaxBox;
         private string _currentFilter = string.Empty;
 
         // True only while Import_Click is writing to the database. Cancel/Esc/the close box must not
@@ -119,7 +124,8 @@ namespace SCPBrowser
 
         /// <summary>
         /// Picks the search database (FASTA) to import when an Orion result carries none, as Import > Search Database
-        /// (FASTA)... does; null when the user cancels. A property so a test can pick instead of a person.
+        /// (FASTA)... does; null when the user cancels (and while unattended, as FilePicker answers). A property so a
+        /// test can pick instead of a person.
         /// </summary>
         public Func<string> PickFasta { get; set; } = () =>
         {
@@ -128,7 +134,7 @@ namespace SCPBrowser
                 Filter = "FASTA files (*.fasta;*.fa;*.faa)|*.fasta;*.fa;*.faa|All files (*.*)|*.*",
                 Title = "Select Search Database FASTA File"
             };
-            return dialog.ShowDialog() == true ? dialog.FileName : null;
+            return FilePicker.Show(dialog) ? dialog.FileName : null;
         };
 
         /// <summary>The engine of the import this dialog wrote (SearchEngines), or null before one is written.</summary>
@@ -218,7 +224,7 @@ namespace SCPBrowser
         {
             var dialog = NewFilePicker();
 
-            if (dialog.ShowDialog() == true)
+            if (FilePicker.Show(dialog))
             {
                 await ValidateAndLoadParquetFileAsync(dialog.FileName);
             }
@@ -536,24 +542,28 @@ namespace SCPBrowser
 
         /// <summary>A report's preview as one value: its runs for the grid, their names, and its protein groups.</summary>
         private sealed record ParquetPreview(List<RawFileInfo> Rows, HashSet<string> RunNames, int ProteinGroups,
-            string Engine, string EngineDetails, double? SearchQ);
+            string Engine, string EngineDetails, double? SearchQ, bool HasProvenance);
 
         /// <summary>
         /// Reads <paramref name="filePath"/>, a result of <paramref name="engine"/>, into a preview; throws when it cannot
         /// be read. An Orion result is read through OrionResultReader, a DIA-NN report as before.
         /// </summary>
-        private async System.Threading.Tasks.Task<ParquetPreview> BuildPreviewAsync(string filePath, string engine)
+        private async System.Threading.Tasks.Task<ParquetPreview> BuildPreviewAsync(string filePath, string engine,
+            bool excludeParallaxAdded = false)
         {
             bool orion = engine == SearchEngines.Orion;
             ProteomicsData data;
             string details = string.Empty;
             double? searchQ = null;
+            bool provenance = false;
             if (orion)
             {
-                data = await OrionResultReader.ReadAsync(filePath);
+                // Read with the options the import will record, so the grid shows the counts the import writes.
                 var description = await System.Threading.Tasks.Task.Run(() => OrionResultReader.Describe(filePath));
-                details = await System.Threading.Tasks.Task.Run(() => DescribeOrionResult(filePath, description, data));
                 searchQ = description.IdentificationQ;
+                provenance = description.HasProvenance;
+                data = await OrionResultReader.ReadAsync(filePath, OrionOptions(searchQ, provenance && excludeParallaxAdded));
+                details = await System.Threading.Tasks.Task.Run(() => DescribeOrionResult(filePath, description, data));
             }
             else
             {
@@ -576,12 +586,70 @@ namespace SCPBrowser
                         : 0,
                     TotalIonCurrent = data.TotalIonCurrentPerFile.ContainsKey(rawFileName)
                         ? data.TotalIonCurrentPerFile[rawFileName]
-                        : 0.0
+                        : 0.0,
+                    ParallaxAdded = provenance ? data.ParallaxAddedPerFile.GetValueOrDefault(rawFileName) : null
                 });
             }
             return new ParquetPreview(rows, new HashSet<string>(data.RawFileNames, StringComparer.Ordinal), data.TotalProteinGroups,
-                orion ? SearchEngines.Orion : SearchEngines.DiaNn, details, searchQ);
+                orion ? SearchEngines.Orion : SearchEngines.DiaNn, details, searchQ, provenance);
         }
+
+        /// <summary>
+        /// The options an Orion import records and is read with: Orion's protein-group quantity, the project's q
+        /// settings, the search's own q limit, and the Parallax choice.
+        /// </summary>
+        private ImportOptions OrionOptions(double? searchQ, bool excludeParallaxAdded) => new ImportOptions
+        {
+            ProteinQuantity = ImportOptions.ProteinGroupQuantity,
+            PrecursorQ = _parquetService.QValueThreshold,
+            ProteinQ = _parquetService.ProteinQValueThreshold,
+            SearchQLimit = searchQ,
+            ExcludeParallaxAdded = excludeParallaxAdded,
+        };
+
+        /// <summary>
+        /// The Parallax box changed: the picked Orion result is read again with the choice, and the grid's counts, the
+        /// protein groups and the strip follow; the conditions and plates already set stay.
+        /// </summary>
+        private async void ExcludeParallax_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_settingParallaxBox || _importing || !_pickedHasProvenance || string.IsNullOrEmpty(_selectedParquetPath))
+                return;
+            int generation = _previewGeneration;
+            string path = _selectedParquetPath;
+            bool exclude = ExcludeParallaxCheckBox.IsChecked == true;
+            ExcludeParallaxCheckBox.IsEnabled = false;
+            try
+            {
+                var preview = await BuildPreviewAsync(path, SearchEngines.Orion, exclude);
+                if (!IsCurrentPick(generation) || path != _selectedParquetPath)
+                    return;
+                var counted = preview.Rows.ToDictionary(row => row.RawFileName, StringComparer.Ordinal);
+                foreach (var row in RawFiles)
+                {
+                    if (!counted.TryGetValue(row.RawFileName, out var fresh))
+                        continue;
+                    row.ProteinCount = fresh.ProteinCount;
+                    row.PeptideCount = fresh.PeptideCount;
+                    row.TotalIonCurrent = fresh.TotalIonCurrent;
+                }
+                _previewProteinGroups = preview.ProteinGroups;
+                EngineDetails.Text = preview.EngineDetails;
+            }
+            catch (Exception ex)
+            {
+                ShowMessage($"Error reading the file again:\n\n{ex.Message}", "Preview Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                ExcludeParallaxCheckBox.IsEnabled = true;
+                if (_afterParallaxCountsForTest != null)
+                    await _afterParallaxCountsForTest();
+            }
+        }
+
+        // Lets a test wait for the counts the Parallax box asked for.
+        private Func<System.Threading.Tasks.Task> _afterParallaxCountsForTest;
 
         /// <summary>
         /// The strip's words for an Orion result: its Orion version, the search's q limit, whether it carries its search
@@ -635,7 +703,14 @@ namespace SCPBrowser
         {
             _previewProteinGroups = preview.ProteinGroups;
             _previewRunNames = preview.RunNames;
+            _pickedSearchQ = preview.SearchQ;
+            _pickedHasProvenance = preview.HasProvenance;
             ShowEngine(preview.Engine, preview.EngineDetails);
+            _settingParallaxBox = true;
+            ExcludeParallaxCheckBox.IsChecked = false;
+            _settingParallaxBox = false;
+            ExcludeParallaxCheckBox.Visibility = preview.HasProvenance ? Visibility.Visible : Visibility.Collapsed;
+            ParallaxColumn.Visibility = preview.HasProvenance ? Visibility.Visible : Visibility.Collapsed;
             RawFiles.Clear();
             foreach (var row in preview.Rows)
                 RawFiles.Add(row);
@@ -658,6 +733,10 @@ namespace SCPBrowser
             FilePathTextBox.Text = string.Empty;
             FileValidationText.Visibility = Visibility.Collapsed;
             EngineStrip.Visibility = Visibility.Collapsed;
+            _pickedSearchQ = null;
+            _pickedHasProvenance = false;
+            ExcludeParallaxCheckBox.Visibility = Visibility.Collapsed;
+            ParallaxColumn.Visibility = Visibility.Collapsed;
             RawFiles.Clear();
             ApplyFilter();
             ValidateImportButton();
@@ -1252,6 +1331,10 @@ namespace SCPBrowser
                     ColumnMappingJson = mappingJson,
                     // The write fills an Orion import's version from the file.
                     Engine = orion ? SearchEngines.Orion : SearchEngines.DiaNn,
+                    // The options the preview was read with, the Parallax choice included; a DIA-NN report records none.
+                    ImportOptionsJson = orion
+                        ? OrionOptions(_pickedSearchQ, _pickedHasProvenance && ExcludeParallaxCheckBox.IsChecked == true).ToJson()
+                        : null,
                 };
 
                 var progress = new Progress<string>(message =>

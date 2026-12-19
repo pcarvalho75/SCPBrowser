@@ -191,6 +191,7 @@ namespace SCPBrowser
             string note = _plan == null ? "No negative control is marked."
                 : !_draft.RemovalEnabled ? "Preview: background removal is not switched on."
                 : _draft.SameAs(_savedSettings) ? "As applied to the analyses." : "Preview of the settings being edited, not applied yet.";
+            note = ProteinValues.WithIntensity(note, data);
             var draft = _draft.Clone();
             var saved = _savedSettings.Clone();
             var applied = AppliedRemovalSource?.Invoke();
@@ -1277,7 +1278,7 @@ namespace SCPBrowser
                 Filter = "CSV file|*.csv",
                 FileName = SearchEngines.SuggestedFileName("negative_control_proteins.csv", await SearchEngines.DescribeForExportAsync(_databasePath))
             };
-            if (dialog.ShowDialog(Window.GetWindow(this)) != true)
+            if (!FilePicker.Show(dialog, Window.GetWindow(this)))
                 return;
             try
             {

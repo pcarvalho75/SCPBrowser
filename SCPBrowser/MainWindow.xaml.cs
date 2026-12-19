@@ -326,7 +326,7 @@ namespace SCPBrowser
                 Title = "Open SCP Browser Project"
             };
 
-            if (dialog.ShowDialog() == true)
+            if (FilePicker.Show(dialog))
             {
                 await OpenProjectAsync(dialog.FileName);
             }
@@ -1937,7 +1937,7 @@ namespace SCPBrowser
                     FileName = "classification_confidence.html",
                     Title = "Save classification confidence figure"
                 };
-                if (dlg.ShowDialog() != true) return;
+                if (!FilePicker.Show(dlg)) return;
 
                 // The name carries the cohort and the negative controls, as the benchmark report's does.
                 string html = Services.ConfidenceMapBuilder.BuildHtml(result, map.Value.DatasetName,
@@ -2347,7 +2347,7 @@ namespace SCPBrowser
                 InitialDirectory = projectDirectory
             };
 
-            if (fileDialog.ShowDialog() != true)
+            if (!FilePicker.Show(fileDialog))
                 return;
 
             string selectedFilePath = fileDialog.FileName;
@@ -2390,7 +2390,7 @@ namespace SCPBrowser
                 InitialDirectory = projectDirectory
             };
 
-            if (metadataDialog.ShowDialog() != true)
+            if (!FilePicker.Show(metadataDialog))
                 return;
 
             string metadataFilePath = metadataDialog.FileName;
@@ -3573,7 +3573,7 @@ namespace SCPBrowser
                     FileName = "CellType_Diagnostics"
                 };
 
-                if (saveDialog.ShowDialog() != true)
+                if (!FilePicker.Show(saveDialog))
                     return;
 
                 LoadingOverlay.SetMessage("Exporting Classification Diagnostics");
@@ -4211,7 +4211,7 @@ namespace SCPBrowser
                 Title = "Select Search Database FASTA File"
             };
 
-            if (dialog.ShowDialog() != true)
+            if (!FilePicker.Show(dialog))
                 return;
 
             await ImportFastaFileAsync(dialog.FileName);

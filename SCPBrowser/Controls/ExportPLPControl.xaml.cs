@@ -548,6 +548,8 @@ namespace SCPBrowser
             TotalRunsText.Text = summary.TotalRuns.ToString();
             TotalProteinsText.Text = summary.TotalProteins.ToString();
             SkippedRunsText.Text = summary.SkippedRuns.ToString();
+            ProteinValuesText.Text = ProteinValues.Caption(_data);
+            ProteinValuesText.Visibility = ProteinValuesText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             if (summary.ClassBreakdown.Count > 0)
             {

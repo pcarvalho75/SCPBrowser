@@ -1089,7 +1089,10 @@ namespace SCPBrowser
             int pending = PendingContaminantChanges();
             if (pending > 0)
                 contaminantInfo += $" | {pending} contaminant change{(pending == 1 ? "" : "s")} not applied (Apply Contaminants)";
-            StatusText.Text = $"Displaying {_fullDataTable?.DefaultView.Count ?? 0} proteins across {_currentData?.RawFileNames.Count ?? 0} raw files{hvpInfo}{contaminantInfo}";
+            // What the values are, when the reader says so (an Orion result); a DIA-NN report's line is as before.
+            string values = ProteinValues.Caption(_currentData);
+            string valuesInfo = values.Length > 0 ? $" | {values}" : "";
+            StatusText.Text = $"Displaying {_fullDataTable?.DefaultView.Count ?? 0} proteins across {_currentData?.RawFileNames.Count ?? 0} raw files{valuesInfo}{hvpInfo}{contaminantInfo}";
         }
 
         /// <summary>Filters the table's rows by the text in the search box (all rows when it is empty).</summary>

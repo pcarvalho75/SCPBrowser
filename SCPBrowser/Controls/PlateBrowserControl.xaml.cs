@@ -174,6 +174,7 @@ namespace SCPBrowser
             var plan = applied?.Plan ?? BackgroundRemovalService.BuildPlan(data, new NegativeControlSettings(), null, null);
             string note = applied == null ? "No negative control is applied."
                 : applied.Plan.Settings.RemovesBackground ? "As applied to the analyses." : "Background removal is not switched on.";
+            note = ProteinValues.WithIntensity(note, data);
             return new RunProteinsWindow(run, BackgroundRemovalService.DescribeRun(data, plan, run), removedPart, note,
                 stillCurrent: () => ReferenceEquals(LoadedDataSource?.Invoke(), data) && ReferenceEquals(AppliedRemovalSource?.Invoke(), applied))
             {

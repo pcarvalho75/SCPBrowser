@@ -598,7 +598,14 @@ namespace SCPBrowser.Services
                 // distinct counts over its own runs, also after a second filter stage.
                 ProteinsPerFile = Kept(source.ProteinsPerFile),
                 PeptidesPerFile = Kept(source.PeptidesPerFile),
-                PeptideProteinGroupsPerFile = Kept(source.PeptideProteinGroupsPerFile)
+                PeptideProteinGroupsPerFile = Kept(source.PeptideProteinGroupsPerFile),
+                // What the numbers are stays with the runs that are kept. A plate or a cutoff must not forget the
+                // filter, the protein-value label or which identifications Parallax added.
+                IdentificationFilter = source.IdentificationFilter,
+                ProteinQuantityLabel = source.ProteinQuantityLabel,
+                ParallaxAddedPerFile = Kept(source.ParallaxAddedPerFile),
+                ParallaxExcludedRuns = new HashSet<string>(
+                    source.ParallaxExcludedRuns.Where(allowedRawFiles.Contains), StringComparer.Ordinal),
             };
 
             // Filter protein quant matrix

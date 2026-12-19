@@ -241,6 +241,7 @@ namespace SCPBrowser
                     TotalRunsText.Text = "0";
                     TotalProteinsText.Text = "0";
                     SkippedRunsText.Text = "0";
+                    UpdateProteinValuesText(null);
                     ClassBreakdownList.ItemsSource = null;
                     NoClassesText.Visibility = Visibility.Visible;
                     ExportButton.IsEnabled = false;
@@ -394,6 +395,7 @@ namespace SCPBrowser
             _cellTypeMergeMap.Clear();
             MergeCellTypesPanel.Children.Clear();
             MergeCellTypesExpander.Visibility = Visibility.Collapsed;
+            UpdateProteinValuesText(null);
             if (DescriptionTextBox.Text == _autoDescription)
                 DescriptionTextBox.Text = _autoDescription = "SCPBrowser Export";
         }
@@ -521,11 +523,19 @@ namespace SCPBrowser
             return true;
         }
 
+        private void UpdateProteinValuesText(ProteomicsData data)
+        {
+            string caption = ProteinValues.Caption(data);
+            ProteinValuesText.Text = caption;
+            ProteinValuesText.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private void UpdateSummary()
         {
             if (!_isInitialized || _data == null)
                 return;
 
+            UpdateProteinValuesText(_data);
             var options = BuildOptions();
             var selectedRuns = GetSelectedRuns();
 
@@ -548,8 +558,6 @@ namespace SCPBrowser
             TotalRunsText.Text = summary.TotalRuns.ToString();
             TotalProteinsText.Text = summary.TotalProteins.ToString();
             SkippedRunsText.Text = summary.SkippedRuns.ToString();
-            ProteinValuesText.Text = ProteinValues.Caption(_data);
-            ProteinValuesText.Visibility = ProteinValuesText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             if (summary.ClassBreakdown.Count > 0)
             {

@@ -37,7 +37,10 @@
                     <ItemsControl x:Name="ConditionsList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <CheckBox Content="{Binding Display}" IsChecked="{Binding IsIncluded}" Margin="2"/>
+                                <CheckBox IsChecked="{Binding IsIncluded}" Margin="2">
+                                    <!-- Through a TextBlock, so a condition's name keeps its underscores -->
+                                    <TextBlock Text="{Binding Display}"/>
+                                </CheckBox>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>

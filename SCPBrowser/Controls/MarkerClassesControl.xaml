@@ -87,8 +87,11 @@
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <CheckBox Content="{Binding Gene}" IsChecked="{Binding Enabled, Mode=TwoWay}" Click="MarkerEnabled_Click"
-                                                              Width="150" Margin="0,1,12,1"/>
+                                                    <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Click="MarkerEnabled_Click"
+                                                              Width="150" Margin="0,1,12,1">
+                                                        <!-- Through a TextBlock, so a gene name keeps its underscores -->
+                                                        <TextBlock Text="{Binding Gene}"/>
+                                                    </CheckBox>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>

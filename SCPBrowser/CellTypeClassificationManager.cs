@@ -473,8 +473,8 @@ namespace SCPBrowser
 
         /// <summary>
         /// <paramref name="data"/> without the protein groups in <paramref name="proteinGroups"/>, for the classifiers to
-        /// read; <paramref name="data"/> itself when none of them is in it. The copy shares the runs' values and the gene
-        /// map with the original, which is not changed.
+        /// read; <paramref name="data"/> itself when none of them is in it. The copy shares the runs' values, the gene
+        /// map and what the values are with the original, which is not changed.
         /// </summary>
         public static ProteomicsData WithoutProteinGroups(ProteomicsData data, IReadOnlySet<string> proteinGroups)
         {
@@ -489,6 +489,10 @@ namespace SCPBrowser
                 ProteinToGeneMap = data.ProteinToGeneMap,
                 IsGeneMatrix = data.IsGeneMatrix,
                 ContaminantIds = data.ContaminantIds,
+                IdentificationFilter = data.IdentificationFilter,
+                ProteinQuantityLabel = data.ProteinQuantityLabel,
+                ParallaxAddedPerFile = data.ParallaxAddedPerFile,
+                ParallaxExcludedRuns = data.ParallaxExcludedRuns,
                 ProteinQuantMatrix = data.ProteinQuantMatrix.Where(kv => !proteinGroups.Contains(kv.Key))
                     .ToDictionary(kv => kv.Key, kv => kv.Value),
             };

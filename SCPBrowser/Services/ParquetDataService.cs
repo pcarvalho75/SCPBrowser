@@ -148,6 +148,14 @@ namespace SCPBrowser.Services
         public string IdentificationFilter { get; set; } = string.Empty;
 
         /// <summary>
+        /// What the values of the protein matrix are, when the reader says so: for an Orion result, Orion's own protein-group
+        /// quantity with the method the file records ("Orion protein-group quantity: median rollup within this run").
+        /// Empty for a DIA-NN report, whose protein values are the sum of its precursor quantities, and for an Orion
+        /// result whose method one label cannot describe.
+        /// </summary>
+        public string ProteinQuantityLabel { get; set; } = string.Empty;
+
+        /// <summary>
         /// For an Orion result that records Parallax provenance: how many identifications Parallax added to each run,
         /// counted whether or not they were left out. Empty when no file of this data records provenance (every DIA-NN
         /// report, an Orion result without Parallax).
@@ -181,10 +189,13 @@ namespace SCPBrowser.Services
         /// Which identifications the counts of this data include, for captions and tooltips: the reader's filter, or
         /// for a gene matrix the values as DIA-NN exported them.
         /// </summary>
-        public string DescribeIdentifications() =>
-            IsGeneMatrix ? "values as exported in the gene matrix"
-            : string.IsNullOrEmpty(IdentificationFilter) ? "no confidence filter recorded"
-            : IdentificationFilter;
+        public string DescribeIdentifications()
+        {
+            string identifications = IsGeneMatrix ? "values as exported in the gene matrix"
+                : string.IsNullOrEmpty(IdentificationFilter) ? "no confidence filter recorded"
+                : IdentificationFilter;
+            return string.IsNullOrEmpty(ProteinQuantityLabel) ? identifications : $"{identifications}; protein values: {ProteinQuantityLabel}";
+        }
     }
 
 
@@ -654,6 +665,11 @@ namespace SCPBrowser.Services
                 if (!string.Equals(mergedData.IdentificationFilter, additionalData.IdentificationFilter, StringComparison.Ordinal)
                     && !mergedData.IdentificationFilter.Split("; ").Contains(additionalData.IdentificationFilter))
                     mergedData.IdentificationFilter = $"{mergedData.IdentificationFilter}; {additionalData.IdentificationFilter}";
+                if (additionalData.ProteinQuantityLabel.Length > 0
+                    && !mergedData.ProteinQuantityLabel.Split("; ").Contains(additionalData.ProteinQuantityLabel))
+                    mergedData.ProteinQuantityLabel = mergedData.ProteinQuantityLabel.Length == 0
+                        ? additionalData.ProteinQuantityLabel
+                        : $"{mergedData.ProteinQuantityLabel}; {additionalData.ProteinQuantityLabel}";
 
                 // Merge RawFileNames
                 foreach (var rawFile in additionalData.RawFileNames)
@@ -775,17 +791,21 @@ namespace SCPBrowser.Services
         /// import file's name is unique in a project), or the reader's defaults when this service has no project or the
         /// project has no Orion import of that name (a file being previewed).
         /// </summary>
-        private async Task<ProteomicsData> ReadOrionResultAsync(string path)
+        private async Task<ProteomicsData> ReadOrionResultAsync(string path) =>
+            await OrionResultReader.ReadAsync(path, await StoredOrionOptionsAsync(path));
+
+        /// <summary>
+        /// The options the project's Orion import of <paramref name="path"/> recorded, found by the file's name (unique in a
+        /// project); null when this service has no project or the project has no Orion import of that name.
+        /// </summary>
+        public async Task<ImportOptions?> StoredOrionOptionsAsync(string path)
         {
-            ImportOptions? options = null;
-            if (!string.IsNullOrEmpty(DatabasePath) && File.Exists(DatabasePath))
-            {
-                string name = Path.GetFileName(path);
-                var record = (await GetImportRecordsAsync()).LastOrDefault(r =>
-                    r.Engine == SearchEngines.Orion && string.Equals(r.FileName, name, StringComparison.OrdinalIgnoreCase));
-                options = ImportOptions.FromJson(record?.ImportOptionsJson);
-            }
-            return await OrionResultReader.ReadAsync(path, options);
+            if (string.IsNullOrEmpty(DatabasePath) || !File.Exists(DatabasePath))
+                return null;
+            string name = Path.GetFileName(path);
+            var record = (await GetImportRecordsAsync()).LastOrDefault(r =>
+                r.Engine == SearchEngines.Orion && string.Equals(r.FileName, name, StringComparison.OrdinalIgnoreCase));
+            return ImportOptions.FromJson(record?.ImportOptionsJson);
         }
 
         // The columns of one row group as the gathering loop reads them, converted once.

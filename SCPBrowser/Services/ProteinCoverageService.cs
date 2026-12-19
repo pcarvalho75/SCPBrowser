@@ -356,6 +356,13 @@ namespace SCPBrowser.Services
             }
         }
 
+        /// <summary>
+        /// The project whose files the coverage reads. An Orion result is read with the options its import recorded there
+        /// (the Parallax choice and the q settings), as the project's data was; with no project, with this service's q
+        /// settings.
+        /// </summary>
+        public string? ProjectDatabasePath { get; set; }
+
         /// <summary>Precursor-level q-value cutoff (Q.Value) of the rows read; the report reader's, unless told otherwise.</summary>
         public double QValueThreshold { get; set; } = ParquetDataService.DefaultQValueThreshold;
 
@@ -420,13 +427,20 @@ namespace SCPBrowser.Services
             // The thresholds are read once: the key and every report of a build use these values, whatever the
             // properties are set to meanwhile.
             double qValueThreshold = QValueThreshold, proteinQValueThreshold = ProteinQValueThreshold;
-            string thresholds = string.Format(CultureInfo.InvariantCulture, "|q={0:R}|pgq={1:R}", qValueThreshold, proteinQValueThreshold);
+            string? project = ProjectDatabasePath;
+            string thresholds = string.Format(CultureInfo.InvariantCulture, "|q={0:R}|pgq={1:R}|project={2}", qValueThreshold, proteinQValueThreshold, project);
             int generation = Volatile.Read(ref _generation);
             await _peptideGate.WaitAsync();
             try
             {
+                var orionOptions = new Dictionary<string, ImportOptions>(StringComparer.OrdinalIgnoreCase);
+                foreach (string path in parquetPaths)
+                    if (IsOrionResult(path) && File.Exists(path) && !orionOptions.ContainsKey(path))
+                        orionOptions[path] = await OrionOptionsAsync(path, qValueThreshold, proteinQValueThreshold, project);
+                string CurrentKey(string path) =>
+                    orionOptions.TryGetValue(path, out var options) ? ReportKey(path) + ":opts=" + options.ToJson() : ReportKey(path);
                 if (_peptideIndex != null && _peptideIndex.Generation == generation
-                    && _peptideIndex.Key == string.Join("|", parquetPaths.Select(ReportKey)) + thresholds)
+                    && _peptideIndex.Key == string.Join("|", parquetPaths.Select(CurrentKey)) + thresholds)
                     return (_peptideIndex, false);
                 _peptideIndex = null; // the old index goes before the new one is read
 
@@ -463,7 +477,11 @@ namespace SCPBrowser.Services
 
                     index.ReportCount++;
                     reportKeys.Add(IsOrionResult(parquetPath)
-                        ? await ReadOrionRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow)
+                        ? await ReadOrionRowsAsync(parquetPath,
+                            orionOptions.TryGetValue(parquetPath, out var options)
+                                ? options
+                                : await OrionOptionsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, project),
+                            AddRow)
                         : await ReadRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow));
                     if (_afterReportRead != null)
                         await _afterReportRead();
@@ -482,20 +500,24 @@ namespace SCPBrowser.Services
         private static bool IsOrionResult(string path) =>
             string.Equals(Path.GetExtension(path), SearchResultFormat.OrionExtension, StringComparison.OrdinalIgnoreCase);
 
+        private static async Task<ImportOptions> OrionOptionsAsync(string path, double qValueThreshold, double proteinQValueThreshold,
+            string? project) =>
+            (string.IsNullOrEmpty(project) ? null : await new ParquetDataService(project).StoredOrionOptionsAsync(path))
+            ?? new ImportOptions { PrecursorQ = qValueThreshold, ProteinQ = proteinQValueThreshold };
+
         /// <summary>
         /// As <see cref="ReadRowsAsync"/> for an Orion result: the rows its reader counts (<see cref="OrionResultReader.ReadCountedRows"/>,
-        /// with these q settings), those that name a run, a protein group and a peptide, with the precursor amount as the
-        /// intensity (0 when missing, as an unreadable DIA-NN quantity is). Returns the file's key, read before its rows.
+        /// with these options), those that name a run, a protein group and a peptide, with the precursor amount as the
+        /// intensity (0 when missing, as an unreadable DIA-NN quantity is). Returns the file's key and options, read before its rows.
         /// </summary>
-        private static async Task<string> ReadOrionRowsAsync(string path, double qValueThreshold, double proteinQValueThreshold,
+        private static async Task<string> ReadOrionRowsAsync(string path, ImportOptions options,
             Action<string, string, string, double> onRow)
         {
-            string key = ReportKey(path);
-            var options = new ImportOptions { PrecursorQ = qValueThreshold, ProteinQ = proteinQValueThreshold };
-            await Task.Run(() => OrionResultReader.ReadCountedRows(path, options, (run, protein, peptide, _, amount) =>
+            string key = ReportKey(path) + ":opts=" + options.ToJson();
+            await Task.Run(() => OrionResultReader.ReadCountedRows(path, options, row =>
             {
-                if (run.Length > 0 && protein.Length > 0 && peptide.Length > 0)
-                    onRow(run, protein, peptide, double.IsFinite(amount) ? amount : 0);
+                if (row.Run.Length > 0 && row.ProteinGroup.Length > 0 && row.Peptide.Length > 0)
+                    onRow(row.Run, row.ProteinGroup, row.Peptide, double.IsFinite(row.PrecursorAmount) ? row.PrecursorAmount : 0);
             }));
             return key;
         }

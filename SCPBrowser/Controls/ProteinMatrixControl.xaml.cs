@@ -534,13 +534,16 @@ namespace SCPBrowser
                     IsReadOnly = true
                 };
 
-                // Create the cell template - use Loaded event to populate Inlines for bold sp entries
+                // Create the cell template - populate Inlines for bold sp entries whenever the cell gets its row: Loaded
+                // alone misses a row the grid recycles for another group and a window that is never shown
                 var template = new DataTemplate();
                 var textBlockFactory = new FrameworkElementFactory(typeof(TextBlock));
                 textBlockFactory.SetValue(TextBlock.PaddingProperty, new Thickness(8, 5, 8, 5));
                 textBlockFactory.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
 
                 textBlockFactory.AddHandler(TextBlock.LoadedEvent, new RoutedEventHandler(ProteinCell_Loaded));
+                textBlockFactory.SetBinding(TextBlock.TagProperty, new System.Windows.Data.Binding { NotifyOnTargetUpdated = true });
+                textBlockFactory.AddHandler(System.Windows.Data.Binding.TargetUpdatedEvent, new EventHandler<System.Windows.Data.DataTransferEventArgs>(ProteinCell_Loaded));
                 textBlockFactory.AddHandler(TextBlock.MouseEnterEvent, new MouseEventHandler(ProteinCell_MouseEnter));
 
                 template.VisualTree = textBlockFactory;

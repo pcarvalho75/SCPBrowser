@@ -3118,6 +3118,11 @@ namespace SCPBrowser
                 IsGeneMatrix = filtered.IsGeneMatrix,
                 TotalRawFiles = filtered.RawFileNames.Count,
                 TotalProteinGroups = rows.Count,
+                // What the numbers are stays with the runs the matrix shows, so its status can say so.
+                IdentificationFilter = filtered.IdentificationFilter,
+                ProteinQuantityLabel = filtered.ProteinQuantityLabel,
+                ParallaxAddedPerFile = filtered.ParallaxAddedPerFile,
+                ParallaxExcludedRuns = filtered.ParallaxExcludedRuns,
             };
         }
 

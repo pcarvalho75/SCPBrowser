@@ -206,13 +206,13 @@ namespace SCPBrowser.Controls
 
             if (isExcluded)
             {
-                var restoreItem = new MenuItem { Header = $"Restore \"{rawFileName}\"" };
+                var restoreItem = new MenuItem { Header = $"Restore \"{LiteralText.Escape(rawFileName)}\"" };
                 restoreItem.Click += (s, args) => RunRestoreRequested?.Invoke(this, rawFileName);
                 menu.Items.Add(restoreItem);
             }
             else
             {
-                var excludeItem = new MenuItem { Header = $"Exclude \"{rawFileName}\"" };
+                var excludeItem = new MenuItem { Header = $"Exclude \"{LiteralText.Escape(rawFileName)}\"" };
                 excludeItem.Click += (s, args) => RunExcludeRequested?.Invoke(this, rawFileName);
                 menu.Items.Add(excludeItem);
             }

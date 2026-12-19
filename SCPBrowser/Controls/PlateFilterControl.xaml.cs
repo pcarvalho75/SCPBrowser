@@ -300,7 +300,7 @@ namespace SCPBrowser
             // Header
             var header = new MenuItem
             {
-                Header = $"Color for: {item.PlateName}",
+                Header = $"Color for: {SCPBrowser.Controls.LiteralText.Escape(item.PlateName)}",
                 IsEnabled = false,
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 12

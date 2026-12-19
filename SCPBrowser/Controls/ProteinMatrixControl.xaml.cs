@@ -495,6 +495,8 @@ namespace SCPBrowser
 
         private void ProteinMatrixGrid_AutoGeneratingColumn(object sender, DataGridAutoGeneratingColumnEventArgs e)
         {
+            // A column is headed by a run or field name: shown through a TextBlock, so "Cell_01" keeps its underscore.
+            e.Column.HeaderTemplate = SCPBrowser.Controls.LiteralText.PlainHeader;
             if (e.PropertyName == "Contaminant")
             {
                 e.Cancel = true;

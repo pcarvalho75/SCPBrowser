@@ -775,6 +775,8 @@ namespace SCPBrowser
                     return false;
                 }
 
+                options.SearchEngine = await SearchEngines.DescribeForExportAsync(
+                    (Window.GetWindow(this) as MainWindow)?.ProjectReferenceDatabasePath);
                 PLPExportService.Export(
                     selectedRuns, _data, options,
                     _cellTypePredictions, _rawFileToPlateId, _plateIdToName,

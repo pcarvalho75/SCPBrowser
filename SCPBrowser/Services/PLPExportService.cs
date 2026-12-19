@@ -28,6 +28,12 @@ namespace SCPBrowser.Services
         public string Description { get; set; } = "SCPBrowser Export";
 
         /// <summary>
+        /// The project's search engine, in the words an export's header uses ("Orion 1.0.0.7", "DIA-NN",
+        /// "Orion 1.0.0.7 and 1.0.0.9"). Empty when the export has no project. Written into the file's notes.
+        /// </summary>
+        public string SearchEngine { get; set; } = "";
+
+        /// <summary>
         /// Maps cell type names to a target name for merging (e.g., "GABAergic neurons" → "Neurons").
         /// Only entries where key != value are actual merges. Can be null if no merges.
         /// </summary>
@@ -324,6 +330,29 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// The notes PatternLab's reader returns for an export: the user's description, then the project's engine and,
+        /// when the data carries one, <see cref="ProteinValues.Caption"/>. One line, because the reader keeps the first
+        /// line only and drops a "|". A DIA-NN export has no quantity label, so it gains the engine line alone.
+        /// </summary>
+        public static string FileNotes(string description, string searchEngine, ProteomicsData data)
+        {
+            string notes = string.IsNullOrWhiteSpace(description) ? "SCPBrowser Export" : description;
+            string caption = ProteinValues.Caption(data);
+            if (string.IsNullOrWhiteSpace(searchEngine) && caption.Length == 0)
+                return notes;
+            notes = OneLine(notes);
+            if (!string.IsNullOrWhiteSpace(searchEngine))
+                notes += " \u00b7 Search engine: " + OneLine(searchEngine);
+            if (caption.Length > 0)
+                notes += " \u00b7 " + OneLine(caption);
+            return notes;
+        }
+
+        /// <summary>One line, so a line break in a description cannot hide the source that follows it.</summary>
+        private static string OneLine(string text) =>
+            text.Replace("\r\n", " ").Replace("\n", " ").Replace("\r", " ").Trim();
+
+        /// <summary>
         /// Builds and saves a PatternLabProject from the given data and options.
         /// </summary>
         public static PatternLabProject Export(
@@ -444,7 +473,8 @@ namespace SCPBrowser.Services
             }
 
             // --- Step 4: Assemble PatternLabProject ---
-            var plp = new PatternLabProject(sparseMatrix, index, options.Description ?? "SCPBrowser Export");
+            // PatternLab keeps one line of notes and drops a "|", so the engine and the quantity label share that line.
+            var plp = new PatternLabProject(sparseMatrix, index, FileNotes(options.Description, options.SearchEngine, data));
 
             return plp;
         }

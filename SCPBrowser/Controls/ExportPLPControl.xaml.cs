@@ -769,14 +769,16 @@ namespace SCPBrowser
                 try { sidecarText = await BuildAnalysisReportForSelectionAsync(options, selectedRuns); }
                 catch (Exception ex) { sidecarError = ex; }
 
+                string databasePath = _sessionSync.Session?.ReferenceDatabasePath
+                    ?? (Window.GetWindow(this) as MainWindow)?.ProjectReferenceDatabasePath;
+                options.SearchEngine = await SearchEngines.DescribeForExportAsync(databasePath);
+
                 if (version != ExportVersion())
                 {
                     RefuseChangedExport();
                     return false;
                 }
 
-                options.SearchEngine = await SearchEngines.DescribeForExportAsync(
-                    (Window.GetWindow(this) as MainWindow)?.ProjectReferenceDatabasePath);
                 PLPExportService.Export(
                     selectedRuns, _data, options,
                     _cellTypePredictions, _rawFileToPlateId, _plateIdToName,

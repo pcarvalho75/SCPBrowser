@@ -117,6 +117,23 @@ namespace SCPBrowser
 
         public PlateInfo SelectedPlate { get; private set; }
 
+        /// <summary>
+        /// Picks the search database (FASTA) to import when an Orion result carries none, as Import > Search Database
+        /// (FASTA)... does; null when the user cancels. A property so a test can pick instead of a person.
+        /// </summary>
+        public Func<string> PickFasta { get; set; } = () =>
+        {
+            var dialog = new OpenFileDialog
+            {
+                Filter = "FASTA files (*.fasta;*.fa;*.faa)|*.fasta;*.fa;*.faa|All files (*.*)|*.*",
+                Title = "Select Search Database FASTA File"
+            };
+            return dialog.ShowDialog() == true ? dialog.FileName : null;
+        };
+
+        /// <summary>The engine of the import this dialog wrote (SearchEngines), or null before one is written.</summary>
+        public string ImportedEngine { get; private set; }
+
         public event PropertyChangedEventHandler PropertyChanged;
 
         public ImportParquetDialog(ParquetDataService parquetService, PlateService plateService, string projectDirectory)
@@ -189,13 +206,17 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>The picker Browse opens: Orion's results first, and it opens on them; DIA-NN's reports one choice away.</summary>
+        public static OpenFileDialog NewFilePicker() => new OpenFileDialog
+        {
+            Filter = "Orion results (*.orn)|*.orn|DIA-NN reports (*.parquet)|*.parquet|All files (*.*)|*.*",
+            FilterIndex = 1,
+            Title = "Select Search Results"
+        };
+
         private async void BrowseFile_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new OpenFileDialog
-            {
-                Filter = "Parquet Files (*.parquet)|*.parquet|All Files (*.*)|*.*",
-                Title = "Select DIA-NN Parquet File"
-            };
+            var dialog = NewFilePicker();
 
             if (dialog.ShowDialog() == true)
             {
@@ -227,19 +248,34 @@ namespace SCPBrowser
             {
                 string fileName = Path.GetFileName(filePath);
 
-                // One search engine per project: a result of the other engine is refused before anything is asked.
-                string engine = (await System.Threading.Tasks.Task.Run(() => SearchResultFormat.Detect(filePath))).Engine;
-                if (!IsCurrentPick(generation))
-                    return;
-                string engineRefusal = engine == null ? null : await OneEnginePerProject.RefusalAsync(_parquetService, engine, fileName);
-                if (!IsCurrentPick(generation))
-                    return;
-                if (engineRefusal != null)
+                // Format and engine check: an unreadable file or a result of the other search engine is refused before anything is asked.
+                async System.Threading.Tasks.Task<string> DetectAllowedEngineAsync(string path)
                 {
-                    ClearPick();
-                    ShowMessage(engineRefusal, OneEnginePerProject.Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
+                    var format = await System.Threading.Tasks.Task.Run(() => SearchResultFormat.Detect(path));
+                    if (!IsCurrentPick(generation))
+                        return null;
+                    if (format.Refusal != null)
+                    {
+                        ClearPick();
+                        ShowMessage($"Error reading the file's preview:\n\n{format.Refusal}", "Preview Error",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                        return null;
+                    }
+                    string refusal = await OneEnginePerProject.RefusalAsync(_parquetService, format.Engine, Path.GetFileName(path));
+                    if (!IsCurrentPick(generation))
+                        return null;
+                    if (refusal != null)
+                    {
+                        ClearPick();
+                        ShowMessage(refusal, OneEnginePerProject.Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return null;
+                    }
+                    return format.Engine;
                 }
+
+                string engine = await DetectAllowedEngineAsync(filePath);
+                if (engine == null)
+                    return;
 
                 string importsPath = Path.Combine(_projectDirectory, "imports");
                 string expectedPath = Path.Combine(importsPath, fileName);
@@ -260,8 +296,11 @@ namespace SCPBrowser
 
                         if (overwriteResult == MessageBoxResult.Yes)
                         {
-                            // Use the existing file in imports folder
+                            // Use the existing file in imports folder, checked for format and engine on its own contents.
                             filePath = expectedPath;
+                            engine = await DetectAllowedEngineAsync(filePath);
+                            if (engine == null)
+                                return;
                         }
                         else if (overwriteResult == MessageBoxResult.No)
                         {
@@ -337,7 +376,7 @@ namespace SCPBrowser
                         : $"{existingImportName}  (imported under a different name; identical contents)";
 
                     var result = ShowMessage(
-                        $"This parquet file has already been imported to the database:\n\n{sameName}\n\n" +
+                        $"This file has already been imported into the project:\n\n{sameName}\n\n" +
                         "Do you want to replace the existing import with this file? The existing import is " +
                         "deleted when you press Import; closing this window without importing keeps it.",
                         "File Already Imported",
@@ -362,7 +401,7 @@ namespace SCPBrowser
                 List<string> conflicts;
                 try
                 {
-                    preview = await BuildParquetPreviewAsync(filePath);
+                    preview = await BuildPreviewAsync(filePath, engine);
                     if (_afterPreviewParsedForTest != null)
                         await _afterPreviewParsedForTest(filePath);
                     if (!IsCurrentPick(generation))
@@ -375,7 +414,7 @@ namespace SCPBrowser
                         return;   // overtaken by a later pick, which says what it needs to
                     ClearPick();
                     ShowMessage(
-                        $"Error loading parquet file preview:\n\n{previewEx.Message}",
+                        $"Error reading the file's preview:\n\n{previewEx.Message}",
                         "Preview Error",
                         MessageBoxButton.OK,
                         MessageBoxImage.Error);
@@ -485,16 +524,27 @@ namespace SCPBrowser
         }
 
         /// <summary>A report's preview as one value: its runs for the grid, their names, and its protein groups.</summary>
-        private sealed record ParquetPreview(List<RawFileInfo> Rows, HashSet<string> RunNames, int ProteinGroups);
+        private sealed record ParquetPreview(List<RawFileInfo> Rows, HashSet<string> RunNames, int ProteinGroups,
+            string Engine, string EngineDetails);
 
-        /// <summary>Parses <paramref name="filePath"/> into a preview; throws when it cannot be read as a report.</summary>
-        private async System.Threading.Tasks.Task<ParquetPreview> BuildParquetPreviewAsync(string filePath)
+        /// <summary>
+        /// Reads <paramref name="filePath"/>, a result of <paramref name="engine"/>, into a preview; throws when it cannot
+        /// be read. An Orion result is read through OrionResultReader, a DIA-NN report as before.
+        /// </summary>
+        private async System.Threading.Tasks.Task<ParquetPreview> BuildPreviewAsync(string filePath, string engine)
         {
-            var parquetService = new ParquetDataService();
-            var mapping = ColumnMapping.CreateDiannDefault();
-
-            // Load data to extract raw file names
-            var data = await parquetService.LoadParquetFileAsync(filePath, mapping);
+            bool orion = engine == SearchEngines.Orion;
+            ProteomicsData data;
+            string details = string.Empty;
+            if (orion)
+            {
+                data = await OrionResultReader.ReadAsync(filePath);
+                details = await System.Threading.Tasks.Task.Run(() => DescribeOrionResult(filePath, data));
+            }
+            else
+            {
+                data = await new ParquetDataService().LoadParquetFileAsync(filePath, ColumnMapping.CreateDiannDefault());
+            }
 
             var rows = new List<RawFileInfo>();
             foreach (var rawFileName in data.RawFileNames.OrderBy(x => x))
@@ -515,7 +565,49 @@ namespace SCPBrowser
                         : 0.0
                 });
             }
-            return new ParquetPreview(rows, new HashSet<string>(data.RawFileNames, StringComparer.Ordinal), data.TotalProteinGroups);
+            return new ParquetPreview(rows, new HashSet<string>(data.RawFileNames, StringComparer.Ordinal), data.TotalProteinGroups,
+                orion ? SearchEngines.Orion : SearchEngines.DiaNn, details);
+        }
+
+        /// <summary>
+        /// The strip's words for an Orion result: its Orion version, the search's q limit, whether it carries its search
+        /// database, and the identifications Parallax added, for example "version 1.0.0.9 · q limit 1% · search database
+        /// hye.fasta included · 17,582 IDs added by Parallax (included)".
+        /// </summary>
+        private static string DescribeOrionResult(string filePath, ProteomicsData data)
+        {
+            var description = OrionResultReader.Describe(filePath);
+            var parts = new List<string>
+            {
+                description.OrionVersion != null ? $"version {description.OrionVersion}" : "version not recorded",
+                description.IdentificationQ is double q
+                    ? $"q limit {q.ToString("0.##%", System.Globalization.CultureInfo.InvariantCulture)}"
+                    : "q limit not recorded",
+            };
+            using (var orn = OrionMS.OrnReading.OrnFile.Open(filePath))
+            {
+                var fasta = orn.ReadEmbeddedFasta(EmbeddedFasta.MaxBytes, System.Threading.CancellationToken.None);
+                parts.Add(fasta.IsAvailable ? $"search database {fasta.Name} included" : "no search database included");
+            }
+            string parallax = data.DescribeParallax();
+            if (parallax.Length > 0)
+                parts.Add(parallax);
+            return string.Join(" \u00b7 ", parts);
+        }
+
+        /// <summary>Shows which engine made the picked file: Orion with its mark and details, or a DIA-NN report.</summary>
+        private void ShowEngine(string engine, string details)
+        {
+            bool orion = engine == SearchEngines.Orion;
+            EngineBadge.Background = orion
+                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x0B, 0x1A, 0x33))
+                : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE2, 0xE8, 0xF0));
+            EngineMark.Visibility = orion ? Visibility.Visible : Visibility.Collapsed;
+            EngineName.Text = orion ? "Orion" : "DIA-NN report";
+            EngineName.Foreground = orion ? System.Windows.Media.Brushes.White
+                : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x33, 0x41, 0x55));
+            EngineDetails.Text = details;
+            EngineStrip.Visibility = Visibility.Visible;
         }
 
         /// <summary>Puts a preview's runs in the grid and remembers its run set and protein groups.</summary>
@@ -523,6 +615,7 @@ namespace SCPBrowser
         {
             _previewProteinGroups = preview.ProteinGroups;
             _previewRunNames = preview.RunNames;
+            ShowEngine(preview.Engine, preview.EngineDetails);
             RawFiles.Clear();
             foreach (var row in preview.Rows)
                 RawFiles.Add(row);
@@ -544,6 +637,7 @@ namespace SCPBrowser
             _conflictingRunNames.Clear();
             FilePathTextBox.Text = string.Empty;
             FileValidationText.Visibility = Visibility.Collapsed;
+            EngineStrip.Visibility = Visibility.Collapsed;
             RawFiles.Clear();
             ApplyFilter();
             ValidateImportButton();
@@ -860,7 +954,7 @@ namespace SCPBrowser
             else if (Plates == null || Plates.Count == 0)
                 reason = "No plate registered yet - use Import ▸ Import Plate Metadata... to register one first.";
             else if (!hasFile)
-                reason = "Choose a DIA-NN parquet file with Browse...";
+                reason = "Choose an Orion result or a DIA-NN report with Browse...";
             else if (!hasRawFiles)
                 reason = "No runs were found in this file.";
             else if (!hasPlate)
@@ -1109,9 +1203,9 @@ namespace SCPBrowser
                     return false;
                 }
 
-                // Create column mapping JSON
-                var mapping = ColumnMapping.CreateDiannDefault();
-                string mappingJson = System.Text.Json.JsonSerializer.Serialize(mapping);
+                // Create column mapping JSON (DIA-NN's columns; an Orion result is read through Orion's package)
+                bool orion = _pickedEngine == SearchEngines.Orion;
+                string mappingJson = orion ? "{}" : System.Text.Json.JsonSerializer.Serialize(ColumnMapping.CreateDiannDefault());
 
                 // The new file goes in beside the one it may replace; the import reads its quantities from there.
                 string readFrom = target;
@@ -1135,7 +1229,9 @@ namespace SCPBrowser
                     // that saw it (the same overcount the plate and condition summaries had).
                     ProteinCount = _previewProteinGroups,
                     CellCount = RawFiles.Count,
-                    ColumnMappingJson = mappingJson
+                    ColumnMappingJson = mappingJson,
+                    // The write fills an Orion import's version from the file.
+                    Engine = orion ? SearchEngines.Orion : SearchEngines.DiaNn,
                 };
 
                 var progress = new Progress<string>(message =>
@@ -1183,6 +1279,9 @@ namespace SCPBrowser
                 _replacedImportId = null;
                 _replacedImportName = null;
                 _replacedRunNames.Clear();
+                ImportedEngine = importInfo.Engine;
+                if (orion)
+                    await ImportEmbeddedFastaAsync(target, progress);
                 return true;
             }
             catch (Exception ex)
@@ -1236,13 +1335,48 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>A path beside <paramref name="path"/> with <paramref name="suffix"/> appended that no file uses yet.</summary>
-        private static string FreeSiblingPath(string path, string suffix)
+        /// <summary>
+        /// A path beside <paramref name="path"/> with <paramref name="suffix"/> that no file uses yet; an Orion result keeps
+        /// its extension last ("x.importing.orn"), as its package requires.
+        /// </summary>
+        private static string FreeSiblingPath(string path, string suffix) => SearchResultFormat.FreeSiblingPath(path, suffix);
+
+        /// <summary>
+        /// After an Orion import: the search database the result carries goes into the project when the project has
+        /// none; when the result carries none, the user is asked for the FASTA, which is imported as Import > Search
+        /// Database (FASTA)... imports it; otherwise what was done is said. The import itself is already written, so a
+        /// failure here is reported and nothing is undone.
+        /// </summary>
+        private async System.Threading.Tasks.Task ImportEmbeddedFastaAsync(string orn, IProgress<string> progress)
         {
-            string candidate = path + suffix;
-            for (int i = 2; File.Exists(candidate); i++)
-                candidate = $"{path}{suffix}{i}";
-            return candidate;
+            string project = _parquetService.DatabasePath;
+            try
+            {
+                var outcome = await EmbeddedFasta.ImportAsync(project, orn, progress);
+                if (outcome.Message == null)
+                    return;
+                if (outcome.Result != EmbeddedFastaResult.Unavailable)
+                {
+                    ShowMessage(outcome.Message, "Search Database", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                if (ShowMessage(outcome.Message + "\n\nChoose it now?", "Search Database", MessageBoxButton.YesNo,
+                        MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
+                string fasta = PickFasta();
+                if (string.IsNullOrEmpty(fasta))
+                    return;
+                var database = new ProjectDatabaseService(project);
+                await database.EnsureProteinAnnotationsTableExistsAsync();
+                await database.MigrateProteinAnnotationsAddSourceColumnAsync();
+                await new FastaParserService(project).ImportFastaAsync(fasta, progress);
+            }
+            catch (Exception ex)
+            {
+                ShowMessage($"The import is complete, but its search database could not be imported:\n\n{ex.Message}\n\n" +
+                            "Use Import > Search Database (FASTA)... to import it.",
+                    "Search Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e)

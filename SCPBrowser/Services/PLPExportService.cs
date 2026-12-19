@@ -331,8 +331,9 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// The notes PatternLab's reader returns for an export: the user's description, then the project's engine and,
-        /// when the data carries one, <see cref="ProteinValues.Caption"/>. One line, because the reader keeps the first
-        /// line only and drops a "|". A DIA-NN export has no quantity label, so it gains the engine line alone.
+        /// when the data carries one, <see cref="ProteinValues.Caption"/>. One line with no "|" or "::", because the
+        /// reader keeps the first line only, drops "|", and truncates at "::". A DIA-NN export has no quantity label,
+        /// so it gains the engine line alone.
         /// </summary>
         public static string FileNotes(string description, string searchEngine, ProteomicsData data)
         {
@@ -340,17 +341,29 @@ namespace SCPBrowser.Services
             string caption = ProteinValues.Caption(data);
             if (string.IsNullOrWhiteSpace(searchEngine) && caption.Length == 0)
                 return notes;
-            notes = OneLine(notes);
-            if (!string.IsNullOrWhiteSpace(searchEngine))
-                notes += " \u00b7 Search engine: " + OneLine(searchEngine);
-            if (caption.Length > 0)
-                notes += " \u00b7 " + OneLine(caption);
+            notes = SafeNotePart(notes);
+            if (notes.Length == 0)
+                notes = "SCPBrowser Export";
+            string engine = string.IsNullOrWhiteSpace(searchEngine) ? "" : SafeNotePart(searchEngine);
+            string values = caption.Length == 0 ? "" : SafeNotePart(caption);
+            if (engine.Length > 0)
+                notes += " \u00b7 Search engine: " + engine;
+            if (values.Length > 0)
+                notes += " \u00b7 " + values;
             return notes;
         }
 
-        /// <summary>One line, so a line break in a description cannot hide the source that follows it.</summary>
-        private static string OneLine(string text) =>
-            text.Replace("\r\n", " ").Replace("\n", " ").Replace("\r", " ").Trim();
+        /// <summary>
+        /// Keeps one note part safe for PatternLab's reader: removes line breaks and "|" (which the reader strips, so
+        /// ":|:" would collapse into "::") and breaks "::" (at which the reader drops the rest of the description).
+        /// </summary>
+        private static string SafeNotePart(string text)
+        {
+            string s = text.Replace("\r\n", " ").Replace("\n", " ").Replace("\r", " ").Replace("|", " ");
+            while (s.Contains("::", StringComparison.Ordinal))
+                s = s.Replace("::", ": :", StringComparison.Ordinal);
+            return s.Trim();
+        }
 
         /// <summary>
         /// Builds and saves a PatternLabProject from the given data and options.

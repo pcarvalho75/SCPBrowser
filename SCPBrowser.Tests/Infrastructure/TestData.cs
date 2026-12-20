@@ -86,14 +86,16 @@ public static class TestData
     public static ScratchFolder Scratch(string label) => new(NewScratchFolder(label));
 
     /// <summary>
-    /// Removes a scratch folder and what is in it, after closing the pooled SQLite connections that may hold a project
-    /// in it open; kept when <see cref="KeepScratchVariable"/> is 1. A file another process still holds is left.
+    /// Removes a scratch folder and what is in it, after closing the pooled SQLite connections of the databases in it;
+    /// kept when <see cref="KeepScratchVariable"/> is 1. A file another process still holds is left. Only this folder's
+    /// pools are cleared: clearing every pool also disposed connections that tests running at the same time were taking
+    /// from their pools ("Cannot access a disposed object", sqlite3).
     /// </summary>
     public static void DeleteScratch(string path)
     {
         if (Environment.GetEnvironmentVariable(KeepScratchVariable) == "1" || !Directory.Exists(path))
             return;
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        SqlitePools.ReleaseFolder(path);
         try { Directory.Delete(path, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

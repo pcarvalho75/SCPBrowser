@@ -14,7 +14,7 @@ public class OrnReaderPackageTests
     public void ProgramReadsOrionFilesThroughVersionThreeOfThePackage()
     {
         Assert.Equal("OrionMS.OrnReading", typeof(OrnFile).Assembly.GetName().Name);
-        Assert.Equal("3.1.0", PackageVersion(typeof(OrnFile)));   // the version that publishes Orion's matrix rules (OrnMatrix)
+        Assert.Equal("3.2.0", PackageVersion(typeof(OrnFile)));   // Orion's matrix rules (OrnMatrix, since 3.1.0) and the Orion 1.0.0.13 column catalog
         Assert.Equal("6.1.0", PackageVersion(typeof(Parquet.ParquetReader)));
     }
 

@@ -44,4 +44,22 @@ public class SqlitePoolsTests
         File.Delete(other);
         Assert.False(File.Exists(other));
     }
+
+    [Fact]
+    public void RemovingAScratchFolderReleasesItsOwnDatabasesAndLeavesAnotherTestsPoolAlone()
+    {
+        string other = NewDatabase(TestData.NewScratchFolder("pools-other"), "other.db");
+        string folder;
+        using (var scratch = TestData.Scratch("pools-mine"))
+        {
+            folder = scratch.Path;
+            NewDatabase(folder, "mine.db");
+        }
+
+        if (Environment.GetEnvironmentVariable(TestData.KeepScratchVariable) != "1")
+            Assert.False(Directory.Exists(folder));
+        // Another test's file is still held by its pooled connections: removing this folder did not clear every pool.
+        Assert.Throws<IOException>(() => File.Delete(other));
+        SqlitePools.Release(other);
+    }
 }

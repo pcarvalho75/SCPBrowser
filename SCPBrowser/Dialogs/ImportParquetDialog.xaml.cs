@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -147,6 +148,15 @@ namespace SCPBrowser
         public ImportParquetDialog(ParquetDataService parquetService, PlateService plateService, string projectDirectory)
         {
             InitializeComponent();
+            var defaults = ProteinFilterValues.NewImportDefaults;
+            var off = ProteinFilterValues.Off;
+            ProteinGroupQEditor.Configure(QEditorValue(defaults.ProteinGroupQ), QEditorValue(ProteinFilterValues.MinimumQ),
+                QEditorValue(ProteinFilterValues.MaximumQ), QEditorValue(ProteinFilterValues.QStep),
+                wholeNumbers: false, offValue: QEditorValue(off.ProteinGroupQ));
+            MinimumPeptidesEditor.Configure(defaults.MinimumPeptides, off.MinimumPeptides,
+                ProteinFilterValues.MaximumMinimumPeptides, 1m, wholeNumbers: true);
+            MinimumFragmentsEditor.Configure(defaults.MinimumFragments, off.MinimumFragments,
+                ProteinFilterValues.MaximumMinimumFragments, 1m, wholeNumbers: true);
             DataContext = this;
 
             _parquetService = parquetService;
@@ -161,6 +171,10 @@ namespace SCPBrowser
             // Load plates and existing conditions
             Loading = LoadPlatesAndConditionsAsync();
         }
+
+        // The spinner uses the displayed decimal values of the shared double cutoffs for its bounds and steps.
+        private static decimal QEditorValue(double value) =>
+            decimal.Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
 
         /// <summary>
         /// The load of the project's plates and conditions the dialog starts when it is built (a constructor cannot wait
@@ -564,7 +578,7 @@ namespace SCPBrowser
                 var description = await System.Threading.Tasks.Task.Run(() => OrionResultReader.Describe(filePath));
                 searchQ = description.IdentificationQ;
                 provenance = description.HasProvenance;
-                data = await OrionResultReader.ReadAsync(filePath, OrionOptions(searchQ, provenance && excludeParallaxAdded));
+                data = await OrionResultReader.ReadAsync(filePath, OptionsForImport(engine, searchQ, provenance && excludeParallaxAdded));
                 details = await System.Threading.Tasks.Task.Run(() => DescribeOrionResult(filePath, description, data));
             }
             else
@@ -597,17 +611,22 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The options an Orion import records and is read with: Orion's protein-group quantity, the project's q
-        /// settings, the search's own q limit, and the Parallax choice.
+        /// Builds the selected protein filters for either engine and the read settings specific to Orion.
         /// </summary>
-        private ImportOptions OrionOptions(double? searchQ, bool excludeParallaxAdded) => new ImportOptions
+        private ImportOptions OptionsForImport(string engine, double? searchQ, bool excludeParallaxAdded)
         {
-            ProteinQuantity = ImportOptions.ProteinGroupQuantity,
-            PrecursorQ = _parquetService.QValueThreshold,
-            ProteinQ = _parquetService.ProteinQValueThreshold,
-            SearchQLimit = searchQ,
-            ExcludeParallaxAdded = excludeParallaxAdded,
-        };
+            var options = engine == SearchEngines.Orion ? new ImportOptions
+            {
+                ProteinQuantity = ImportOptions.ProteinGroupQuantity,
+                PrecursorQ = _parquetService.QValueThreshold,
+                ProteinQ = _parquetService.ProteinQValueThreshold,
+                SearchQLimit = searchQ,
+                ExcludeParallaxAdded = excludeParallaxAdded,
+            } : new ImportOptions();
+            var values = new ProteinFilterValues((double)ProteinGroupQEditor.Value,
+                (int)MinimumPeptidesEditor.Value, (int)MinimumFragmentsEditor.Value);
+            return values.WriteTo(options, engine);
+        }
 
         /// <summary>
         /// The Parallax box changed: the picked Orion result is read again with the choice, and the grid's counts, the
@@ -701,6 +720,7 @@ namespace SCPBrowser
         private void ShowEngine(string engine, string details)
         {
             bool orion = engine == SearchEngines.Orion;
+            UpdateProteinFilterEditors(engine);
             EngineBadge.Background = orion
                 ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x0B, 0x1A, 0x33))
                 : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE2, 0xE8, 0xF0));
@@ -710,6 +730,16 @@ namespace SCPBrowser
                 : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x33, 0x41, 0x55));
             EngineDetails.Text = details;
             EngineStrip.Visibility = Visibility.Visible;
+        }
+
+        private void UpdateProteinFilterEditors(string engine)
+        {
+            bool orion = engine == SearchEngines.Orion;
+            ProteinFiltersPanel.IsEnabled = engine != null;
+            MinimumFragmentsEditor.IsEnabled = orion;
+            MinimumFragmentsHelp.Text = orion
+                ? "Use 0 to turn off. Unmeasured identifications are kept."
+                : "Orion files only";
         }
 
         /// <summary>Puts a preview's runs in the grid and remembers its run set and protein groups.</summary>
@@ -747,6 +777,7 @@ namespace SCPBrowser
             FilePathTextBox.Text = string.Empty;
             FileValidationText.Visibility = Visibility.Collapsed;
             EngineStrip.Visibility = Visibility.Collapsed;
+            UpdateProteinFilterEditors(null);
             _pickedSearchQ = null;
             _pickedHasProvenance = false;
             ExcludeParallaxCheckBox.Visibility = Visibility.Collapsed;
@@ -1180,6 +1211,7 @@ namespace SCPBrowser
                 BatchAssignmentControls.IsEnabled = false;
                 PlateComboBox.IsEnabled = false;
                 RawFilesDataGrid.IsEnabled = false;
+                ProteinFiltersPanel.IsEnabled = false;
                 this.Cursor = System.Windows.Input.Cursors.Wait;
 
                 // Show progress in status (we don't have LoadingOverlay in dialog, so we'll update window title)
@@ -1213,6 +1245,7 @@ namespace SCPBrowser
                 BatchAssignmentControls.IsEnabled = true;
                 PlateComboBox.IsEnabled = true;
                 RawFilesDataGrid.IsEnabled = true;
+                ProteinFiltersPanel.IsEnabled = _pickedEngine != null;
                 ValidateImportButton();
             }
             return false;
@@ -1309,7 +1342,8 @@ namespace SCPBrowser
                 }
 
                 // And the engine rule, for an import that came into the project after the pick.
-                string engineRefusal = await OneEnginePerProject.RefusalAsync(_parquetService, _pickedEngine ?? SearchEngines.DiaNn, fileName);
+                string engine = _pickedEngine ?? SearchEngines.DiaNn;
+                string engineRefusal = await OneEnginePerProject.RefusalAsync(_parquetService, engine, fileName);
                 if (engineRefusal != null)
                 {
                     ShowMessage(engineRefusal, OneEnginePerProject.Caption, MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -1317,7 +1351,7 @@ namespace SCPBrowser
                 }
 
                 // Create column mapping JSON (DIA-NN's columns; an Orion result is read through Orion's package)
-                bool orion = _pickedEngine == SearchEngines.Orion;
+                bool orion = engine == SearchEngines.Orion;
                 string mappingJson = orion ? "{}" : System.Text.Json.JsonSerializer.Serialize(ColumnMapping.CreateDiannDefault());
 
                 // The new file goes in beside the one it may replace; the import reads its quantities from there.
@@ -1344,11 +1378,9 @@ namespace SCPBrowser
                     CellCount = RawFiles.Count,
                     ColumnMappingJson = mappingJson,
                     // The write fills an Orion import's version from the file.
-                    Engine = orion ? SearchEngines.Orion : SearchEngines.DiaNn,
-                    // The options the preview was read with, the Parallax choice included; a DIA-NN report records none.
-                    ImportOptionsJson = orion
-                        ? OrionOptions(_pickedSearchQ, _pickedHasProvenance && ExcludeParallaxCheckBox.IsChecked == true).ToJson()
-                        : null,
+                    Engine = engine,
+                    ImportOptionsJson = OptionsForImport(engine, _pickedSearchQ,
+                        _pickedHasProvenance && ExcludeParallaxCheckBox.IsChecked == true).ToJson(),
                 };
 
                 var progress = new Progress<string>(message =>

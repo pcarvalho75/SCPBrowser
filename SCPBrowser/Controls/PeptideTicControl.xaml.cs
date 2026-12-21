@@ -142,8 +142,11 @@ namespace SCPBrowser
         /// <summary>The values a legend category can show now.</summary>
         private List<string> LegendValues(HashSet<string> set)
         {
+            // A label on a run that the colours do not name has no box: nobody can have unticked it, so it counts as shown.
             if (ReferenceEquals(set, _checkedCellTypes))
-                return _cellTypeColorMap?.Keys.ToList() ?? new List<string>();
+                return (_cellTypeColorMap?.Keys ?? Enumerable.Empty<string>())
+                    .Union((_cellTypePredictions?.Values ?? Enumerable.Empty<CellTypePredictionResult>()).Select(p => p?.TopCellType).Where(t => !string.IsNullOrEmpty(t)))
+                    .ToList();
             if (ReferenceEquals(set, _checkedPlates))
                 return _plateMappingPerFile != null ? GeneratePlateColorMap().Keys.ToList() : new List<string>();
             return _currentData?.BiologicalConditionPerFile?.Values
@@ -1008,26 +1011,6 @@ namespace SCPBrowser
         public void UpdateChart(ProteomicsData data)
         {
             UpdateChart(data, clearSelections: true);
-        }
-
-        /// <summary>
-        /// Enables or disables cell type checkboxes based on lasso state
-        /// </summary>
-        private void SetCellTypeCheckboxesEnabled(bool enabled)
-        {
-            var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
-            string colorMode = selectedItem?.Tag?.ToString() ?? "TargetRatio";
-            if (colorMode != "CellType")
-                return;
-
-            foreach (var child in BioConditionCheckboxes.Children)
-            {
-                if (child is CheckBox cb)
-                {
-                    cb.IsEnabled = enabled;
-                    cb.Opacity = enabled ? 1.0 : 0.5;
-                }
-            }
         }
 
         public void UpdateChart(ProteomicsData data, bool clearSelections)
@@ -2705,10 +2688,7 @@ namespace SCPBrowser
                 SelectedPointsGridPanel.ClearGrid();
                 ClearSelectionButton.IsEnabled = false;
                 _currentSelectedPoints = new List<DataPoint>();
-
-                // Reset lasso state and re-enable checkboxes
                 _isLassoActive = false;
-                SetCellTypeCheckboxesEnabled(true);
             }
             finally
             {
@@ -2741,7 +2721,6 @@ namespace SCPBrowser
                 }
 
                 _isLassoActive = false;
-                SetCellTypeCheckboxesEnabled(true);
                 ClearSelectionButton.IsEnabled = false;
             }
             finally
@@ -2975,27 +2954,8 @@ namespace SCPBrowser
             UpdatePieChart(CurrentColoringMode());
             RefreshHeaderCounts();
 
-            // Detect if this is a lasso selection (polygon-based) or checkbox selection
-            bool wasLassoActive = _isLassoActive;
+            // A lasso combines with the ticks of every category, so the legend stays in use under it.
             _isLassoActive = ScatterPlot.HasPolygonSelection();
-
-            // Handle lasso state change
-            if (_isLassoActive != wasLassoActive)
-            {
-                var selectedItem = ColorModeComboBox.SelectedItem as ComboBoxItem;
-                string colorMode = selectedItem?.Tag?.ToString() ?? "TargetRatio";
-
-                if (_isLassoActive && colorMode == "CellType")
-                {
-                    // Lasso just became active - disable cell type checkboxes
-                    SetCellTypeCheckboxesEnabled(false);
-                }
-                else if (!_isLassoActive)
-                {
-                    // Lasso cleared - re-enable cell type checkboxes
-                    SetCellTypeCheckboxesEnabled(true);
-                }
-            }
 
             if (e.SelectedPoints.Count > 0)
             {
@@ -3060,100 +3020,46 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Updates the selection rule text display in the bottom panel
+        /// The line above the grid that says which cells are selected: everything the selection rule applies
+        /// (ScatterPlotControl.UpdateSelectionWithFilters) that leaves something out, the lasso, the ticked values of a
+        /// category with an unticked one and the contaminant cutoff, and the number of cells the analyses take.
         /// </summary>
         private void UpdateSelectionRuleText()
         {
-            int selectedCount = _currentSelectedPoints?.Count ?? 0;
-
-            if (selectedCount == 0)
+            if (_currentSelectedPoints == null || _currentSelectedPoints.Count == 0)
             {
-                SelectedPointsGridPanel.UpdateSelectionRuleText("📋 No selection - draw a lasso or check cell types/conditions to filter");
+                SelectedPointsGridPanel.UpdateSelectionRuleText("📋 No selection - draw a lasso, or tick cell types, conditions or plates in the legend");
                 return;
             }
 
-            string ruleText;
-
+            var rule = new List<string>();
             if (_isLassoActive)
-            {
-                // Lasso mode
-                string bioConditionPart = GetBioConditionRulePart();
-                if (string.IsNullOrEmpty(bioConditionPart))
-                {
-                    ruleText = $"📋 Lasso selection → {selectedCount} runs  [Cell type filter disabled]";
-                }
-                else
-                {
-                    ruleText = $"📋 Lasso ∩ {bioConditionPart} → {selectedCount} runs  [Cell type filter disabled]";
-                }
-            }
-            else
-            {
-                // Checkbox mode
-                string cellTypePart = GetCellTypeRulePart();
-                string bioConditionPart = GetBioConditionRulePart();
+                rule.Add("Lasso");
+            rule.Add(TickedRulePart(_checkedCellTypes, "cell types"));
+            rule.Add(TickedRulePart(_checkedBioConditions, "conditions"));
+            rule.Add(TickedRulePart(_checkedPlates, "plates"));
+            if (_contaminantRatioExcludedRuns.Count > 0)
+                rule.Add($"contaminant ratio ≤ {_lastAppliedContaminantCutoff * 100:0.#}%");
+            rule.RemoveAll(part => part == null);
 
-                if (string.IsNullOrEmpty(cellTypePart) && string.IsNullOrEmpty(bioConditionPart))
-                {
-                    ruleText = $"📋 All runs → {selectedCount} runs";
-                }
-                else if (string.IsNullOrEmpty(bioConditionPart))
-                {
-                    ruleText = $"📋 {cellTypePart} → {selectedCount} runs";
-                }
-                else if (string.IsNullOrEmpty(cellTypePart))
-                {
-                    ruleText = $"📋 {bioConditionPart} → {selectedCount} runs";
-                }
-                else
-                {
-                    ruleText = $"📋 {cellTypePart} ∩ {bioConditionPart} → {selectedCount} runs";
-                }
-            }
-
-            SelectedPointsGridPanel.UpdateSelectionRuleText(ruleText);
+            int selected = GetIncludedSelectedPoints().Count;
+            SelectedPointsGridPanel.UpdateSelectionRuleText(
+                $"📋 {(rule.Count == 0 ? "All runs" : string.Join(" ∩ ", rule))} → {selected} {(selected == 1 ? "run" : "runs")}");
         }
 
-        private string GetCellTypeRulePart()
+        /// <summary>The ticked values of a legend category, or null when every value it shows is ticked and it leaves nothing out.</summary>
+        private string TickedRulePart(HashSet<string> ticked, string categoryName)
         {
-            if (_checkedCellTypes.Count == 0 || _cellTypeColorMap == null || _cellTypeColorMap.Count == 0)
+            var values = LegendValues(ticked);
+            var shown = values.Where(ticked.Contains).OrderBy(v => v).ToList();
+            if (shown.Count == values.Count)
                 return null;
-
-            if (_checkedCellTypes.Count == _cellTypeColorMap.Count)
-                return "All Cell Types";
-
-            var sorted = _checkedCellTypes.OrderBy(c => c).ToList();
-            if (sorted.Count <= 3)
+            return shown.Count switch
             {
-                return "(" + string.Join(" ∪ ", sorted) + ")";
-            }
-            else
-            {
-                return $"({sorted.Count} cell types)";
-            }
-        }
-
-        private string GetBioConditionRulePart()
-        {
-            if (_checkedBioConditions.Count == 0)
-                return null;
-
-            var bioConditionColorMap = GenerateBioConditionColorMap();
-            if (bioConditionColorMap == null || bioConditionColorMap.Count == 0)
-                return null;
-
-            if (_checkedBioConditions.Count == bioConditionColorMap.Count)
-                return "All Conditions";
-
-            var sorted = _checkedBioConditions.OrderBy(c => c).ToList();
-            if (sorted.Count <= 3)
-            {
-                return "(" + string.Join(" ∪ ", sorted) + ")";
-            }
-            else
-            {
-                return $"({sorted.Count} conditions)";
-            }
+                0 => $"(none of the {values.Count} {categoryName})",
+                <= 3 => "(" + string.Join(" ∪ ", shown) + ")",
+                _ => $"({shown.Count} of {values.Count} {categoryName})",
+            };
         }
 
         /// <summary>

@@ -768,24 +768,13 @@ namespace SCPBrowser
                 {
                     // On other axes the outline stays hidden and the cells it selected stay selected.
                     _selectionManager.SetPolygonPointsData(savedDataCoordinates);
-                    RedrawSelectionFromDataCoordinates();
+                    RedrawLassoOutline();
                 }
 
-                // Apply checkbox filter styling synchronously (no flicker).
+                // Apply the ticks, the cutoff and the lasso synchronously (no flicker).
                 // RaiseSelectionChanged is suppressed here (_suppressSelectionEvents = true),
                 // so the PeptideTicControl handler won't receive partial state mid-update.
-
-                if (options.CheckedCellTypes != null || options.CheckedBioConditions != null || options.CheckedPlates != null)
-                {
-
-                    UpdateSelectionWithFilters(options.CheckedCellTypes, options.CheckedBioConditions, options.CheckedPlates);
-                    int greyCount = _dataPoints.Count(p => !p.IsSelected);
-
-                }
-                else
-                {
-
-                }
+                UpdateSelectionWithFilters(options.CheckedCellTypes, options.CheckedBioConditions, options.CheckedPlates);
 
                 // Restore k-means colours. UpdatePlot has just repainted every point from its base colour, so a
                 // redraw triggered by anything other than RefreshChart (PlotCanvas_SizeChanged calls UpdatePlot
@@ -990,7 +979,11 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Updates point selection based on checkbox filters combined with existing polygon selection.
+        /// The one rule for which cells are selected: those with a ticked cell type, condition and plate, inside the lasso
+        /// when there is one, and not over the contaminant cutoff. A cell without a label of a category passes that
+        /// category. A run excluded by hand stays selected, so that the grid can tick it back, and is drawn grey. Every
+        /// path that changes the selection ends here (a legend tick, a lasso, Select All, a redraw), so none can select
+        /// a cell another leaves out; only a clear selects nothing whatever the ticks say.
         /// </summary>
         /// <param name="checkedCellTypes">Set of checked cell types</param>
         /// <param name="checkedBioConditions">Set of checked biological conditions</param>
@@ -1123,22 +1116,19 @@ namespace SCPBrowser
             RaiseSelectionChanged(new List<DataPoint>(), clearedByUser: true);
         }
 
+        /// <summary>
+        /// Drops the lasso and selects by the ticks alone; the host ticks every legend value first. Runs over the
+        /// contaminant cutoff stay out.
+        /// </summary>
         public void SelectAll()
         {
-            _lassoRunNames = null;
-            _lassoAxesKey = null;
-            _selectionManager.ClearSelection();
-
-            foreach (var point in _dataPoints)
-            {
-                point.IsSelected = true;
-                point.ExclusionReasons = ExclusionReason.None;
-                point.ExclusionDetail = null;
-                ApplySelectionStyling(point, true);
-            }
-
-            RaiseSelectionChanged(_dataPoints.ToList());
+            ClearLasso();
+            ApplySelection();
         }
+
+        /// <summary>Selects by the ticked sets of the view on screen (see <see cref="UpdateSelectionWithFilters"/>).</summary>
+        private void ApplySelection() => UpdateSelectionWithFilters(_currentOptions?.CheckedCellTypes, _currentOptions?.CheckedBioConditions,
+            _currentOptions?.CheckedPlates, userInteraction: true);
 
         /// <summary>
         /// Rings the points of <paramref name="runNames"/> on the overlay (a row clicked in the Selected Points grid);
@@ -1262,11 +1252,6 @@ namespace SCPBrowser
                 .Select(x => new PlacedRun(x.run, 0, 0, _viewTransform.DataToScreen(peptideCounts[x.i], ticValues[x.i])));
             _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, MaxContaminantRatio(rawFiles, data));
             ShowPoints();
-
-            if (_selectionManager.PolygonPointsData.Count > 0)
-            {
-                RedrawSelectionFromDataCoordinates();
-            }
         }
 
 
@@ -1291,7 +1276,7 @@ namespace SCPBrowser
         /// <summary>A run placed in a view: its data coordinates (an embedding's; zero on the Peptide/TIC axes) and its screen position.</summary>
         private readonly record struct PlacedRun(string Run, double XData, double YData, Point Screen);
 
-        /// <summary>What a run's point shows: its colour, and the labels it carries for the tooltip and the legend filters.</summary>
+        /// <summary>A run's point: its colour, and the labels the selection filters by and the tooltip shows.</summary>
         private sealed class PointStyle
         {
             public Color Colour;
@@ -1319,115 +1304,41 @@ namespace SCPBrowser
 
         /// <summary>
         /// The one point-style resolver: the colour of <paramref name="run"/>'s point in the colour mode of
-        /// <paramref name="options"/>, and the labels it carries. An embedding records every label and paints a run its
-        /// mode cannot place cornflower blue (k-means: neutral until the clusters are stamped). The Peptide/TIC view
-        /// records the labels of its mode and those its tooltip shows (none in the contaminant view, which k-means also
-        /// starts from) and paints such a run light grey.
+        /// <paramref name="options"/>, and its condition, plate and cell type. The labels do not depend on the view or
+        /// the mode: the selection filters by them (<see cref="UpdateSelectionWithFilters"/>), so a point without one
+        /// would pass a filter that leaves it out under another colour. Only the colour a run gets when its mode has none
+        /// for it differs: cornflower blue in an embedding (k-means: neutral until the clusters are stamped), light grey
+        /// in the Peptide/TIC view, where k-means starts from the contaminant colours.
         /// </summary>
         private static PointStyle ResolvePointStyle(string run, PointView view, ScatterPlotOptions options, ProteomicsData data, double maxContaminantRatio)
         {
-            var style = new PointStyle();
-            var predictions = options.CellTypePredictions;
-            if (view == PointView.Embedding)
+            bool embedding = view == PointView.Embedding;
+            var prediction = options.CellTypePredictions?.GetValueOrDefault(run);
+            var style = new PointStyle
             {
-                style.Colour = UnassignedEmbeddingColour;
-                if (options.UseCellTypeColoring && predictions != null)
-                {
-                    if (predictions.TryGetValue(run, out var prediction) && prediction.TopCellType != null)
-                    {
-                        style.CellType = prediction.TopCellType;
-                        style.Score = prediction.TopScore;
-                        if (options.CellTypeColorMap != null && options.CellTypeColorMap.TryGetValue(style.CellType, out var colour))
-                            style.Colour = colour;
-                    }
-                }
-                else if (options.UseBioConditionColoring && options.BioConditionPerFile != null)
-                {
-                    if (options.BioConditionPerFile.TryGetValue(run, out var condition) && !string.IsNullOrEmpty(condition))
-                    {
-                        style.Condition = condition;
-                        if (options.BioConditionColorMap != null && options.BioConditionColorMap.TryGetValue(condition, out var colour))
-                            style.Colour = colour;
-                    }
-                }
-                else if (options.UsePlateColoring && options.PlatePerFile != null)
-                {
-                    if (options.PlatePerFile.TryGetValue(run, out var plate) && !string.IsNullOrEmpty(plate))
-                    {
-                        style.Plate = plate;
-                        if (options.PlateColorMap != null && options.PlateColorMap.TryGetValue(plate, out var colour))
-                            style.Colour = colour;
-                    }
-                }
-                else if (options.UseKMeansColoring)
-                {
-                    // Neutral until ApplyClusterColors stamps the cluster colours. Painting the contaminant
-                    // gradient here showed k-means points in the wrong colour scheme until clustering finished.
-                    style.Colour = KMeansPendingColour;
-                }
-                else
-                {
-                    style.Colour = ContaminantColour(run, data, maxContaminantRatio);
-                }
+                Condition = options.BioConditionPerFile?.GetValueOrDefault(run),
+                Plate = options.PlatePerFile?.GetValueOrDefault(run),
+                CellType = prediction?.TopCellType,
+                Score = prediction?.TopScore,
+                Prediction = prediction,
+            };
 
-                // The labels the colour mode did not set, for the tooltip.
-                if (style.Condition == null && options.BioConditionPerFile != null)
-                    options.BioConditionPerFile.TryGetValue(run, out style.Condition);
-                if (style.CellType == null && predictions != null && predictions.TryGetValue(run, out var labelled))
-                {
-                    style.CellType = labelled.TopCellType;
-                    style.Score = labelled.TopScore;
-                }
-                if (style.Plate == null && options.PlatePerFile != null)
-                    options.PlatePerFile.TryGetValue(run, out style.Plate);
-                style.Prediction = predictions?.GetValueOrDefault(run);
-                return style;
-            }
+            Color ColourOf(string label, Dictionary<string, Color> colours) =>
+                !string.IsNullOrEmpty(label) && colours != null && colours.TryGetValue(label, out var colour) ? colour
+                : embedding ? UnassignedEmbeddingColour : UnassignedPeptideTicColour;
 
-            style.Colour = UnassignedPeptideTicColour;
-            if (options.UseCellTypeColoring && predictions != null)
-            {
-                if (predictions.TryGetValue(run, out var prediction))
-                {
-                    style.CellType = prediction.TopCellType;
-                    style.Score = prediction.TopScore;
-                    if (!string.IsNullOrEmpty(style.CellType) && options.CellTypeColorMap != null && options.CellTypeColorMap.TryGetValue(style.CellType, out var colour))
-                        style.Colour = colour;
-                }
-                if (options.BioConditionPerFile != null)
-                    options.BioConditionPerFile.TryGetValue(run, out style.Condition);
-                style.Prediction = predictions.GetValueOrDefault(run);
-            }
+            if (options.UseCellTypeColoring && options.CellTypePredictions != null)
+                style.Colour = ColourOf(style.CellType, options.CellTypeColorMap);
             else if (options.UseBioConditionColoring && options.BioConditionPerFile != null)
-            {
-                if (options.BioConditionPerFile.TryGetValue(run, out style.Condition) && !string.IsNullOrEmpty(style.Condition)
-                    && options.BioConditionColorMap != null && options.BioConditionColorMap.TryGetValue(style.Condition, out var colour))
-                    style.Colour = colour;
-                if (predictions != null && predictions.TryGetValue(run, out var prediction))
-                {
-                    style.CellType = prediction.TopCellType;
-                    style.Score = prediction.TopScore;
-                }
-                style.Prediction = predictions?.GetValueOrDefault(run);
-            }
+                style.Colour = ColourOf(style.Condition, options.BioConditionColorMap);
             else if (options.UsePlateColoring && options.PlatePerFile != null)
-            {
-                if (options.PlatePerFile.TryGetValue(run, out style.Plate) && !string.IsNullOrEmpty(style.Plate)
-                    && options.PlateColorMap != null && options.PlateColorMap.TryGetValue(style.Plate, out var colour))
-                    style.Colour = colour;
-                if (predictions != null && predictions.TryGetValue(run, out var prediction))
-                {
-                    style.CellType = prediction.TopCellType;
-                    style.Score = prediction.TopScore;
-                }
-                if (options.BioConditionPerFile != null)
-                    options.BioConditionPerFile.TryGetValue(run, out style.Condition);
-                style.Prediction = predictions?.GetValueOrDefault(run);
-            }
+                style.Colour = ColourOf(style.Plate, options.PlateColorMap);
+            else if (options.UseKMeansColoring && embedding)
+                // Neutral until ApplyClusterColors stamps the cluster colours. Painting the contaminant
+                // gradient here showed k-means points in the wrong colour scheme until clustering finished.
+                style.Colour = KMeansPendingColour;
             else
-            {
                 style.Colour = ContaminantColour(run, data, maxContaminantRatio);
-            }
             return style;
         }
 
@@ -1499,19 +1410,14 @@ namespace SCPBrowser
         /// any other axes it stays hidden (its cells stay selected). Every path that restores the outline (a redraw, a
         /// click on a point) comes through here, so none can show it on the wrong axes.
         /// </summary>
-        private void RedrawSelectionFromDataCoordinates(bool updateSelection = true)
+        private void RedrawLassoOutline()
         {
             if (_selectionManager.PolygonPointsData.Count < 3)
-            {
-
                 return;
-            }
 
             if (!string.Equals(_lassoAxesKey, CurrentAxesKey(), StringComparison.Ordinal))
             {
                 _selectionManager.HideOutline();
-                if (updateSelection)
-                    UpdateSelectionVisuals();
                 return;
             }
 
@@ -1521,33 +1427,6 @@ namespace SCPBrowser
             // The outline is kept in axis units (see CompleteLasso), mapped back without the clamp of the data rule.
             var transform = _viewTransform ?? _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             _selectionManager.RedrawSelectionFromDataCoordinates(transform.AxisToScreen);
-
-
-            if (updateSelection)
-                UpdateSelectionVisuals();
-        }
-
-        private void UpdateSelectionVisuals()
-        {
-            var selectedPoints = new List<DataPoint>();
-
-            foreach (var point in _dataPoints)
-            {
-                bool isSelected = _lassoRunNames != null
-                    ? _lassoRunNames.Contains(point.RunName)
-                    : _selectionManager.IsPointInSelection(new Point(point.XScreen, point.YScreen));
-
-                point.IsSelected = isSelected;
-                if (isSelected)
-                {
-                    selectedPoints.Add(point);
-                }
-
-                ApplySelectionStyling(point, isSelected);
-            }
-
-            // Centralized gate handles suppression check internally
-            RaiseSelectionChanged(selectedPoints);
         }
 
         private void PlotCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1612,7 +1491,7 @@ namespace SCPBrowser
                 StringComparer.Ordinal);
             _lassoAxesKey = CurrentAxesKey();
 
-            UpdateSelectionVisuals();
+            ApplySelection();
         }
 
         private void PlotCanvas_MouseMove(object sender, MouseEventArgs e)
@@ -1659,7 +1538,7 @@ namespace SCPBrowser
             if (PointAt(position) is not { } point)
                 return false;
 
-            RedrawSelectionFromDataCoordinates(updateSelection: false);
+            RedrawLassoOutline();
             PointClicked?.Invoke(this, new PointInteractionEventArgs { DataPoint = point });
             return true;
         }

@@ -96,6 +96,7 @@
         <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
 
             <Setter Property="Background" Value="#10b981"/>
+            <Setter Property="Padding" Value="20,4"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="#059669"/>

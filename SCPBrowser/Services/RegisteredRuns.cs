@@ -30,6 +30,7 @@ namespace SCPBrowser.Services
                 data.PeptideCountPerFile.Remove(run);
                 data.TotalIonCurrentPerFile.Remove(run);
                 data.TargetProteinRatioPerFile.Remove(run);
+                data.ProteinSignalPerFile.Remove(run);
                 data.BiologicalConditionPerFile.Remove(run);
                 data.ProteinsPerFile.Remove(run);
                 data.PeptidesPerFile.Remove(run);

@@ -370,7 +370,11 @@ the open session immediately.</p>
 
 <h3>Contaminants</h3>
 <p>On the Protein Matrix tab, mark protein groups as contaminants and press <b>Apply Contaminants</b> to
-compute a per-cell contaminant ratio, which becomes a colouring mode and an exclusion criterion.</p>
+compute a per-cell contaminant ratio, which becomes a colouring mode and an exclusion criterion. The ratio is
+the contaminants' share of the cell's signal: their summed precursor quantity over that of the whole cell, for
+DIA-NN and Orion results alike. For an Orion result it is therefore not a ratio of the protein matrix, which holds
+Orion's own protein-group quantity, and precursors whose protein group does not count in the cell are in neither
+part.</p>
 <ul>
   <li><b>Bundled cRAP…</b> marks a conservative cRAP subset (keratins, proteases, serum and milk proteins).
       Every match is listed for confirmation first.</li>

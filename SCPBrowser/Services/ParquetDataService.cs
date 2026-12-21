@@ -76,6 +76,56 @@ namespace SCPBrowser.Services
         public Dictionary<string, double> TargetProteinRatioPerFile { get; set; } = new();
         public Dictionary<string, Dictionary<string, double>> ProteinQuantMatrix { get; set; } = new();
 
+        /// <summary>
+        /// For each run whose protein values are not sums of precursor quantities (an Orion result, whose matrix holds
+        /// Orion's own protein-group quantity): the summed precursor quantity of each protein group of the run, the unit
+        /// of <see cref="TotalIonCurrentPerFile"/>. A run without an entry has that sum in <see cref="ProteinQuantMatrix"/>
+        /// itself (a DIA-NN report, a gene matrix). Read it through <see cref="TryGetProteinSignal"/>, wherever a
+        /// protein's part of a run's signal is taken.
+        /// </summary>
+        public Dictionary<string, Dictionary<string, double>> ProteinSignalPerFile { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The part of <paramref name="run"/>'s signal that comes from <paramref name="protein"/>: its summed precursor
+        /// quantity there, whatever quantity the protein matrix holds. False when the run has none.
+        /// </summary>
+        public bool TryGetProteinSignal(string run, string protein, out double signal)
+        {
+            if (ProteinSignalPerFile.TryGetValue(run, out var perProtein))
+                return perProtein.TryGetValue(protein, out signal);
+            signal = 0;
+            return ProteinQuantMatrix.TryGetValue(protein, out var perRun) && perRun.TryGetValue(run, out signal);
+        }
+
+        /// <summary>
+        /// The share of <paramref name="run"/>'s signal that comes from <paramref name="proteins"/>, 0 for a run without
+        /// signal. Both parts are summed precursor quantities. For a DIA-NN report the whole is the run's total. For a run
+        /// in <see cref="ProteinSignalPerFile"/> it is the signal of the run's protein groups: Orion's total also counts
+        /// identifications whose protein group does not count in the run, rows the DIA-NN reader never takes in, and no
+        /// protein could ever account for them. Every protein group of a run together gives 1.
+        /// </summary>
+        public double SignalShare(string run, IReadOnlySet<string> proteins)
+        {
+            double part = 0, whole = 0;
+            if (ProteinSignalPerFile.TryGetValue(run, out var perProtein))
+            {
+                foreach (var (protein, signal) in perProtein)
+                {
+                    whole += signal;
+                    if (proteins.Contains(protein))
+                        part += signal;
+                }
+            }
+            else
+            {
+                foreach (var (protein, perRun) in ProteinQuantMatrix)
+                    if (proteins.Contains(protein) && perRun.TryGetValue(run, out double signal))
+                        part += signal;
+                whole = TotalIonCurrentPerFile.GetValueOrDefault(run);
+            }
+            return whole > 0 ? part / whole : 0;
+        }
+
         public Dictionary<string, string> ProteinToGeneMap { get; set; } = new(); // protein group → gene names
         public List<string> RawFileNames { get; set; } = new();
 
@@ -741,6 +791,8 @@ namespace SCPBrowser.Services
                     mergedData.PeptidesPerFile[kvp.Key] = kvp.Value;
                 foreach (var kvp in additionalData.PeptideProteinGroupsPerFile)
                     mergedData.PeptideProteinGroupsPerFile[kvp.Key] = kvp.Value;
+                foreach (var kvp in additionalData.ProteinSignalPerFile)
+                    mergedData.ProteinSignalPerFile[kvp.Key] = kvp.Value;
                 foreach (var kvp in additionalData.ParallaxAddedPerFile)
                     mergedData.ParallaxAddedPerFile[kvp.Key] = kvp.Value;
                 foreach (var kvp in additionalData.FilterRecordPerFile)

@@ -138,7 +138,7 @@ namespace SCPBrowser.Controls
                 SedBoundBox.Value = run.SedimentationBound;
                 int outOfZone = (run.EjectionBound != null || run.SedimentationBound != null) ? _cells.Count(c => !WithinBounds(c)) : 0;
                 InfoText.Text = $"{_cells.Count} cells · {linked} linked · plate \"{run.PlateName}\""
-                              + (outOfZone > 0 ? $" · {outOfZone} outside ejection zone" : "");
+                              + (outOfZone > 0 ? $" · {outOfZone} past the farther zone line" : "");
 
                 RenderGrid();
                 RenderScatter();
@@ -818,12 +818,16 @@ namespace SCPBrowser.Controls
 
         // ----- ejection / sedimentation zone boundaries -----
 
-        /// <summary>A cell is "within bounds" if its detected X (along-channel) position lies between the sedimentation and ejection boundaries. Cells with unknown position, or runs with no bounds, are not excluded.</summary>
+        /// <summary>
+        /// A cell is within bounds when its detected X (along the channel) is at or before the farther of the ejection and
+        /// sedimentation lines, whichever that is, or before the one line the run has. There is no lower limit: real cells
+        /// sit before the nearer line too. A cell whose position is unknown, and every cell of a run without lines, is within.
+        /// </summary>
         private bool WithinBounds(IsolatedCell c)
         {
             int? ej = _currentRun?.EjectionBound, sed = _currentRun?.SedimentationBound;
             int? cutoff = ej.HasValue && sed.HasValue ? Math.Max(ej.Value, sed.Value) : (ej ?? sed);
-            if (cutoff == null || c.ImageX == null) return true; // a cell is valid if it sits at/before the ejection line
+            if (cutoff == null || c.ImageX == null) return true;
             return c.ImageX.Value <= cutoff.Value;
         }
 

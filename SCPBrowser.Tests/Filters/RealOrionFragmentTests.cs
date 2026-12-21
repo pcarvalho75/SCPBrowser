@@ -14,7 +14,7 @@ namespace SCPBrowser.Tests.Filters;
 /// histogram and the unmeasured identifications are DIA2PLP's, while the identification counts and the fragment histogram
 /// differ by that population and are written down with the rule named. The fragment bins hold every listed row and its
 /// Parallax part.
-/// Each comparison goes to the data folder's out-SBData/O3 folder.
+/// Each comparison goes to the data folder's test-output/orion-fragments folder.
 /// </summary>
 public sealed class RealOrionFragmentTests(ITestOutputHelper output)
 {
@@ -94,7 +94,7 @@ public sealed class RealOrionFragmentTests(ITestOutputHelper output)
         }
 
         output.WriteLine(log.ToString());
-        string folder = TestData.PathOf("out-SBData", "O3");
+        string folder = TestData.PathOf("test-output", "orion-fragments");
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, Path.GetFileNameWithoutExtension(file) + ".txt"), log.ToString());
     }

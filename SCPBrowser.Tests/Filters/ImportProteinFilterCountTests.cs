@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -226,11 +225,7 @@ public sealed class ImportProteinFilterCountTests(ITestOutputHelper output)
                 try
                 {
                     CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
-                    await dialog.Loading;
-                    var pick = typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!;
-                    await (Task)pick.Invoke(dialog, [report])!;
-                    Assert.NotEmpty(dialog.RawFiles);
+                    await FilterDialogPreview.PickAsync(dialog, report);
                     Assert.IsType<TabItem>(dialog.FindName("ProteinFiltersTab")).IsSelected = true;
                     await verify(dialog);
                 }

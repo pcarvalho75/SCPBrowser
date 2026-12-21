@@ -121,5 +121,21 @@ namespace SCPBrowser.Tests.Plot
 
             Assert.Equal(taken, !handled);
         }
+
+        [Fact]
+        public void DismissingThePopupPutsTheValueInForceBack()
+        {
+            string shown = Sta.Run(() =>
+            {
+                var control = new PeptideTicControl();
+                var box = (TextBox)control.FindName("UmapMinDistTextBox");
+                box.Text = "0,5";
+                var popup = (Popup)control.FindName("DimRedSettingsPopup");
+                typeof(Popup).GetMethod("OnClosed", Private)!.Invoke(popup, [EventArgs.Empty]);
+                return box.Text;
+            });
+
+            Assert.Equal("0.1", shown);
+        }
     }
 }

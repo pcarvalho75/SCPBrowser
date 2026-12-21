@@ -477,6 +477,10 @@ namespace SCPBrowser
         public PeptideTicControl()
         {
             InitializeComponent();
+            // A click outside closes this popup without Apply. Put the values in force back, so the next open
+            // does not show a number that was never applied.
+            DimRedSettingsPopup.Closed += (_, _) =>
+                ApplySettingsToUI(_dimRedSettings ?? Models.DimensionReductionSettings.CreateDefaults());
             PlotGroupBox.SizeChanged += (_, e) => PlotHeaderPanel.MaxWidth = Math.Max(120, e.NewSize.Width - 32);
 
             ScatterPlot.SelectionChanged += ScatterPlot_SelectionChanged;

@@ -127,15 +127,25 @@ public sealed class ProteinFilterDialogTests
     public Task ThePublishedRunsUseThePlateSelectedWhileReadingTheReport() =>
         WithPickedReportAsync(false, (_, _) => Task.CompletedTask, selectPlateAfterRead: true);
 
+    [Fact]
+    public Task AnOrionFileWithoutFragmentCountsDisablesTheFragmentEditor() =>
+        WithPickedReportAsync(true, (dialog, _) =>
+        {
+            Assert.False(Editor(dialog, "MinimumFragmentsEditor").IsEnabled);
+            Assert.Equal("No co-eluting fragment counts in this input.",
+                Assert.IsType<TextBlock>(dialog.FindName("MinimumFragmentsHelp")).Text);
+            return Task.CompletedTask;
+        }, includeFragmentCounts: false);
+
     private static async Task WithPickedReportAsync(bool orion, Func<ImportParquetDialog, ParquetDataService, Task> run,
-        bool selectPlateAfterRead = false)
+        bool selectPlateAfterRead = false, bool includeFragmentCounts = true)
     {
         string folder = TestData.NewScratchFolder("protein-filter-dialog");
         string project = Path.Combine(folder, "project.db");
         string imports = Directory.CreateDirectory(Path.Combine(folder, "imports")).FullName;
         string report = Path.Combine(imports, orion ? "cells.orn" : "cells.parquet");
         if (orion)
-            OrnFixture.Write(report);
+            OrnFixture.Write(report, new OrnFixture.Options { Fragments = includeFragmentCounts });
         else
             await SyntheticReport.WriteAsync(report, [new("run1", "P1", "PEPTIDEA", 100)]);
 

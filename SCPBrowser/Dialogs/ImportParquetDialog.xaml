@@ -699,7 +699,7 @@
                 </Grid>
             </TabItem>
             <TabItem x:Name="ProteinFiltersTab" Header="Protein filters">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer x:Name="ProteinFiltersScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="12">
                         <Border x:Name="ProteinFiltersPanel" IsEnabled="False" Padding="12,10"
                                 Background="#f8fafc" BorderBrush="#e2e8f0" BorderThickness="1" CornerRadius="6">
@@ -776,6 +776,8 @@
                         </StackPanel>
                         <controls:ProteinFilterHistogram x:Name="PeptideFilterHistogram"
                                                          Height="180" Margin="0,8,0,0" Visibility="Collapsed"/>
+                        <controls:ProteinFilterHistogram x:Name="FragmentFilterHistogram"
+                                                         Height="190" Margin="0,12,0,0" Visibility="Collapsed"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

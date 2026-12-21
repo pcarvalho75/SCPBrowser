@@ -641,6 +641,7 @@ namespace SCPBrowser
         {
             _previewProteinFilter = preview.ProteinFilter;
             _previewRunMinimum = preview.RunMinimum;
+            UpdateProteinFilterEditors(preview.Engine, _previewProteinFilter?.HasFragmentCounts == true);
             UpdateProteinFilterCounts();
         }
 
@@ -652,6 +653,8 @@ namespace SCPBrowser
             {
                 PeptideFilterHistogram.ShowPeptideCounts([], ProteinFilterValues.PeptidesOff);
                 PeptideFilterHistogram.Visibility = Visibility.Collapsed;
+                FragmentFilterHistogram.ShowFragmentCounts([], ProteinFilterValues.FragmentsOff);
+                FragmentFilterHistogram.Visibility = Visibility.Collapsed;
                 return;
             }
 
@@ -684,6 +687,8 @@ namespace SCPBrowser
                 + $"({_previewRunMinimum:N0} protein {(_previewRunMinimum == 1 ? "group" : "groups")})";
             PeptideFilterHistogram.ShowPeptideCounts(summary.PeptideBins, values.MinimumPeptides);
             PeptideFilterHistogram.Visibility = PeptideFilterHistogram.HasData ? Visibility.Visible : Visibility.Collapsed;
+            FragmentFilterHistogram.ShowFragmentCounts(summary.FragmentBins, values.MinimumFragments);
+            FragmentFilterHistogram.Visibility = FragmentFilterHistogram.HasData ? Visibility.Visible : Visibility.Collapsed;
         }
 
         /// <summary>
@@ -779,7 +784,6 @@ namespace SCPBrowser
         private void ShowEngine(string engine, string details)
         {
             bool orion = engine == SearchEngines.Orion;
-            UpdateProteinFilterEditors(engine);
             EngineBadge.Background = orion
                 ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x0B, 0x1A, 0x33))
                 : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE2, 0xE8, 0xF0));
@@ -791,14 +795,14 @@ namespace SCPBrowser
             EngineStrip.Visibility = Visibility.Visible;
         }
 
-        private void UpdateProteinFilterEditors(string engine)
+        private void UpdateProteinFilterEditors(string? engine, bool hasFragmentCounts)
         {
             bool orion = engine == SearchEngines.Orion;
             ProteinFiltersPanel.IsEnabled = engine != null;
-            MinimumFragmentsEditor.IsEnabled = orion;
-            MinimumFragmentsHelp.Text = orion
-                ? "Use 0 to turn off. Unmeasured identifications are kept."
-                : "Orion files only";
+            MinimumFragmentsEditor.IsEnabled = orion && hasFragmentCounts;
+            MinimumFragmentsHelp.Text = !orion ? "Orion files only"
+                : hasFragmentCounts ? "Use 0 to turn off. Unmeasured identifications are kept."
+                : "No co-eluting fragment counts in this input.";
         }
 
         /// <summary>Puts a preview's runs in the grid and remembers its run set and protein groups.</summary>
@@ -844,7 +848,7 @@ namespace SCPBrowser
             FilePathTextBox.Text = string.Empty;
             FileValidationText.Visibility = Visibility.Collapsed;
             EngineStrip.Visibility = Visibility.Collapsed;
-            UpdateProteinFilterEditors(null);
+            UpdateProteinFilterEditors(null, hasFragmentCounts: false);
             _pickedSearchQ = null;
             _pickedHasProvenance = false;
             ExcludeParallaxCheckBox.Visibility = Visibility.Collapsed;

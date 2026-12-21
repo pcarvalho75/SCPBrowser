@@ -267,443 +267,496 @@
 
         </Border>
 
-        <Border Grid.Row="2" 
-                BorderBrush="#e2e8f0" 
-                BorderThickness="1" 
-                CornerRadius="6" 
-                Padding="12"
-      
-                Background="White">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <TextBlock Grid.Row="0" 
-    
-                           Text="🏷️ Biological Conditions"
-                           Style="{StaticResource SectionHeader}"/>
-
-                <Grid x:Name="BatchAssignmentControls" Grid.Row="1" Margin="0,0,0,8">
-
+        <TabControl Grid.Row="2" BorderBrush="#e2e8f0" BorderThickness="1" Background="White">
+            <TabItem Header="Detected Runs">
+                <Grid Margin="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="200"/>
-                        <ColumnDefinition Width="Auto"/>
+                    <TextBlock Grid.Row="0"
 
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
+                               Text="🏷️ Biological Conditions"
+                               Style="{StaticResource SectionHeader}"/>
 
-                    <TextBlock Grid.Row="0" Grid.Column="0"
+                    <Grid x:Name="BatchAssignmentControls" Grid.Row="1" Margin="0,0,0,8">
 
-                             Text="Batch Assign:"
-                               Width="80"
-                               Style="{StaticResource LabelText}"
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
 
-                               ToolTip="Step 3: Assign conditions to multiple files at once"/>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="200"/>
+                            <ColumnDefinition Width="Auto"/>
 
-                    <ComboBox Grid.Row="0" Grid.Column="1"
-                              x:Name="BatchConditionComboBox"
-                              ItemsSource="{Binding ConditionNames}"
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
 
-                              Height="28"
-                              Padding="6,4"
-                              VerticalContentAlignment="Center"
+                        <TextBlock Grid.Row="0" Grid.Column="0"
 
-                              Margin="0,0,8,0"
-                              ToolTip="Select a biological condition to assign to filtered runs"/>
+                                 Text="Batch Assign:"
+                                   Width="80"
+                                   Style="{StaticResource LabelText}"
 
-                    <Button Grid.Row="0" Grid.Column="2"
+                                   ToolTip="Step 3: Assign conditions to multiple files at once"/>
 
-                             Content="+ New"
-                            Click="NewCondition_Click"
-                            Padding="12,6"
-                            Height="28"
+                        <ComboBox Grid.Row="0" Grid.Column="1"
+                                  x:Name="BatchConditionComboBox"
+                                  ItemsSource="{Binding ConditionNames}"
 
-                            Margin="0,0,8,0"
-                            ToolTip="Create a new biological condition (e.g., Control, Treatment, 1mo, 6mo)"/>
+                                  Height="28"
+                                  Padding="6,4"
+                                  VerticalContentAlignment="Center"
 
-                    <Button Grid.Row="0" Grid.Column="3"
+                                  Margin="0,0,8,0"
+                                  ToolTip="Select a biological condition to assign to filtered runs"/>
 
-                             Content="➡️ Apply to Filtered"
-                            Click="ApplyBatchAssignment_Click"
-                            Style="{StaticResource SuccessButton}"
-                            Height="28"
+                        <Button Grid.Row="0" Grid.Column="2"
 
-                            ToolTip="Assign the selected condition to all currently visible runs"/>
+                                 Content="+ New"
+                                Click="NewCondition_Click"
+                                Padding="12,6"
+                                Height="28"
 
-                    <!-- Plate is per run, not per file: one DIA-NN report covers the whole study -->
-                    <TextBlock Grid.Row="1" Grid.Column="0"
-                               Text="Batch Plate:"
-                               Width="80"
-                               Style="{StaticResource LabelText}"
-                               Margin="0,6,0,0"
-                               ToolTip="Assign a plate to multiple runs at once"/>
+                                Margin="0,0,8,0"
+                                ToolTip="Create a new biological condition (e.g., Control, Treatment, 1mo, 6mo)"/>
 
-                    <ComboBox Grid.Row="1" Grid.Column="1"
-                              x:Name="BatchPlateComboBox"
-                              ItemsSource="{Binding Plates}"
-                              DisplayMemberPath="PlateName"
-                              Height="28"
-                              Padding="6,4"
-                              VerticalContentAlignment="Center"
-                              Margin="0,6,8,0"
-                              ToolTip="Select the plate to assign to filtered runs"/>
+                        <Button Grid.Row="0" Grid.Column="3"
 
-                    <Button Grid.Row="1" Grid.Column="3"
-                            Content="➡️ Apply to Filtered"
-                            Click="ApplyBatchPlate_Click"
-                            Style="{StaticResource SuccessButton}"
-                            Height="28"
-                            Margin="0,6,0,0"
-                            ToolTip="Assign the selected plate to all currently visible runs"/>
-                </Grid>
+                                 Content="➡️ Apply to Filtered"
+                                Click="ApplyBatchAssignment_Click"
+                                Style="{StaticResource SuccessButton}"
+                                Height="28"
 
-                <Grid Grid.Row="2" Margin="0,0,0,6">
+                                ToolTip="Assign the selected condition to all currently visible runs"/>
 
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
+                        <!-- Plate is per run, not per file: one DIA-NN report covers the whole study -->
+                        <TextBlock Grid.Row="1" Grid.Column="0"
+                                   Text="Batch Plate:"
+                                   Width="80"
+                                   Style="{StaticResource LabelText}"
+                                   Margin="0,6,0,0"
+                                   ToolTip="Assign a plate to multiple runs at once"/>
 
+                        <ComboBox Grid.Row="1" Grid.Column="1"
+                                  x:Name="BatchPlateComboBox"
+                                  ItemsSource="{Binding Plates}"
+                                  DisplayMemberPath="PlateName"
+                                  Height="28"
+                                  Padding="6,4"
+                                  VerticalContentAlignment="Center"
+                                  Margin="0,6,8,0"
+                                  ToolTip="Select the plate to assign to filtered runs"/>
 
-                    <TextBlock Grid.Column="0" 
-                               Text="Filter:"
-                               Width="80"
-                    
-                               Style="{StaticResource LabelText}"
-                               ToolTip="Filter raw files by name (use * for wildcards)"/>
-
-                    <Grid Grid.Column="1">
-                        <TextBox x:Name="FilterTextBox"
-   
-                                 Height="26"
-                                 Padding="6,3"
-                                 VerticalContentAlignment="Center"
-    
-                                 TextChanged="FilterTextBox_TextChanged"
-                                 ToolTip="Type to filter by raw file name.
-Use * for wildcards (e.g., *_1mo_*)"/>
-
-                        <Button x:Name="FilterClearButton"
-                                Content="✕"
-                                Width="20"
-      
-                                Height="20"
-                                FontSize="10"
-                                HorizontalAlignment="Right"
-          
-                                Margin="0,0,4,0"
-                                Padding="0"
-                                Background="Transparent"
-              
-                                BorderThickness="0"
-                                Foreground="#64748b"
-                                Cursor="Hand"
-                  
-                                Click="FilterClearButton_Click"
-                                Visibility="Collapsed"
-                                ToolTip="Clear filter">
-
-                            <Button.Style>
-                                <Style TargetType="Button">
-                                    <Setter Property="Template">
-
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="Button">
-
-                                                <Border Background="{TemplateBinding Background}"
-                                                        CornerRadius="10">
-
-                                                    <ContentPresenter HorizontalAlignment="Center" 
-                                                                    VerticalAlignment="Center"/>
-
-                                                </Border>
-                                            </ControlTemplate>
-
-                                        </Setter.Value>
-                                    </Setter>
-                                    <Style.Triggers>
-
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter Property="Background" Value="#f1f5f9"/>
-
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-
-                            </Button.Style>
-                        </Button>
+                        <Button Grid.Row="1" Grid.Column="3"
+                                Content="➡️ Apply to Filtered"
+                                Click="ApplyBatchPlate_Click"
+                                Style="{StaticResource SuccessButton}"
+                                Height="28"
+                                Margin="0,6,0,0"
+                                ToolTip="Assign the selected plate to all currently visible runs"/>
                     </Grid>
 
-                    <TextBlock Grid.Column="2"
-                               x:Name="FilterStatusText"
+                    <Grid Grid.Row="2" Margin="0,0,0,6">
+
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+
+                        <TextBlock Grid.Column="0"
+                                   Text="Filter:"
+                                   Width="80"
+
+                                   Style="{StaticResource LabelText}"
+                                   ToolTip="Filter raw files by name (use * for wildcards)"/>
+
+                        <Grid Grid.Column="1">
+                            <TextBox x:Name="FilterTextBox"
+
+                                     Height="26"
+                                     Padding="6,3"
+                                     VerticalContentAlignment="Center"
+
+                                     TextChanged="FilterTextBox_TextChanged"
+                                     ToolTip="Type to filter by raw file name.
+    Use * for wildcards (e.g., *_1mo_*)"/>
+
+                            <Button x:Name="FilterClearButton"
+                                    Content="✕"
+                                    Width="20"
+
+                                    Height="20"
+                                    FontSize="10"
+                                    HorizontalAlignment="Right"
+
+                                    Margin="0,0,4,0"
+                                    Padding="0"
+                                    Background="Transparent"
+
+                                    BorderThickness="0"
+                                    Foreground="#64748b"
+                                    Cursor="Hand"
+
+                                    Click="FilterClearButton_Click"
+                                    Visibility="Collapsed"
+                                    ToolTip="Clear filter">
+
+                                <Button.Style>
+                                    <Style TargetType="Button">
+                                        <Setter Property="Template">
+
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+
+                                                    <Border Background="{TemplateBinding Background}"
+                                                            CornerRadius="10">
+
+                                                        <ContentPresenter HorizontalAlignment="Center"
+                                                                        VerticalAlignment="Center"/>
+
+                                                    </Border>
+                                                </ControlTemplate>
+
+                                            </Setter.Value>
+                                        </Setter>
+                                        <Style.Triggers>
+
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Background" Value="#f1f5f9"/>
+
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+
+                                </Button.Style>
+                            </Button>
+                        </Grid>
+
+                        <TextBlock Grid.Column="2"
+                                   x:Name="FilterStatusText"
+                                   FontSize="10"
+                                   Foreground="#64748b"
+
+                                   VerticalAlignment="Center"
+                                   Margin="8,0,0,0"
+                                   Text="All files shown"/>
+
+                    </Grid>
+
+                    <DataGrid Grid.Row="3"
+                              x:Name="RawFilesDataGrid"
+                              AutoGenerateColumns="False"
+
+                              CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              CanUserReorderColumns="False"
+
+                               SelectionMode="Extended"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal"
+                              RowStyle="{StaticResource HighlightableDataGridRow}"
+
+                              BorderBrush="#e2e8f0"
+                              BorderThickness="1"
+                              CellEditEnding="RawFilesDataGrid_CellEditEnding"
+                              RowHeight="32"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling"
+                              VirtualizingPanel.ScrollUnit="Pixel"
+                              EnableRowVirtualization="True"
+                              EnableColumnVirtualization="True"
+                              ScrollViewer.IsDeferredScrollingEnabled="True"
+                              ScrollViewer.CanContentScroll="True">
+
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="#f1f5f9"/>
+                                <Setter Property="Foreground" Value="#334155"/>
+
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="FontSize" Value="11"/>
+                                <Setter Property="Padding" Value="8,6"/>
+
+                                <Setter Property="BorderBrush" Value="#e2e8f0"/>
+                                <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Raw File Name"
+                                                Binding="{Binding RawFileName}"
+
+                                                Width="*"
+                                                IsReadOnly="True">
+                                <DataGridTextColumn.ElementStyle>
+
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Padding" Value="8,0"/>
+
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+
+                            <DataGridTemplateColumn Header="Biological Condition" Width="200">
+                                <DataGridTemplateColumn.HeaderStyle>
+
+                                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                        <Setter Property="ToolTip" Value="Double-click to edit.
+    Assign a condition to each file."/>
+                                    </Style>
+                                </DataGridTemplateColumn.HeaderStyle>
+                                <DataGridTemplateColumn.CellTemplate>
+
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding BiologicalCondition}"
+
+                                                   VerticalAlignment="Center"
+                                                   Padding="8,0">
+                                            <TextBlock.Style>
+
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+
+                                                        <DataTrigger Binding="{Binding BiologicalCondition}" Value="">
+                                                            <Setter Property="Foreground" Value="#cbd5e1"/>
+                                                            <Setter Property="FontStyle" Value="Italic"/>
+                                                            <Setter Property="Text" Value="(unassigned)"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding BiologicalCondition}" Value="{x:Null}">
+                                                            <Setter Property="Foreground" Value="#cbd5e1"/>
+                                                            <Setter Property="FontStyle" Value="Italic"/>
+                                                            <Setter Property="Text" Value="(unassigned)"/>
+                                                        </DataTrigger>
+
+                                                    </Style.Triggers>
+                                                </Style>
+
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+
+                                <DataGridTemplateColumn.CellEditingTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.ConditionNames, RelativeSource={RelativeSource AncestorType=Window}}"
+
+                                                  SelectedItem="{Binding BiologicalCondition, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEditable="False"/>
+
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellEditingTemplate>
+                            </DataGridTemplateColumn>
+
+                            <!-- Per-run plate. A DIA-NN report covers every plate in the study, and plate is
+                                 the batch variable ComBat corrects on, so it cannot be a per-file property. -->
+                            <DataGridTemplateColumn Header="Plate" Width="150" IsReadOnly="True">
+                                <DataGridTemplateColumn.HeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                        <Setter Property="ToolTip" Value="The plate this run was isolated on.
+    Defaults to the plate chosen above; change it here for runs from another plate."/>
+                                    </Style>
+                                </DataGridTemplateColumn.HeaderStyle>
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding DataContext.Plates, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  DisplayMemberPath="PlateName"
+                                                  SelectedValuePath="PlateId"
+                                                  SelectedValue="{Binding PlateId, UpdateSourceTrigger=PropertyChanged}"
+                                                  SelectionChanged="RowPlateComboBox_SelectionChanged"
+                                                  BorderThickness="0"
+                                                  Background="Transparent"
+                                                  Margin="4,2"
+                                                  VerticalContentAlignment="Center"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTextColumn Header="Proteins"
+
+                                                Binding="{Binding ProteinCount, StringFormat=N0}"
+                                                Width="85"
+
+                                                IsReadOnly="True">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+
+                                        <Setter Property="Padding" Value="8,0"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+
+                                        <Setter Property="TextAlignment" Value="Right"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+
+                            <DataGridTextColumn Header="Peptides"
+                                                Binding="{Binding PeptideCount, StringFormat=N0}"
+
+                                                Width="85"
+                                                IsReadOnly="True">
+                                <DataGridTextColumn.ElementStyle>
+
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Padding" Value="8,0"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+
+                                        <Setter Property="TextAlignment" Value="Right"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="Total Ion Current"
+                                                Binding="{Binding TotalIonCurrent, StringFormat=E2}"
+
+                                                Width="130"
+                                                IsReadOnly="True">
+
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Padding" Value="8,0"/>
+
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="TextAlignment" Value="Right"/>
+                                    </Style>
+
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <!-- Shown for an Orion result that records which identifications Parallax added -->
+                            <DataGridTextColumn x:Name="ParallaxColumn"
+                                                Header="Added by Parallax"
+                                                Binding="{Binding ParallaxAdded, StringFormat=N0}"
+                                                Width="120"
+                                                IsReadOnly="True"
+                                                Visibility="Collapsed">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Padding" Value="8,0"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="TextAlignment" Value="Right"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <Border Grid.Row="3"
+                            x:Name="NoResultsBorder"
+                            Background="White"
+                            BorderBrush="#e2e8f0"
+
+                            BorderThickness="1"
+                            Visibility="Collapsed">
+                        <StackPanel HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+
+                                    Margin="20">
+                            <TextBlock Text="🔍"
+                                       FontSize="48"
+
+                                       HorizontalAlignment="Center"
+                                       Margin="0,0,0,10"/>
+                            <TextBlock Text="No matching raw files found"
+
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       HorizontalAlignment="Center"
+
+                                       Margin="0,0,0,5"/>
+                            <TextBlock x:Name="NoResultsHelpText"
+                                       Text="Try adjusting your filter"
+
+                                       FontSize="12"
+                                       Foreground="#64748b"
+                                       HorizontalAlignment="Center"/>
+
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Grid.Row="4"
+                               Margin="0,8,0,0"
+
                                FontSize="10"
                                Foreground="#64748b"
- 
-                               VerticalAlignment="Center"
-                               Margin="8,0,0,0"
-                               Text="All files shown"/>
+                               FontStyle="Italic">
+                        <Run Text="💡 Tip:"/>
 
+                        <Run Text="Double-click a Biological Condition cell to edit it directly, or use Batch Assign to set multiple files at once. Runs from a different plate can be re-pointed in the Plate column."/>
+                    </TextBlock>
                 </Grid>
+            </TabItem>
+            <TabItem x:Name="ProteinFiltersTab" Header="Protein filters">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="12">
+                        <Border x:Name="ProteinFiltersPanel" IsEnabled="False" Padding="12,10"
+                                Background="#f8fafc" BorderBrush="#e2e8f0" BorderThickness="1" CornerRadius="6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.Resources>
+                                    <Style TargetType="controls:FilterThresholdControl">
+                                        <Setter Property="Margin" Value="0,6,0,6"/>
+                                        <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+                                    </Style>
+                                    <Style x:Key="FilterHelp" TargetType="TextBlock">
+                                        <Setter Property="TextWrapping" Value="Wrap"/>
+                                        <Setter Property="Foreground" Value="#475569"/>
+                                        <Setter Property="FontSize" Value="11"/>
+                                    </Style>
+                                </Grid.Resources>
 
-                <DataGrid Grid.Row="3"
-                          x:Name="RawFilesDataGrid"
-                          AutoGenerateColumns="False"
+                                <TextBlock Grid.Column="0" Style="{StaticResource LabelText}" VerticalAlignment="Top"
+                                           Text="Protein q-value"/>
+                                <controls:FilterThresholdControl x:Name="ProteinGroupQEditor" Grid.Row="1" Grid.Column="0"
+                                          AutomationProperties.Name="Protein q-value"
+                                          ToolTip="Filters protein groups by their lowest q-value across runs. Enter -1 to turn this filter off, or 0.001 to 1. The arrows step by 0.01."/>
+                                <TextBlock Grid.Row="2" Grid.Column="0" Margin="0,0,18,0" Style="{StaticResource FilterHelp}"
+                                           Text="Use -1 to turn off the q-value filter, or enter 0.001 to 1."/>
 
-                          CanUserAddRows="False"
-                          CanUserDeleteRows="False"
-                          CanUserReorderColumns="False"
+                                <TextBlock Grid.Column="1" Style="{StaticResource LabelText}" VerticalAlignment="Top"
+                                           Text="Minimum peptides"/>
+                                <controls:FilterThresholdControl x:Name="MinimumPeptidesEditor" Grid.Row="1" Grid.Column="1"
+                                          AutomationProperties.Name="Minimum peptides"
+                                          ToolTip="Enter 1 to 50 distinct peptide sequences per protein group. At 1, no additional peptide filter is applied."/>
+                                <TextBlock Grid.Row="2" Grid.Column="1" Margin="0,0,18,0" Style="{StaticResource FilterHelp}"
+                                           Text="Distinct peptide sequences across runs. At 1, no minimum is enforced."/>
 
-                           SelectionMode="Extended"
-                          HeadersVisibility="Column"
-                          GridLinesVisibility="Horizontal"
-                          RowStyle="{StaticResource HighlightableDataGridRow}"
-
-                          BorderBrush="#e2e8f0"
-                          BorderThickness="1"
-                          CellEditEnding="RawFilesDataGrid_CellEditEnding"
-                          RowHeight="32"
-                          VirtualizingPanel.IsVirtualizing="True"
-                          VirtualizingPanel.VirtualizationMode="Recycling"
-                          VirtualizingPanel.ScrollUnit="Pixel"
-                          EnableRowVirtualization="True"
-                          EnableColumnVirtualization="True"
-                          ScrollViewer.IsDeferredScrollingEnabled="True"
-                          ScrollViewer.CanContentScroll="True">
-
-                    <DataGrid.ColumnHeaderStyle>
-                        <Style TargetType="DataGridColumnHeader">
-                            <Setter Property="Background" Value="#f1f5f9"/>
-                            <Setter Property="Foreground" Value="#334155"/>
-
-                            <Setter Property="FontWeight" Value="SemiBold"/>
-                            <Setter Property="FontSize" Value="11"/>
-                            <Setter Property="Padding" Value="8,6"/>
-
-                            <Setter Property="BorderBrush" Value="#e2e8f0"/>
-                            <Setter Property="BorderThickness" Value="0,0,1,1"/>
-                        </Style>
-                    </DataGrid.ColumnHeaderStyle>
-
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Raw File Name" 
-                                            Binding="{Binding RawFileName}" 
-                     
-                                            Width="*" 
-                                            IsReadOnly="True">
-                            <DataGridTextColumn.ElementStyle>
-
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Padding" Value="8,0"/>
-
-                                    <Setter Property="VerticalAlignment" Value="Center"/>
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
-
-
-                        <DataGridTemplateColumn Header="Biological Condition" Width="200">
-                            <DataGridTemplateColumn.HeaderStyle>
-
-                                <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
-                                    <Setter Property="ToolTip" Value="Double-click to edit.
-Assign a condition to each file."/>
-                                </Style>
-                            </DataGridTemplateColumn.HeaderStyle>
-                            <DataGridTemplateColumn.CellTemplate>
-
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding BiologicalCondition}" 
-                                    
-                                               VerticalAlignment="Center"
-                                               Padding="8,0">
-                                        <TextBlock.Style>
-
-                                            <Style TargetType="TextBlock">
-                                                <Style.Triggers>
-
-                                                    <DataTrigger Binding="{Binding BiologicalCondition}" Value="">
-                                                        <Setter Property="Foreground" Value="#cbd5e1"/>
-                                                        <Setter Property="FontStyle" Value="Italic"/>
-                                                        <Setter Property="Text" Value="(unassigned)"/>
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding BiologicalCondition}" Value="{x:Null}">
-                                                        <Setter Property="Foreground" Value="#cbd5e1"/>
-                                                        <Setter Property="FontStyle" Value="Italic"/>
-                                                        <Setter Property="Text" Value="(unassigned)"/>
-                                                    </DataTrigger>
-
-                                                </Style.Triggers>
-                                            </Style>
-
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-
-                            <DataGridTemplateColumn.CellEditingTemplate>
-                                <DataTemplate>
-                                    <ComboBox ItemsSource="{Binding DataContext.ConditionNames, RelativeSource={RelativeSource AncestorType=Window}}"
-   
-                                              SelectedItem="{Binding BiologicalCondition, UpdateSourceTrigger=PropertyChanged}"
-                                              IsEditable="False"/>
-
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellEditingTemplate>
-                        </DataGridTemplateColumn>
-
-                        <!-- Per-run plate. A DIA-NN report covers every plate in the study, and plate is
-                             the batch variable ComBat corrects on, so it cannot be a per-file property. -->
-                        <DataGridTemplateColumn Header="Plate" Width="150" IsReadOnly="True">
-                            <DataGridTemplateColumn.HeaderStyle>
-                                <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
-                                    <Setter Property="ToolTip" Value="The plate this run was isolated on.
-Defaults to the plate chosen above; change it here for runs from another plate."/>
-                                </Style>
-                            </DataGridTemplateColumn.HeaderStyle>
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <ComboBox ItemsSource="{Binding DataContext.Plates, RelativeSource={RelativeSource AncestorType=Window}}"
-                                              DisplayMemberPath="PlateName"
-                                              SelectedValuePath="PlateId"
-                                              SelectedValue="{Binding PlateId, UpdateSourceTrigger=PropertyChanged}"
-                                              SelectionChanged="RowPlateComboBox_SelectionChanged"
-                                              BorderThickness="0"
-                                              Background="Transparent"
-                                              Margin="4,2"
-                                              VerticalContentAlignment="Center"/>
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
-
-                        <DataGridTextColumn Header="Proteins"
-
-                                            Binding="{Binding ProteinCount, StringFormat=N0}"
-                                            Width="85" 
-         
-                                            IsReadOnly="True">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-
-                                    <Setter Property="Padding" Value="8,0"/>
-                                    <Setter Property="VerticalAlignment" Value="Center"/>
-
-                                    <Setter Property="TextAlignment" Value="Right"/>
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
-
-
-                        <DataGridTextColumn Header="Peptides" 
-                                            Binding="{Binding PeptideCount, StringFormat=N0}" 
-                                 
-                                            Width="85" 
-                                            IsReadOnly="True">
-                            <DataGridTextColumn.ElementStyle>
-
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Padding" Value="8,0"/>
-                                    <Setter Property="VerticalAlignment" Value="Center"/>
-
-                                    <Setter Property="TextAlignment" Value="Right"/>
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-
-                        </DataGridTextColumn>
-
-                        <DataGridTextColumn Header="Total Ion Current" 
-                                            Binding="{Binding TotalIonCurrent, StringFormat=E2}" 
-          
-                                            Width="130" 
-                                            IsReadOnly="True">
-
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Padding" Value="8,0"/>
-
-                                    <Setter Property="VerticalAlignment" Value="Center"/>
-                                    <Setter Property="TextAlignment" Value="Right"/>
-                                </Style>
-
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
-
-                        <!-- Shown for an Orion result that records which identifications Parallax added -->
-                        <DataGridTextColumn x:Name="ParallaxColumn"
-                                            Header="Added by Parallax"
-                                            Binding="{Binding ParallaxAdded, StringFormat=N0}"
-                                            Width="120"
-                                            IsReadOnly="True"
-                                            Visibility="Collapsed">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Padding" Value="8,0"/>
-                                    <Setter Property="VerticalAlignment" Value="Center"/>
-                                    <Setter Property="TextAlignment" Value="Right"/>
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                        </DataGridTextColumn>
-                    </DataGrid.Columns>
-                </DataGrid>
-
-                <Border Grid.Row="3"
-                        x:Name="NoResultsBorder"
-                        Background="White"
-                        BorderBrush="#e2e8f0"
-                 
-                        BorderThickness="1"
-                        Visibility="Collapsed">
-                    <StackPanel HorizontalAlignment="Center" 
-                                VerticalAlignment="Center"
-               
-                                Margin="20">
-                        <TextBlock Text="🔍" 
-                                   FontSize="48"
-                      
-                                   HorizontalAlignment="Center"
-                                   Margin="0,0,0,10"/>
-                        <TextBlock Text="No matching raw files found" 
-                      
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   HorizontalAlignment="Center"
-                 
-                                   Margin="0,0,0,5"/>
-                        <TextBlock x:Name="NoResultsHelpText"
-                                   Text="Try adjusting your filter"
-                   
-                                   FontSize="12"
-                                   Foreground="#64748b"
-                                   HorizontalAlignment="Center"/>
-
+                                <TextBlock Grid.Column="2" Style="{StaticResource LabelText}" VerticalAlignment="Top"
+                                           Text="Minimum co-eluting fragments per identification" TextWrapping="Wrap"/>
+                                <controls:FilterThresholdControl x:Name="MinimumFragmentsEditor" Grid.Row="1" Grid.Column="2"
+                                          AutomationProperties.Name="Minimum co-eluting fragments per identification"
+                                          IsEnabled="False"
+                                          ToolTip="Orion's evidence_fragments counts library fragments with measured signal that co-elute within the chosen peak. Enter a whole number from 0 to 30."/>
+                                <TextBlock x:Name="MinimumFragmentsHelp" Grid.Row="2" Grid.Column="2"
+                                           Style="{StaticResource FilterHelp}" Text="Orion files only"/>
+                            </Grid>
+                        </Border>
                     </StackPanel>
-                </Border>
-
-                <TextBlock Grid.Row="4"
-                           Margin="0,8,0,0"
-             
-                           FontSize="10"
-                           Foreground="#64748b"
-                           FontStyle="Italic">
-                    <Run Text="💡 Tip:"/>
-          
-                    <Run Text="Double-click a Biological Condition cell to edit it directly, or use Batch Assign to set multiple files at once. Runs from a different plate can be re-pointed in the Plate column."/>
-                </TextBlock>
-            </Grid>
-        </Border>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
 
         <StackPanel Grid.Row="3" 
               
@@ -731,7 +784,7 @@ Defaults to the plate chosen above; change it here for runs from another plate."
                     Margin="0,0,10,0"
                   
                     ToolTip="Import the file with assigned conditions (all runs must have conditions)"/>
-            <Button Content="Cancel" 
+            <Button x:Name="CancelButton" Content="Cancel"
                     Click="Cancel_Click"
                     IsCancel="True"
                     Style="{StaticResource SecondaryButton}"

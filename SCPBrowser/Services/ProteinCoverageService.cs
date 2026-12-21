@@ -434,11 +434,21 @@ namespace SCPBrowser.Services
             try
             {
                 var orionOptions = new Dictionary<string, ImportOptions>(StringComparer.OrdinalIgnoreCase);
+                var reportFilters = new Dictionary<string, ImportOptions>(StringComparer.OrdinalIgnoreCase);
                 foreach (string path in parquetPaths)
+                {
                     if (IsOrionResult(path) && File.Exists(path) && !orionOptions.ContainsKey(path))
                         orionOptions[path] = await OrionOptionsAsync(path, qValueThreshold, proteinQValueThreshold, project);
+                    else if (!IsOrionResult(path) && File.Exists(path) && !reportFilters.ContainsKey(path)
+                             && await ReportFiltersAsync(path, project) is { } filters)
+                        reportFilters[path] = filters;
+                }
+                // A report's key holds the protein filters its import recorded, so the index of a report read with other
+                // filters is read again; a report recorded with none keeps the key it always had.
                 string CurrentKey(string path) =>
-                    orionOptions.TryGetValue(path, out var options) ? ReportKey(path) + ":opts=" + options.ToJson() : ReportKey(path);
+                    orionOptions.TryGetValue(path, out var options) ? ReportKey(path) + ":opts=" + options.ToJson()
+                    : reportFilters.TryGetValue(path, out var filters) ? ReportKey(path) + ":opts=" + filters.ToJson()
+                    : ReportKey(path);
                 if (_peptideIndex != null && _peptideIndex.Generation == generation
                     && _peptideIndex.Key == string.Join("|", parquetPaths.Select(CurrentKey)) + thresholds)
                     return (_peptideIndex, false);
@@ -482,7 +492,8 @@ namespace SCPBrowser.Services
                                 ? options
                                 : await OrionOptionsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, project),
                             AddRow)
-                        : await ReadRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow));
+                        : await ReadRowsAsync(parquetPath, qValueThreshold, proteinQValueThreshold, AddRow,
+                            reportFilters.TryGetValue(parquetPath, out var filters) ? filters : null));
                     if (_afterReportRead != null)
                         await _afterReportRead();
                 }
@@ -499,6 +510,18 @@ namespace SCPBrowser.Services
 
         private static bool IsOrionResult(string path) =>
             string.Equals(Path.GetExtension(path), SearchResultFormat.OrionExtension, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The options of the project's DIA-NN import of <paramref name="path"/> when they record a protein filter that is on;
+        /// null otherwise (no project, no such import, or every filter off, as in every import made before the filters).
+        /// </summary>
+        private static async Task<ImportOptions?> ReportFiltersAsync(string path, string? project)
+        {
+            if (string.IsNullOrEmpty(project))
+                return null;
+            var options = await new ParquetDataService(project).StoredOptionsAsync(path, SearchEngines.DiaNn);
+            return ProteinFilterValues.From(options).IsOff ? null : options;
+        }
 
         private static async Task<ImportOptions> OrionOptionsAsync(string path, double qValueThreshold, double proteinQValueThreshold,
             string? project) =>
@@ -525,15 +548,18 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Calls <paramref name="onRow"/> with the run, protein group, peptide and precursor quantity of each row of the
         /// report, in file order, that passes the report reader's q-value test at the thresholds given and names a run, a
-        /// protein group and a peptide. Returns the report's key (<see cref="ReportKey(string, Stream)"/>) as read
-        /// through the same handle, which no one can write while the rows are read.
+        /// protein group and a peptide, leaving out the rows of the groups the protein filters of <paramref name="filters"/>
+        /// remove (as the report reader does). Returns the report's key (<see cref="ReportKey(string, Stream)"/>) as read
+        /// through the same handle, which no one can write while the rows are read, with the filters' options when given.
         /// </summary>
         private static async Task<string> ReadRowsAsync(string parquetPath, double qValueThreshold, double proteinQValueThreshold,
-            Action<string, string, string, double> onRow)
+            Action<string, string, string, double> onRow, ImportOptions? filters = null)
         {
+            var excluded = filters == null ? null
+                : await ParquetDataService.ExcludedGroupsAsync(parquetPath, ProteinFilterValues.From(filters), qValueThreshold, proteinQValueThreshold);
             using (Stream fileStream = File.OpenRead(parquetPath))
             {
-                string key = ReportKey(parquetPath, fileStream);
+                string key = ReportKey(parquetPath, fileStream) + (filters == null ? "" : ":opts=" + filters.ToJson());
                 await using (var parquetReader = await ParquetReader.CreateAsync(fileStream))
                 {
                     var dataFields = parquetReader.Schema.GetDataFields();
@@ -578,6 +604,8 @@ namespace SCPBrowser.Services
                                 var peptide = seqData.GetValue(row)?.ToString();
 
                                 if (string.IsNullOrEmpty(run) || string.IsNullOrEmpty(protein) || string.IsNullOrEmpty(peptide))
+                                    continue;
+                                if (excluded != null && excluded.Contains(protein))
                                     continue;
 
                                 double intensity = 0;

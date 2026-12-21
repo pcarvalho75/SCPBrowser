@@ -18,13 +18,13 @@ public sealed class OrionProteinFilterTests : IDisposable
 
     public void Dispose() => _scratch.Dispose();
 
-    private const string A = "P0A001", One = "P0A002", Split = "P0A003", Hidden = "P0A004", Px = "P0A005";
+    internal const string A = "P0A001", One = "P0A002", Split = "P0A003", Hidden = "P0A004", Px = "P0A005";
 
     // A: two peptides (DDDK's run q fails, so it never counts). ONE: one peptide. SPLIT: group q 0.02 in run 1 (the row counts
     // in the run, not toward the group) and 0.008 in run 2. HIDDEN: group q 0.02 and 0.03 in its runs (its cohort group q
     // passes, so the package lists its rows for the matrices), never in the protein table. PX: its
     // only row at group q 0.001 was added by Parallax; without it the group is at 0.02.
-    private static readonly Row[] Planted =
+    internal static readonly Row[] Planted =
     [
         new(Run1, "AAAK", 2, A, "GA", 0.001, 100f, 0.001, 0.001, 1000f),
         new(Run1, "BBBK", 2, A, "GA", 0.001, 200f, 0.001, 0.001, 1000f),

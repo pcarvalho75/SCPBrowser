@@ -22,19 +22,23 @@ namespace SCPBrowser.Services
         ];
 
         /// <summary>Reads <paramref name="path"/> on the thread pool; see <see cref="Read"/>.</summary>
-        public static Task<ProteomicsData> ReadAsync(string path, ImportOptions? options = null, CancellationToken cancellation = default) =>
-            Task.Run(() => Read(path, options, cancellation), cancellation);
+        public static Task<ProteomicsData> ReadAsync(string path, ImportOptions? options = null, CancellationToken cancellation = default,
+            bool keepFilter = false) =>
+            Task.Run(() => Read(path, options, cancellation, keepFilter), cancellation);
 
         /// <summary>
         /// Reads the runs of <paramref name="path"/> and their identifications. Every run the file lists is a run of the
         /// data, one with no identification included. A file the package refuses throws <see cref="InvalidDataException"/>
-        /// with the path in front of the package's message.
+        /// with the path in front of the package's message. With <paramref name="keepFilter"/> the data keeps the file's
+        /// protein groups as the protein filters record them (<see cref="ProteomicsData.ProteinFilter"/>).
         /// </summary>
-        public static ProteomicsData Read(string path, ImportOptions? options = null, CancellationToken cancellation = default)
+        public static ProteomicsData Read(string path, ImportOptions? options = null, CancellationToken cancellation = default,
+            bool keepFilter = false)
         {
             var gather = new Gathering();
-            var rows = ReadCountedRows(path, options, gather.Row, cancellation);
+            var rows = ReadCountedRows(path, options, gather.Row, cancellation, keepFilter);
             var data = gather.Data(rows.Runs);
+            data.ProteinFilter = rows.ProteinFilter;
             // What the protein values are, in Orion's own words; no label when the file cannot be described by one.
             data.IdentificationFilter = rows.IdentificationFilter;
             if (!string.IsNullOrWhiteSpace(rows.ProteinQuantityLabel))
@@ -65,18 +69,25 @@ namespace SCPBrowser.Services
         /// protein values are (OrnFile.ProteinQuantityLabel, null when one label cannot describe them).
         /// </summary>
         public sealed record CountedRows(IReadOnlyList<string> Runs, IReadOnlyDictionary<string, int>? AddedByParallax,
-            string? ProteinQuantityLabel, string IdentificationFilter);
+            string? ProteinQuantityLabel, string IdentificationFilter)
+        {
+            /// <summary>The file's protein groups as the protein filters record them, when the reading was asked to keep them.</summary>
+            public ProteinGroupFilter? ProteinFilter { get; init; }
+        }
 
         /// <summary>
         /// Calls <paramref name="onRow"/> with every row that counts in its run (<see cref="CountedRow"/>), in the file's
         /// order, one row group at a time, each group read with its own precursor amount column. The rows are those the
         /// package lists for the matrices (<see cref="OrnRowMode.Matrix"/>) whose run q passes the result's own limit; an
         /// identification Parallax added to its run is counted as such, and, when <paramref name="options"/> exclude those
-        /// (<see cref="ImportOptions.ExcludeParallaxAdded"/>), left out before anything else sees it. The one reading of an
-        /// Orion result's rows: the data (<see cref="Read"/>) and the protein coverage take the same rows.
+        /// (<see cref="ImportOptions.ExcludeParallaxAdded"/>), left out before anything else sees it. The protein filters the
+        /// options record come next (<see cref="ProteinGroupFilter"/>): every row of a protein group they remove is left
+        /// out, the rows that count in their run but never toward the group included. The one reading of an Orion result's
+        /// rows: the data (<see cref="Read"/>) and the protein coverage take the same rows. With
+        /// <paramref name="keepFilter"/> the groups' record is returned (<see cref="CountedRows.ProteinFilter"/>).
         /// </summary>
         public static CountedRows ReadCountedRows(string path, ImportOptions? options, Action<CountedRow> onRow,
-            CancellationToken cancellation = default)
+            CancellationToken cancellation = default, bool keepFilter = false)
         {
             using var orn = Open(path, cancellation);
             double limit = orn.IdentificationQ
@@ -88,6 +99,13 @@ namespace SCPBrowser.Services
             var added = present.Contains(OrnColumnCatalog.Provenance.Id) ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
 
             var pool = new Dictionary<string, string>(StringComparer.Ordinal);
+            // The protein filters: a first reading records each group from the rows that count in their runs; the groups the
+            // filters remove are then left out of the reading below. With every filter off none of this runs.
+            var filters = ProteinFilterValues.From(options);
+            ProteinGroupFilter? groups = keepFilter || !filters.IsOff
+                ? RecordGroups(orn, present, precursorLimit, proteinLimit, excludeAdded, pool, cancellation)
+                : null;
+            var excluded = groups?.ExcludedGroups(filters);
             string? currentRun = null;
             var precursorsWithAmount = new HashSet<string>(StringComparer.Ordinal);   // in the current run
             var groupsWithAmount = new HashSet<string>(StringComparer.Ordinal);       // in the current run
@@ -132,6 +150,9 @@ namespace SCPBrowser.Services
                             continue;
                     }
                     string group = Pooled(protein?.Text(i), pool);
+                    // A row of a protein group the filters remove adds nothing: no protein, peptide or amount.
+                    if (excluded != null && group.Length > 0 && excluded.Contains(group))
+                        continue;
                     bool groupCounts = group.Length > 0 && GroupCounts(runQ, groupQ == null ? null : Number(groupQ, i), proteinLimit);
                     double precursorAmount = PrecursorAmount(runQ, Number(amount, i), Number(state, i), precursorLimit);
                     // The first eligible amount of each precursor in a run; a later row of the same precursor adds none.
@@ -148,7 +169,56 @@ namespace SCPBrowser.Services
                 }
             }
             return new CountedRows(orn.Runs.Select(r => r.Name).ToList(), added, orn.ProteinQuantityLabel,
-                DescribeFilter(limit, precursorLimit, proteinLimit));
+                DescribeFilter(limit, precursorLimit, proteinLimit))
+            {
+                ProteinFilter = keepFilter ? groups : null,
+            };
+        }
+
+        /// <summary>
+        /// The protein groups of an Orion result as the protein filters see them (one population, the rows SCPBrowser lists):
+        /// every listed row whose run q passes, after the Parallax choice, under its own protein group with its cleaned
+        /// peptide and its group q, and whether it counts toward the group in its run (OrnMatrix.IncludesGroupRow).
+        /// </summary>
+        private static ProteinGroupFilter RecordGroups(OrnFile orn, HashSet<string> present, double precursorLimit, double proteinLimit,
+            bool excludeAdded, Dictionary<string, string> pool, CancellationToken cancellation)
+        {
+            bool hasGroupQ = present.Contains(OrnColumnCatalog.GroupQ.Id), hasPeptides = present.Contains(OrnColumnCatalog.CleanedPeptide.Id);
+            var groups = new ProteinGroupFilter(hasGroupQ ? OrnColumnCatalog.GroupQ.Id : null, hasPeptides);
+            foreach (var run in orn.Runs)
+                groups.AddRun(Pooled(run.Name, pool));
+            string[] columns = new[] { OrnColumnCatalog.Q.Id, OrnColumnCatalog.GroupQ.Id, OrnColumnCatalog.ProteinGroup.Id,
+                OrnColumnCatalog.CleanedPeptide.Id, OrnColumnCatalog.Provenance.Id }.Where(present.Contains).ToArray();
+            for (int index = 0; index < orn.RowGroupCount; index++)
+            {
+                var rowGroup = orn.ReadRowGroup(index, columns, OrnRowMode.Matrix, cancellation);
+                OrnLeafValues? Column(string id)
+                {
+                    int at = Array.IndexOf(columns, id);
+                    return at < 0 ? null : rowGroup.Columns[at].Flat;
+                }
+                var q = Column(OrnColumnCatalog.Q.Id);
+                var groupQ = Column(OrnColumnCatalog.GroupQ.Id);
+                var protein = Column(OrnColumnCatalog.ProteinGroup.Id);
+                var peptide = Column(OrnColumnCatalog.CleanedPeptide.Id);
+                var provenance = Column(OrnColumnCatalog.Provenance.Id);
+                string run = Pooled(rowGroup.Run, pool);
+                for (int i = 0; i < rowGroup.StoredRowOrdinals.Length; i++)
+                {
+                    double runQ = Number(q, i);
+                    if (!CountsInRun(runQ, precursorLimit))
+                        continue;
+                    if (excludeAdded && provenance != null && OrnProvenance.IsAddedByParallax(provenance.Text(i)))
+                        continue;
+                    string group = Pooled(protein?.Text(i), pool);
+                    if (group.Length == 0)
+                        continue;
+                    double rowGroupQ = groupQ == null ? double.NaN : Number(groupQ, i);
+                    groups.Record(run, group, hasPeptides ? Pooled(peptide!.Text(i), pool) : null, rowGroupQ,
+                        countsTowardGroup: GroupCounts(runQ, groupQ == null ? null : rowGroupQ, proteinLimit));
+                }
+            }
+            return groups;
         }
 
         /// <summary>

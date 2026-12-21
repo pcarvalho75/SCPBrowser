@@ -165,6 +165,13 @@ namespace SCPBrowser.Services
         /// <summary>The runs whose identifications added by Parallax were left out of every count (the import's choice).</summary>
         public HashSet<string> ParallaxExcludedRuns { get; set; } = new(StringComparer.Ordinal);
 
+        /// <summary>
+        /// The protein groups of the file as its reader recorded them for the protein filters, so the import dialog can count
+        /// what each filter value removes without reading the file again (<see cref="ParquetDataService.ReadImportPreviewAsync"/>).
+        /// Null for every other read, for data merged from several files and for a gene matrix.
+        /// </summary>
+        public ProteinGroupFilter? ProteinFilter { get; set; }
+
         /// <summary>Whether this data records which identifications Parallax added.</summary>
         public bool HasParallaxProvenance => ParallaxAddedPerFile.Count > 0;
 
@@ -779,12 +786,31 @@ namespace SCPBrowser.Services
         /// and gathered one after another in file order, so every insertion, every sum and every count happens in the
         /// order a row-by-row reading gives: the data is the same to the bit. An Orion result (.orn) is read through
         /// <see cref="OrionResultReader"/> instead, with the options its import recorded (<see cref="ReadOrionResultAsync"/>);
-        /// <paramref name="mapping"/> applies to a DIA-NN report only.
+        /// <paramref name="mapping"/> applies to a DIA-NN report only. A DIA-NN report is read with the protein filters its
+        /// import recorded (<see cref="StoredOptionsAsync"/>), none when this service has no project or the project no
+        /// DIA-NN import of that name.
         /// </summary>
         public Task<ProteomicsData> LoadParquetFileAsync(string filePath, ColumnMapping mapping) =>
             string.Equals(Path.GetExtension(filePath), SearchResultFormat.OrionExtension, StringComparison.OrdinalIgnoreCase)
                 ? ReadOrionResultAsync(filePath)
-                : Task.Run(() => ParquetReadLimit.ReportAsync(() => ReadParquetFileAsync(filePath, mapping)));
+                : Task.Run(async () =>
+                {
+                    var filters = ProteinFilterValues.From(await StoredOptionsAsync(filePath, SearchEngines.DiaNn));
+                    return await ParquetReadLimit.ReportAsync(() => ReadParquetFileAsync(filePath, mapping, filters, keepFilter: false));
+                });
+
+        /// <summary>
+        /// Reads a picked file for the import dialog, as the import will read it: an Orion result or a DIA-NN report (as
+        /// <paramref name="engine"/> says) with <paramref name="options"/>, the protein filters included, whatever this
+        /// service's project records. The data carries the file's protein groups as recorded for the filters
+        /// (<see cref="ProteomicsData.ProteinFilter"/>), so the dialog counts what other filter values would remove without
+        /// reading the file again.
+        /// </summary>
+        public Task<ProteomicsData> ReadImportPreviewAsync(string path, string engine, ImportOptions? options) =>
+            engine == SearchEngines.Orion
+                ? OrionResultReader.ReadAsync(path, options)
+                : Task.Run(() => ParquetReadLimit.ReportAsync(() =>
+                    ReadParquetFileAsync(path, ColumnMapping.CreateDiannDefault(), ProteinFilterValues.From(options), keepFilter: true)));
 
         /// <summary>
         /// An Orion result read as its import read it: with the options the project's record of that file holds (the
@@ -798,13 +824,20 @@ namespace SCPBrowser.Services
         /// The options the project's Orion import of <paramref name="path"/> recorded, found by the file's name (unique in a
         /// project); null when this service has no project or the project has no Orion import of that name.
         /// </summary>
-        public async Task<ImportOptions?> StoredOrionOptionsAsync(string path)
+        public Task<ImportOptions?> StoredOrionOptionsAsync(string path) => StoredOptionsAsync(path, SearchEngines.Orion);
+
+        /// <summary>
+        /// The options the project's import of <paramref name="path"/> by <paramref name="engine"/> recorded, found by the
+        /// file's name (unique in a project); null when this service has no project, the project has no such import, or the
+        /// import recorded none (every DIA-NN import made before the protein filters).
+        /// </summary>
+        public async Task<ImportOptions?> StoredOptionsAsync(string path, string engine)
         {
             if (string.IsNullOrEmpty(DatabasePath) || !File.Exists(DatabasePath))
                 return null;
             string name = Path.GetFileName(path);
             var record = (await GetImportRecordsAsync()).LastOrDefault(r =>
-                r.Engine == SearchEngines.Orion && string.Equals(r.FileName, name, StringComparison.OrdinalIgnoreCase));
+                r.Engine == engine && string.Equals(r.FileName, name, StringComparison.OrdinalIgnoreCase));
             return ImportOptions.FromJson(record?.ImportOptionsJson);
         }
 
@@ -852,7 +885,125 @@ namespace SCPBrowser.Services
             };
         }
 
-        private async Task<ProteomicsData> ReadParquetFileAsync(string filePath, ColumnMapping mapping)
+        /// <summary>
+        /// The protein groups of a report as the filters see them: every row that passes the per-row q-value cuts and names
+        /// a run and a protein group, with its sequence and its protein-group q-value from <paramref name="groupQColumn"/>
+        /// (none when null); every run of the report is registered, a run with no passing row too. The row groups are
+        /// decoded at the same time, each through its own reader, under the shared read limit. <paramref name="columnNames"/>
+        /// are the run, protein, peptide, Q.Value, PG.Q.Value and group q-value columns (null for one not read).
+        /// </summary>
+        private static async Task<ProteinGroupFilter> RecordProteinGroupsAsync(string filePath, int groupCount, string[] columnNames,
+            string groupQColumn, double qThreshold, double pgQThreshold, StringPool pool)
+        {
+            var groups = new ProteinGroupFilter(groupQColumn, hasPeptideLists: true);
+            int window = Math.Max(2, Environment.ProcessorCount);
+            var decoding = new Task<GroupRecordColumns>[groupCount];
+            int started = 0;
+            void StartNext()
+            {
+                int index = started++;
+                decoding[index] = Task.Run(() => ParquetReadLimit.RowGroupAsync(
+                    () => DecodeGroupRecordColumnsAsync(filePath, index, columnNames, qThreshold, pgQThreshold, pool)));
+            }
+            while (started < Math.Min(groupCount, window))
+                StartNext();
+            try
+            {
+                for (int i = 0; i < groupCount; i++)
+                {
+                    var decoded = await decoding[i];
+                    decoding[i] = null;
+                    if (started < groupCount)
+                        StartNext();
+                    for (int row = 0; row < decoded.Runs.Length; row++)
+                    {
+                        string run = decoded.Runs[row];
+                        if (string.IsNullOrEmpty(run))
+                            continue;
+                        if ((decoded.QPass == null || decoded.QPass[row]) && (decoded.PgQPass == null || decoded.PgQPass[row]))
+                            groups.Record(run, decoded.Proteins[row], decoded.Peptides[row], decoded.GroupQ == null ? double.NaN : decoded.GroupQ[row]);
+                        else
+                            groups.AddRun(run);
+                    }
+                }
+            }
+            finally
+            {
+                // Groups still decoding when the recording stopped early: their failures are observed here.
+                foreach (var pending in decoding)
+                    pending?.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            }
+            return groups;
+        }
+
+        // The columns of one row group the protein filters' recording reads.
+        private sealed record GroupRecordColumns(string[] Runs, string[] Proteins, string[] Peptides, bool[] QPass, bool[] PgQPass,
+            double[] GroupQ);
+
+        // Row group index of the recording, decoded through a reader of its own, as DecodeRowGroupAsync does for the reading.
+        private static async Task<GroupRecordColumns> DecodeGroupRecordColumnsAsync(string filePath, int index, string[] columnNames,
+            double qThreshold, double pgQThreshold, StringPool pool)
+        {
+            using Stream stream = File.OpenRead(filePath);
+            await using var reader = await ParquetReader.CreateAsync(stream);
+            var fields = reader.Schema.GetDataFields();
+            using var group = reader.OpenRowGroupReader(index);
+            async Task<Array> Read(string name) =>
+                name == null ? null : await ParquetColumnReader.ReadAsync(group, fields.First(f => f.Name.Equals(name, StringComparison.Ordinal)), pool);
+            var runs = AsStrings(await Read(columnNames[0]));
+            var proteins = AsStrings(await Read(columnNames[1]));
+            var peptides = AsStrings(await Read(columnNames[2]));
+            var q = await Read(columnNames[3]);
+            var pgQ = await Read(columnNames[4]);
+            var groupQ = await Read(columnNames[5]);
+            return new GroupRecordColumns(runs, proteins, peptides,
+                q != null ? PassFlags(q, qThreshold) : null,
+                pgQ != null ? PassFlags(pgQ, pgQThreshold) : null,
+                groupQ != null ? Numbers(groupQ) : null);
+        }
+
+        /// <summary>
+        /// A numeric column as doubles: floats widened exactly (as the per-row cuts compare them), text read invariantly,
+        /// and a null or unreadable value NaN.
+        /// </summary>
+        private static double[] Numbers(Array column)
+        {
+            var values = new double[column.Length];
+            switch (column)
+            {
+                case float[] f:
+                    for (int i = 0; i < f.Length; i++) values[i] = f[i];
+                    break;
+                case double[] d:
+                    d.CopyTo(values, 0);
+                    break;
+                default:
+                    for (int i = 0; i < values.Length; i++)
+                    {
+                        object value = column.GetValue(i);
+                        try
+                        {
+                            values[i] = value == null ? double.NaN : Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                        }
+                        catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
+                        {
+                            values[i] = double.NaN;
+                        }
+                    }
+                    break;
+            }
+            return values;
+        }
+
+        /// <summary>
+        /// Reads a DIA-NN report with <paramref name="filters"/>: the rows the per-row q-value cuts keep give each protein
+        /// group's record (<see cref="ProteinGroupFilter"/>, the peptides being the mapping's sequence column, the report's
+        /// stripped sequence), and every row of a group the filters remove is left out, so it adds no protein, peptide or
+        /// signal to any count. With every filter off, and no record asked for (<paramref name="keepFilter"/>), the report is
+        /// read as before the filters.
+        /// </summary>
+        private async Task<ProteomicsData> ReadParquetFileAsync(string filePath, ColumnMapping mapping, ProteinFilterValues filters,
+            bool keepFilter)
         {
             _beforeReadForTest?.Invoke();
             if (!File.Exists(filePath))
@@ -927,6 +1078,20 @@ namespace SCPBrowser.Services
                         pgQValueField != null && ProteinQValueThreshold > 0 ? pgQValueField.Name : null,
                     ];
                     double qThreshold = QValueThreshold, pgQThreshold = ProteinQValueThreshold;
+
+                    // The protein filters: a first reading of the rows the cuts keep records each group; the groups the
+                    // filters remove are then left out of the reading below. With every filter off none of this runs.
+                    IReadOnlySet<string> excluded = null;
+                    if (keepFilter || !filters.IsOff)
+                    {
+                        string groupQColumn = ProteinGroupFilter.FindDiannQColumn(dataFields.Select(f => f.Name));
+                        var groups = await RecordProteinGroupsAsync(filePath, parquetReader.RowGroupCount,
+                            [columnNames[0], columnNames[1], columnNames[2], columnNames[5], columnNames[6], groupQColumn],
+                            groupQColumn, qThreshold, pgQThreshold, stringPool);
+                        excluded = groups.ExcludedGroups(filters);
+                        if (keepFilter)
+                            data.ProteinFilter = groups;
+                    }
 
                     // Row groups are decoded ahead, as many at a time as there are processors, and gathered strictly in
                     // order below; a decoded group waits for its turn, so at most a window of them is held at once. Every
@@ -1008,6 +1173,9 @@ namespace SCPBrowser.Services
                                     continue;
 
                                 var protein = proteinData[row];
+                                // A row of a protein group the filters remove adds nothing: no protein, peptide or signal.
+                                if (excluded != null && !string.IsNullOrEmpty(protein) && excluded.Contains(protein))
+                                    continue;
                                 var peptide = peptideData[row];
                                 var genes = genesStrings?[row];
 
@@ -1267,7 +1435,9 @@ namespace SCPBrowser.Services
             if (importInfo.Engine != SearchEngines.Orion)
             {
                 progress?.Report("Loading parquet file...");
-                return await LoadParquetFileAsync(path, ColumnMapping.CreateDiannDefault());
+                var filters = ProteinFilterValues.From(ImportOptions.FromJson(importInfo.ImportOptionsJson));
+                return await ParquetReadLimit.ReportAsync(() =>
+                    ReadParquetFileAsync(path, ColumnMapping.CreateDiannDefault(), filters, keepFilter: false));
             }
             progress?.Report("Reading the Orion result...");
             var description = await Task.Run(() => OrionResultReader.Describe(path));

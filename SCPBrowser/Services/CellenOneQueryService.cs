@@ -104,12 +104,6 @@ namespace SCPBrowser.Services
                 r => (r.GetString(0), r.IsDBNull(1) ? double.NaN : r.GetDouble(1)),
                 cmd => cmd.Parameters.AddWithValue("@c", cellId));
 
-        /// <summary>Clears the image-analysis doublet flags (blob_count) for a whole run, so a reanalysis starts from a clean slate. Instrument n_objects and manual review decisions are left untouched.</summary>
-        public Task ResetDoubletFlagsAsync(int cellenOneRunId)
-            => ExecuteNonQueryAsync(
-                "UPDATE isolated_cells SET blob_count = NULL WHERE cellenone_run_id = @r",
-                cmd => cmd.Parameters.AddWithValue("@r", cellenOneRunId));
-
         /// <summary>Persists a cell's QC review disposition (null = unreviewed / "flag" / "keep" / "discard") and an optional note. Non-destructive — records the decision only.</summary>
         public Task SetReviewStatusAsync(int cellId, string? status, string? note)
         {

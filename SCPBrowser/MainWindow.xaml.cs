@@ -1633,11 +1633,11 @@ namespace SCPBrowser
                 LoadingOverlay.Hide();
             }
 
-            // The files of the run that were not read, one line each (the first 20).
+            // The files of the run that were not read and the image checks that were not made, one line each (the first 20).
             var warnings = importer.Warnings;
             if (warnings.Count > 0)
                 MessageBox.Show(
-                    "Some files of the cellenONE run were not imported:\n\n" + string.Join("\n", warnings.Take(20))
+                    "The cellenONE run was imported, but not all of it:\n\n" + string.Join("\n", warnings.Take(20))
                     + (warnings.Count > 20 ? $"\n... and {warnings.Count - 20} more." : string.Empty),
                     "cellenONE import", MessageBoxButton.OK, MessageBoxImage.Warning);
             return runId;

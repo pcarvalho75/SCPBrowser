@@ -31,15 +31,15 @@ namespace SCPBrowser.Services
         public CellPhenotypeService(string projectDbPath) : base(projectDbPath) { }
 
         /// <summary>
-        /// Computes and stores phenotype features for every cell in a run. Returns the number of cells profiled. Given
-        /// <paramref name="inputs"/> (the run's images, read once for this and the doublet detector), it reads nothing
-        /// else; without them it reads the run itself.
+        /// Computes and stores phenotype features for every cell in a run. Returns the number of cells profiled, or null when
+        /// the run has no background image, so nothing can be profiled. Given <paramref name="inputs"/> (the run's images,
+        /// read once for this and the doublet detector), it reads nothing else; without them it reads the run itself.
         /// </summary>
-        public async Task<int> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
+        public async Task<int?> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
             CellImageRunInputs? inputs = null)
         {
             inputs ??= await CellImageRunInputs.LoadAsync(_projectDbPath, cellenOneRunId, ct);
-            if (inputs == null) return 0;
+            if (inputs == null) return null;
             var (bg, bw, bh) = inputs.Background;
 
             // Isolation ROI (same as the doublet detector): restrict segmentation to objects co-isolated within the

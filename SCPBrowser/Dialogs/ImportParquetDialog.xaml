@@ -775,6 +775,8 @@
                             <TextBlock x:Name="ProteinFilterUnionCount" FontWeight="SemiBold"/>
                             <TextBlock x:Name="ProteinFilterRunCount"/>
                         </StackPanel>
+                        <controls:ProteinFilterHistogram x:Name="PeptideFilterHistogram"
+                                                         Height="180" Margin="0,8,0,0" Visibility="Collapsed"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

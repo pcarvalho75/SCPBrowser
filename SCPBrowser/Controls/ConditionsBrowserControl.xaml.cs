@@ -303,8 +303,8 @@ namespace SCPBrowser
 
                 // What deleting the condition takes out of the project's distinct proteins, from the data as loaded (the
                 // database's per-run rows can predate the FDR filter). Distinct counts, never sums: the tile once showed
-                // protein-quant rows, one per protein per run (95,988 for 2,744 proteins in condition_1 of
-                // RealProject); that row count stays in the delete dialog.
+                // protein-quant rows, one per protein per run (95,988 for 2,744 proteins in one condition of
+                // a large project); that row count stays in the delete dialog.
                 ConditionProteinOverlap? overlap = null;
                 var overlapTask = GetOverlapTask();
                 var overlapData = _overlapData;   // the data that task counts (genes for the protein lists)
@@ -1109,7 +1109,7 @@ namespace SCPBrowser
 
         /// <summary>
         /// Leaves out the blanks with far more protein groups than the others: above the median plus 3 robust standard
-        /// deviations (1.4826 x MAD) and above 1.5 times the median. On a collaborator's project this picks the three blanks at
+        /// deviations (1.4826 x MAD) and above 1.5 times the median. On a real project this picks the three blanks at
         /// 466 to 667 protein groups against a median of 166.
         /// </summary>
         private void SuggestOutliersButton_Click(object sender, RoutedEventArgs e)

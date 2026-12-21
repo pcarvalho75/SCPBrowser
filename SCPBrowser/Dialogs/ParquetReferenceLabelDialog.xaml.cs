@@ -21,11 +21,13 @@ namespace SCPBrowser
         public string RunName { get; set; }
         public int ProteinCount { get; set; }
 
+        /// <summary>The run's cell type, without spaces around it: "Neuron " typed in the grid is the type "Neuron".</summary>
         public string CellTypeLabel
         {
             get => _cellTypeLabel;
             set
             {
+                value = value?.Trim() ?? "";
                 if (_cellTypeLabel != value)
                 {
                     _cellTypeLabel = value;
@@ -94,11 +96,22 @@ namespace SCPBrowser
             CellTypeLabels = new ObservableCollection<string>();
 
             Loading = LoadParquetAsync(parquetFilePath);
+            // The failure of the read is shown by the read itself; nobody has to wait for it to have it observed.
+            Loading.ContinueWith(read => _ = read.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        }
+
+        private bool _closed;
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _closed = true;
+            base.OnClosed(e);
         }
 
         /// <summary>
         /// The read of the report the dialog starts when it is built (a constructor cannot wait for it); it ends once the
-        /// runs are listed, or the failure is shown and the dialog closed.
+        /// runs are listed, or the failure is shown and the dialog closed. A read the dialog was closed during ends without
+        /// either.
         /// </summary>
         public Task Loading { get; }
 
@@ -114,7 +127,12 @@ namespace SCPBrowser
                 var format = await System.Threading.Tasks.Task.Run(() => SearchResultFormat.Detect(filePath));
                 if (format.Refusal != null)
                     throw new System.IO.InvalidDataException(format.Refusal);
-                LoadedData = await parquetService.LoadParquetFileAsync(filePath, mapping);
+                if (_closed)
+                    return;
+                var data = await parquetService.LoadParquetFileAsync(filePath, mapping);
+                if (_closed)
+                    return;
+                LoadedData = data;
 
                 FileInfoText.Text = $"{System.IO.Path.GetFileName(filePath)}  —  " +
                                     $"{LoadedData.RawFileNames.Count} runs, " +
@@ -135,12 +153,18 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                if (_closed)
+                    return;
                 MessageBox.Show(
                     $"Error loading parquet file:\n\n{ex.Message}",
                     "Load Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
-                Close();
+                // A window closed before it is shown cannot be shown: a read that fails that early closes it as it opens.
+                if (IsLoaded)
+                    Close();
+                else
+                    Loaded += (_, _) => Close();
                 throw;
             }
         }
@@ -347,7 +371,12 @@ namespace SCPBrowser
 
         private void Build_Click(object sender, RoutedEventArgs e)
         {
-            // Final validation
+            // A label still being edited is taken first, and the labels are checked as they are now: the check after an edit
+            // runs a little later, so the button can still be on for a label just cleared.
+            RunsDataGrid.CommitEdit(DataGridEditingUnit.Row, exitEditingMode: true);
+            ValidateBuildButton();
+            if (!BuildButton.IsEnabled)
+                return;
             RunCellTypeMap = AllRuns.ToDictionary(r => r.RunName, r => r.CellTypeLabel);
             BuildSuccessful = true;
             DialogResult = true;

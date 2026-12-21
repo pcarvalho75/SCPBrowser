@@ -73,7 +73,7 @@ public class MachineTextTests
         var quantities = new Dictionary<string, double>();
 
         await InCultureAsync("de-DE", () => (Task)read.Invoke(null, [path, 1.0, 1.0,
-            new Action<string, string, string, double>((run, protein, peptide, quantity) => quantities[protein] = quantity)])!);
+            new Action<string, string, string, double>((run, protein, peptide, quantity) => quantities[protein] = quantity), null])!);
 
         Assert.Equal(1.5, quantities["P1"]);
         Assert.Equal(1500.25, quantities["P2"]);

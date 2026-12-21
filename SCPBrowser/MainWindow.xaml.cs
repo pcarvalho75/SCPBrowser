@@ -2729,7 +2729,7 @@ namespace SCPBrowser
             IsLoadingProjectData = true;
             // Held for the whole load: steps inside it (the saved protein-cutoff filter fires from its debounce
             // timer mid-load) show and hide the screen for their own work, and a hide uncovered the window for most
-            // of the load (RealProject: from 3.7 s to 16.9 s of an 18.6 s open).
+            // of the load (one large project: from 3.7 s to 16.9 s of an 18.6 s open).
             LoadingOverlay.BeginHold();
             // A load, or a rebuild of the analyses from the loaded data, with everything its DataLoaded starts.
             using var perf = PerfLog.Stage("load");

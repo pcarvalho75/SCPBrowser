@@ -372,7 +372,7 @@ namespace SCPBrowser.Services
             }
 
             // A plate needs a minimum of its own selected blanks: with one blank, "found in X% of the blanks" means
-            // "found in that blank", so a single blank would remove everything it holds (on a collaborator's iPSC plate, all
+            // "found in that blank", so a single blank would remove everything it holds (on one real plate, all
             // 166 of its proteins, 60 of which no clean blank of the other plate has). Below the minimum the plate
             // uses all the selected blanks, as a plate with none does.
             int minBlanks = Math.Max(1, settings.MinBlanksPerScope);

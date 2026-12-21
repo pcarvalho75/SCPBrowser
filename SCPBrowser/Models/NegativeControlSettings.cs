@@ -50,7 +50,7 @@ namespace SCPBrowser.Models
 
         /// <summary>
         /// How many times its blank level a cell measurement must reach to be kept under the intensity rule. 2 reads as
-        /// "at most half of the signal can be the blank's"; on a collaborator's biopsies every k from 1 to 3 draws nearly the
+        /// "at most half of the signal can be the blank's"; on real biopsies every k from 1 to 3 draws nearly the
         /// same line, because their background proteins sit at about the blank level while lysates sit 16x above it.
         /// </summary>
         public double IntensityFactor { get; set; } = 2;
@@ -58,7 +58,7 @@ namespace SCPBrowser.Models
         /// <summary>
         /// With both rules on, remove a measurement only when both apply: the protein is frequent in the blanks AND the
         /// measurement is below <see cref="IntensityFactor"/> times its blank level. A run with clearly more of a blank
-        /// protein than any blank keeps it (a collaborator's cell lysates, 16x above the blanks). Off: either rule removes it.
+        /// protein than any blank keeps it (cell lysates measured 16x above the blanks). Off: either rule removes it.
         /// </summary>
         public bool RequireBothRules { get; set; }
 

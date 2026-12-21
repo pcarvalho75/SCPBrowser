@@ -34,7 +34,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.12" />
     <!-- Parquet.Net 6: columns are read through Services/ParquetColumnReader, which returns the 5.x array shapes.
          The 5.4 -> 6.1 upgrade was checked by a byte-for-byte comparison of everything the loader produces on
-         RealProject; any later major version needs the same check, because every downstream number comes through
+         a large real project; any later major version needs the same check, because every downstream number comes through
          this path. -->
     <PackageReference Include="Parquet.Net" Version="6.1.0" />
     <PackageReference Include="OrionMS.OrnReader" Version="3.3.0" />

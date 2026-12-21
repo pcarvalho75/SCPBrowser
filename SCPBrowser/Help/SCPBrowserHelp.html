@@ -24,7 +24,7 @@
   body{margin:0;background:var(--bg);color:var(--fg);
        font:15px/1.65 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
   /* Keep a jumped-to heading clear of the top edge instead of flush against it. */
-  h2[id]{scroll-margin-top:18px}
+  h2[id],h3[id]{scroll-margin-top:18px}
   nav a.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
   .layout{display:flex;min-height:100vh;align-items:flex-start}
   nav{position:sticky;top:0;flex:0 0 268px;height:100vh;overflow-y:auto;
@@ -80,6 +80,7 @@
   <a href="#plates">Plates &amp; cellenONE</a>
   <a href="#doublets">Image-based doublet QC</a>
   <a href="#msdata">Importing MS data</a>
+  <a href="#protein-filters">Protein filters</a>
   <a href="#reconcile">Reconciling cells ↔ runs</a>
 
   <h2>Analysis</h2>
@@ -106,6 +107,8 @@
 <p class="lede">An integrated desktop environment for single-cell proteomics: from data import and
 cell-isolation imaging through quality control, cell-type classification and enrichment analysis, to
 annotated export.</p>
+<p><b>What's New</b> <a href="#protein-filters">Protein filters</a> now apply during import, with live counts
+and histograms you can save as PNGs.</p>
 
 <!-- ───────────────────────────── OVERVIEW ───────────────────────────── -->
 <h2 id="overview">What SCPBrowser does</h2>
@@ -278,7 +281,7 @@ result is read through Orion's own reader.</p>
 </table>
 
 <h3>DIA-NN reports</h3>
-<p>A DIA-NN <code>report.parquet</code> imports as before; the strip reads <b>DIA-NN report</b>.</p>
+<p>The strip for a DIA-NN <code>report.parquet</code> reads <b>DIA-NN report</b>.</p>
 
 <table>
   <tr><th>Quantity used</th><td><code>Precursor.Quantity</code>: the same column throughout the app, for the
@@ -288,6 +291,41 @@ result is read through Orion's own reader.</p>
       and <code>PG.Q.Value</code> where those columns exist. An identification carrying no q-value is
       rejected rather than admitted.</td></tr>
 </table>
+
+<h3 id="protein-filters">Protein filters</h3>
+<p>In <b>Import Search Results</b>, open <b>Protein filters</b> beside <b>Detected Runs</b> before importing an
+Orion or DIA-NN result. The filters apply to the views and exports that use that import. SCPBrowser saves
+the settings with each import. Earlier imports keep their existing settings and results.</p>
+
+<table>
+  <tr><th>Setting</th><th>What it does</th></tr>
+  <tr><th>Protein q-value</th><td>Keeps a protein group if its lowest protein-group q-value across the input's
+      runs is at or below the cutoff. Groups with no recorded protein-group q-value are kept by this filter.
+      The default is 0.01. Choose a cutoff from 0.001 to 1. The arrows change it by 0.01.
+      Enter -1 to turn off the q-value filter.</td></tr>
+  <tr><th>Minimum peptides</th><td>Keeps groups supported by at least this many distinct stripped peptide
+      sequences across the input's runs. Charge states and modifications of the same sequence count once.
+      The default is 1, which turns off the peptide minimum. Choose a whole number from 1 to 50.
+      If the input has no peptide lists, the peptide minimum is skipped.</td></tr>
+  <tr><th>Minimum co-eluting fragments per identification</th><td>For Orion, keeps identifications with at
+      least this many measured co-eluting fragments. Rows with no measured fragment evidence pass the filter.
+      The default is 3. Enter 0 to turn off the fragment filter. Choose a whole number from 0 to 30.</td></tr>
+</table>
+
+<p>Orion's <code>evidence_fragments</code> counts up to 16 library fragments with a measured area above 0 over
+the extracted elution window and a positive correlation with the smoothed elution profile within the peak's
+half-height bounds. Rows retained from Parallax carry their first-pass value. The fragment minimum runs before
+the two group filters, so only surviving identifications contribute to the peptide counts and the group q-values.
+Identification q-values stay as reported. The reported identification FDR is a nominal bound for the retained
+list. Kept protein groups retain Orion's original quantities.</p>
+
+<p>DIA-NN reports a correlation score in Evidence. The fragment minimum needs a measured fragment count, so
+the control reads <b>Orion files only</b> for DIA-NN. An Orion file without counts shows
+<b>No co-eluting fragment counts in this input.</b></p>
+
+<p>The counts update as you adjust the settings. Individual removal counts can overlap. The combined total
+shows how many groups are removed, and the run count shows how many runs the filters push below the project
+minimum. Use <b>Save PNG</b> on a histogram to export it at 300 DPI.</p>
 
 <h3>Excel gene matrix</h3>
 <p><span class="path">Import ▸ Excel Gene Matrix…</span> for a gene- or protein-group matrix. Cell type is
@@ -843,7 +881,7 @@ omitted.</div>
   <tr><th>Utils</th><td>GO Database… · Settings · Cell Plate Viewer… · Reconcile Cells ↔ Runs… ·
       Evaluate Classifier… · Classification Confidence Map… · Project Browser ·
       Export to PatternLab (PLP)… · Export Analysis Report… · Clear Cell Type Classifications</td></tr>
-  <tr><th>Help</th><td>User Guide (<code>F1</code>) · Get Orion / Open Orion · About</td></tr>
+  <tr><th>Help</th><td>User Guide (<code>F1</code>, including <a href="#protein-filters">Protein filters</a>) · Get Orion / Open Orion · About</td></tr>
 </table>
 
 <!-- ───────────────────────────── TROUBLESHOOTING ───────────────────────────── -->

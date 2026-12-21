@@ -293,11 +293,20 @@ namespace SCPBrowser.Controls
 
         private async void GatingChart_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            var pts = _cells.Where(c => _xGet(c).HasValue && _yGet(c).HasValue).ToList();
-            if (pts.Count == 0) return;
+            if (CellNearest(e) is IsolatedCell cell) await SelectCellAsync(cell);
+        }
 
-            var p = e.GetPosition(GatingChart);
-            Coordinates coords = GatingChart.Plot.GetCoordinates(new Pixel((float)p.X, (float)p.Y));
+        /// <summary>
+        /// The cell of the scatter nearest to the mouse, or null when it draws none. The plot is drawn in device pixels
+        /// and WPF gives the mouse position in units of 1/96 inch, which are the same only at a display scale of 100%:
+        /// the chart's own conversion is used.
+        /// </summary>
+        private IsolatedCell? CellNearest(MouseEventArgs e)
+        {
+            var pts = _cells.Where(c => _xGet(c).HasValue && _yGet(c).HasValue).ToList();
+            if (pts.Count == 0) return null;
+
+            Coordinates coords = GatingChart.Plot.GetCoordinates(GatingChart.GetPlotPixelPosition(e));
 
             double xr = Math.Max(1e-9, pts.Max(c => _xGet(c)!.Value) - pts.Min(c => _xGet(c)!.Value));
             double yr = Math.Max(1e-9, pts.Max(c => _yGet(c)!.Value) - pts.Min(c => _yGet(c)!.Value));
@@ -311,7 +320,7 @@ namespace SCPBrowser.Controls
                 double d = dx * dx + dy * dy;
                 if (d < bestDist) { bestDist = d; best = c; }
             }
-            if (best != null) await SelectCellAsync(best);
+            return best;
         }
 
         /// <summary>Selects <paramref name="cell"/> and shows its details; the task ends once its images are shown.</summary>

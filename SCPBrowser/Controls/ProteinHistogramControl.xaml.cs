@@ -120,17 +120,23 @@ namespace SCPBrowser.Controls
             return ScottPlot.Color.FromHex("#2563eb");
         }
 
-        private void ProteinChart_MouseMove(object sender, MouseEventArgs e)
+        /// <summary>
+        /// The bar the mouse is on, or null. The plot is drawn in device pixels and WPF gives the mouse position in units
+        /// of 1/96 inch, which are the same only at a display scale of 100%: the chart's own conversion is used.
+        /// </summary>
+        private int? BarUnder(MouseEventArgs e)
         {
             if (_barPositions == null || _barLabels == null || _barValues == null)
-                return;
+                return null;
 
-            var pos = e.GetPosition(ProteinChart);
-            Pixel pixel = new Pixel((float)pos.X, (float)pos.Y);
-            Coordinates coords = ProteinChart.Plot.GetCoordinates(pixel);
-
+            Coordinates coords = ProteinChart.Plot.GetCoordinates(ProteinChart.GetPlotPixelPosition(e));
             int barIndex = (int)Math.Round(coords.X);
-            if (barIndex >= 0 && barIndex < _barLabels.Length && coords.Y >= 0)
+            return barIndex >= 0 && barIndex < _barLabels.Length && coords.Y >= 0 ? barIndex : null;
+        }
+
+        private void ProteinChart_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (BarUnder(e) is int barIndex)
             {
                 _barToolTip.Content = DescribeBar(barIndex);
                 _barToolTip.IsOpen = true;
@@ -188,15 +194,7 @@ namespace SCPBrowser.Controls
 
         private void ProteinChart_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
-            if (_barPositions == null || _barLabels == null || _barValues == null)
-                return;
-
-            var pos = e.GetPosition(ProteinChart);
-            Pixel pixel = new Pixel((float)pos.X, (float)pos.Y);
-            Coordinates coords = ProteinChart.Plot.GetCoordinates(pixel);
-
-            int barIndex = (int)Math.Round(coords.X);
-            if (barIndex < 0 || barIndex >= _barLabels.Length || coords.Y < 0)
+            if (BarUnder(e) is not int barIndex)
                 return;
 
             string rawFileName = _barLabels[barIndex];

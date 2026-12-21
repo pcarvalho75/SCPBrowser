@@ -808,7 +808,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public Task<ProteomicsData> ReadImportPreviewAsync(string path, string engine, ImportOptions? options) =>
             engine == SearchEngines.Orion
-                ? OrionResultReader.ReadAsync(path, options)
+                ? OrionResultReader.ReadAsync(path, options, keepFilter: true)
                 : Task.Run(() => ParquetReadLimit.ReportAsync(() =>
                     ReadParquetFileAsync(path, ColumnMapping.CreateDiannDefault(), ProteinFilterValues.From(options), keepFilter: true)));
 

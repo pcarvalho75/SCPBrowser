@@ -251,4 +251,27 @@ public sealed class ProteinGroupFilterTests
         Assert.Equal(new Dictionary<string, int> { ["CELL_1"] = 1, ["CELL_2"] = 0 }, summary.ProteinsPerRun);
         Assert.Equal(["CELL_2"], summary.RunsBelowMinimum);
     }
+    [Fact]
+    public void RowsThatCountInTheirRunButNotTowardTheirGroupFeedItsRecordAndOnlyProteinTableGroupsAreCounted()
+    {
+        var filter = new ProteinGroupFilter("group_q", hasPeptideLists: true);
+        filter.Record("CELL_1", "TABLE", "T1", 0.002);
+        filter.Record("CELL_1", "SPLIT", "S1", 0.02, countsTowardGroup: false);   // counts in CELL_1, not toward SPLIT
+        filter.Record("CELL_2", "SPLIT", "S2", 0.008);
+        filter.Record("CELL_1", "HIDDEN", "H1", 0.02, countsTowardGroup: false);   // never in the protein table
+        filter.Record("CELL_2", "HIDDEN", "H2", 0.03, countsTowardGroup: false);
+
+        Assert.Equal(2, filter.TotalGroups);
+        Assert.Equal(["HIDDEN"], filter.ExcludedGroups(Values(0.01))!);   // its rows go, though it is no table group
+        var atOne = filter.Summarize(Values(0.01), runMinimum: 0);
+        Assert.Equal((2, 2, 0, 0, 2, 2), (atOne.TotalGroups, atOne.KeptGroups, atOne.RemovedByQ, atOne.RemovedAcrossAll,
+            atOne.PrecursorsRemovedByQ, atOne.PrecursorsRemoved));
+        Assert.Equal(new Dictionary<string, int> { ["CELL_1"] = 1, ["CELL_2"] = 1 }, atOne.ProteinsPerRun);   // SPLIT is in CELL_2's table only
+
+        var tight = filter.Summarize(Values(0.005), 0);   // SPLIT's lowest is 0.008, from the row that counts toward it
+        Assert.Equal((1, 1, 4), (tight.KeptGroups, tight.RemovedByQ, tight.PrecursorsRemovedByQ));
+        var peptides = filter.Summarize(Values(-1, peptides: 2), 0);   // SPLIT has S1 (the row not toward it) and S2; TABLE one
+        Assert.Equal((1, 1, 1, 0), (peptides.KeptGroups, peptides.RemovedByPeptides, peptides.PrecursorsRemoved, peptides.PrecursorsRemovedByQ));
+        Assert.Equal(["TABLE"], filter.ExcludedGroups(Values(-1, peptides: 2))!);
+    }
 }

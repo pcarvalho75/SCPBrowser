@@ -212,7 +212,7 @@ public class TextEscapeTests
     {
         var wrap = typeof(ExportPLPControl).GetMethod("WrapReportInHtml", BindingFlags.Static | BindingFlags.NonPublic)!;
 
-        string page = (string)wrap.Invoke(null, [Markup])!;
+        string page = (string)wrap.Invoke(null, [Markup, Array.Empty<string>()])!;
 
         Assert.Contains(TextEscape.Markup(Markup), page);
         Assert.DoesNotContain(Markup, page);

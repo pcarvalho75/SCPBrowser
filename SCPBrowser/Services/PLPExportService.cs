@@ -330,16 +330,15 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// The notes PatternLab's reader returns for an export: the user's description, then the project's engine and,
-        /// when the data carries one, <see cref="ProteinValues.Caption"/>. One line with no "|" or "::", because the
-        /// reader keeps the first line only, drops "|", and truncates at "::". A DIA-NN export has no quantity label,
-        /// so it gains the engine line alone.
+        /// The notes PatternLab's reader returns for an export: the description, search engine, quantity label
+        /// and protein-filter Methods when available. PatternLab keeps the first line, drops "|" and truncates at "::".
         /// </summary>
-        public static string FileNotes(string description, string searchEngine, ProteomicsData data)
+        public static string FileNotes(string description, string searchEngine, ProteomicsData data, string proteinFilterMethods = "")
         {
             string notes = string.IsNullOrWhiteSpace(description) ? "SCPBrowser Export" : description;
             string caption = ProteinValues.Caption(data);
-            if (string.IsNullOrWhiteSpace(searchEngine) && caption.Length == 0)
+            string methods = string.IsNullOrWhiteSpace(proteinFilterMethods) ? "" : SafeNotePart(proteinFilterMethods);
+            if (string.IsNullOrWhiteSpace(searchEngine) && caption.Length == 0 && methods.Length == 0)
                 return notes;
             notes = SafeNotePart(notes);
             if (notes.Length == 0)
@@ -350,6 +349,8 @@ namespace SCPBrowser.Services
                 notes += " \u00b7 Search engine: " + engine;
             if (values.Length > 0)
                 notes += " \u00b7 " + values;
+            if (methods.Length > 0)
+                notes += " \u00b7 " + methods;
             return notes;
         }
 
@@ -486,8 +487,8 @@ namespace SCPBrowser.Services
             }
 
             // --- Step 4: Assemble PatternLabProject ---
-            // PatternLab keeps one line of notes and drops a "|", so the engine and the quantity label share that line.
-            var plp = new PatternLabProject(sparseMatrix, index, FileNotes(options.Description, options.SearchEngine, data));
+            string methods = string.Join(" \u00b7 ", ProteinFilterText.LinesForRuns(data, runLabels.Keys));
+            var plp = new PatternLabProject(sparseMatrix, index, FileNotes(options.Description, options.SearchEngine, data, methods));
 
             return plp;
         }

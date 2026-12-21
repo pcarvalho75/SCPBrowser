@@ -1098,6 +1098,9 @@ namespace SCPBrowser
             string values = ProteinValues.Caption(_currentData);
             string valuesInfo = values.Length > 0 ? $" | {values}" : "";
             StatusText.Text = $"Displaying {_fullDataTable?.DefaultView.Count ?? 0} proteins across {_currentData?.RawFileNames.Count ?? 0} raw files{valuesInfo}{hvpInfo}{contaminantInfo}";
+            var methods = ProteinFilterText.LinesForRuns(_currentData);
+            if (methods.Count > 0)
+                StatusText.Text += Environment.NewLine + string.Join(Environment.NewLine, methods);
         }
 
         /// <summary>Filters the table's rows by the text in the search box (all rows when it is empty).</summary>

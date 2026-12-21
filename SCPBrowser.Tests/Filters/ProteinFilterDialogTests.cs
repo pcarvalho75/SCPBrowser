@@ -123,7 +123,12 @@ public sealed class ProteinFilterDialogTests
                 ProteinFilterValues.From(options));
         });
 
-    private static async Task WithPickedReportAsync(bool orion, Func<ImportParquetDialog, ParquetDataService, Task> run)
+    [Fact]
+    public Task ThePublishedRunsUseThePlateSelectedWhileReadingTheReport() =>
+        WithPickedReportAsync(false, (_, _) => Task.CompletedTask, selectPlateAfterRead: true);
+
+    private static async Task WithPickedReportAsync(bool orion, Func<ImportParquetDialog, ParquetDataService, Task> run,
+        bool selectPlateAfterRead = false)
     {
         string folder = TestData.NewScratchFolder("protein-filter-dialog");
         string project = Path.Combine(folder, "project.db");
@@ -149,11 +154,7 @@ public sealed class ProteinFilterDialogTests
                 };
                 try
                 {
-                    await dialog.Loading;
-                    var pick = typeof(ImportParquetDialog).GetMethod("ValidateAndLoadParquetFileAsync",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!;
-                    await (Task)pick.Invoke(dialog, [report])!;
-                    Assert.NotEmpty(dialog.RawFiles);
+                    await FilterDialogPreview.PickAsync(dialog, report, selectPlateAfterRead);
                     await run(dialog, service);
                 }
                 finally

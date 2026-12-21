@@ -111,6 +111,7 @@ namespace SCPBrowser
             set
             {
                 _plates = value;
+                PlateComboBox.ItemsSource = value;
                 OnPropertyChanged(nameof(Plates));
             }
         }
@@ -201,7 +202,7 @@ namespace SCPBrowser
 
                 if (Plates.Count > 0)
                 {
-                    PlateComboBox.SelectedIndex = 0;
+                    PlateComboBox.SelectedItem = Plates[0];
                 }
                 PlateEmptyHint.Visibility = Plates.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -598,7 +599,6 @@ namespace SCPBrowser
                 {
                     RawFileName = rawFileName,
                     BiologicalCondition = "", // User will assign
-                    PlateId = SelectedPlate?.PlateId, // default; each row can be re-pointed in the grid
                     ProteinCount = data.ProteinCountPerFile.ContainsKey(rawFileName)
                         ? data.ProteinCountPerFile[rawFileName]
                         : 0,
@@ -815,8 +815,13 @@ namespace SCPBrowser
             ExcludeParallaxCheckBox.Visibility = preview.HasProvenance ? Visibility.Visible : Visibility.Collapsed;
             ParallaxColumn.Visibility = preview.HasProvenance ? Visibility.Visible : Visibility.Collapsed;
             RawFiles.Clear();
+            // The default can change while the report is read. Use the plate selected when the runs are published.
+            int? defaultPlateId = SelectedPlate?.PlateId;
             foreach (var row in preview.Rows)
+            {
+                row.PlateId = defaultPlateId;
                 RawFiles.Add(row);
+            }
             AdoptProteinFilter(preview);
             ApplyFilter();
         }

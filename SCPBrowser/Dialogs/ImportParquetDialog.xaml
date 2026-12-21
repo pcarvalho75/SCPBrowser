@@ -243,7 +243,6 @@
                 <ComboBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2"
                          
                            x:Name="PlateComboBox"
-                          ItemsSource="{Binding Plates}"
                           DisplayMemberPath="PlateName"
                           Height="28"
                     

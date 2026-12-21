@@ -671,6 +671,8 @@ namespace SCPBrowser.Services
                         cleaned.ParallaxAddedPerFile[run] = added;
                     if (data.ParallaxExcludedRuns.Contains(run))
                         cleaned.ParallaxExcludedRuns.Add(run);
+                    if (data.FilterRecordPerFile.TryGetValue(run, out var filterRecord))
+                        cleaned.FilterRecordPerFile[run] = filterRecord;
                 }
                 result.Cleaned = cleaned;
             }

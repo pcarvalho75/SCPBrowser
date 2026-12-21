@@ -3123,6 +3123,7 @@ namespace SCPBrowser
                 ProteinQuantityLabel = filtered.ProteinQuantityLabel,
                 ParallaxAddedPerFile = filtered.ParallaxAddedPerFile,
                 ParallaxExcludedRuns = filtered.ParallaxExcludedRuns,
+                FilterRecordPerFile = filtered.FilterRecordPerFile,
             };
         }
 

@@ -66,17 +66,17 @@ namespace SCPBrowser.Controls
             if (total == 0)
                 return;
 
+            // A class without a cell has no slice; every other class has one.
+            var classes = _currentCounts.Where(k => k.Value > 0).OrderBy(k => k.Key).ToList();
+            double[] sweeps = SweepAngles(classes.Select(k => k.Value).ToList(), SmallestSweep(radius), out bool[] widened);
+
             double startAngle = -90; // Start from top
 
-            foreach (var kvp in _currentCounts.OrderBy(k => k.Key))
+            for (int i = 0; i < classes.Count; i++)
             {
-                string category = kvp.Key;
-                int count = kvp.Value;
+                string category = classes[i].Key;
+                int count = classes[i].Value;
                 double percentage = (double)count / total;
-                double sweepAngle = percentage * 360;
-
-                if (sweepAngle < 0.5) // Skip tiny slices
-                    continue;
 
                 // Get color from color map, or use gray for unknown
                 Color sliceColor = _currentColorMap.TryGetValue(category, out var color)
@@ -84,10 +84,17 @@ namespace SCPBrowser.Controls
                     : Color.FromRgb(180, 180, 180);
 
                 // Create pie slice
-                var slice = CreatePieSlice(centerX, centerY, radius, startAngle, sweepAngle, sliceColor);
+                var slice = CreatePieSlice(centerX, centerY, radius, startAngle, sweeps[i], sliceColor);
 
-                // Add tooltip
-                string tooltipText = $"{category}\n{count} cells ({percentage:P1})";
+                // Add tooltip: the count and the share are always the real ones, also of a slice drawn wider.
+                string share = percentage < 0.0005 ? "under 0.1%" : percentage.ToString("P1");
+                string tooltipText = $"{category}\n{count} cells ({share})";
+                if (widened[i])
+                {
+                    tooltipText += "\nDrawn wider than its share, so that it can be seen";
+                    // The white outline would cover most of a slice this narrow; its neighbours' outlines set it apart.
+                    slice.Stroke = null;
+                }
                 slice.ToolTip = new ToolTip
                 {
                     Content = tooltipText,
@@ -95,13 +102,65 @@ namespace SCPBrowser.Controls
                 };
 
                 PieCanvas.Children.Add(slice);
-                startAngle += sweepAngle;
+                startAngle += sweeps[i];
             }
+        }
+
+        /// <summary>The narrowest a slice is drawn, measured along the rim of the pie.</summary>
+        private const double SmallestRimWidth = 2.5;
+
+        private static double SmallestSweep(double radius) => SmallestRimWidth / radius * 180 / Math.PI;
+
+        /// <summary>
+        /// The angle each class is drawn with, in degrees; together they are the whole circle. A class too small to be
+        /// seen gets <paramref name="smallest"/> degrees, and the other classes share what is left in proportion to their
+        /// cells. With very many classes the smallest angle is reduced, so that slices drawn wider never take more than a
+        /// quarter of the circle. Without a small class every angle is the class's exact share.
+        /// </summary>
+        /// <param name="counts">The cells of each class, all above zero.</param>
+        /// <param name="widened">Which classes are drawn wider than their share.</param>
+        public static double[] SweepAngles(IReadOnlyList<int> counts, double smallest, out bool[] widened)
+        {
+            smallest = Math.Min(smallest, 90.0 / Math.Max(1, counts.Count));
+            var sweeps = new double[counts.Count];
+            widened = new bool[counts.Count];
+            bool changed = true;
+            // Widening one class narrows the others, which may bring the next one under the smallest angle.
+            while (changed)
+            {
+                changed = false;
+                double left = 360, leftCells = 0;
+                for (int i = 0; i < counts.Count; i++)
+                {
+                    if (widened[i]) left -= smallest;
+                    else leftCells += counts[i];
+                }
+                for (int i = 0; i < counts.Count; i++)
+                {
+                    sweeps[i] = widened[i] ? smallest : counts[i] / leftCells * left;
+                    if (sweeps[i] < smallest)
+                        widened[i] = changed = true;
+                }
+            }
+            return sweeps;
         }
 
         private Path CreatePieSlice(double centerX, double centerY, double radius,
             double startAngle, double sweepAngle, Color fillColor)
         {
+            // One class is the whole pie: an arc from a point back to itself draws nothing, so this is an ellipse.
+            if (sweepAngle >= 359.999)
+            {
+                return new Path
+                {
+                    Data = new EllipseGeometry(new Point(centerX, centerY), radius, radius),
+                    Fill = new SolidColorBrush(fillColor),
+                    Stroke = new SolidColorBrush(Colors.White),
+                    StrokeThickness = 1,
+                    Cursor = Cursors.Hand
+                };
+            }
+
             // Convert angles to radians
             double startRad = startAngle * Math.PI / 180;
             double endRad = (startAngle + sweepAngle) * Math.PI / 180;

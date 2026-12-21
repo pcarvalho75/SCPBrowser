@@ -105,6 +105,47 @@ public sealed class ProteinFilterOutputTests
         Assert.Equal("Selection", PLPExportService.FileNotes("Selection", "", new ProteomicsData()));
     }
 
+    [Fact]
+    public async Task LegacyImportsWithoutFilterRecordsLeaveReportsAndMatrixUnchanged()
+    {
+        using var scratch = TestData.Scratch("legacy-filter-report");
+        string project = Path.Combine(scratch.Path, "project.db");
+        await new ProjectDatabaseService(project).CreateProjectAsync("Legacy project", "");
+        string textPath = Path.Combine(scratch.Path, "analysis.txt");
+        string htmlPath = Path.Combine(scratch.Path, "analysis.html");
+        var legacy = new ProteomicsData
+        {
+            RawFileNames = ["run1"],
+            BiologicalConditionPerFile = new() { ["run1"] = "A" },
+            ProteinQuantMatrix = new() { ["P1"] = new() { ["run1"] = 10 } },
+        };
+        try
+        {
+            string statusText = "";
+            await Sta.RunAsync(async () =>
+            {
+                var panel = new ExportPLPControl();
+                var content = new ExportPanelContent(legacy, new(), new(), new(), new(), new(), new(), new(), new(),
+                    ["run1"], new(), null!, null);
+                panel.FollowSession(new ProjectSession(project), () => Task.FromResult(content));
+                Assert.True(await panel.ExportReportAsync(() => Task.FromResult(textPath)));
+                Assert.True(await panel.ExportReportAsync(() => Task.FromResult(htmlPath)));
+
+                var matrix = new ProteinMatrixControl();
+                matrix.UpdateMatrix(legacy);
+                statusText = Assert.IsType<TextBlock>(matrix.FindName("StatusText")).Text;
+            });
+
+            Assert.DoesNotContain("Protein filters", File.ReadAllText(textPath), StringComparison.Ordinal);
+            Assert.DoesNotContain("protein-filters", File.ReadAllText(htmlPath), StringComparison.Ordinal);
+            Assert.DoesNotContain(Environment.NewLine, statusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            SqlitePools.Release(project);
+        }
+    }
+
     private static ProteomicsData PlantedData() => new()
     {
         RawFileNames = ["run1", "run2"],

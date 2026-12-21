@@ -69,13 +69,8 @@ public sealed class RealProteinFilterMethodsReportTests(ITestOutputHelper output
             int groupsWithCells = loaded.ProteinQuantMatrix.Count(group => group.Value.Count > 0);
             Assert.Contains("Proteins in this selection".PadRight(30) + groupsWithCells.ToString(CultureInfo.InvariantCulture), report);
 
-            string artifacts = TestData.PathOf("out-SBFront", "n9");
-            Directory.CreateDirectory(artifacts);
-            string artifact = Path.Combine(artifacts, "orion-30cell-defaults-analysis.txt");
-            File.Copy(path, artifact, overwrite: true);
             output.WriteLine($"Protein-table groups kept {loaded.TotalProteinGroups}; groups with quantity cells in this selection {groupsWithCells}.");
             output.WriteLine(method);
-            output.WriteLine(artifact);
         }
         finally
         {

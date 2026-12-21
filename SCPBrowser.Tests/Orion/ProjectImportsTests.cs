@@ -148,6 +148,64 @@ public sealed class ProjectImportsTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task MinimumOneFragmentUsesSingularAndExplicitOffKeepsTheOldLine()
+    {
+        string project = Path.Combine(_scratch.Path, "fragment-singular.db");
+        await new ProjectDatabaseService(project).CreateProjectAsync("Fragment singular", "");
+        int plate = await new PlateService(project).CreatePlateAsync(new PlateInfo { PlateName = "Plate 1" });
+        var service = new ParquetDataService(project);
+        var baseOptions = new ImportOptions { SearchQLimit = 0.01 };
+
+        int oneId = await service.InsertParquetImportAsync(new ParquetImportInfo
+        {
+            PlateId = plate, FileName = "one.orn", FileHash = "one", ImportTimestamp = new DateTime(2026, 1, 1), CellCount = 1,
+            ColumnMappingJson = "{}", Engine = SearchEngines.Orion, EngineVersion = "1.0.0.7",
+            ImportOptionsJson = new ProteinFilterValues(0.01, 1, 1).WriteTo(baseOptions, SearchEngines.Orion).ToJson(),
+        });
+        await service.InsertRawFilesAsync(oneId,
+            [new RawFileInfo { RawFileName = "run-1", PlateId = plate, BiologicalCondition = "A" }]);
+
+        int offId = await service.InsertParquetImportAsync(new ParquetImportInfo
+        {
+            PlateId = plate, FileName = "off.orn", FileHash = "off", ImportTimestamp = new DateTime(2026, 1, 2), CellCount = 1,
+            ColumnMappingJson = "{}", Engine = SearchEngines.Orion, EngineVersion = "1.0.0.7",
+            ImportOptionsJson = ProteinFilterValues.Off.WriteTo(baseOptions, SearchEngines.Orion).ToJson(),
+        });
+        await service.InsertRawFilesAsync(offId,
+            [new RawFileInfo { RawFileName = "run-2", PlateId = plate, BiologicalCondition = "A" }]);
+
+        Assert.Equal(new[]
+        {
+            "one.orn: Orion 1.0.0.7, 1 run, q 1%, protein q 0.01, at least 1 fragment",
+            "off.orn: Orion 1.0.0.7, 1 run, q 1%",
+        }, await service.DescribeImportsAsync(null));
+        SqlitePools.Release(project);
+    }
+
+    [Fact]
+    public async Task OutOfRangeStoredFilterOptionsDoNotFailTheImportList()
+    {
+        string project = Path.Combine(_scratch.Path, "out-of-range-options.db");
+        await new ProjectDatabaseService(project).CreateProjectAsync("Out of range options", "");
+        int plate = await new PlateService(project).CreatePlateAsync(new PlateInfo { PlateName = "Plate 1" });
+        var service = new ParquetDataService(project);
+
+        int id = await service.InsertParquetImportAsync(new ParquetImportInfo
+        {
+            PlateId = plate, FileName = "future.orn", FileHash = "future", ImportTimestamp = new DateTime(2026, 1, 1), CellCount = 1,
+            ColumnMappingJson = "{}", Engine = SearchEngines.Orion, EngineVersion = "1.0.0.7",
+            ImportOptionsJson = "{\"search_q_limit\":0.01,\"protein_group_q\":2,\"minimum_fragments\":50}",
+        });
+        await service.InsertRawFilesAsync(id,
+            [new RawFileInfo { RawFileName = "run-1", PlateId = plate, BiologicalCondition = "A" }]);
+
+        Assert.Equal(
+            ["future.orn: Orion 1.0.0.7, 1 run, q 1%"],
+            await service.DescribeImportsAsync(null));
+        SqlitePools.Release(project);
+    }
+
     /// <summary>A project of the last release (its import recorded before the engine was) says DIA-NN.</summary>
     [ReleaseProjectsFact]
     public async Task AProjectOfTheLastReleaseSaysDiann()

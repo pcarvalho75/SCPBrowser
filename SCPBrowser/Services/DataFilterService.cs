@@ -589,6 +589,7 @@ namespace SCPBrowser.Services
                 PeptideCountPerFile = Kept(source.PeptideCountPerFile),
                 TotalIonCurrentPerFile = Kept(source.TotalIonCurrentPerFile),
                 TargetProteinRatioPerFile = Kept(ratios),
+                ProteinSignalPerFile = Kept(source.ProteinSignalPerFile),
                 BiologicalConditionPerFile = Kept(source.BiologicalConditionPerFile),
                 ProteinToGeneMap = new Dictionary<string, string>(source.ProteinToGeneMap),
                 ProteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>(source.ProteinQuantMatrix.Count),

@@ -265,7 +265,8 @@ One line per lesson: a fault a fix once had to correct, stated as the rule that 
 
 ### Code health
 
-- A path gated on a configuration list is dead if nothing fills that list (ColumnMapping.TargetProteinIdentifiers was only ever set empty); live contaminant ratios come from the matrix recomputation in MainWindow.
+- A path gated on a configuration list is dead if nothing fills that list (ColumnMapping.TargetProteinIdentifiers was only ever set empty); live contaminant ratios come from ProteomicsData.SignalShare, called by MainWindow.SetContaminantRatios.
+- The protein matrix and a run's total are the same quantity for a DIA-NN report only. For an Orion result the matrix holds Orion's protein-group quantity and the total is a sum of precursor amounts, so dividing or subtracting one by the other means nothing (the contaminant ratio was 11 to 34 times too small). A protein's part of a run's signal comes from ProteomicsData.TryGetProteinSignal or SignalShare, never from ProteinQuantMatrix.
 - A faster LOESS neighbour search must emit equal-distance neighbours in their original input order, as the stable sort did, or highly variable protein fits and ranks change at the bit level.
 ## Explorer Outcome Counts
 

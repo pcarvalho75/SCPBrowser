@@ -553,19 +553,19 @@ namespace SCPBrowser.Services
                 bool analysed = analysedRuns.Contains(run);
                 var kept = new List<string>(proteins.Length);
                 var removed = cleaned != null && analysed ? new List<string>() : null;
-                double removedQuant = 0;
+                double removedSignal = 0;   // in the unit of the run's total, which the protein matrix may not have
                 foreach (var protein in proteins)
                 {
                     switch (Decide(data, scope, settings, run, protein))
                     {
                         case Decision.Frequency:
                             summary.RemovedByFrequency++;
-                            if (TryIntensity(data, protein, run, out var f)) removedQuant += f;
+                            if (data.TryGetProteinSignal(run, protein, out var f)) removedSignal += f;
                             removed?.Add(protein);
                             break;
                         case Decision.Intensity:
                             summary.RemovedByIntensity++;
-                            if (TryIntensity(data, protein, run, out var i)) removedQuant += i;
+                            if (data.TryGetProteinSignal(run, protein, out var i)) removedSignal += i;
                             removed?.Add(protein);
                             break;
                         default:
@@ -627,7 +627,10 @@ namespace SCPBrowser.Services
                 cleaned.ProteinCountPerFile[run] = anyRemoved ? kept.Count : summary.RawProteins;
                 cleaned.PeptideCountPerFile[run] = summary.KeptPeptides;
                 if (data.TotalIonCurrentPerFile.TryGetValue(run, out var tic))
-                    cleaned.TotalIonCurrentPerFile[run] = anyRemoved ? Math.Max(0, tic - removedQuant) : tic;
+                    cleaned.TotalIonCurrentPerFile[run] = anyRemoved ? Math.Max(0, tic - removedSignal) : tic;
+                if (data.ProteinSignalPerFile.TryGetValue(run, out var signals))
+                    cleaned.ProteinSignalPerFile[run] = !anyRemoved ? signals
+                        : signals.Where(s => keptSet!.Contains(s.Key)).ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal);
                 if (data.TargetProteinRatioPerFile.TryGetValue(run, out var ratio))
                     cleaned.TargetProteinRatioPerFile[run] = ratio;
                 if (data.BiologicalConditionPerFile.TryGetValue(run, out var condition))

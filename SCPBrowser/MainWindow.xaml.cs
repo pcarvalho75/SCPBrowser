@@ -3064,22 +3064,7 @@ namespace SCPBrowser
             if (contaminantIds.Count > 0)
             {
                 foreach (var rawFile in originalData.RawFileNames)
-                {
-                    double contaminantAbundance = 0;
-
-                    foreach (var kvp in measured.ProteinQuantMatrix)
-                    {
-                        if (contaminantIds.Contains(kvp.Key) && kvp.Value.TryGetValue(rawFile, out double abundance))
-                        {
-                            contaminantAbundance += abundance;
-                        }
-                    }
-
-                    double totalTic = measured.TotalIonCurrentPerFile.TryGetValue(rawFile, out double tic) ? tic : 0;
-                    newRatios[rawFile] = totalTic > 0
-                        ? contaminantAbundance / totalTic
-                        : 0;
-                }
+                    newRatios[rawFile] = measured.SignalShare(rawFile, contaminantIds);
             }
 
             // Atomic swap - safe even if ApplyFiltersAsync is reading the old reference

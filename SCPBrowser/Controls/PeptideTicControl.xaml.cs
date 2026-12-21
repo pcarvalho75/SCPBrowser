@@ -197,15 +197,21 @@ namespace SCPBrowser
         private async Task SaveLegendKeysAsync(IEnumerable<HashSet<string>> categories)
         {
             if (_databaseService == null) return;
+            // The project and the texts are taken before the first wait: another project opened during one would otherwise
+            // get this one's ticks, or this one the ticks of the other.
+            var database = _databaseService;
+            var texts = new List<KeyValuePair<string, string>>();
             foreach (var ticked in categories.ToList())
             {
                 if (RestoredTickedOf(ticked) != null)
                     continue;
                 var (untickedKey, oldKey) = LegendKeysOf(ticked);
-                await _databaseService.SetSettingAsync(untickedKey, SerializeLegendValues(UntickedOf(ticked)));
+                texts.Add(new(untickedKey, SerializeLegendValues(UntickedOf(ticked))));
                 // The ticked list in the form older versions of the app read.
-                await _databaseService.SetSettingAsync(oldKey, string.Join(",", ticked));
+                texts.Add(new(oldKey, string.Join(",", ticked)));
             }
+            foreach (var (key, text) in texts)
+                await database.SetSettingAsync(key, text);
         }
 
         /// <summary>
@@ -308,12 +314,13 @@ namespace SCPBrowser
             try
             {
                 if (_databaseService == null) return;
+                var database = _databaseService;
+                string hideGrey = (HideGreyDotsCheckBox.IsChecked == true).ToString();
                 await SaveLegendKeysAsync(TickedSets);
                 // Persisted with the checked sets because it belongs to the same decision: together they define
                 // WHICH cells the embedding is built from, so restoring one without the other would reopen the
                 // project showing a different cohort than the user left it in.
-                await _databaseService.SetSettingAsync("HideGreyDots",
-                    (HideGreyDotsCheckBox.IsChecked == true).ToString());
+                await database.SetSettingAsync("HideGreyDots", hideGrey);
             }
             catch (Exception ex)
             {
@@ -328,9 +335,12 @@ namespace SCPBrowser
             {
                 if (_databaseService == null) return;
 
-                await _databaseService.SetSettingAsync("CellTypeColors", ColorMapper.FormatSavedColors(_cellTypeColorMap));
-                await _databaseService.SetSettingAsync("BioConditionColors", ColorMapper.FormatSavedColors(_bioConditionColorMap));
-                await _databaseService.SetSettingAsync("PlateColors", ColorMapper.FormatSavedColors(_plateColorMap));
+                var database = _databaseService;
+                string cellTypes = ColorMapper.FormatSavedColors(_cellTypeColorMap), conditions = ColorMapper.FormatSavedColors(_bioConditionColorMap),
+                    plates = ColorMapper.FormatSavedColors(_plateColorMap);
+                await database.SetSettingAsync("CellTypeColors", cellTypes);
+                await database.SetSettingAsync("BioConditionColors", conditions);
+                await database.SetSettingAsync("PlateColors", plates);
             }
             catch (Exception ex)
             {
@@ -443,10 +453,11 @@ namespace SCPBrowser
         public async Task PersistViewStateAsync()
         {
             if (_databaseService == null) return;
+            var database = _databaseService;
             string vm = (ViewModeComboBox?.SelectedItem as ComboBoxItem)?.Tag?.ToString();
             string cm = CurrentColoringMode();
-            if (!string.IsNullOrEmpty(vm)) await _databaseService.SetSettingAsync("ViewMode", vm);
-            if (!string.IsNullOrEmpty(cm)) await _databaseService.SetSettingAsync("ColorMode", cm);
+            if (!string.IsNullOrEmpty(vm)) await database.SetSettingAsync("ViewMode", vm);
+            if (!string.IsNullOrEmpty(cm)) await database.SetSettingAsync("ColorMode", cm);
         }
 
         /// <summary>

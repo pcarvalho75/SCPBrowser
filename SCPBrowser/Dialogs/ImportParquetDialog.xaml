@@ -747,12 +747,34 @@
                                            Text="Minimum co-eluting fragments per identification" TextWrapping="Wrap"/>
                                 <controls:FilterThresholdControl x:Name="MinimumFragmentsEditor" Grid.Row="1" Grid.Column="2"
                                           AutomationProperties.Name="Minimum co-eluting fragments per identification"
-                                          IsEnabled="False"
-                                          ToolTip="Orion's evidence_fragments counts library fragments with measured signal that co-elute within the chosen peak. Enter a whole number from 0 to 30."/>
+                                          IsEnabled="False">
+                                    <controls:FilterThresholdControl.ToolTip>
+                                        <ToolTip MaxWidth="420">
+                                            <TextBlock TextWrapping="Wrap"
+                                                       Text="evidence_fragments counts the library fragments, at most 16, that have a measured area above 0 over the extracted elution window and a positive correlation with the smoothed elution profile within the peak's half-height bounds. Enter a whole number from 0 to 30."/>
+                                        </ToolTip>
+                                    </controls:FilterThresholdControl.ToolTip>
+                                </controls:FilterThresholdControl>
                                 <TextBlock x:Name="MinimumFragmentsHelp" Grid.Row="2" Grid.Column="2"
                                            Style="{StaticResource FilterHelp}" Text="Orion files only"/>
                             </Grid>
                         </Border>
+                        <StackPanel x:Name="ProteinFilterCounts" Margin="2,12,2,0" Visibility="Collapsed">
+                            <StackPanel.Resources>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="TextWrapping" Value="Wrap"/>
+                                    <Setter Property="Foreground" Value="#475569"/>
+                                    <Setter Property="Margin" Value="0,0,0,2"/>
+                                </Style>
+                            </StackPanel.Resources>
+                            <TextBlock x:Name="ProteinFiltersHeadline" FontSize="21" FontWeight="SemiBold"
+                                       Foreground="#0f172a" Margin="0,0,0,5"/>
+                            <TextBlock x:Name="ProteinFilterQCount"/>
+                            <TextBlock x:Name="ProteinFilterPeptideCount"/>
+                            <TextBlock x:Name="ProteinFilterFragmentCount" Visibility="Collapsed"/>
+                            <TextBlock x:Name="ProteinFilterUnionCount" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="ProteinFilterRunCount"/>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

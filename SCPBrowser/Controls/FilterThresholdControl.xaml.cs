@@ -18,6 +18,7 @@ public partial class FilterThresholdControl : UserControl
     public FilterThresholdControl() => InitializeComponent();
 
     internal decimal Value { get; private set; }
+    internal event EventHandler? ValueChanged;
 
     internal void Configure(decimal defaultValue, decimal minimum, decimal maximum, decimal increment,
         bool wholeNumbers, decimal? offValue = null)
@@ -33,8 +34,11 @@ public partial class FilterThresholdControl : UserControl
 
     private void DisplayValue(decimal value)
     {
+        bool changed = Value != value;
         Value = value;
         ValueTextBox.Text = value.ToString("G29", CultureInfo.InvariantCulture);
+        if (changed)
+            ValueChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private bool TryReadText(out decimal value)

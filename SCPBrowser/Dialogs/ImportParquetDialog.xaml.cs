@@ -50,6 +50,8 @@ namespace SCPBrowser
 
         // Distinct protein groups in the previewed file, for the import record (every run of the file is imported).
         private int _previewProteinGroups;
+        private ProteinGroupFilter? _previewProteinFilter;
+        private int _previewRunMinimum;
 
         // The runs of the report the grid shows, as its preview parsed them. Import checks the grid against it.
         private HashSet<string> _previewRunNames;
@@ -157,6 +159,9 @@ namespace SCPBrowser
                 ProteinFilterValues.MaximumMinimumPeptides, 1m, wholeNumbers: true);
             MinimumFragmentsEditor.Configure(defaults.MinimumFragments, off.MinimumFragments,
                 ProteinFilterValues.MaximumMinimumFragments, 1m, wholeNumbers: true);
+            ProteinGroupQEditor.ValueChanged += ProteinFilterValueChanged;
+            MinimumPeptidesEditor.ValueChanged += ProteinFilterValueChanged;
+            MinimumFragmentsEditor.ValueChanged += ProteinFilterValueChanged;
             DataContext = this;
 
             _parquetService = parquetService;
@@ -558,32 +563,32 @@ namespace SCPBrowser
 
         /// <summary>A report's preview as one value: its runs for the grid, their names, and its protein groups.</summary>
         private sealed record ParquetPreview(List<RawFileInfo> Rows, HashSet<string> RunNames, int ProteinGroups,
-            string Engine, string EngineDetails, double? SearchQ, bool HasProvenance);
+            string Engine, string EngineDetails, double? SearchQ, bool HasProvenance,
+            ProteinGroupFilter? ProteinFilter, int RunMinimum);
 
         /// <summary>
         /// Reads <paramref name="filePath"/>, a result of <paramref name="engine"/>, into a preview; throws when it cannot
-        /// be read. An Orion result is read through OrionResultReader, a DIA-NN report as before.
+        /// be read. The preview keeps the reader's filter record for later edits in memory.
         /// </summary>
         private async System.Threading.Tasks.Task<ParquetPreview> BuildPreviewAsync(string filePath, string engine,
             bool excludeParallaxAdded = false)
         {
             bool orion = engine == SearchEngines.Orion;
-            ProteomicsData data;
-            string details = string.Empty;
-            double? searchQ = null;
-            bool provenance = false;
-            if (orion)
+            var description = orion ? await Task.Run(() => OrionResultReader.Describe(filePath)) : null;
+            double? searchQ = description?.IdentificationQ;
+            bool provenance = description?.HasProvenance == true;
+            var options = OptionsForImport(engine, searchQ, provenance && excludeParallaxAdded);
+            var data = await _parquetService.ReadImportPreviewAsync(filePath, engine, options);
+            string details = description != null
+                ? await Task.Run(() => DescribeOrionResult(filePath, description, data))
+                : string.Empty;
+            int runMinimum = DataFilterService.DefaultProteinCutoff;
+            if (data.ProteinFilter != null)
             {
-                // Read with the options the import will record, so the grid shows the counts the import writes.
-                var description = await System.Threading.Tasks.Task.Run(() => OrionResultReader.Describe(filePath));
-                searchQ = description.IdentificationQ;
-                provenance = description.HasProvenance;
-                data = await OrionResultReader.ReadAsync(filePath, OptionsForImport(engine, searchQ, provenance && excludeParallaxAdded));
-                details = await System.Threading.Tasks.Task.Run(() => DescribeOrionResult(filePath, description, data));
-            }
-            else
-            {
-                data = await new ParquetDataService().LoadParquetFileAsync(filePath, ColumnMapping.CreateDiannDefault());
+                var project = new ProjectDatabaseService(_parquetService.DatabasePath);
+                string saved = await project.GetSettingAsync("ProteinCutoff");
+                if (int.TryParse(saved, out int cutoff))
+                    runMinimum = cutoff;
             }
 
             var rows = new List<RawFileInfo>();
@@ -607,7 +612,7 @@ namespace SCPBrowser
                 });
             }
             return new ParquetPreview(rows, new HashSet<string>(data.RawFileNames, StringComparer.Ordinal), data.TotalProteinGroups,
-                orion ? SearchEngines.Orion : SearchEngines.DiaNn, details, searchQ, provenance);
+                engine, details, searchQ, provenance, data.ProteinFilter, runMinimum);
         }
 
         /// <summary>
@@ -623,9 +628,49 @@ namespace SCPBrowser
                 SearchQLimit = searchQ,
                 ExcludeParallaxAdded = excludeParallaxAdded,
             } : new ImportOptions();
-            var values = new ProteinFilterValues((double)ProteinGroupQEditor.Value,
-                (int)MinimumPeptidesEditor.Value, (int)MinimumFragmentsEditor.Value);
-            return values.WriteTo(options, engine);
+            return SelectedProteinFilters(engine).WriteTo(options, engine);
+        }
+
+        private ProteinFilterValues SelectedProteinFilters(string engine) =>
+            new((double)ProteinGroupQEditor.Value, (int)MinimumPeptidesEditor.Value,
+                engine == SearchEngines.Orion ? (int)MinimumFragmentsEditor.Value : ProteinFilterValues.FragmentsOff);
+
+        private void ProteinFilterValueChanged(object? sender, EventArgs e) => UpdateProteinFilterCounts();
+
+        private void AdoptProteinFilter(ParquetPreview preview)
+        {
+            _previewProteinFilter = preview.ProteinFilter;
+            _previewRunMinimum = preview.RunMinimum;
+            UpdateProteinFilterCounts();
+        }
+
+        private void UpdateProteinFilterCounts()
+        {
+            var filter = _previewProteinFilter;
+            ProteinFilterCounts.Visibility = filter != null ? Visibility.Visible : Visibility.Collapsed;
+            if (filter == null)
+                return;
+
+            var summary = filter.Summarize(SelectedProteinFilters(_pickedEngine), _previewRunMinimum);
+            _previewProteinGroups = summary.KeptGroups;
+            foreach (var run in RawFiles)
+                run.ProteinCount = summary.ProteinsPerRun.GetValueOrDefault(run.RawFileName);
+
+            ProteinFiltersHeadline.Text = $"{summary.KeptGroups:N0} of {summary.TotalGroups:N0} protein groups kept";
+            ProteinFilterQCount.Text = summary.QColumn == null ? "No protein q-values in this input"
+                : summary.ProteinGroupQ == ProteinFilterValues.QOff ? $"q-value removes 0 ({summary.QColumn}, off)"
+                : $"q-value removes {summary.RemovedByQ:N0} ({summary.QColumn} <= {summary.ProteinGroupQ.ToString(CultureInfo.InvariantCulture)})";
+            ProteinFilterPeptideCount.Visibility = filter.HasPeptideLists ? Visibility.Visible : Visibility.Collapsed;
+            ProteinFilterPeptideCount.Text = $"minimum peptides removes {summary.RemovedByPeptides:N0}";
+            ProteinFilterFragmentCount.Visibility = filter.HasFragmentCounts ? Visibility.Visible : Visibility.Collapsed;
+            int identifications = summary.IdentificationsRemovedByFragments;
+            int groups = summary.RemovedByFragments;
+            ProteinFilterFragmentCount.Text = $"fragment minimum removes {identifications:N0} {(identifications == 1 ? "identification" : "identifications")} "
+                + $"({groups:N0} protein {(groups == 1 ? "group" : "groups")})";
+            ProteinFilterUnionCount.Text = $"{summary.RemovedAcrossAll:N0} removed across all filters";
+            int runs = summary.RunsBelowMinimum.Count;
+            ProteinFilterRunCount.Text = $"{runs:N0} {(runs == 1 ? "run" : "runs")} pushed below the run minimum "
+                + $"({_previewRunMinimum:N0} protein {(_previewRunMinimum == 1 ? "group" : "groups")})";
         }
 
         /// <summary>
@@ -657,6 +702,7 @@ namespace SCPBrowser
                     row.TotalIonCurrent = fresh.TotalIonCurrent;
                 }
                 _previewProteinGroups = preview.ProteinGroups;
+                AdoptProteinFilter(preview);
                 EngineDetails.Text = preview.EngineDetails;
             }
             catch (Exception ex)
@@ -758,6 +804,7 @@ namespace SCPBrowser
             RawFiles.Clear();
             foreach (var row in preview.Rows)
                 RawFiles.Add(row);
+            AdoptProteinFilter(preview);
             ApplyFilter();
         }
 
@@ -773,6 +820,8 @@ namespace SCPBrowser
             _replacedRunNames.Clear();
             _previewRunNames = null;
             _previewProteinGroups = 0;
+            _previewProteinFilter = null;
+            UpdateProteinFilterCounts();
             _conflictingRunNames.Clear();
             FilePathTextBox.Text = string.Empty;
             FileValidationText.Visibility = Visibility.Collapsed;

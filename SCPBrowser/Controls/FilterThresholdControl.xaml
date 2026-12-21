@@ -1,0 +1,41 @@
+<UserControl x:Class="SCPBrowser.Controls.FilterThresholdControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False"
+             HorizontalAlignment="Left">
+    <Grid Height="30">
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Opacity" Value="0.55"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="76"/>
+            <ColumnDefinition Width="22"/>
+        </Grid.ColumnDefinitions>
+        <TextBox x:Name="ValueTextBox"
+                 Padding="5,0"
+                 HorizontalContentAlignment="Right"
+                 VerticalContentAlignment="Center"
+                 AutomationProperties.Name="{Binding (AutomationProperties.Name), RelativeSource={RelativeSource AncestorType=UserControl}}"
+                 LostFocus="ValueTextBox_LostFocus"
+                 PreviewKeyDown="ValueTextBox_PreviewKeyDown"/>
+        <UniformGrid Grid.Column="1" Rows="2" Columns="1">
+            <UniformGrid.Resources>
+                <Style TargetType="RepeatButton">
+                    <Setter Property="Focusable" Value="False"/>
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="FontSize" Value="10"/>
+                </Style>
+            </UniformGrid.Resources>
+            <RepeatButton x:Name="IncreaseButton" Content="&#x25B4;" Click="Increase_Click"
+                          ToolTip="Increase" AutomationProperties.Name="Increase"/>
+            <RepeatButton x:Name="DecreaseButton" Content="&#x25BE;" Click="Decrease_Click"
+                          ToolTip="Decrease" AutomationProperties.Name="Decrease"/>
+        </UniformGrid>
+    </Grid>
+</UserControl>

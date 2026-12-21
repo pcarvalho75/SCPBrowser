@@ -1248,6 +1248,26 @@ namespace SCPBrowser.Services
             }
         }
 
+        /// <summary>The k and the axes the stored k-means clusters were made with (see <see cref="SaveKMeansAssignmentsAsync"/>); null when none are stored.</summary>
+        public async Task<(int K, string Basis)?> LoadKMeansBasisAsync()
+        {
+            await EnsureKMeansClustersTableExistsAsync();
+            using (var connection = new SqliteConnection(ConnectionString))
+            {
+                await connection.OpenAsync();
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = "SELECT k, basis FROM kmeans_clusters LIMIT 1";
+                    using (var reader = await command.ExecuteReaderAsync())
+                    {
+                        if (!await reader.ReadAsync())
+                            return null;
+                        return (reader.IsDBNull(0) ? 0 : reader.GetInt32(0), reader.IsDBNull(1) ? "" : reader.GetString(1));
+                    }
+                }
+            }
+        }
+
         /// <summary>Loads the persisted per-run k-means cluster labels (run name → "Cluster N"), for the PLP export.</summary>
         public async Task<Dictionary<string, string>> LoadKMeansLabelsAsync()
         {

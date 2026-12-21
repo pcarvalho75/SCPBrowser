@@ -206,9 +206,12 @@ namespace SCPBrowser
                 Rebuild();
         }
 
-        // Set once the user clicks Raw or After removal; from then on the view is theirs.
+        // Set once the user clicks Raw or After removal; from then on the view is theirs, while the project is open.
         private bool _userPickedRemovalView;
         private bool _settingRemovalView;
+
+        /// <summary>Forgets the user's Raw or After removal choice: the next project opens on the counts its analyses use.</summary>
+        public void ResetForProjectSwitch() => _userPickedRemovalView = false;
 
         private bool ShowAfterRemoval => _negativeControls?.Removal != null && AfterRemovalRadio.IsChecked == true;
 

@@ -649,9 +649,14 @@ namespace SCPBrowser
             var filter = _previewProteinFilter;
             ProteinFilterCounts.Visibility = filter != null ? Visibility.Visible : Visibility.Collapsed;
             if (filter == null)
+            {
+                PeptideFilterHistogram.ShowPeptideCounts([], ProteinFilterValues.PeptidesOff);
+                PeptideFilterHistogram.Visibility = Visibility.Collapsed;
                 return;
+            }
 
-            var summary = filter.Summarize(SelectedProteinFilters(_pickedEngine), _previewRunMinimum);
+            var values = SelectedProteinFilters(_pickedEngine);
+            var summary = filter.Summarize(values, _previewRunMinimum);
             _previewProteinGroups = summary.KeptGroups;
             foreach (var run in RawFiles)
                 run.ProteinCount = summary.ProteinsPerRun.GetValueOrDefault(run.RawFileName);
@@ -660,6 +665,12 @@ namespace SCPBrowser
             ProteinFilterQCount.Text = summary.QColumn == null ? "No protein q-values in this input"
                 : summary.ProteinGroupQ == ProteinFilterValues.QOff ? $"q-value removes 0 ({summary.QColumn}, off)"
                 : $"q-value removes {summary.RemovedByQ:N0} ({summary.QColumn} <= {summary.ProteinGroupQ.ToString(CultureInfo.InvariantCulture)})";
+            if (_pickedEngine == SearchEngines.Orion && summary.PrecursorsRemovedByQ > 0)
+            {
+                int precursorRows = summary.PrecursorsRemovedByQ;
+                string scope = summary.RemovedByQ == 0 ? "of groups without a protein value" : "removed by q-value";
+                ProteinFilterQCount.Text += $" \u00b7 {precursorRows:N0} precursor {(precursorRows == 1 ? "row" : "rows")} {scope}";
+            }
             ProteinFilterPeptideCount.Visibility = filter.HasPeptideLists ? Visibility.Visible : Visibility.Collapsed;
             ProteinFilterPeptideCount.Text = $"minimum peptides removes {summary.RemovedByPeptides:N0}";
             ProteinFilterFragmentCount.Visibility = filter.HasFragmentCounts ? Visibility.Visible : Visibility.Collapsed;
@@ -671,6 +682,8 @@ namespace SCPBrowser
             int runs = summary.RunsBelowMinimum.Count;
             ProteinFilterRunCount.Text = $"{runs:N0} {(runs == 1 ? "run" : "runs")} pushed below the run minimum "
                 + $"({_previewRunMinimum:N0} protein {(_previewRunMinimum == 1 ? "group" : "groups")})";
+            PeptideFilterHistogram.ShowPeptideCounts(summary.PeptideBins, values.MinimumPeptides);
+            PeptideFilterHistogram.Visibility = PeptideFilterHistogram.HasData ? Visibility.Visible : Visibility.Collapsed;
         }
 
         /// <summary>

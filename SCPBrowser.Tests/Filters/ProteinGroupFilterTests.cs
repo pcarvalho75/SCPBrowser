@@ -239,17 +239,19 @@ public sealed class ProteinGroupFilterTests
     }
 
     [Fact]
-    public void AGroupLosesARunWhoseIdentificationsAllFailTheFragmentMinimum()
+    public void AKeptGroupKeepsTheRunWhoseIdentificationsAllFailTheFragmentMinimum()
     {
         var filter = new ProteinGroupFilter("group_q", hasPeptideLists: true, FragmentRule);
         filter.Record("CELL_1", "G", "S1", 0.001, 5);
-        filter.Record("CELL_2", "G", "S1", 0.001, 1);
+        filter.Record("CELL_2", "G", "S2", 0.001, 1);
+        filter.Record("CELL_2", "E", "S3", 0.001, 2);   // emptied: it leaves CELL_2
 
-        var summary = filter.Summarize(Values(-1, fragments: 3), runMinimum: 1);
+        var summary = filter.Summarize(Values(-1, fragments: 3), runMinimum: 2);
 
-        Assert.Equal(1, summary.KeptGroups);
-        Assert.Equal(new Dictionary<string, int> { ["CELL_1"] = 1, ["CELL_2"] = 0 }, summary.ProteinsPerRun);
+        Assert.Equal((1, 1, 2), (summary.KeptGroups, summary.RemovedByFragments, summary.IdentificationsRemovedByFragments));
+        Assert.Equal(new Dictionary<string, int> { ["CELL_1"] = 1, ["CELL_2"] = 1 }, summary.ProteinsPerRun);   // G's cell in CELL_2 is the engine's
         Assert.Equal(["CELL_2"], summary.RunsBelowMinimum);
+        Assert.Equal(new PeptideBin(1, 1, 0), summary.PeptideBins.Single(bin => bin.Peptides == 1));   // G keeps S1 only
     }
     [Fact]
     public void RowsThatCountInTheirRunButNotTowardTheirGroupFeedItsRecordAndOnlyProteinTableGroupsAreCounted()

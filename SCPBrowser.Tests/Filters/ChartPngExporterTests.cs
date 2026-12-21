@@ -57,16 +57,16 @@ public sealed class ChartPngExporterTests
                     var root = (FrameworkElement)dialog.Content;
                     await Renders.SaveAsync(root, "protein-filter-save-peptide-chart", dialog.Width, dialog.Height);
                     SaveAndCheck(peptidePlot, peptideButton, Button.ClickEvent,
-                        Path.Combine(imports, "cells.run_peptides-per-protein-group.png"), Path.Combine(folder.Path, "peptide-button.png"));
+                        "cells.run_peptides-per-protein-group.png", Path.Combine(folder.Path, "peptide-button.png"));
                     SaveAndCheck(peptidePlot, peptideMenu, MenuItem.ClickEvent,
-                        Path.Combine(imports, "cells.run_peptides-per-protein-group.png"), Path.Combine(folder.Path, "peptide-menu.png"));
+                        "cells.run_peptides-per-protein-group.png", Path.Combine(folder.Path, "peptide-menu.png"));
                     var scroll = Assert.IsType<ScrollViewer>(dialog.FindName("ProteinFiltersScroll"));
                     scroll.ScrollToVerticalOffset(Math.Max(0, scroll.ScrollableHeight - 12));
                     await Renders.SaveAsync(root, "protein-filter-save-fragment-chart", dialog.Width, dialog.Height);
                     SaveAndCheck(fragmentPlot, fragmentButton, Button.ClickEvent,
-                        Path.Combine(imports, "cells.run_fragments-per-identification.png"), Path.Combine(folder.Path, "fragment-button.png"));
+                        "cells.run_fragments-per-identification.png", Path.Combine(folder.Path, "fragment-button.png"));
                     SaveAndCheck(fragmentPlot, fragmentMenu, MenuItem.ClickEvent,
-                        Path.Combine(imports, "cells.run_fragments-per-identification.png"), Path.Combine(folder.Path, "fragment-menu.png"));
+                        "cells.run_fragments-per-identification.png", Path.Combine(folder.Path, "fragment-menu.png"));
                 }
                 finally
                 {
@@ -104,6 +104,54 @@ public sealed class ChartPngExporterTests
         var bitmap = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
         AssertPixel(bitmap, 49, frame.PixelHeight / 2, Colors.White);
         AssertPixel(bitmap, frame.PixelWidth / 2, 49, Colors.White);
+        // Both the title band at the top of the chart (50..115 px) and the axis-label band at the bottom must hold
+        // drawn ink; without VisualTreeHelper.GetOffset, the Save PNG button above the chart shifts the image down.
+        Assert.True(HasNonWhitePixel(bitmap, 50, 50, frame.PixelWidth - 100, 65),
+            "Expected the chart title to be drawn inside the top band of the exported chart.");
+        Assert.True(HasNonWhitePixel(bitmap, 50, frame.PixelHeight - 115, frame.PixelWidth - 100, 65),
+            "Expected axis labels to be drawn inside the bottom band of the exported chart.");
+    }
+
+    [Fact]
+    public void RenderUsesVisualOffsetSoParentedChartsKeepTheirTopAndBottomBands()
+    {
+        Sta.Run(() =>
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(new Button { Content = "Save PNG", Height = 30 });
+            var chart = new Canvas { Width = 160, Height = 80, Background = Brushes.White, ClipToBounds = true };
+            var topBand = new System.Windows.Shapes.Rectangle { Width = 160, Height = 20, Fill = Brushes.Red };
+            var bottomBand = new System.Windows.Shapes.Rectangle { Width = 160, Height = 20, Fill = Brushes.SteelBlue };
+            Canvas.SetTop(topBand, 0);
+            Canvas.SetTop(bottomBand, 60);
+            chart.Children.Add(topBand);
+            chart.Children.Add(bottomBand);
+            stack.Children.Add(chart);
+            var size = new Size(160, 110);
+            stack.Measure(size);
+            stack.Arrange(new Rect(size));
+            stack.UpdateLayout();
+
+            var bitmap = new FormatConvertedBitmap(ChartPngExporter.Render(chart), PixelFormats.Bgra32, null, 0);
+            AssertPixel(bitmap, 300, 49, Colors.White);
+            AssertPixel(bitmap, 300, 60, Colors.Red);
+            AssertPixel(bitmap, 300, 175, Colors.White);
+            AssertPixel(bitmap, 300, 290, Colors.SteelBlue);
+            AssertPixel(bitmap, 300, 301, Colors.White);
+        });
+    }
+
+    private static bool HasNonWhitePixel(BitmapSource bitmap, int x, int y, int width, int height)
+    {
+        int stride = width * 4;
+        var pixels = new byte[stride * height];
+        bitmap.CopyPixels(new Int32Rect(x, y, width, height), pixels, stride, 0);
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            if (pixels[i] != 255 || pixels[i + 1] != 255 || pixels[i + 2] != 255)
+                return true;
+        }
+        return false;
     }
 
     [Fact]
@@ -181,7 +229,13 @@ public sealed class ChartPngExporterTests
             ChartPngExporter.SaveWithDialog(chart, true, suggestion, "Save Chart", SaveChart);
             var request = Assert.Single(requests);
             Assert.Equal("save", request.Kind);
-            Assert.Equal(expectedName, request.FileName);
+            Assert.Equal(outputName, request.FileName);
+            var dialog = ChartPngExporter.CreateSaveDialog(suggestion, "Save Chart");
+            Assert.Equal(folder, dialog.InitialDirectory);
+            Assert.Equal(outputName, dialog.FileName);
+            Assert.Equal("png", dialog.DefaultExt);
+            Assert.True(dialog.AddExtension);
+            Assert.Equal(expectedName, suggestion);
             Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, File.ReadAllBytes(saved).Take(8));
 
             using var stream = File.OpenRead(saved);

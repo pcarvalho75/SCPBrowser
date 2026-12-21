@@ -24,11 +24,12 @@ public static class ChartPngExporter
         int width = (int)Math.Ceiling((chartSize.Width + 2 * Margin) * pixelsPerDip);
         int height = (int)Math.Ceiling((chartSize.Height + 2 * Margin) * pixelsPerDip);
         var area = new Size(width / pixelsPerDip, height / pixelsPerDip);
+        var offset = VisualTreeHelper.GetOffset(chart);
         var chartBrush = new VisualBrush(chart)
         {
             AutoLayoutContent = false,
             ViewboxUnits = BrushMappingMode.Absolute,
-            Viewbox = new Rect(chartSize),
+            Viewbox = new Rect(offset.X, offset.Y, chartSize.Width, chartSize.Height),
         };
         var visual = new DrawingVisual();
         using (var context = visual.RenderOpen())
@@ -39,6 +40,7 @@ public static class ChartPngExporter
 
         var bitmap = new RenderTargetBitmap(width, height, dpi, dpi, PixelFormats.Pbgra32);
         bitmap.Render(visual);
+        chartBrush.Visual = null;
         bitmap.Freeze();
         return bitmap;
     }
@@ -54,19 +56,24 @@ public static class ChartPngExporter
         encoder.Save(stream);
     }
 
+    public static SaveFileDialog CreateSaveDialog(string suggestedPath, string title) =>
+        new()
+        {
+            FileName = Path.GetFileName(suggestedPath),
+            InitialDirectory = Path.GetDirectoryName(suggestedPath) ?? string.Empty,
+            Filter = "PNG image|*.png",
+            DefaultExt = ".png",
+            AddExtension = true,
+            Title = title,
+        };
+
     public static void SaveWithDialog(FrameworkElement owner, bool hasData, string suggestedPath, string title,
         Action<string> save)
     {
         if (!hasData)
             return;
 
-        var dialog = new SaveFileDialog
-        {
-            FileName = suggestedPath,
-            InitialDirectory = Path.GetDirectoryName(suggestedPath) ?? string.Empty,
-            Filter = "PNG image|*.png",
-            Title = title,
-        };
+        var dialog = CreateSaveDialog(suggestedPath, title);
         if (!FilePicker.Show(dialog, Window.GetWindow(owner)))
             return;
 

@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
+using SCPBrowser.Controls;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 
@@ -655,6 +656,7 @@ namespace SCPBrowser
                 PeptideFilterHistogram.Visibility = Visibility.Collapsed;
                 FragmentFilterHistogram.ShowFragmentCounts([], ProteinFilterValues.FragmentsOff);
                 FragmentFilterHistogram.Visibility = Visibility.Collapsed;
+                UpdateHistogramSaveActions();
                 return;
             }
 
@@ -689,6 +691,28 @@ namespace SCPBrowser
             PeptideFilterHistogram.Visibility = PeptideFilterHistogram.HasData ? Visibility.Visible : Visibility.Collapsed;
             FragmentFilterHistogram.ShowFragmentCounts(summary.FragmentBins, values.MinimumFragments);
             FragmentFilterHistogram.Visibility = FragmentFilterHistogram.HasData ? Visibility.Visible : Visibility.Collapsed;
+            UpdateHistogramSaveActions();
+        }
+
+        private void UpdateHistogramSaveActions()
+        {
+            SavePeptideHistogramButton.IsEnabled = SavePeptideHistogramMenu.IsEnabled = PeptideFilterHistogram.HasData;
+            SaveFragmentHistogramButton.IsEnabled = SaveFragmentHistogramMenu.IsEnabled = FragmentFilterHistogram.HasData;
+        }
+
+        private void SavePeptideHistogram_Click(object sender, RoutedEventArgs e) =>
+            SaveFilterHistogram(PeptideFilterHistogram, "peptides-per-protein-group");
+
+        private void SaveFragmentHistogram_Click(object sender, RoutedEventArgs e) =>
+            SaveFilterHistogram(FragmentFilterHistogram, "fragments-per-identification");
+
+        private void SaveFilterHistogram(ProteinFilterHistogram chart, string slug)
+        {
+            if (_selectedParquetPath is not string input)
+                return;
+
+            ChartPngExporter.SaveWithDialog(chart, chart.HasData, ChartPngExporter.SuggestedPath(input, slug),
+                "Save Chart as PNG", path => ChartPngExporter.Save(ChartPngExporter.Render(chart), path));
         }
 
         /// <summary>

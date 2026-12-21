@@ -363,7 +363,7 @@ replaces them with what is on screen.</div>
 <h2 id="qc">Quality control</h2>
 
 <h3>Protein-count filters</h3>
-<p>On the Explorer tab, <b>Min. Proteins G.</b> sets the minimum protein groups a cell must have to enter the
+<p>On the Protein Groups tab, <b>Min. Proteins G.</b> sets the minimum protein groups a cell must have to enter the
 analysis; <b>Max. Proteins G.</b> sets an upper bound (useful for spotting outliers). The minimum is also in
 <span class="path">Utils ▸ Settings</span> and the two stay in step: changing it in either place re-filters
 the open session immediately.</p>
@@ -869,9 +869,9 @@ omitted.</div>
 <table>
   <tr><th>Setting (as captioned on the page)</th><th>Default</th><th>Effect</th></tr>
   <tr><td>Min. Proteins per Cell</td><td>800</td><td>QC gate for the cells that enter the profile analyses and
-  exports (the marker-panel classifier reads every run that is not excluded). Saving it updates the Explorer's
-  spinner; the page's own note says it takes effect at the next opening, and that changing
-  "Min. Proteins G." on the Explorer re-filters the open session.</td></tr>
+  exports (the marker-panel classifier reads every run that is not excluded). Saving a new value stores it with the
+  project and refilters the open session at once; "Min. Proteins G." on the Protein Groups tab is the same
+  cutoff and shows it too.</td></tr>
   <tr><td>Confidence Threshold (Cell Type Classification)</td><td>10%</td><td>Applies to QScore, Standard and
   marker-panel scores. Profile uses the project's separate margin-percentile threshold, off by default.</td></tr>
 </table>

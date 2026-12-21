@@ -57,29 +57,6 @@ public sealed class RealDiannFilterTests
         Assert.Equal(before, Digest(old));
     }
 
-    private static string ReferencePath(string file, string setting, string kind) =>
-        TestData.RequireFile("filters", "dia2plp-reference", $"{Path.GetFileNameWithoutExtension(file)}__{setting}.{kind}");
-
-    /// <summary>DIA2PLP's removed groups for <paramref name="file"/> at <paramref name="setting"/>.</summary>
-    private static HashSet<string> ReferenceGroups(string file, string setting) =>
-        File.ReadLines(ReferencePath(file, setting, "removed-groups.tsv")).Skip(1).Select(line => line.Split('\t')[0]).ToHashSet(StringComparer.Ordinal);
-
-    /// <summary>DIA2PLP's summary lines for <paramref name="file"/> at <paramref name="setting"/>: total, kept, and its histogram as "bin kept/removed".</summary>
-    private static (int Total, int Kept, string Bins) ReferenceSummary(string file, string setting)
-    {
-        var lines = File.ReadAllLines(ReferencePath(file, setting, "summary.txt"));
-        int Value(string key) => int.Parse(lines.First(l => l.StartsWith(key + ": ", StringComparison.Ordinal))[(key.Length + 2)..], CultureInfo.InvariantCulture);
-        var bins = lines.Where(l => l.StartsWith("bin ", StringComparison.Ordinal)).Select(l =>
-        {
-            var parts = l.Split(' ');
-            return $"{parts[1]} {parts[2]["kept=".Length..]}/{parts[3]["removed=".Length..]}";
-        });
-        return (Value("total_protein_groups"), Value("kept"), string.Join(", ", bins));
-    }
-
-    private static string Bins(ProteinFilterSummary summary) => string.Join(", ", summary.PeptideBins.Select(bin =>
-        $"{(bin.Peptides switch { null => "unavailable", ProteinGroupFilter.OverflowBin => "16+", int n => n.ToString(CultureInfo.InvariantCulture) })} {bin.Kept}/{bin.Removed}"));
-
     [OrionDataTheory]
     [InlineData(OrionData.HelaDiaNn)]
     [InlineData(OrionData.K562DiaNn)]
@@ -99,19 +76,20 @@ public sealed class RealDiannFilterTests
 
         foreach (var (setting, values) in new[] { ("q-only", new ProteinFilterValues(0.01, 1, 0)), ("pep2-only", new ProteinFilterValues(-1, 2, 0)) })
         {
-            var reference = ReferenceGroups(file, setting);
-            var (total, kept, bins) = ReferenceSummary(file, setting);
+            var reference = Dia2plpReference.RemovedGroups(file, setting);
+            int total = Dia2plpReference.Number(file, setting, "total_protein_groups"), kept = Dia2plpReference.Number(file, setting, "kept");
+            string bins = Dia2plpReference.PeptideBins(file, setting);
 
             // Without the per-row cuts SCPBrowser reads the rows DIA2PLP reads: the same groups go, with the same histogram.
             var uncutSummary = uncut.Summarize(values, 0);
             var uncutRemoved = uncut.ExcludedGroups(values)!;
             log.AppendLine(CultureInfo.InvariantCulture,
                 $"{setting} without the cuts: SCPBrowser {uncutSummary.KeptGroups} of {uncutSummary.TotalGroups} kept, DIA2PLP {kept} of {total}; removed sets equal: {uncutRemoved.SetEquals(reference)}");
-            log.AppendLine("  SCPBrowser bins: " + Bins(uncutSummary));
+            log.AppendLine("  SCPBrowser bins: " + Dia2plpReference.PeptideBins(uncutSummary));
             log.AppendLine("  DIA2PLP bins:    " + bins);
             Assert.Equal((total, kept), (uncutSummary.TotalGroups, uncutSummary.KeptGroups));
             Assert.True(uncutRemoved.SetEquals(reference));
-            Assert.Equal(bins, Bins(uncutSummary));
+            Assert.Equal(bins, Dia2plpReference.PeptideBins(uncutSummary));
 
             // With the cuts: DIA2PLP's groups among SCPBrowser's, and at 2 peptides also the groups the cuts thin below 2.
             var removed = filter.ExcludedGroups(values)!;
@@ -120,7 +98,7 @@ public sealed class RealDiannFilterTests
             var onlyOurs = removed.Except(expected).Order(StringComparer.Ordinal).ToList();
             log.AppendLine(CultureInfo.InvariantCulture,
                 $"{setting} with the cuts: SCPBrowser removes {removed.Count} of {summary.TotalGroups} (kept {summary.KeptGroups}); DIA2PLP's removed groups among SCPBrowser's: {expected.Count} (of its {reference.Count}; {reference.Count - expected.Count} are not among SCPBrowser's groups); only SCPBrowser removes {onlyOurs.Count}");
-            log.AppendLine("  SCPBrowser bins: " + Bins(summary));
+            log.AppendLine("  SCPBrowser bins: " + Dia2plpReference.PeptideBins(summary));
             foreach (string group in onlyOurs)
                 log.AppendLine(CultureInfo.InvariantCulture, $"  only SCPBrowser removes {group}: kept by DIA2PLP and without the cuts; a peptide of it is on rows the per-row cuts drop");
             Assert.Empty(expected.Except(removed));

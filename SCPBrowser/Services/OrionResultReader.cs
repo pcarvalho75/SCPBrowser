@@ -112,6 +112,10 @@ namespace SCPBrowser.Services
                 ? RecordGroups(orn, present, precursorLimit, proteinLimit, excludeAdded, pool, cancellation)
                 : null;
             var excluded = groups?.ExcludedGroups(filters);
+            // The fragment minimum acts on each identification listed, when the file counts co-eluting fragments.
+            bool fragmentsAct = filters.FiltersFragments && present.Contains(OrnColumnCatalog.EvidenceFragments.Id);
+            if (fragmentsAct)
+                wanted = [.. wanted, OrnColumnCatalog.EvidenceFragments.Id];
             string? currentRun = null;
             var precursorsWithAmount = new HashSet<string>(StringComparer.Ordinal);   // in the current run
             var groupsWithAmount = new HashSet<string>(StringComparer.Ordinal);       // in the current run
@@ -136,6 +140,7 @@ namespace SCPBrowser.Services
                 var provenance = Column(OrnColumnCatalog.Provenance.Id);
                 var groupQuantity = Column(OrnColumnCatalog.ProteinGroupQuantity.Id);
                 var groupQuantityState = Column(OrnColumnCatalog.ProteinGroupQuantityState.Id);
+                var fragments = fragmentsAct ? Column(OrnColumnCatalog.EvidenceFragments.Id) : null;
 
                 string run = Pooled(rowGroup.Run, pool);
                 if (!string.Equals(run, currentRun, StringComparison.Ordinal))
@@ -159,8 +164,11 @@ namespace SCPBrowser.Services
                     // A row of a protein group the filters remove adds nothing: no protein, peptide or amount.
                     if (excluded != null && group.Length > 0 && excluded.Contains(group))
                         continue;
+                    // An identification the fragment minimum removes leaves the precursor amounts and the peptide lists; the
+                    // cell of its protein group in the run stays as Orion computed it.
+                    bool removedByFragments = fragmentsAct && !PassesFragmentMinimum(Number(fragments, i), filters.MinimumFragments);
                     bool groupCounts = group.Length > 0 && GroupCounts(runQ, groupQ == null ? null : Number(groupQ, i), proteinLimit);
-                    double precursorAmount = PrecursorAmount(runQ, Number(amount, i), Number(state, i), precursorLimit);
+                    double precursorAmount = removedByFragments ? double.NaN : PrecursorAmount(runQ, Number(amount, i), Number(state, i), precursorLimit);
                     // The first eligible amount of each precursor in a run; a later row of the same precursor adds none.
                     if (double.IsFinite(precursorAmount) && precursor != null && !precursorsWithAmount.Add(precursor.Text(i) ?? ""))
                         precursorAmount = double.NaN;
@@ -170,8 +178,8 @@ namespace SCPBrowser.Services
                         : double.NaN;
                     if (double.IsFinite(proteinAmount))
                         groupsWithAmount.Add(group);
-                    onRow(new CountedRow(run, groupCounts ? group : "", Pooled(peptide?.Text(i), pool), Pooled(genes?.Text(i), pool),
-                        precursorAmount, proteinAmount));
+                    onRow(new CountedRow(run, groupCounts ? group : "", removedByFragments ? "" : Pooled(peptide?.Text(i), pool),
+                        Pooled(genes?.Text(i), pool), precursorAmount, proteinAmount));
                 }
             }
             return new CountedRows(orn.Runs.Select(r => r.Name).ToList(), added, orn.ProteinQuantityLabel,
@@ -195,11 +203,14 @@ namespace SCPBrowser.Services
             bool excludeAdded, Dictionary<string, string> pool, CancellationToken cancellation)
         {
             bool hasGroupQ = present.Contains(OrnColumnCatalog.GroupQ.Id), hasPeptides = present.Contains(OrnColumnCatalog.CleanedPeptide.Id);
-            var groups = new ProteinGroupFilter(hasGroupQ ? OrnColumnCatalog.GroupQ.Id : null, hasPeptides);
+            bool hasFragments = present.Contains(OrnColumnCatalog.EvidenceFragments.Id);
+            var groups = new ProteinGroupFilter(hasGroupQ ? OrnColumnCatalog.GroupQ.Id : null, hasPeptides,
+                hasFragments ? PassesFragmentMinimum : null);
             foreach (var run in orn.Runs)
                 groups.AddRun(Pooled(run.Name, pool));
             string[] columns = new[] { OrnColumnCatalog.Q.Id, OrnColumnCatalog.GroupQ.Id, OrnColumnCatalog.ProteinGroup.Id,
-                OrnColumnCatalog.CleanedPeptide.Id, OrnColumnCatalog.Provenance.Id }.Where(present.Contains).ToArray();
+                OrnColumnCatalog.CleanedPeptide.Id, OrnColumnCatalog.Provenance.Id, OrnColumnCatalog.EvidenceFragments.Id }
+                .Where(present.Contains).ToArray();
             for (int index = 0; index < orn.RowGroupCount; index++)
             {
                 var rowGroup = orn.ReadRowGroup(index, columns, OrnRowMode.Matrix, cancellation);
@@ -213,20 +224,20 @@ namespace SCPBrowser.Services
                 var protein = Column(OrnColumnCatalog.ProteinGroup.Id);
                 var peptide = Column(OrnColumnCatalog.CleanedPeptide.Id);
                 var provenance = Column(OrnColumnCatalog.Provenance.Id);
+                var fragments = Column(OrnColumnCatalog.EvidenceFragments.Id);
                 string run = Pooled(rowGroup.Run, pool);
                 for (int i = 0; i < rowGroup.StoredRowOrdinals.Length; i++)
                 {
                     double runQ = Number(q, i);
                     if (!CountsInRun(runQ, precursorLimit))
                         continue;
-                    if (excludeAdded && provenance != null && OrnProvenance.IsAddedByParallax(provenance.Text(i)))
+                    bool added = provenance != null && OrnProvenance.IsAddedByParallax(provenance.Text(i));
+                    if (excludeAdded && added)
                         continue;
                     string group = Pooled(protein?.Text(i), pool);
-                    if (group.Length == 0)
-                        continue;
                     double rowGroupQ = groupQ == null ? double.NaN : Number(groupQ, i);
-                    groups.Record(run, group, hasPeptides ? Pooled(peptide!.Text(i), pool) : null, rowGroupQ,
-                        countsTowardGroup: GroupCounts(runQ, groupQ == null ? null : rowGroupQ, proteinLimit));
+                    groups.Record(run, group, hasPeptides ? Pooled(peptide!.Text(i), pool) : null, rowGroupQ, Number(fragments, i), added,
+                        countsTowardGroup: group.Length > 0 && GroupCounts(runQ, groupQ == null ? null : rowGroupQ, proteinLimit));
                 }
             }
             return groups;
@@ -256,6 +267,12 @@ namespace SCPBrowser.Services
             string precursor = precursorLimit < searchLimit ? $", precursor q at or below {Number(precursorLimit)}" : "";
             return $"Orion identifications at the search's {Percent(searchLimit)} FDR{precursor}; protein-group q at or below {Number(proteinGroupLimit)}";
         }
+
+        /// <summary>
+        /// Whether an identification with <paramref name="fragments"/> co-eluting fragments passes the fragment minimum
+        /// (OrnMatrix.PassesFragmentMinimum): Orion's rule, so a change of its meaning is a package update.
+        /// </summary>
+        private static bool PassesFragmentMinimum(double fragments, int minimum) => OrnMatrix.PassesFragmentMinimum(fragments, minimum);
 
         /// <summary>A number of a projected column, NaN when the column is absent or the cell is null.</summary>
         private static double Number(OrnLeafValues? column, int row) => column == null || column.IsNull(row) ? double.NaN : column.Number(row);

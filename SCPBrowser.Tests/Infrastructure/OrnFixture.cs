@@ -47,7 +47,7 @@ public static class OrnFixture
         string Run, string Peptide, int Charge, string ProteinGroup, string Genes, double Q, float Quantity,
         double GroupQ, double GroupQCohort, float ProteinGroupQuantity, string ProteinGroupQuantityState = Available,
         byte Decoy = 0, byte Admission = 1, double QCohort = double.NaN, string Provenance = OrnProvenance.Retained,
-        string? MappedAccessions = null);
+        string? MappedAccessions = null, byte? EvidenceFragments = null);
 
     /// <summary>A protein of the embedded FASTA.</summary>
     public sealed record FastaProtein(string Accession, string EntryName, string Description, string Gene, string Sequence);
@@ -66,6 +66,9 @@ public static class OrnFixture
 
         /// <summary>The search's identification q limit, recorded in the run metadata.</summary>
         public double IdentificationQ { get; init; } = 0.01;
+
+        /// <summary>Whether the file has an evidence_fragments column (each row's <see cref="Row.EvidenceFragments"/>, null for a missing cell).</summary>
+        public bool Fragments { get; init; }
 
         /// <summary>The Orion version recorded in each run's metadata.</summary>
         public string OrionVersion { get; init; } = "1.0.0.7";
@@ -177,6 +180,11 @@ public static class OrnFixture
         Text(OrnColumnCatalog.Names.ProteinGroupQuantityState, r => r.ProteinGroupQuantityState);
         if (options.Provenance)
             Text(OrnColumnCatalog.Provenance.Id, r => r.Provenance);
+        if (options.Fragments)
+        {
+            var field = new DataField<byte?>(OrnColumnCatalog.EvidenceFragments.Id);
+            columns.Add((field, (group, part) => group.WriteAsync(field, new ReadOnlyMemory<byte?>(part.Select(r => r.EvidenceFragments).ToArray()))));
+        }
 
         JsonObject Metadata() => new()
         {

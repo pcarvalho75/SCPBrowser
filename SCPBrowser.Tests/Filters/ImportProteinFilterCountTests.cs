@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using OrionMS.OrnReading;
 using SCPBrowser.Controls;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
@@ -92,6 +93,43 @@ public sealed class ImportProteinFilterCountTests(ITestOutputHelper output)
         });
     }
 
+    [Fact]
+    public async Task TheOrionFragmentChartShowsParallaxAndFollowsTheFragmentMinimum()
+    {
+        using var folder = TestData.Scratch("import-fragment-chart");
+        string imports = Directory.CreateDirectory(Path.Combine(folder.Path, "imports")).FullName;
+        string path = Path.Combine(imports, "fragments.orn");
+        OrnFixture.Write(path, new OrnFixture.Options
+        {
+            Fragments = true,
+            Rows =
+            [
+                new(OrnFixture.Run1, "AAAK", 2, "P1", "GA", 0.001, 100f, 0.001, 0.001, 1000f,
+                    Provenance: OrnProvenance.Added, EvidenceFragments: 2),
+                new(OrnFixture.Run1, "BBBK", 2, "P1", "GA", 0.001, 200f, 0.001, 0.001, 1000f,
+                    EvidenceFragments: 3),
+                new(OrnFixture.Run2, "CCCK", 2, "P2", "GB", 0.001, 300f, 0.001, 0.001, 2000f,
+                    EvidenceFragments: 0),
+            ],
+        });
+        await WithPickedReportAsync(folder.Path, path, runMinimum: 0, async dialog =>
+        {
+            var plot = Assert.IsType<ProteinFilterHistogram>(dialog.FindName("FragmentFilterHistogram"));
+            await RenderFragmentChartAsync(dialog, "fragment-chart-marker-before");
+
+            Assert.Contains(plot.Children.OfType<TextBlock>(), label => label.Text == "Minimum 3");
+            Assert.Contains(plot.Children.OfType<Rectangle>(), bar => Equals(bar.ToolTip,
+                "2 co-eluting fragments: 0 kept, 1 removed\nParallax added: 1 (0 kept, 1 removed)"));
+            Assert.Contains(plot.Children.OfType<Rectangle>(), bar => Equals(bar.ToolTip,
+                "Not measured: 1 kept, 0 removed\nParallax added: 0 (0 kept, 0 removed)"));
+            double initial = Marker(plot).X1;
+            var editor = Assert.IsAssignableFrom<FrameworkElement>(dialog.FindName("MinimumFragmentsEditor"));
+            Assert.IsType<RepeatButton>(editor.FindName("IncreaseButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.Contains(plot.Children.OfType<TextBlock>(), label => label.Text == "Minimum 4");
+            Assert.True(Marker(plot).X1 > initial);
+        });
+    }
+
     [OrionDataTheory]
     [InlineData(OrionData.K562DiaNn, SearchEngines.DiaNn)]
     [InlineData(OrionData.ThirtyCells, SearchEngines.Orion)]
@@ -117,17 +155,42 @@ public sealed class ImportProteinFilterCountTests(ITestOutputHelper output)
             CheckSummary(dialog, summary, minimum, filter.HasFragmentCounts, orion);
             await Renders.SaveAsync((FrameworkElement)dialog.Content,
                 orion ? "protein-filter-counts-orion-30cells" : "protein-filter-counts-diann-f1", dialog.Width, dialog.Height);
-            if (!orion)
-                CheckHistogramBars(dialog, summary.PeptideBins);
+            var fragments = Assert.IsType<ProteinFilterHistogram>(dialog.FindName("FragmentFilterHistogram"));
+            if (orion)
+            {
+                Assert.Equal(Visibility.Visible, fragments.Visibility);
+                Assert.Equal(17, summary.FragmentBins.Count);
+                var notMeasured = summary.FragmentBins[0];
+                Assert.Equal((30, 18), (notMeasured.Total, notMeasured.ParallaxKept + notMeasured.ParallaxRemoved));
+                Assert.Equal(331_929, summary.FragmentBins.Sum(bin => bin.Total));
+                Assert.Equal(17_458, summary.FragmentBins.Sum(bin => bin.ParallaxKept + bin.ParallaxRemoved));
+                CheckHistogramBars(fragments, summary.FragmentBins.Select(bin => (bin.Kept, bin.Removed)).ToArray());
+                var slots = fragments.Children.OfType<Rectangle>().Where(rectangle => rectangle.ToolTip != null).ToArray();
+                Assert.Equal("Not measured: 30 kept, 0 removed\nParallax added: 18 (18 kept, 0 removed)", slots[0].ToolTip);
+                for (int index = 0; index < slots.Length; index++)
+                {
+                    var bin = summary.FragmentBins[index];
+                    Assert.EndsWith($"Parallax added: {bin.ParallaxKept + bin.ParallaxRemoved:N0} ({bin.ParallaxKept:N0} kept, {bin.ParallaxRemoved:N0} removed)",
+                        Assert.IsType<string>(slots[index].ToolTip));
+                }
+                output.WriteLine("Fragment bins: 331,929 listed; 17,458 added by Parallax; 30 not measured (18 added by Parallax).");
+                await RenderFragmentChartAsync(dialog, "protein-filter-fragment-chart-orion-30cells");
+            }
+            else
+            {
+                Assert.Equal(Visibility.Collapsed, fragments.Visibility);
+                Assert.False(fragments.HasData);
+                var peptides = Assert.IsType<ProteinFilterHistogram>(dialog.FindName("PeptideFilterHistogram"));
+                CheckHistogramBars(peptides, summary.PeptideBins.Select(bin => (bin.Kept, bin.Removed)).ToArray());
+            }
         });
     }
 
     private static Line Marker(ProteinFilterHistogram plot) =>
         Assert.Single(plot.Children.OfType<Line>(), line => line.StrokeDashArray is { Count: > 0 });
 
-    private void CheckHistogramBars(ImportParquetDialog dialog, IReadOnlyList<PeptideBin> bins)
+    private void CheckHistogramBars(ProteinFilterHistogram plot, IReadOnlyList<(int Kept, int Removed)> bins)
     {
-        var plot = Assert.IsType<ProteinFilterHistogram>(dialog.FindName("PeptideFilterHistogram"));
         var slots = plot.Children.OfType<Rectangle>().Where(rectangle => rectangle.ToolTip != null).ToArray();
         Assert.Equal(bins.Count, slots.Length);
 
@@ -154,6 +217,18 @@ public sealed class ImportProteinFilterCountTests(ITestOutputHelper output)
         }
 
         output.WriteLine($"Verified all {bins.Count} histogram bins against the reader at {scale.ToString("0.######", CultureInfo.InvariantCulture)} DIPs per group.");
+    }
+
+    private static async Task RenderFragmentChartAsync(ImportParquetDialog dialog, string name)
+    {
+        var root = (FrameworkElement)dialog.Content;
+        var size = new Size(dialog.Width, dialog.Height);
+        root.Measure(size);
+        root.Arrange(new Rect(size));
+        root.UpdateLayout();
+        var scroll = Assert.IsType<ScrollViewer>(dialog.FindName("ProteinFiltersScroll"));
+        scroll.ScrollToBottom();
+        await Renders.SaveAsync(root, name, size.Width, size.Height);
     }
 
     private static async Task<string> WritePlantedReportAsync(string folder)

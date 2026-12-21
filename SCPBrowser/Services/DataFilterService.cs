@@ -606,6 +606,7 @@ namespace SCPBrowser.Services
                 ParallaxAddedPerFile = Kept(source.ParallaxAddedPerFile),
                 ParallaxExcludedRuns = new HashSet<string>(
                     source.ParallaxExcludedRuns.Where(allowedRawFiles.Contains), StringComparer.Ordinal),
+                FilterRecordPerFile = Kept(source.FilterRecordPerFile),
             };
 
             // Filter protein quant matrix

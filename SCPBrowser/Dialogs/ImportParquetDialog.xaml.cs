@@ -389,11 +389,8 @@ namespace SCPBrowser
                 using var previewSource = await System.Threading.Tasks.Task.Run(() => File.OpenRead(filePath));
                 string fileHash = await System.Threading.Tasks.Task.Run(
                     () => _parquetService.CalculateFileHash(filePath));
-                string existingImportName = await _parquetService.GetImportedFileNameByHashAsync(fileHash);
-                if (existingImportName == null && await _parquetService.IsParquetImportedAsync(fileName))
-                {
-                    existingImportName = fileName;
-                }
+                string existingImportName = await _parquetService.GetImportedFileNameByHashAsync(fileHash)
+                    ?? await _parquetService.GetImportedFileNameAsync(fileName);
 
                 if (!IsCurrentPick(generation))
                     return;

@@ -67,6 +67,12 @@ namespace SCPBrowser
         /// </summary>
         public ProteomicsData? AnalysisData { get; private set; }
 
+        /// <summary>
+        /// The runs the project registers that the last load did not find in the file of their import, although it read
+        /// that file (<see cref="RegisteredRuns.NotInTheirFiles"/>). The window says so to the user.
+        /// </summary>
+        public IReadOnlyList<RegisteredRuns.RunNotInItsFile> RunsNotInTheirFiles { get; private set; } = [];
+
         public MainControl()
         {
             InitializeComponent();
@@ -250,6 +256,7 @@ namespace SCPBrowser
         {
             _projectDatabasePath = databasePath; // Store it
             _loadedData = null; // the previous project's data must not stand in for this one's
+            RunsNotInTheirFiles = [];
 
             if (parquetFilePaths == null || parquetFilePaths.Count == 0)
             {
@@ -442,7 +449,10 @@ namespace SCPBrowser
                 if (!string.IsNullOrEmpty(_projectDatabasePath))
                 {
                     var dataServiceWithDb = new ParquetDataService(_projectDatabasePath);
-                    RegisteredRuns.KeepOnly(_currentData, await dataServiceWithDb.GetAllRawFileNamesAsync());
+                    var registered = await dataServiceWithDb.GetRawFilesAsync();
+                    var fileOfImport = (await dataServiceWithDb.GetImportRecordsAsync()).ToDictionary(r => r.ImportId, r => r.FileName);
+                    RunsNotInTheirFiles = RegisteredRuns.NotInTheirFiles(_currentData, registered, fileOfImport, loadPaths);
+                    RegisteredRuns.KeepOnly(_currentData, registered.Select(run => run.RawFileName).ToHashSet(StringComparer.Ordinal));
                     await dataServiceWithDb.PopulateBiologicalConditionsAsync(_currentData);
                 }
                 _loadedData = _currentData;

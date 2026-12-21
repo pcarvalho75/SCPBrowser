@@ -397,11 +397,25 @@ namespace SCPBrowser.Services
         /// <summary>The q-value cutoff the reader applies to Q.Value and PG.Q.Value unless told otherwise: 1% FDR.</summary>
         public const double DefaultQValueThreshold = 0.01;
 
-        /// <summary>Precursor-level q-value cutoff (Q.Value). 0 disables. Default 0.01 = 1% FDR.</summary>
+        /// <summary>
+        /// Precursor-level q-value cutoff (Q.Value) of a new import, and of a file whose import recorded none. 0 disables.
+        /// Default 0.01 = 1% FDR.
+        /// </summary>
         public double QValueThreshold { get; set; } = DefaultQValueThreshold;
 
-        /// <summary>Protein-group q-value cutoff (PG.Q.Value). 0 disables. Default 0.01 = 1% FDR.</summary>
+        /// <summary>
+        /// Protein-group q-value cutoff (PG.Q.Value) of a new import, and of a file whose import recorded none. 0 disables.
+        /// Default 0.01 = 1% FDR.
+        /// </summary>
         public double ProteinQValueThreshold { get; set; } = DefaultQValueThreshold;
+
+        /// <summary>
+        /// The two q-value cutoffs a DIA-NN report is read with: those <paramref name="options"/> record, so a project reads
+        /// its files as it imported them whatever this program's defaults have become, and the given ones where they record
+        /// none (every import made before they were recorded). The reader and the protein coverage both take them from here.
+        /// </summary>
+        internal static (double Precursor, double ProteinGroup) QCutoffs(ImportOptions options, double precursor, double proteinGroup) =>
+            (options?.PrecursorQ ?? precursor, options?.ProteinQ ?? proteinGroup);
 
         /// <summary>Rows rejected by the q-value filters during the last parse, for honest reporting.</summary>
         public long RowsFilteredByQValue => Interlocked.Read(ref _rowsFilteredByQValue);
@@ -894,8 +908,8 @@ namespace SCPBrowser.Services
         /// order a row-by-row reading gives: the data is the same to the bit. An Orion result (.orn) is read through
         /// <see cref="OrionResultReader"/> instead, with the options its import recorded (<see cref="ReadOrionResultAsync"/>);
         /// <paramref name="mapping"/> applies to a DIA-NN report only. A DIA-NN report is read with the protein filters its
-        /// import recorded (<see cref="StoredOptionsAsync"/>), none when this service has no project or the project no
-        /// DIA-NN import of that name.
+        /// import recorded and the q-value cutoffs it recorded (<see cref="StoredOptionsAsync"/>, <see cref="QCutoffs"/>);
+        /// without filters and at this service's cutoffs when it has no project or the project no DIA-NN import of that name.
         /// </summary>
         public Task<ProteomicsData> LoadParquetFileAsync(string filePath, ColumnMapping mapping) =>
             string.Equals(Path.GetExtension(filePath), SearchResultFormat.OrionExtension, StringComparison.OrdinalIgnoreCase)
@@ -1144,6 +1158,7 @@ namespace SCPBrowser.Services
             bool keepFilter)
         {
             var filters = ProteinFilterValues.From(options);
+            var (qThreshold, pgQThreshold) = QCutoffs(options, QValueThreshold, ProteinQValueThreshold);
             _beforeReadForTest?.Invoke();
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Parquet file not found", filePath);
@@ -1207,17 +1222,16 @@ namespace SCPBrowser.Services
                         throw new InvalidOperationException($"Column '{mapping.TotalIonCurrentColumn}' not found");
 
                     data.IdentificationFilter = DescribeQValueFilter(
-                        qValueField != null && QValueThreshold > 0 ? QValueThreshold : null,
-                        pgQValueField != null && ProteinQValueThreshold > 0 ? ProteinQValueThreshold : null);
+                        qValueField != null && qThreshold > 0 ? qThreshold : null,
+                        pgQValueField != null && pgQThreshold > 0 ? pgQThreshold : null);
 
                     var stringPool = new StringPool();   // one string per distinct text value in this file
                     string[] columnNames =
                     [
                         rawFileField.Name, proteinField.Name, peptideField.Name, ticField.Name, genesField?.Name,
-                        qValueField != null && QValueThreshold > 0 ? qValueField.Name : null,
-                        pgQValueField != null && ProteinQValueThreshold > 0 ? pgQValueField.Name : null,
+                        qValueField != null && qThreshold > 0 ? qValueField.Name : null,
+                        pgQValueField != null && pgQThreshold > 0 ? pgQValueField.Name : null,
                     ];
-                    double qThreshold = QValueThreshold, pgQThreshold = ProteinQValueThreshold;
 
                     // The protein filters: a first reading of the rows the cuts keep records each group; the groups the
                     // filters remove are then left out of the reading below. With every filter off none of this runs.
@@ -1571,7 +1585,8 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// The file of an import, read as its engine reads it: a DIA-NN report through the DIA-NN reader, an Orion result
-        /// through <see cref="OrionResultReader"/> with the import's options. An Orion import's record gets the Orion
+        /// through <see cref="OrionResultReader"/> with the import's options. A DIA-NN import's record gets the q-value
+        /// cutoffs it is read with, so that every reopen reads it with the same. An Orion import's record gets the Orion
         /// version the file records and, when it holds no options, the defaults: Orion's protein-group quantity, the
         /// reader's q settings, Parallax's identifications kept, and the search's own q limit.
         /// </summary>
@@ -1580,7 +1595,10 @@ namespace SCPBrowser.Services
             if (importInfo.Engine != SearchEngines.Orion)
             {
                 progress?.Report("Loading parquet file...");
-                var options = ImportOptions.FromJson(importInfo.ImportOptionsJson);
+                var options = ImportOptions.FromJson(importInfo.ImportOptionsJson) ?? new ImportOptions();
+                var (precursorQ, proteinQ) = QCutoffs(options, QValueThreshold, ProteinQValueThreshold);
+                options = options with { PrecursorQ = precursorQ, ProteinQ = proteinQ };
+                importInfo.ImportOptionsJson = options.ToJson();
                 return await ParquetReadLimit.ReportAsync(() =>
                     ReadParquetFileAsync(path, ColumnMapping.CreateDiannDefault(), options, keepFilter: false));
             }

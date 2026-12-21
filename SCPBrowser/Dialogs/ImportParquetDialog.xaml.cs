@@ -625,7 +625,11 @@ namespace SCPBrowser
                 ProteinQ = _parquetService.ProteinQValueThreshold,
                 SearchQLimit = searchQ,
                 ExcludeParallaxAdded = excludeParallaxAdded,
-            } : new ImportOptions();
+            } : new ImportOptions
+            {
+                PrecursorQ = _parquetService.QValueThreshold,
+                ProteinQ = _parquetService.ProteinQValueThreshold,
+            };
             return SelectedProteinFilters(engine).WriteTo(options, engine);
         }
 

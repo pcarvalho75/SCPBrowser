@@ -3412,6 +3412,13 @@ namespace SCPBrowser
         /// main-screen "Cell Type" colour option, caches the predictions (so re-selecting it works without a profile),
         /// auto-selects Cell Type mode, and colours — fixing the "dropdown stays locked after Classify" issue.
         /// </summary>
+        /// <summary>The marker classifier of the project at <paramref name="databasePath"/>, on the data every view shows.</summary>
+        private MarkerClassificationService MarkersOnLoadedData(string databasePath) => new(databasePath)
+        {
+            LoadedData = MainControlTab.LoadedData,
+            BackgroundRemoval = MainControlTab.BackgroundRemoval,
+        };
+
         /// <summary>
         /// Marker-only classifications are stored, not recomputed on load, so after the negative controls change the
         /// data they are classified again from the cleaned data (when the project's classifications are marker-based).
@@ -3428,7 +3435,7 @@ namespace SCPBrowser
                 LoadingOverlay.SetMessage(waitMessage);
                 LoadingOverlay.SetProgress("Classifying cells on their markers again...");
                 LoadingOverlay.Show();
-                var service = new MarkerClassificationService(_projectReferenceDatabasePath) { BackgroundRemoval = MainControlTab.BackgroundRemoval };
+                var service = MarkersOnLoadedData(_projectReferenceDatabasePath);
                 var summary = await service.ClassifyAndStoreAsync();
                 if (summary.Count > 0)
                     ProjectBrowserDialog_MarkerCellsClassified(this, EventArgs.Empty);
@@ -3468,7 +3475,7 @@ namespace SCPBrowser
             int? importId = await session.Parquet.GetMostRecentImportIdAsync();
             if (!importId.HasValue || !IsCurrent(session)) return false;
 
-            var markers = new MarkerClassificationService(session.ReferenceDatabasePath) { BackgroundRemoval = MainControlTab.BackgroundRemoval };
+            var markers = MarkersOnLoadedData(session.ReferenceDatabasePath);
             if (!await markers.StoredLabelsMatchCurrentInputAsync())
             {
                 if (!IsCurrent(session)) return false;

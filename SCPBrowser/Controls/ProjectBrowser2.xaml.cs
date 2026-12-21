@@ -35,8 +35,8 @@ namespace SCPBrowser
 
         /// <summary>
         /// Supplies the data as loaded for analysis to the Plate Data tab, which counts each plate's distinct proteins and
-        /// peptides from its per-run identities (the database stores only per-run counts), and to both box plots of
-        /// identifications per run (the database's per-run counts can predate the FDR filter).
+        /// peptides from its per-run identities (the database stores only per-run counts), to both box plots of
+        /// identifications per run and to the marker classes (what the database stores per run can predate the FDR filter).
         /// </summary>
         public Func<ProteomicsData?>? LoadedDataSource
         {
@@ -45,6 +45,7 @@ namespace SCPBrowser
             {
                 PlateBrowser.LoadedDataSource = value;
                 ConditionsBrowser.LoadedDataSource = value;
+                MarkerClassesBrowser.LoadedDataSource = value;
             }
         }
 

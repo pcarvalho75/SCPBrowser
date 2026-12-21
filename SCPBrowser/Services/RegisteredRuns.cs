@@ -33,6 +33,29 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// Gives <paramref name="runs"/>, as the project's database holds them, the counts and the signal the loaded data has
+        /// for them, so a view that lists them agrees with every other: what the import stored can predate the 1% FDR filter
+        /// or be read by another rule. A run <paramref name="data"/> does not hold (its file is missing) keeps what the import
+        /// stored. Returns the names of those.
+        /// </summary>
+        public static HashSet<string> TakeLoadedCounts(IEnumerable<RawFileInfo> runs, ProteomicsData data)
+        {
+            var asStored = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var run in runs)
+            {
+                if (!data.ProteinCountPerFile.TryGetValue(run.RawFileName, out int proteins))
+                {
+                    asStored.Add(run.RawFileName);
+                    continue;
+                }
+                run.ProteinCount = proteins;
+                run.PeptideCount = data.PeptideCountPerFile.GetValueOrDefault(run.RawFileName);
+                run.TotalIonCurrent = data.TotalIonCurrentPerFile.GetValueOrDefault(run.RawFileName);
+            }
+            return asStored;
+        }
+
+        /// <summary>
         /// Takes out of <paramref name="data"/>, as just loaded from the project's files, every run that
         /// <paramref name="registered"/> does not hold: from the run list, every per-run map and the quantity matrix (a
         /// protein no run left holds goes too, <see cref="ProteomicsData.IdentifiedIn"/>), and the counts are made again

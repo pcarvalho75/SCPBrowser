@@ -360,6 +360,10 @@ namespace SCPBrowser
             if (!ReferenceEquals(PlateListBox.SelectedItem, plate))
                 return;
 
+            // The counts of the data as loaded, which every other view shows; a run it does not hold is marked below.
+            var loadedData = LoadedDataSource?.Invoke();
+            var asStored = loadedData == null ? new HashSet<string>() : RegisteredRuns.TakeLoadedCounts(rawFiles, loadedData);
+
             // The applied negative controls: each run's counts after removal, and the blanks left out of the analyses.
             var applied = AppliedRemovalSource?.Invoke();
             bool removing = applied != null && applied.Plan.Settings.RemovesBackground && applied.Plan.SelectedBlanks.Count > 0;
@@ -367,13 +371,15 @@ namespace SCPBrowser
             {
                 rf.ProteinsAfterRemoval = removing && applied!.Runs.TryGetValue(rf.RawFileName, out var kept) ? kept.KeptProteins : null;
                 rf.PeptidesAfterRemoval = removing && applied!.Runs.TryGetValue(rf.RawFileName, out var keptQ) ? keptQ.KeptPeptides : null;
-                rf.AnalysisNote = applied == null || !applied.Plan.BlankRuns.Contains(rf.RawFileName) ? string.Empty
+                rf.AnalysisNote = asStored.Contains(rf.RawFileName) ? "Not loaded, counts of the import"
+                    : applied == null || !applied.Plan.BlankRuns.Contains(rf.RawFileName) ? string.Empty
                     : applied.ExcludedBlankRuns.Contains(rf.RawFileName) ? "Blank, left out"
                     : applied.Plan.SelectedBlanks.Contains(rf.RawFileName) ? "Blank" : "Blank, not in the estimate";
             }
             ProteinsAfterRemovalColumn.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
             PeptidesAfterRemovalColumn.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
-            AnalysisNoteColumn.Visibility = applied != null && applied.Plan.BlankRuns.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            AnalysisNoteColumn.Visibility = (applied != null && applied.Plan.BlankRuns.Count > 0) || asStored.Count > 0
+                ? Visibility.Visible : Visibility.Collapsed;
 
             // Bind to DataGrid
             RawFilesGrid.ItemsSource = rawFiles;
@@ -389,7 +395,6 @@ namespace SCPBrowser
                 // A protein or peptide identified in several runs is still one protein or peptide, so the plate's
                 // totals are distinct counts across its runs. Summing the per-run counts in the grid counts each one
                 // once for every run that saw it.
-                var loadedData = LoadedDataSource?.Invoke();
                 var runNames = rawFiles.Select(rf => rf.RawFileName).ToList();
                 var (distinctProteins, distinctPeptides) = loadedData == null
                     ? (null, null)

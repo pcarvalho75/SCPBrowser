@@ -142,7 +142,7 @@ namespace SCPBrowser
                 if (_cellTypeClassificationManager.IsLoaded)
                 {
                     var db = _cellTypeClassificationManager.Database;
-                    StatusText.Text = $"Reference reloaded: {db.TotalGenes:N0} features, {db.TotalCells:N0} cells, {db.TotalCellTypes} cell types";
+                    StatusText.Text = $"Reference reloaded: {db.TotalGenes:N0} features, {db.CellsText}, {db.TotalCellTypes} cell types";
                 }
                 else
                 {
@@ -194,7 +194,7 @@ namespace SCPBrowser
                     if (_cellTypeClassificationManager.IsLoaded)
                     {
                         var db = _cellTypeClassificationManager.Database;
-                        StatusText.Text = $"Reference loaded: {db.TotalGenes:N0} features, {db.TotalCells:N0} cells, {db.TotalCellTypes} cell types";
+                        StatusText.Text = $"Reference loaded: {db.TotalGenes:N0} features, {db.CellsText}, {db.TotalCellTypes} cell types";
                     }
                     else
                     {

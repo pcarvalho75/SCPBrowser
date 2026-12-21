@@ -480,7 +480,9 @@ cleaned data would switch the contaminant cutoff off).</p>
 <span class="path">Import ▸ Omic Profile (Transcriptomic / Proteomic)…</span> accepts:</p>
 <ul>
   <li>a transcriptomic matrix (TSV) plus metadata,</li>
-  <li>a <code>.pref</code> proteomic reference,</li>
+  <li>a <code>.pref</code> proteomic reference. Its numbers use a decimal point; a file whose numbers were changed (a
+      spreadsheet set to decimal commas does that when it saves the file) is refused, with the first such values named.
+      The file gives the cells of the whole reference, not of each type, so each type reads "not recorded",</li>
   <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.</li>
 </ul>
 

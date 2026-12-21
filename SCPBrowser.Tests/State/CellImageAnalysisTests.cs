@@ -99,6 +99,24 @@ public sealed class CellImageAnalysisTests : IDisposable
     }
 
     [Fact]
+    public async Task ReanalyzeWhenNoCellImageCanBeReadSaysNothingWasAnalysedAndKeepsEarlierFeatures()
+    {
+        var (project, _) = await ImportAsync([CutShort, CutShort], Image());
+        Execute(project, "UPDATE isolated_cells SET blob_count = 2 WHERE drop_no = 1");
+        Execute(project, "INSERT INTO cell_features (cell_id, feature, value) SELECT cell_id, 'area_px', 123.0 FROM isolated_cells WHERE drop_no = 1");
+
+        string info = await InViewerAsync(project, reanalyze: true, viewer => Task.FromResult(Info(viewer)));
+        var features = await new CellenOneQueryService(project).GetCellFeaturesAsync(1);
+        SqlitePools.Release(project);
+
+        Assert.StartsWith("Nothing was analysed for plate \"Plate 1\"; its earlier flags are unchanged.", info);
+        Assert.DoesNotContain("phenotype features updated", info);
+        Assert.Contains("drop 1, 2", info);
+        Assert.Equal(new Dictionary<int, int?> { [1] = 2, [2] = null }, Counts(project));
+        Assert.Equal(123.0, Assert.Single(features).Value);
+    }
+
+    [Fact]
     public async Task ReanalyzeReplacesTheFlagsAndCountsTheCellsItChecked()
     {
         var (project, _) = await ImportAsync([OneCell, TwoCells, CutShort], Image());

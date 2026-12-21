@@ -31,9 +31,10 @@ namespace SCPBrowser.Services
         public CellPhenotypeService(string projectDbPath) : base(projectDbPath) { }
 
         /// <summary>
-        /// Computes and stores phenotype features for every cell in a run. Returns the number of cells profiled, or null when
-        /// the run has no background image, so nothing can be profiled. Given <paramref name="inputs"/> (the run's images,
-        /// read once for this and the doublet detector), it reads nothing else; without them it reads the run itself.
+        /// Computes and stores phenotype features for every cell in a run whose image can be read. Returns the number of
+        /// cells profiled, or null when the run has no background image or no cell image could be read (earlier features
+        /// stay untouched). Given <paramref name="inputs"/> (the run's images, read once for this and the doublet detector),
+        /// it reads nothing else; without them it reads the run itself.
         /// </summary>
         public async Task<int?> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
             CellImageRunInputs? inputs = null)
@@ -48,25 +49,31 @@ namespace SCPBrowser.Services
             var items = inputs.Cells;
 
             var rows = new List<(int cellId, string feat, double val)>();
-            int profiled = 0;
+            int decoded = 0, profiled = 0;
             for (int i = 0; i < items.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 var it = items[i];
-                try
+                if (inputs.TryGray(i, out var image))
                 {
-                    var (g, w, h) = inputs.Gray(i);
-                    var feats = ProfileCell(g, w, h, bg, bw, bh, it.ImageX, it.ImageY, it.Diameter,
-                                            DiffThreshold, CandidateFloor, MaxArea, TextureLevels, ejBound, sedBound);
-                    if (feats != null)
+                    decoded++;
+                    try
                     {
-                        foreach (var kv in feats) rows.Add((it.CellId, kv.Key, kv.Value));
-                        profiled++;
+                        var feats = ProfileCell(image.Px, image.W, image.H, bg, bw, bh, it.ImageX, it.ImageY, it.Diameter,
+                                                DiffThreshold, CandidateFloor, MaxArea, TextureLevels, ejBound, sedBound);
+                        if (feats != null)
+                        {
+                            foreach (var kv in feats) rows.Add((it.CellId, kv.Key, kv.Value));
+                            profiled++;
+                        }
                     }
+                    catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+                    { /* a single bad cell must not abort the run */ }
                 }
-                catch { /* a single bad image must not abort the run */ }
                 if (i % 50 == 0) progress?.Report($"Profiling cell phenotypes... {i}/{items.Count}");
             }
+            if (decoded == 0)
+                return null;
 
             await WithConnectionAsync(async conn =>
             {

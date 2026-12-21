@@ -579,19 +579,28 @@ namespace SCPBrowser.Services
                     string.IsNullOrWhiteSpace(record.EngineVersion) ? record.Engine : $"{record.Engine} {record.EngineVersion}",
                     $"{runs.Count.ToString("N0", CultureInfo.InvariantCulture)} {(runs.Count == 1 ? "run" : "runs")}",
                 };
-                if (SearchQLimit(record) is double q)
+                var options = ReadImportOptions(record);
+                if (options?.SearchQLimit is double q)
                     parts.Add("q " + (q * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%");
                 if (loaded?.DescribeParallax(runs) is { Length: > 0 } parallax)
                     parts.Add(parallax);
+
+                var filters = ProteinFilterValues.From(options);
+                if (filters.FiltersQ)
+                    parts.Add(FormattableString.Invariant($"protein q {filters.ProteinGroupQ}"));
+                if (filters.FiltersPeptides)
+                    parts.Add(FormattableString.Invariant($"at least {filters.MinimumPeptides} peptides"));
+                if (record.Engine == SearchEngines.Orion && filters.FiltersFragments)
+                    parts.Add(FormattableString.Invariant($"at least {filters.MinimumFragments} fragments"));
                 lines.Add($"{record.FileName}: {string.Join(", ", parts)}");
             }
             return lines;
         }
 
-        /// <summary>The search's q limit an import's options record; null when none is recorded or the options cannot be read.</summary>
-        private static double? SearchQLimit(ParquetImportInfo record)
+        /// <summary>The stored options used in the import description.</summary>
+        private static ImportOptions? ReadImportOptions(ParquetImportInfo record)
         {
-            try { return ImportOptions.FromJson(record.ImportOptionsJson)?.SearchQLimit; }
+            try { return ImportOptions.FromJson(record.ImportOptionsJson); }
             catch (System.Text.Json.JsonException) { return null; }
         }
 

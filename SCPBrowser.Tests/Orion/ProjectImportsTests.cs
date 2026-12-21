@@ -107,6 +107,47 @@ public sealed class ProjectImportsTests : IDisposable
         Assert.True(File.Exists(diannSeen.Picture));
     }
 
+    [Theory]
+    [InlineData(SearchEngines.Orion, ".orn", "Orion 1.0.0.7, 1 run, q 1%", ", at least 3 fragments")]
+    [InlineData(SearchEngines.DiaNn, ".parquet", "DIA-NN, 1 run", "")]
+    public async Task TheProjectBrowserAppendsStoredFiltersAndKeepsTheOldImportLine(string engine, string extension,
+        string baseDescription, string fragmentDescription)
+    {
+        string project = Path.Combine(_scratch.Path, engine + ".db");
+        await new ProjectDatabaseService(project).CreateProjectAsync("Protein filters", "");
+        int plate = await new PlateService(project).CreatePlateAsync(new PlateInfo { PlateName = "Plate 1" });
+        var service = new ParquetDataService(project);
+        bool orion = engine == SearchEngines.Orion;
+        var engineOptions = new ImportOptions { SearchQLimit = orion ? 0.01 : null };
+        var filters = new ProteinFilterValues(0.01, 2, 3);
+        string legacy = "legacy" + extension;
+        string filtered = "filtered" + extension;
+        await AddImportAsync(legacy, "old-run", engineOptions, new DateTime(2026, 1, 1));
+        await AddImportAsync(filtered, "new-run", filters.WriteTo(engineOptions, engine), new DateTime(2026, 1, 2));
+
+        var loaded = new ProteomicsData { RawFileNames = ["old-run", "new-run"] };
+        var seen = await PlateDataAsync(project, loaded, "project-browser-protein-filters-" + engine);
+        Assert.True(seen.Shown);
+        Assert.Equal(new[]
+        {
+            $"{legacy}: {baseDescription}",
+            $"{filtered}: {baseDescription}, protein q 0.01, at least 2 peptides{fragmentDescription}",
+        }, seen.Imports.Split(Environment.NewLine));
+        Assert.True(File.Exists(seen.Picture));
+
+        async Task AddImportAsync(string file, string run, ImportOptions options, DateTime timestamp)
+        {
+            int id = await service.InsertParquetImportAsync(new ParquetImportInfo
+            {
+                PlateId = plate, FileName = file, FileHash = file, ImportTimestamp = timestamp, CellCount = 1,
+                ColumnMappingJson = "{}", Engine = engine, EngineVersion = orion ? "1.0.0.7" : null,
+                ImportOptionsJson = options.ToJson(),
+            });
+            await service.InsertRawFilesAsync(id,
+                [new RawFileInfo { RawFileName = run, PlateId = plate, BiologicalCondition = "A" }]);
+        }
+    }
+
     /// <summary>A project of the last release (its import recorded before the engine was) says DIA-NN.</summary>
     [ReleaseProjectsFact]
     public async Task AProjectOfTheLastReleaseSaysDiann()

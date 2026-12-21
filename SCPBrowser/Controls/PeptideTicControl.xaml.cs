@@ -477,6 +477,10 @@ namespace SCPBrowser
         public PeptideTicControl()
         {
             InitializeComponent();
+            // A click outside closes this popup without Apply. Put the values in force back, so the next open
+            // does not show a number that was never applied.
+            DimRedSettingsPopup.Closed += (_, _) =>
+                ApplySettingsToUI(_dimRedSettings ?? Models.DimensionReductionSettings.CreateDefaults());
             PlotGroupBox.SizeChanged += (_, e) => PlotHeaderPanel.MaxWidth = Math.Max(120, e.NewSize.Width - 32);
 
             ScatterPlot.SelectionChanged += ScatterPlot_SelectionChanged;
@@ -737,15 +741,16 @@ namespace SCPBrowser
             UmapNeighborsTextBox.Text = s.UmapNeighbors.ToString();
             UmapSeedTextBox.Text = s.UmapSeed.ToString();
             SelectComboByTag(UmapEngineComboBox, ((int)s.UmapEngine).ToString());
-            UmapMinDistTextBox.Text = s.UmapMinDist.ToString("0.###", CultureInfo.InvariantCulture);
-            UmapSpreadTextBox.Text = s.UmapSpread.ToString("0.###", CultureInfo.InvariantCulture);
+            // In full: Apply reads these boxes back, so a value shown rounded would become the rounded one.
+            UmapMinDistTextBox.Text = s.UmapMinDist.ToString("0.##########", CultureInfo.InvariantCulture);
+            UmapSpreadTextBox.Text = s.UmapSpread.ToString("0.##########", CultureInfo.InvariantCulture);
             UpdateUmapEngineControls();
             GuidedEmbeddingCheckBox.IsChecked = s.UseGuidedEmbedding;
             GuidedWeightSlider.Value = s.GuidedWeight;
             GuidedWeightLabel.Text = s.GuidedWeight.ToString("F2");
             ShowPcaViewCheckBox.IsChecked = s.ShowPcaView;
             UseHvpCheckBox.IsChecked = s.UseHvpFilter;
-            MinDetectionTextBox.Text = (s.MinDetectionRate * 100).ToString("0.#", CultureInfo.InvariantCulture);
+            MinDetectionTextBox.Text = (s.MinDetectionRate * 100).ToString("0.##########", CultureInfo.InvariantCulture);
             RegressDepthCheckBox.IsChecked = s.RegressDepth;
             SmoothingKTextBox.Text = s.SmoothingNeighbors.ToString();
             SmoothingStepsTextBox.Text = s.SmoothingSteps.ToString();
@@ -790,8 +795,12 @@ namespace SCPBrowser
 
         private DimensionReductionSettings ReadSettingsFromUI()
         {
-            // Start from the settings currently in force, NOT from factory defaults. Every field below is read
-            // with TryParse and left untouched when parsing fails, so a box that is empty or mid-edit keeps its
+            // A decimal is typed text: a comma or a point, by the program's one rule for typed numbers.
+            static bool TryReadDecimal(TextBox box, out double value) =>
+                TypedNumber.TryRead(box.Text, CultureInfo.CurrentCulture, out value, out _);
+
+            // Start from the settings currently in force, NOT from factory defaults. Every field below is left
+            // untouched when its text cannot be read, so a box that is empty or mid-edit keeps its
             // existing value instead of silently reverting. Starting from defaults meant one blank field could
             // quietly switch off the detection floor or the smoothing on the next Apply, and the only visible
             // symptom was a plot that no longer matched the saved analysis.
@@ -802,7 +811,7 @@ namespace SCPBrowser
             s.FastPca = FastPcaCheckBox.IsChecked == true;
             s.Normalization = (Models.CellNormalization)ReadComboTag(NormalizationComboBox, (int)s.Normalization);
             s.MissingValues = (Models.MissingValueMode)ReadComboTag(MissingValuesComboBox, (int)s.MissingValues);
-            if (double.TryParse(ClipMaxTextBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double clip))
+            if (TryReadDecimal(ClipMaxTextBox, out double clip))
                 s.ClipMaxValue = Math.Max(1, clip);
             if (int.TryParse(PcaComponentsTextBox.Text, out int nPca))
                 s.NumPcaComponents = Math.Clamp(nPca, 2, 100);
@@ -813,9 +822,9 @@ namespace SCPBrowser
             if (int.TryParse(UmapSeedTextBox.Text, out int seed))
                 s.UmapSeed = Math.Max(0, seed);
             s.UmapEngine = (Models.UmapEngineKind)ReadComboTag(UmapEngineComboBox, (int)s.UmapEngine);
-            if (double.TryParse(UmapSpreadTextBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double spread))
+            if (TryReadDecimal(UmapSpreadTextBox, out double spread))
                 s.UmapSpread = Math.Clamp(spread, 0.1, 10.0);
-            if (double.TryParse(UmapMinDistTextBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double minDist))
+            if (TryReadDecimal(UmapMinDistTextBox, out double minDist))
                 s.UmapMinDist = minDist;
             // min_dist must stay below spread or the layout curve is undefined; clamp rather than reject.
             s.UmapMinDist = Math.Clamp(s.UmapMinDist, 0.0, s.UmapSpread * 0.99);
@@ -829,7 +838,7 @@ namespace SCPBrowser
 
             // Embedding-only preprocessing. None of these reach the classifier, which reads raw per-run
             // abundances straight from ProteomicsData.
-            if (double.TryParse(MinDetectionTextBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double minDet))
+            if (TryReadDecimal(MinDetectionTextBox, out double minDet))
                 s.MinDetectionRate = Math.Clamp(minDet, 0, 99) / 100.0;
             s.RegressDepth = RegressDepthCheckBox.IsChecked == true;
             if (int.TryParse(SmoothingKTextBox.Text, out int smK))
@@ -849,10 +858,20 @@ namespace SCPBrowser
             DimRedSettingsPopup.IsOpen = !DimRedSettingsPopup.IsOpen;
         }
 
-        private async void DimRedApplyButton_Click(object sender, RoutedEventArgs e)
+        /// <summary>
+        /// Puts the popup's settings in force and shows them in its boxes: a text that was refused goes back to the value
+        /// that stays, and a value out of range shows as the one applied, so the boxes never claim what is not in force.
+        /// </summary>
+        private void TakeSettingsFromPopup()
         {
             _dimRedSettings = ReadSettingsFromUI();
             _hvpCount = _dimRedSettings.HvpCount;
+            ApplySettingsToUI(_dimRedSettings);
+        }
+
+        private async void DimRedApplyButton_Click(object sender, RoutedEventArgs e)
+        {
+            TakeSettingsFromPopup();
             await _dimRedSettings.SaveAsync(_databaseService);
             DimRedSettingsPopup.IsOpen = false;
 
@@ -885,8 +904,7 @@ namespace SCPBrowser
 
         private async void DimRedRefreshButton_Click(object sender, RoutedEventArgs e)
         {
-            _dimRedSettings = ReadSettingsFromUI();
-            _hvpCount = _dimRedSettings.HvpCount;
+            TakeSettingsFromPopup();
             await _dimRedSettings.SaveAsync(_databaseService);
             DimRedSettingsPopup.IsOpen = false;
 
@@ -901,10 +919,10 @@ namespace SCPBrowser
                 RefreshChart();
         }
 
-        private void NumericTextBox_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+        /// <summary>A decimal box takes digits and either decimal separator. A key that types nothing arrives with an empty text.</summary>
+        private void DecimalTextBox_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
         {
-            // Allow digits and decimal point
-            e.Handled = !char.IsDigit(e.Text[0]) && e.Text[0] != '.';
+            e.Handled = !e.Text.All(c => char.IsDigit(c) || c == '.' || c == ',');
         }
 
         private void SelectedPointsGridPanel_RunInclusionChanged(object? sender, RunInclusionChangedEventArgs e)
@@ -3183,16 +3201,10 @@ namespace SCPBrowser
             HvpCountDown.IsEnabled = isChecked;
         }
 
-        private void HvpCountTextBox_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+        /// <summary>A whole-number box takes digits only.</summary>
+        private void WholeNumberTextBox_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
         {
-            foreach (char c in e.Text)
-            {
-                if (!char.IsDigit(c))
-                {
-                    e.Handled = true;
-                    return;
-                }
-            }
+            e.Handled = !e.Text.All(char.IsDigit);
         }
 
         private void HvpCountTextBox_LostFocus(object sender, RoutedEventArgs e)

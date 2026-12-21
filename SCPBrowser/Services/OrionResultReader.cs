@@ -39,6 +39,9 @@ namespace SCPBrowser.Services
             var rows = ReadCountedRows(path, options, gather.Row, cancellation, keepFilter);
             var data = gather.Data(rows.Runs);
             data.ProteinFilter = rows.ProteinFilter;
+            if (rows.FilterRecord != null)
+                foreach (string run in data.RawFileNames)
+                    data.FilterRecordPerFile[run] = rows.FilterRecord;
             // What the protein values are, in Orion's own words; no label when the file cannot be described by one.
             data.IdentificationFilter = rows.IdentificationFilter;
             if (!string.IsNullOrWhiteSpace(rows.ProteinQuantityLabel))
@@ -73,6 +76,9 @@ namespace SCPBrowser.Services
         {
             /// <summary>The file's protein groups as the protein filters record them, when the reading was asked to keep them.</summary>
             public ProteinGroupFilter? ProteinFilter { get; init; }
+
+            /// <summary>The protein filters the reading applied, when the options record them (off included); null otherwise.</summary>
+            public ImportFilterRecord? FilterRecord { get; init; }
         }
 
         /// <summary>
@@ -172,6 +178,11 @@ namespace SCPBrowser.Services
                 DescribeFilter(limit, precursorLimit, proteinLimit))
             {
                 ProteinFilter = keepFilter ? groups : null,
+                FilterRecord = ProteinFilterValues.IsRecordedIn(options)
+                    ? new ImportFilterRecord(Path.GetFileName(path), SearchEngines.Orion, filters,
+                        present.Contains(OrnColumnCatalog.GroupQ.Id) ? OrnColumnCatalog.GroupQ.Id : null,
+                        present.Contains(OrnColumnCatalog.CleanedPeptide.Id), present.Contains(OrnColumnCatalog.EvidenceFragments.Id))
+                    : null,
             };
         }
 

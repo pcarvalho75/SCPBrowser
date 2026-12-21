@@ -82,6 +82,10 @@ namespace SCPBrowser.Services
         /// <summary>Whether every filter is off.</summary>
         public bool IsOff => !FiltersQ && !FiltersPeptides && !FiltersFragments;
 
+        /// <summary>Whether <paramref name="options"/> record any of the three values (off included); false for no options.</summary>
+        public static bool IsRecordedIn(ImportOptions? options) =>
+            options?.ProteinGroupQ != null || options?.MinimumPeptides != null || options?.MinimumFragments != null;
+
         /// <summary>The values <paramref name="options"/> record; each one they do not record (or no options) reads as off.</summary>
         public static ProteinFilterValues From(ImportOptions? options) =>
             new(options?.ProteinGroupQ ?? QOff, options?.MinimumPeptides ?? PeptidesOff, options?.MinimumFragments ?? FragmentsOff);

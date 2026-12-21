@@ -728,6 +728,34 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Records, and tells the user about, runs the project registers that the files just read do not hold (another
+        /// file of the same name took the place of theirs): no count, figure or export includes them, so the load is a
+        /// partial one as it is when an import's file is missing.
+        /// </summary>
+        private void ReportRunsNotInTheirFiles(IReadOnlyList<RegisteredRuns.RunNotInItsFile> runs)
+        {
+            if (runs.Count == 0)
+                return;
+            string note = $"{runs.Count} registered {(runs.Count == 1 ? "run is" : "runs are")} not in the import files";
+            _partialDataNote = string.IsNullOrEmpty(_partialDataNote) ? $"PARTIAL DATA ({note})" : $"{_partialDataNote}; {note}";
+            UpdateWindowTitle();
+
+            const int maxListed = 15;
+            string list = string.Join(Environment.NewLine, runs.Take(maxListed).Select(r => $"    {r.Run}  (import {r.File})"));
+            if (runs.Count > maxListed)
+                list += Environment.NewLine + $"    ... and {runs.Count - maxListed} more";
+            LoadingOverlay.Hide();   // not left up under a message the user has to answer
+            MessageBox.Show(
+                $"{runs.Count} {(runs.Count == 1 ? "run" : "runs")} of this project could not be loaded: the file of their import " +
+                $"was read, but it does not hold them.\n\n{list}\n\n" +
+                "EVERY count, figure and export from here on leaves them out. The usual cause is another file with the same name " +
+                "in the project's imports folder. Putting the right file back and reloading the project brings the runs back.",
+                "Partial Data - Runs Not Found",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+
+        /// <summary>
         /// Refreshes the one-line pipeline strip above the tabs. Best-effort: a failure here must never break
         /// a project load, so the whole body is guarded.
         /// </summary>
@@ -2685,8 +2713,13 @@ namespace SCPBrowser
         /// Loads the given data files and waits for everything the load triggers, under the wait screen. The caller hides
         /// the overlay afterwards.
         /// </summary>
-        private Task<DataLoadResult> LoadProjectDataAsync(List<string> paths) =>
-            RunProjectLoadAsync(() => MainControlTab.LoadDataFromProject(paths, _projectReferenceDatabasePath));
+        private async Task<DataLoadResult> LoadProjectDataAsync(List<string> paths)
+        {
+            var result = await RunProjectLoadAsync(() => MainControlTab.LoadDataFromProject(paths, _projectReferenceDatabasePath));
+            if (result.Outcome == DataLoadOutcome.Loaded)
+                ReportRunsNotInTheirFiles(MainControlTab.RunsNotInTheirFiles);
+            return result;
+        }
 
         /// <summary>
         /// What every view holds when a load of the open project found no data or failed: no run anywhere. The analysis

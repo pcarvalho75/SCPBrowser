@@ -1796,15 +1796,30 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Checks if a parquet file has already been imported
+        /// The imports registered under <paramref name="fileName"/>, oldest first, each with the name it recorded. Names are
+        /// compared as Windows compares files, whatever their case: "Report.parquet" and "report.parquet" are one file in
+        /// the imports folder, so they are one name here too. Every search for an import by its file name goes through this.
         /// </summary>
-        public async Task<bool> IsParquetImportedAsync(string fileName)
+        private static async Task<List<(int ImportId, string FileName)>> ImportsNamedAsync(SqliteConnection connection,
+            SqliteTransaction transaction, string fileName)
         {
-            var count = await ExecuteScalarAsync<int>(
-                "SELECT COUNT(*) FROM parquet_imports WHERE file_name = @fileName",
-                cmd => cmd.Parameters.AddWithValue("@fileName", fileName));
-            return count > 0;
+            var named = new List<(int, string)>();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT import_id, file_name FROM parquet_imports ORDER BY import_id";
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                string name = reader.GetString(1);
+                if (string.Equals(name, fileName, StringComparison.OrdinalIgnoreCase))
+                    named.Add((reader.GetInt32(0), name));
+            }
+            return named;
         }
+
+        /// <summary>The name an import of this file name recorded (it may differ by case), or null when the project has none.</summary>
+        public Task<string> GetImportedFileNameAsync(string fileName) => WithConnectionAsync(async connection =>
+            (await ImportsNamedAsync(connection, null, fileName)).Select(import => import.FileName).FirstOrDefault());
 
         /// <summary>
         /// Returns the file name a previous import registered for this content hash, or null when the
@@ -1853,11 +1868,8 @@ namespace SCPBrowser.Services
             }
             if (string.IsNullOrEmpty(fileName))
                 return null;
-            var byName = await QueryAsync(
-                "SELECT import_id FROM parquet_imports WHERE file_name = @fileName LIMIT 1",
-                reader => reader.GetInt32(0),
-                cmd => cmd.Parameters.AddWithValue("@fileName", fileName));
-            return byName.Count > 0 ? byName[0] : null;
+            var byName = await WithConnectionAsync(connection => ImportsNamedAsync(connection, null, fileName));
+            return byName.Count > 0 ? byName[0].ImportId : null;
         }
 
         /// <summary>The run names one import registered in raw_files.</summary>
@@ -1933,13 +1945,7 @@ namespace SCPBrowser.Services
         private static async Task<bool> AnotherImportNamesFileAsync(SqliteConnection connection, SqliteTransaction transaction,
             string fileName, int? replacedImportId)
         {
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = "SELECT 1 FROM parquet_imports WHERE file_name = @fileName " +
-                                  "AND (@replaced IS NULL OR import_id <> @replaced) LIMIT 1";
-            command.Parameters.AddWithValue("@fileName", fileName);
-            command.Parameters.AddWithValue("@replaced", replacedImportId.HasValue ? replacedImportId.Value : DBNull.Value);
-            return await command.ExecuteScalarAsync() != null;
+            return (await ImportsNamedAsync(connection, transaction, fileName)).Any(import => import.ImportId != replacedImportId);
         }
 
         /// <summary>

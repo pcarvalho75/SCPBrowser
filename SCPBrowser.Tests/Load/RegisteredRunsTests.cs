@@ -75,6 +75,48 @@ public sealed class RegisteredRunsTests : IDisposable
         Assert.Equal(proteins.ToString(), proteinsCard);
     }
 
+    /// <summary>
+    /// A project whose import file was replaced by another of the same name (what importing "report.parquet" over
+    /// "Report.parquet" did): the open says which registered runs the file does not hold, and the title keeps saying the
+    /// data are partial.
+    /// </summary>
+    [Fact]
+    public async Task RunsTheirImportFileDoesNotHoldAreReported()
+    {
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
+        var service = new ParquetDataService(project);
+        int import = (await service.GetMostRecentImportIdAsync())!.Value;
+        int plate = (await new PlateService(project).GetPlatesAsync())[0].PlateId;
+        await service.InsertRawFilesAsync(import, [new() { RawFileName = "lost_1", PlateId = plate }, new() { RawFileName = "lost_2", PlateId = plate }]);
+        SqlitePools.Release(project);
+
+        using var messages = TestMessages.Start();
+        string? note = null;
+        int loaded = 0;
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                note = (string?)typeof(MainWindow).GetField("_partialDataNote", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window);
+                loaded = ProjectWindow.Field<MainControl>(window, "MainControlTab").LoadedData!.RawFileNames.Count;
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+        SqlitePools.Release(project);
+
+        Assert.Equal(LoadProject.Runs, loaded);
+        var message = Assert.Single(messages, m => m.IsProblem);
+        Assert.Equal("Partial Data - Runs Not Found", message.Caption);
+        Assert.Contains("lost_1  (import report.parquet)", message.Text);
+        Assert.Contains("lost_2", message.Text);
+        Assert.Equal("PARTIAL DATA (2 registered runs are not in the import files)", note);
+    }
+
     /// <summary>Three runs: r1 and r2 see P1 and P2, r3 alone sees P3; peptides by run.</summary>
     private static ProteomicsData ThreeRuns() => new()
     {

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace SCPBrowser.Services
@@ -49,8 +50,8 @@ namespace SCPBrowser.Services
 
     /// <summary>
     /// The options an import's file was read with, kept as JSON in its record (parquet_imports.import_options) so that a
-    /// reopen reads the file the same way: the protein rule, the Parallax choice and the q settings. A null value was not
-    /// recorded. Records compare by value, so a reopen can tell whether an option changed.
+    /// reopen reads the file the same way: the protein rule, the Parallax choice, the q settings and the protein filters.
+    /// A null value was not recorded. Records compare by value, so a reopen can tell whether an option changed.
     /// </summary>
     public sealed record ImportOptions
     {
@@ -74,6 +75,21 @@ namespace SCPBrowser.Services
 
         /// <summary>The search's own identification q limit, as the file states it.</summary>
         public double? SearchQLimit { get; init; }
+
+        // The protein filters (ProteinFilterValues). A record made before them holds none of the three, and each one it
+        // does not hold reads as off; a null one is left out of the JSON, so such a record's JSON stays as it was.
+
+        /// <summary>The protein-group q-value cutoff: -1 is off, otherwise 0.001 to 1. Null was not recorded (off).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? ProteinGroupQ { get; init; }
+
+        /// <summary>The minimum distinct peptide sequences of a protein group: 1 is off, otherwise up to 50. Null was not recorded (off).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? MinimumPeptides { get; init; }
+
+        /// <summary>The minimum co-eluting fragments of an Orion identification: 0 is off, otherwise up to 30. Null was not recorded (off).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? MinimumFragments { get; init; }
 
         private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 

@@ -774,10 +774,32 @@
                             <TextBlock x:Name="ProteinFilterUnionCount" FontWeight="SemiBold"/>
                             <TextBlock x:Name="ProteinFilterRunCount"/>
                         </StackPanel>
-                        <controls:ProteinFilterHistogram x:Name="PeptideFilterHistogram"
-                                                         Height="180" Margin="0,8,0,0" Visibility="Collapsed"/>
-                        <controls:ProteinFilterHistogram x:Name="FragmentFilterHistogram"
-                                                         Height="190" Margin="0,12,0,0" Visibility="Collapsed"/>
+                        <StackPanel Margin="0,8,0,0" Visibility="{Binding Visibility, ElementName=PeptideFilterHistogram}">
+                            <Button x:Name="SavePeptideHistogramButton" Content="Save PNG"
+                                    HorizontalAlignment="Right" Padding="9,4" Style="{StaticResource SecondaryButton}"
+                                    IsEnabled="False" Click="SavePeptideHistogram_Click"/>
+                            <controls:ProteinFilterHistogram x:Name="PeptideFilterHistogram" Height="180" Visibility="Collapsed">
+                                <controls:ProteinFilterHistogram.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem x:Name="SavePeptideHistogramMenu" Header="Save chart as PNG..."
+                                                  IsEnabled="False" Click="SavePeptideHistogram_Click"/>
+                                    </ContextMenu>
+                                </controls:ProteinFilterHistogram.ContextMenu>
+                            </controls:ProteinFilterHistogram>
+                        </StackPanel>
+                        <StackPanel Margin="0,12,0,0" Visibility="{Binding Visibility, ElementName=FragmentFilterHistogram}">
+                            <Button x:Name="SaveFragmentHistogramButton" Content="Save PNG"
+                                    HorizontalAlignment="Right" Padding="9,4" Style="{StaticResource SecondaryButton}"
+                                    IsEnabled="False" Click="SaveFragmentHistogram_Click"/>
+                            <controls:ProteinFilterHistogram x:Name="FragmentFilterHistogram" Height="190" Visibility="Collapsed">
+                                <controls:ProteinFilterHistogram.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem x:Name="SaveFragmentHistogramMenu" Header="Save chart as PNG..."
+                                                  IsEnabled="False" Click="SaveFragmentHistogram_Click"/>
+                                    </ContextMenu>
+                                </controls:ProteinFilterHistogram.ContextMenu>
+                            </controls:ProteinFilterHistogram>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

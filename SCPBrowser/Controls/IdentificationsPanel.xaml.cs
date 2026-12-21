@@ -14,6 +14,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
+using SCPBrowser.Controls;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 
@@ -722,6 +723,8 @@ namespace SCPBrowser
 
         private string MetricSlug => _isGeneMatrix ? "genes_per_sample" : UsePeptides ? "peptides_per_run" : "protein_groups_per_run";
 
+        private bool HasPlot => ShowingBars ? Bars.Groups.Count > 0 : Plot.Categories.Count > 0;
+
         /// <summary>The save and copy menu, shown on right-click over the plot and by the Save button.</summary>
         private ContextMenu BuildSaveMenu()
         {
@@ -746,9 +749,8 @@ namespace SCPBrowser
             // Nothing to save while the plot shows only its empty-state message.
             menu.Opened += (s, e) =>
             {
-                bool hasPlot = ShowingBars ? Bars.Groups.Count > 0 : Plot.Categories.Count > 0;
                 foreach (var item in items)
-                    item.IsEnabled = hasPlot;
+                    item.IsEnabled = HasPlot;
             };
             return menu;
         }
@@ -765,13 +767,8 @@ namespace SCPBrowser
             $"{MetricSlug}_by_{(_grouping == IdentificationGrouping.Plate ? "plate" : "condition")}{(ShowingBars ? "_bars" : "")}{suffix}";
 
         /// <summary>Writes the figure as a PNG of the given DPI (the menu's handler, without the file dialog).</summary>
-        internal void SavePng(string path, int dpi)
-        {
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(ShowingBars ? Bars.RenderToBitmap(dpi) : Plot.RenderToBitmap(dpi)));
-            using var stream = new FileStream(path, FileMode.Create);
-            encoder.Save(stream);
-        }
+        internal void SavePng(string path, int dpi) =>
+            ChartPngExporter.Save(ShowingBars ? Bars.RenderToBitmap(dpi) : Plot.RenderToBitmap(dpi), path);
 
         /// <summary>Writes the figure as SVG (the menu's handler, without the file dialog).</summary>
         internal void SaveSvg(string path) => File.WriteAllText(path, ShowingBars ? Bars.RenderToSvg() : Plot.RenderToSvg(), new UTF8Encoding(false));
@@ -803,8 +800,9 @@ namespace SCPBrowser
 
         private void SavePng_Click(object sender, RoutedEventArgs e)
         {
-            int dpi = sender is MenuItem { Tag: int tag } ? tag : 300;
-            SaveWithDialog(DefaultFileName($"_{dpi}dpi.png"), "PNG image|*.png", path => SavePng(path, dpi));
+            int dpi = sender is MenuItem { Tag: int tag } ? tag : ChartPngExporter.DefaultDpi;
+            ChartPngExporter.SaveWithDialog(this, HasPlot, DefaultFileName($"_{dpi}dpi.png"), "Save Identifications Plot",
+                path => SavePng(path, dpi));
         }
 
         private void SaveSvg_Click(object sender, RoutedEventArgs e) =>

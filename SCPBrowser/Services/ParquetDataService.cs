@@ -936,6 +936,36 @@ namespace SCPBrowser.Services
             return groups;
         }
 
+        /// <summary>
+        /// The protein groups <paramref name="filters"/> remove from the DIA-NN report at <paramref name="path"/>, read as
+        /// the report reader reads it (its default columns and per-row cuts at the thresholds given), or null when no filter
+        /// acts: what the protein coverage leaves out so that it shows the groups the data holds.
+        /// </summary>
+        internal static async Task<IReadOnlySet<string>> ExcludedGroupsAsync(string path, ProteinFilterValues filters, double qThreshold,
+            double pgQThreshold)
+        {
+            if (filters.IsOff)
+                return null;
+            var mapping = ColumnMapping.CreateDiannDefault();
+            int groupCount;
+            List<string> names;
+            using (Stream stream = File.OpenRead(path))
+            {
+                await using var reader = await ParquetReader.CreateAsync(stream);
+                groupCount = reader.RowGroupCount;
+                names = reader.Schema.GetDataFields().Select(f => f.Name).ToList();
+            }
+            string Present(string name) => names.Contains(name, StringComparer.Ordinal) ? name : null;
+            if (Present(mapping.RawFileColumn) == null || Present(mapping.ProteinGroupColumn) == null || Present(mapping.PeptideColumn) == null)
+                return null;
+            string groupQColumn = ProteinGroupFilter.FindDiannQColumn(names);
+            var groups = await RecordProteinGroupsAsync(path, groupCount,
+                [mapping.RawFileColumn, mapping.ProteinGroupColumn, mapping.PeptideColumn,
+                 qThreshold > 0 ? Present("Q.Value") : null, pgQThreshold > 0 ? Present("PG.Q.Value") : null, groupQColumn],
+                groupQColumn, qThreshold, pgQThreshold, new StringPool());
+            return groups.ExcludedGroups(filters);
+        }
+
         // The columns of one row group the protein filters' recording reads.
         private sealed record GroupRecordColumns(string[] Runs, string[] Proteins, string[] Peptides, bool[] QPass, bool[] PgQPass,
             double[] GroupQ);
@@ -1457,6 +1487,15 @@ namespace SCPBrowser.Services
         {
             var data = await ReadImportFileAsync(importInfo, parquetPath, progress);
             CheckRunsAreTheReports(rawFiles, data, parquetPath);
+            // The import stores what its own read counts, with the protein filters its record holds: each run's protein
+            // groups, peptides and signal, and the file's protein groups, whatever the caller counted before.
+            foreach (var run in rawFiles)
+            {
+                run.ProteinCount = data.ProteinCountPerFile.GetValueOrDefault(run.RawFileName);
+                run.PeptideCount = data.PeptideCountPerFile.GetValueOrDefault(run.RawFileName);
+                run.TotalIonCurrent = data.TotalIonCurrentPerFile.GetValueOrDefault(run.RawFileName);
+            }
+            importInfo.ProteinCount = data.TotalProteinGroups;
 
             return await WithConnectionAsync(async connection =>
             {

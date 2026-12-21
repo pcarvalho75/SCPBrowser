@@ -905,17 +905,16 @@ namespace SCPBrowser
                     return false;
                 }
 
-                string report = await BuildAnalysisReportAsync();
+                bool asHtml = fileName.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
+                              fileName.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
+                string report = asHtml ? await BuildAnalysisHtmlReportAsync() : await BuildAnalysisReportAsync();
                 if (version != ExportVersion())
                 {
                     RefuseChangedExport();
                     return false;
                 }
 
-                bool asHtml = fileName.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
-                              fileName.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
-
-                System.IO.File.WriteAllText(fileName, asHtml ? WrapReportInHtml(report) : report);
+                System.IO.File.WriteAllText(fileName, report);
 
                 StatusText.Text = $"Analysis report written to {System.IO.Path.GetFileName(fileName)}";
                 return true;
@@ -1035,7 +1034,16 @@ namespace SCPBrowser
         private Task<string> BuildAnalysisReportAsync() =>
             BuildAnalysisReportForSelectionAsync(BuildOptions(), GetSelectedRuns());
 
-        private async Task<string> BuildAnalysisReportForSelectionAsync(PLPExportOptions options, List<string> selectedRuns)
+        private async Task<string> BuildAnalysisHtmlReportAsync()
+        {
+            var selectedRuns = GetSelectedRuns();
+            var methods = ProteinFilterText.LinesForRuns(_data, selectedRuns);
+            string report = await BuildAnalysisReportForSelectionAsync(BuildOptions(), selectedRuns, includeProteinFilters: false);
+            return WrapReportInHtml(report, methods);
+        }
+
+        private async Task<string> BuildAnalysisReportForSelectionAsync(PLPExportOptions options, List<string> selectedRuns,
+            bool includeProteinFilters = true)
         {
             var summary = PLPExportService.GetExportSummary(
                 selectedRuns, _data, options,
@@ -1130,6 +1138,12 @@ namespace SCPBrowser
             sb.AppendLine();
             sb.AppendLine("Filters");
             sb.AppendLine("-------");
+
+            if (includeProteinFilters)
+            {
+                foreach (string method in ProteinFilterText.LinesForRuns(_data, selectedRuns))
+                    sb.AppendLine(ReportLine("Protein filters", method));
+            }
 
             if (db != null)
             {
@@ -1435,7 +1449,7 @@ namespace SCPBrowser
                 ?? "?";
         }
 
-        private static string WrapReportInHtml(string reportText)
+        private static string WrapReportInHtml(string reportText, IReadOnlyList<string> proteinFilterMethods)
         {
             string escaped = TextEscape.Markup(reportText);
 
@@ -1447,6 +1461,8 @@ namespace SCPBrowser
                 + "pre{background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;padding:20px;"
                 + "font-family:Consolas,'Courier New',monospace;font-size:13px;line-height:1.45;white-space:pre-wrap;}</style>");
             sb.AppendLine("</head><body>");
+            foreach (string method in proteinFilterMethods)
+                sb.AppendLine("<p class=\"protein-filters\">" + TextEscape.Markup(method) + "</p>");
             sb.AppendLine("<pre>" + escaped + "</pre>");
             sb.AppendLine("</body></html>");
 

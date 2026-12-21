@@ -17,7 +17,7 @@ namespace SCPBrowser.Tests.Filters;
 /// Among the protein groups the reader keeps, those with a quantity in the runs analysed are the filter pass's groups, the
 /// Protein Matrix's rows, the CSV's rows, the classification input's groups with a value, the PLP export's groups and the
 /// analysis report's count; the classification input also carries the groups listed with no quantity cell, as the reader
-/// gives them. No view counts a group the filters removed. The counts go to the data folder's out-SBData/N7 folder.
+/// gives them. No view counts a group the filters removed.
 /// </summary>
 [Collection(TimingLogCollection.Name)] // serial with the other tests that open the main window
 public sealed class OneCountTests(ITestOutputHelper output) : IDisposable
@@ -125,9 +125,6 @@ public sealed class OneCountTests(ITestOutputHelper output) : IDisposable
             log.AppendLine(CultureInfo.InvariantCulture,
                 $"{label}: reader {counts.Reader}, filter pass {counts.Filtered} ({counts.WithValues} with a value in its runs), Protein Matrix {counts.Matrix}, CSV {counts.Csv}, " +
                 $"classification input {counts.Classification} ({counts.ClassificationWithValues} with a value), PLP {counts.Plp}, analysis report {counts.Report}; contaminants marked {counts.Contaminants}");
-            string folder = TestData.PathOf("out-SBData", "N7");
-            Directory.CreateDirectory(folder);
-            File.WriteAllText(Path.Combine(folder, "one-count.txt"), log.ToString());
 
             // One count: the groups with a quantity in the runs analysed. The classification input also carries the groups
             // the reader lists with no quantity cell in any run (Orion lists them; they hold no value to classify by).
@@ -141,6 +138,7 @@ public sealed class OneCountTests(ITestOutputHelper output) : IDisposable
             Assert.Equal(counts.Plp, counts.Report);
         }
         Assert.True(all[1].Reader <= all[0].Reader && all[2].Reader < all[1].Reader);
+        Assert.True(all[1].Matrix <= all[0].Matrix && all[2].Matrix < all[1].Matrix);
 
         output.WriteLine(log.ToString());
     }

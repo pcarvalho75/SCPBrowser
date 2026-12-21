@@ -9,8 +9,13 @@ namespace SCPBrowser
 {
     public class TranscriptomicTsvParser
     {
+        /// <summary>The columns a cell metadata file must have, in this order, separated by tabs.</summary>
+        public const string MetadataColumns = "CellID, Age, Sex, Batch, CellType";
+
         /// <summary>
-        /// Parses the gene expression matrix and builds cell type profiles
+        /// Parses the gene expression matrix and builds cell type profiles. Files that give no usable profile (no cell of
+        /// the metadata is in the table, no cell type, no value) are refused with the reason, before the caller writes
+        /// anything; what was left out of a usable table is described in the result's notes.
         /// </summary>
         public async Task<ParsedTranscriptomicData> ParseTranscriptomicDataAsync(
             string expressionMatrixPath,
@@ -30,7 +35,7 @@ namespace SCPBrowser
             progress?.ReportProgress($"Unique genes: {result.GeneLookup.Count:N0}, Unique cells: {result.CellLookup.Count:N0}");
 
             progress?.ReportMessage("Parsing cell metadata...");
-            result.Metadata = await ParseCellMetadataAsync(metadataPath, result.CellLookup, progress);
+            result.Metadata = await ParseCellMetadataAsync(metadataPath, result, progress);
             progress?.ReportProgress($"Loaded metadata for {result.Metadata.Count:N0} cells");
 
             // NEW: Aggregate into cell type profiles
@@ -38,19 +43,55 @@ namespace SCPBrowser
             AggregateToCellTypeProfiles(result, progress);
             progress?.ReportProgress($"Created {result.CellTypeProfiles.Count} cell type profiles");
 
+            if (result.CellTypeProfiles.Count == 0)
+                throw new InvalidDataException(WhyNoProfile(result) +
+                    "\n\nNothing was imported: the project's reference and its cell-type labels are unchanged.");
+
             return result;
         }
 
+        /// <summary>Why the two files gave no cell type profile, with the names each writes when they do not match.</summary>
+        private static string WhyNoProfile(ParsedTranscriptomicData parsedData)
+        {
+            string layout = $"Its columns must be {MetadataColumns}, in this order and separated by tabs.";
+            if (parsedData.Metadata.Count == 0)
+                return $"No row of the cell metadata could be read. {layout}";
+            var typed = parsedData.Metadata.Where(m => !string.IsNullOrEmpty(m.CellType)).ToList();
+            if (typed.Count == 0)
+                return $"No cell of the cell metadata has a cell type. {layout}";
+            if (typed.All(m => parsedData.CellLookup.GetCellId(m.CellID) == 0))
+                return $"None of the {typed.Select(m => m.CellID).Distinct().Count()} cells of the cell metadata is a column of the count table. " +
+                       $"The metadata names {Examples(typed.Select(m => m.CellID))}; the count table names " +
+                       $"{Examples(parsedData.CellLookup.Names)}. Both files must write each name the same way.";
+            string skipped = DescribeSkippedValues(parsedData.SkippedValues, parsedData.SkippedValueExamples);
+            return "The count table has no value above zero for the cells of the cell metadata." + (skipped == null ? "" : " " + skipped);
+        }
+
+        /// <summary>The first of the names, quoted, and how many more there are: "'a', 'b', 'c' and 7 more".</summary>
+        private static string Examples(IEnumerable<string> names) => FirstOf(names.Distinct().Select(name => $"'{name}'").ToList());
+
+        private static string FirstOf(IReadOnlyList<string> items) =>
+            string.Join(", ", items.Take(MaxExamples)) + (items.Count > MaxExamples ? $" and {items.Count - MaxExamples} more" : "");
+
+        /// <summary>How many names or values to quote in a message; the count beside them covers all.</summary>
+        private const int MaxExamples = 3;
+
         /// <summary>
-        /// NEW METHOD: Aggregates individual cell data into cell type profiles
+        /// Aggregates the cells of each type into its profile: per gene, the median and mean of the cells that detect it and
+        /// the share of the type's cells that do. Only cells the count table holds count, each once per type. A type with
+        /// no such cell, or with no value in them, gets no profile and is named in the notes.
         /// </summary>
         private void AggregateToCellTypeProfiles(ParsedTranscriptomicData parsedData, IProgressReporter progress = null)
         {
-            // Group cells by cell type
-            var cellsByType = parsedData.Metadata
-                .Where(m => !string.IsNullOrEmpty(m.CellType))
+            // Group the cells the count table holds by cell type. A cell it does not hold was not measured, so counting it
+            // would lower every detection share of its type.
+            var typedCells = parsedData.Metadata.Where(m => !string.IsNullOrEmpty(m.CellType)).ToList();
+            var cellsByType = typedCells
+                .Where(m => parsedData.CellLookup.GetCellId(m.CellID) != 0)
+                .DistinctBy(m => (m.CellType, m.CellID))
                 .GroupBy(m => m.CellType)
                 .ToList();
+            NoteCellsNotFound(parsedData, typedCells);
 
             progress?.ReportProgress($"Found {cellsByType.Count} unique cell types");
 
@@ -60,10 +101,9 @@ namespace SCPBrowser
             var typesOfCell = new Dictionary<int, List<int>>();
             for (int t = 0; t < cellsByType.Count; t++)
             {
-                foreach (var cellName in cellsByType[t].Select(c => c.CellID).Distinct())
+                foreach (var cell in cellsByType[t])
                 {
-                    int cellId = parsedData.CellLookup.GetCellId(cellName);
-                    if (cellId == 0) continue;
+                    int cellId = parsedData.CellLookup.GetCellId(cell.CellID);
                     if (!typesOfCell.TryGetValue(cellId, out var types))
                         typesOfCell[cellId] = types = new List<int>();
                     types.Add(t);
@@ -125,6 +165,8 @@ namespace SCPBrowser
                     }
                 }
 
+                if (profile.MedianExpression.Count == 0)
+                    continue;
                 parsedData.CellTypeProfiles.Add(profile);
 
                 // Create metadata
@@ -141,6 +183,27 @@ namespace SCPBrowser
 
                 progress?.ReportProgress($"  {cellType}: {profile.TotalGenesExpressed} genes expressed");
             }
+
+            var leftOut = typedCells.Select(m => m.CellType).Distinct()
+                .Except(parsedData.CellTypeProfiles.Select(p => p.CellType)).ToList();
+            if (leftOut.Count > 0)
+                parsedData.Notes.Add($"{leftOut.Count} {(leftOut.Count == 1 ? "cell type has" : "cell types have")} no value in the count table " +
+                                     $"and {(leftOut.Count == 1 ? "was" : "were")} left out: {Examples(leftOut)}.");
+            foreach (var note in parsedData.Notes)
+                progress?.ReportProgress(note);
+        }
+
+        /// <summary>Notes the cells of the metadata that the count table does not hold: how many, and the first of them.</summary>
+        private static void NoteCellsNotFound(ParsedTranscriptomicData parsedData, List<CellMetadata> typedCells)
+        {
+            var listed = typedCells.Select(m => m.CellID).Distinct().ToList();
+            var missing = listed.Where(name => parsedData.CellLookup.GetCellId(name) == 0).ToList();
+            if (missing.Count == 0)
+                return;
+            parsedData.Notes.Add(
+                $"{missing.Count} of the {listed.Count} cells of the cell metadata {(missing.Count == 1 ? "is" : "are")} not in the count table and " +
+                $"{(missing.Count == 1 ? "was" : "were")} left out: {Examples(missing)}. The count table names " +
+                $"{Examples(parsedData.CellLookup.Names)}. If these are the same cells, write their names the same way in both files and import again.");
         }
 
         private string GetAgeRange(List<CellMetadata> cells)
@@ -233,10 +296,13 @@ namespace SCPBrowser
             var cellIds = new int[headerParts.Length - headerOffset];
             var cellNames = new string[headerParts.Length - headerOffset];
 
+            var repeatedCells = new List<string>();
             for (int i = headerOffset; i < headerParts.Length; i++)
             {
                 var cellName = headerParts[i].Trim('"');
                 cellNames[i - headerOffset] = cellName;
+                if (result.CellLookup.GetCellId(cellName) != 0)
+                    repeatedCells.Add(cellName);
                 cellIds[i - headerOffset] = result.CellLookup.GetOrAddCellId(cellName);
             }
 
@@ -244,6 +310,7 @@ namespace SCPBrowser
 
             // Parse data rows
             int totalNonZeroValues = 0;
+            var repeatedGenes = new HashSet<int>();
             for (int rowIndex = 1; rowIndex < lines.Length; rowIndex++)
             {
                 var parts = lines[rowIndex].Split('\t');
@@ -252,7 +319,10 @@ namespace SCPBrowser
                     continue;
 
                 var geneName = parts[0].Trim('"');
+                int genesBefore = result.GeneLookup.Count;
                 var geneId = result.GeneLookup.GetOrAddGeneId(geneName);
+                if (result.GeneLookup.Count == genesBefore)
+                    repeatedGenes.Add(geneId);
 
                 for (int colIndex = 1; colIndex < parts.Length && colIndex - 1 < cellIds.Length; colIndex++)
                 {
@@ -280,7 +350,7 @@ namespace SCPBrowser
                     else
                     {
                         result.SkippedValues++;
-                        if (result.SkippedValueExamples.Count < MaxSkippedValueExamples)
+                        if (result.SkippedValueExamples.Count < MaxExamples)
                             result.SkippedValueExamples.Add($"row {rowIndex + 1} ({geneName}), cell {cellNames[colIndex - 1]}: '{field}'");
                     }
                 }
@@ -293,6 +363,7 @@ namespace SCPBrowser
                 }
             }
 
+            KeepLargerOfRepeats(result, repeatedGenes, repeatedCells);
             progress?.ReportProgress($"Matrix parsing complete: {totalNonZeroValues:N0} non-zero values from {result.GeneLookup.Count:N0} genes");
 
             string skipped = DescribeSkippedValues(result.SkippedValues, result.SkippedValueExamples);
@@ -300,8 +371,37 @@ namespace SCPBrowser
                 progress?.ReportProgress(skipped);
         }
 
-        /// <summary>How many skipped values to quote in the message; the count covers all of them.</summary>
-        private const int MaxSkippedValueExamples = 3;
+        /// <summary>
+        /// Leaves one value per gene and cell. A gene may have several rows (two genes that share a symbol, or names that
+        /// differ only in case, which are one gene in every reference) and a cell name several columns: the larger value is
+        /// kept, as when two protein groups of a run give the same gene. Both cases are noted.
+        /// </summary>
+        private static void KeepLargerOfRepeats(ParsedTranscriptomicData result, HashSet<int> repeatedGenes, List<string> repeatedCells)
+        {
+            if (repeatedGenes.Count == 0 && repeatedCells.Count == 0)
+                return;
+
+            var kept = new Dictionary<(int Gene, int Cell), GeneExpressionRecord>();
+            result.ExpressionRecords.RemoveAll(record =>
+            {
+                if (repeatedCells.Count == 0 && !repeatedGenes.Contains(record.GeneId))
+                    return false;
+                if (kept.TryAdd((record.GeneId, record.CellId), record))
+                    return false;
+                var first = kept[(record.GeneId, record.CellId)];
+                first.Count = Math.Max(first.Count, record.Count);
+                return true;
+            });
+
+            if (repeatedGenes.Count > 0)
+                result.Notes.Add($"{repeatedGenes.Count} {(repeatedGenes.Count == 1 ? "gene has" : "genes have")} more than one row in the count table " +
+                                 $"(names that differ only in case are one gene): {Examples(repeatedGenes.Select(result.GeneLookup.GetGeneName))}. " +
+                                 $"Each cell counts once per gene, with its larger value.");
+            var cells = repeatedCells.Distinct().ToList();
+            if (cells.Count > 0)
+                result.Notes.Add($"{cells.Count} cell {(cells.Count == 1 ? "name heads" : "names head")} more than one column of the count table: " +
+                                 $"{Examples(cells)}. The larger value of each gene was kept.");
+        }
 
         /// <summary>
         /// A plain sentence about the values of a count table that were not imported, or null when there were none.
@@ -321,9 +421,24 @@ namespace SCPBrowser
             return $"{head}{tail}. Numbers are read with a decimal point and no thousands separator.";
         }
 
+        /// <summary>
+        /// True when the first row of the metadata is its header: its first field is no cell of the count table, and either
+        /// it says "CellID" or its cell type (then the column's name) is no other row's.
+        /// </summary>
+        private static bool StartsWithHeader(string[] lines, CellLookup cellLookup)
+        {
+            if (lines.Length == 0)
+                return false;
+            var first = lines[0].Split('\t').Select(field => field.Trim('"')).ToArray();
+            if (cellLookup.GetCellId(first[0]) != 0)
+                return false;
+            return lines[0].Contains("CellID", StringComparison.OrdinalIgnoreCase)
+                || (first.Length >= 5 && !lines.Skip(1).Any(line => line.Split('\t') is { Length: >= 5 } parts && parts[4].Trim('"') == first[4]));
+        }
+
         private async Task<List<CellMetadata>> ParseCellMetadataAsync(
             string filePath,
-            CellLookup cellLookup,
+            ParsedTranscriptomicData result,
             IProgressReporter progress = null)
         {
             if (!File.Exists(filePath))
@@ -332,10 +447,8 @@ namespace SCPBrowser
             var metadata = new List<CellMetadata>();
             var lines = await File.ReadAllLinesAsync(filePath);
 
-            int startIndex = 0;
-
-            if (lines.Length > 0 && lines[0].Contains("CellID", StringComparison.OrdinalIgnoreCase))
-                startIndex = 1;
+            int startIndex = StartsWithHeader(lines, result.CellLookup) ? 1 : 0;
+            var shortRows = new List<string>();
 
             progress?.ReportProgress($"Reading metadata for {lines.Length - startIndex:N0} cells...");
 
@@ -344,12 +457,13 @@ namespace SCPBrowser
                 var parts = lines[i].Split('\t');
 
                 if (parts.Length < 5)
+                {
+                    if (!string.IsNullOrWhiteSpace(lines[i]))
+                        shortRows.Add((i + 1).ToString(CultureInfo.InvariantCulture));
                     continue;
+                }
 
                 var cellName = parts[0].Trim('"');
-
-                // Register cell in lookup table (if not already there from expression matrix)
-                cellLookup.GetOrAddCellId(cellName);
 
                 var cell = new CellMetadata
                 {
@@ -394,6 +508,10 @@ namespace SCPBrowser
                 }
             }
 
+            if (shortRows.Count > 0)
+                result.Notes.Add($"{shortRows.Count} {(shortRows.Count == 1 ? "row" : "rows")} of the cell metadata " +
+                                 $"{(shortRows.Count == 1 ? "has" : "have")} fewer than five columns ({MetadataColumns}) and " +
+                                 $"{(shortRows.Count == 1 ? "was" : "were")} left out: row {FirstOf(shortRows)}.");
             progress?.ReportProgress($"Metadata parsing complete: {metadata.Count:N0} cells");
             return metadata;
         }

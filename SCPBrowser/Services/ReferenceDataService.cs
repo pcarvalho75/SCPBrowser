@@ -404,8 +404,9 @@ namespace SCPBrowser.Services
             bool clearExistingData = true,
             IProgressReporter progress = null)
         {
-            // A replacement with no cell type would leave the project with no reference: refused before anything is cleared.
-            if (clearExistingData && (parsedData?.CellTypeProfiles == null || parsedData.CellTypeProfiles.Count == 0))
+            // A replacement with no cell type, or with types that hold no gene, would leave the project with no reference:
+            // refused before anything is cleared.
+            if (clearExistingData && (parsedData?.CellTypeProfiles == null || parsedData.CellTypeProfiles.All(p => p.MedianExpression.Count == 0)))
                 throw new InvalidDataException(
                     "The reference holds no cell type profile, so nothing was imported: the project's reference and its " +
                     "cell-type labels are unchanged.");

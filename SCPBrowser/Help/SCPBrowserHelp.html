@@ -473,7 +473,12 @@ cleaned data would switch the contaminant cutoff off).</p>
 <p>Classification compares each cell against a reference profile per candidate class.
 <span class="path">Import ▸ Omic Profile (Transcriptomic / Proteomic)…</span> accepts:</p>
 <ul>
-  <li>a transcriptomic matrix (TSV) plus metadata,</li>
+  <li>a transcriptomic count table plus its cell metadata, two tab-separated files. The table has one row per gene and
+    one column per cell. The metadata has one row per cell and the columns <code>CellID</code>, <code>Age</code>,
+    <code>Sex</code>, <code>Batch</code> and <code>CellType</code>, in this order (NA where unknown). Both files must
+    write each cell's name the same way: a cell the table does not hold is left out, and the import says how many were.
+    When no cell matches, nothing is imported and the old reference stays. A gene with several rows, or names that differ
+    only in case, count once, with the larger value of each cell,</li>
   <li>a <code>.pref</code> proteomic reference,</li>
   <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.</li>
 </ul>

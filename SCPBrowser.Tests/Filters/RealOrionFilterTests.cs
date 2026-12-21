@@ -11,7 +11,7 @@ namespace SCPBrowser.Tests.Filters;
 /// reference counts: with every filter off the rows and protein groups SCPBrowser counts are those of the release before
 /// the filters (4,685 rows and 885 groups; 69,635 and 5,506; 331,929 and 4,008), and at q 0.01 and at 2 peptides the
 /// protein-table groups removed, the groups kept, the precursor rows left and the peptide histogram are DIA2PLP's.
-/// Each comparison is written to the data folder's out-SBData/N5 folder.
+/// Each comparison is written to the data folder's test-output/orion-filters folder.
 /// </summary>
 public sealed class RealOrionFilterTests
 {
@@ -76,7 +76,7 @@ public sealed class RealOrionFilterTests
         }
 
         _output.WriteLine(log.ToString());
-        string folder = TestData.PathOf("out-SBData", "N5");
+        string folder = TestData.PathOf("test-output", "orion-filters");
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, Path.GetFileNameWithoutExtension(file) + ".txt"), log.ToString());
     }

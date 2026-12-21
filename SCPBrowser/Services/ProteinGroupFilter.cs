@@ -17,7 +17,8 @@ namespace SCPBrowser.Services
     /// <item>Peptides: the distinct non-empty stripped sequences of a group over every row and run; it fails below the
     /// minimum. Without a sequence column a group has no list and never fails by peptides.</item>
     /// <item>Fragments: an identification that fails the engine's rule leaves its group's peptides and q-value; a group
-    /// left with no identification is removed, and only the fragment filter counts it.</item>
+    /// left with no identification is removed, and only the fragment filter counts it. A group kept keeps its runs (its
+    /// cells are the engine's).</item>
     /// </list>
     /// A group is kept when it passes all three; a reader leaves out every row of a group removed, the rows that never
     /// counted toward it included. The counts of groups are of the groups in the protein table. No file is read here.
@@ -35,6 +36,7 @@ namespace SCPBrowser.Services
         private readonly List<string> _groupOrder = [];
         private readonly Dictionary<string, int> _runIds = new(StringComparer.Ordinal);
         private readonly List<string> _runs = [];
+        private readonly List<Identification> _ungrouped = [];   // identifications with no protein group, for the fragment counts
 
         /// <summary>
         /// A rule for one import: <paramref name="qColumn"/> is the q-value column the reader read (null when the input
@@ -81,14 +83,19 @@ namespace SCPBrowser.Services
         /// Records a row of <paramref name="group"/> that counts in <paramref name="run"/>: its stripped sequence (null when
         /// the input has none), its q-value (ignored when the input has no q-value column), its co-eluting fragment count
         /// (ignored when the input counts none), whether Parallax added it, and whether it counts toward the group in the
-        /// run (puts the group in the run's protein table). A row with no group is not recorded.
+        /// run (puts the group in the run's protein table). A row with no group adds nothing to any group; for an input
+        /// that counts fragments it still counts as an identification the fragment minimum may remove.
         /// </summary>
         public void Record(string run, string group, string? peptide, double q, double fragments = double.NaN, bool addedByParallax = false,
             bool countsTowardGroup = true)
         {
             int runId = RunId(run);
             if (string.IsNullOrEmpty(group))
+            {
+                if (HasFragmentCounts)
+                    _ungrouped.Add(new Identification(runId, null, double.NaN, fragments, addedByParallax, false));
                 return;
+            }
             ref var record = ref CollectionsMarshal.GetValueRefOrAddDefault(_groups, group, out bool seen);
             if (!seen)
             {
@@ -156,6 +163,14 @@ namespace SCPBrowser.Services
                         after[run]++;
             }
 
+            if (FragmentsAct(values))
+                foreach (var identification in _ungrouped)
+                    if (!_fragmentRule!(identification.Fragments, values.MinimumFragments))
+                    {
+                        identificationsRemoved++;
+                        rowsRemoved++;
+                    }
+
             var bins = new List<PeptideBin>();
             if (keptBins[0] + removedBins[0] > 0)
                 bins.Add(new PeptideBin(0, keptBins[0], removedBins[0]));
@@ -175,11 +190,39 @@ namespace SCPBrowser.Services
             below.Sort(StringComparer.Ordinal);
 
             return new ProteinFilterSummary(TotalGroups, TotalGroups - removed, byQ, byPeptides, byFragments, identificationsRemoved,
-                removed, QColumn, values.ProteinGroupQ, bins, [], perRun, below)
+                removed, QColumn, values.ProteinGroupQ, bins, FragmentBins(values), perRun, below)
             {
                 PrecursorsRemovedByQ = rowsByQ,
                 PrecursorsRemoved = rowsRemoved,
             };
+        }
+
+        /// <summary>
+        /// The fragment histogram: every identification recorded, in the bin of its co-eluting fragments (0 for none
+        /// measured, 1 to 15, 16 for 16 or more), kept or removed by the fragment minimum of <paramref name="values"/> alone,
+        /// and of each those Parallax added. Empty for an input that counts no fragments.
+        /// </summary>
+        private List<FragmentBin> FragmentBins(ProteinFilterValues values)
+        {
+            if (!HasFragmentCounts)
+                return [];
+            var counts = new int[OverflowBin + 1, 4];   // kept, removed, Parallax kept, Parallax removed
+            void Count(Identification identification)
+            {
+                double fragments = identification.Fragments;
+                int bin = double.IsNaN(fragments) || fragments <= 0 ? 0 : (int)Math.Min(fragments, OverflowBin);
+                int column = _fragmentRule!(fragments, values.MinimumFragments) ? 0 : 1;
+                counts[bin, column]++;
+                if (identification.AddedByParallax)
+                    counts[bin, column + 2]++;
+            }
+            foreach (string name in _groupOrder)
+                foreach (var identification in _groups[name].Identifications!)
+                    Count(identification);
+            foreach (var identification in _ungrouped)
+                Count(identification);
+            return Enumerable.Range(0, OverflowBin + 1)
+                .Select(bin => new FragmentBin(bin, counts[bin, 0], counts[bin, 1], counts[bin, 2], counts[bin, 3])).ToList();
         }
 
         /// <summary>Whether any of <paramref name="values"/> has something to filter by in this input.</summary>
@@ -199,7 +242,8 @@ namespace SCPBrowser.Services
             int rows = record.Rows, identificationsRemoved = 0;
             if (FragmentsAct(values))
             {
-                // Only the identifications that pass the fragment minimum give the group its peptides, its q-value and its runs.
+                // Only the identifications that pass the fragment minimum give the group its peptides and its q-value; a group
+                // kept keeps its runs, whose cells are the engine's.
                 var passing = new Group(HasPeptideLists, identifications: false);
                 foreach (var identification in record.Identifications!)
                 {
@@ -210,7 +254,7 @@ namespace SCPBrowser.Services
                 }
                 if (passing.Rows == 0)
                     return new Decision(false, false, true, HasPeptideLists ? 0 : null, [], 0, identificationsRemoved);
-                (minimumQ, peptides, runs, rows) = (passing.MinimumQ, passing.PeptideCount, passing.Runs, passing.Rows);
+                (minimumQ, peptides, rows) = (passing.MinimumQ, passing.PeptideCount, passing.Rows);
             }
             bool q = values.FiltersQ && !double.IsNaN(minimumQ) && minimumQ > values.ProteinGroupQ;
             bool peptideFailure = values.FiltersPeptides && peptides is int count && count < values.MinimumPeptides;

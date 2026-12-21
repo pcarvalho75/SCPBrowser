@@ -70,6 +70,11 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
     }
 
     /// <summary>The identifications SCPBrowser's Orion reader counts (every row it passes on), with the given options.</summary>
+    // The protein filters set off, as every import made before them reads, and at a new import's defaults (q 0.01,
+    // 3 fragments): the counts of today and what moves at the defaults.
+    private static readonly ImportOptions FiltersOff = ProteinFilterValues.Off.WriteTo(new ImportOptions(), SearchEngines.Orion);
+    private static readonly ImportOptions FiltersAtDefaults = ProteinFilterValues.NewImportDefaults.WriteTo(new ImportOptions(), SearchEngines.Orion);
+
     private static int Identifications(string file, ImportOptions? options = null)
     {
         int rows = 0;
@@ -137,7 +142,8 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
 
         var identified = IdentifiedMode(orn);
         Assert.Equal((4_864, 1_083, 905), (identified.Rows, identified.Groups, identified.GroupsAtTheLimit));
-        Assert.Equal(4_685, Identifications(orn));
+        Assert.Equal(4_685, Identifications(orn, FiltersOff));
+        Assert.Equal(4_666, Identifications(orn, FiltersAtDefaults));   // 19 rows of groups whose group q never reaches 0.01
         Assert.Equal(885, orion.Reopened.TotalProteinGroups);
         Assert.Equal(883, orion.StoredCells);                                     // the protein cells (OrnMatrix.ProteinCell)
         Assert.Equal((SearchEngines.Orion, "1.0.0.9"), (orion.Record.Engine, orion.Record.EngineVersion));
@@ -168,7 +174,8 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
 
         var identified = IdentifiedMode(orn);
         Assert.Equal((70_143, 6_029, 5_573), (identified.Rows, identified.Groups, identified.GroupsAtTheLimit));
-        Assert.Equal(69_635, Identifications(orn));
+        Assert.Equal(69_635, Identifications(orn, FiltersOff));
+        Assert.Equal(69_616, Identifications(orn, FiltersAtDefaults));
         Assert.Equal(5_506, orion.Reopened.TotalProteinGroups);
         Assert.Equal(5_453, orion.StoredCells);
         Assert.Equal(SearchEngines.Orion, orion.Record.Engine);
@@ -200,8 +207,8 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         }
 
         var rows = new Dictionary<string, int>(StringComparer.Ordinal);
-        OrionResultReader.ReadCountedRows(orn, null, row => rows[row.Run] = rows.GetValueOrDefault(row.Run) + 1);
-        var data = OrionResultReader.Read(orn);
+        OrionResultReader.ReadCountedRows(orn, FiltersOff, row => rows[row.Run] = rows.GetValueOrDefault(row.Run) + 1);
+        var data = OrionResultReader.Read(orn, FiltersOff);
         var actual = data.RawFileNames.ToDictionary(run => run,
             run => (rows.GetValueOrDefault(run), data.ProteinCountPerFile[run], data.ProteinQuantMatrix.Values.Count(cells => cells.ContainsKey(run))),
             StringComparer.Ordinal);
@@ -211,6 +218,10 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(30, expected.Count);
         Assert.Equal(expected.OrderBy(kv => kv.Key, StringComparer.Ordinal), actual.OrderBy(kv => kv.Key, StringComparer.Ordinal));
         Assert.Equal((331_929, 61_491), (actual.Values.Sum(c => c.Item1), actual.Values.Sum(c => c.Item3)));
+        // At the defaults 91 rows go (groups whose group q never reaches 0.01); the protein groups and cells stay.
+        var atDefaults = OrionResultReader.Read(orn, FiltersAtDefaults);
+        Assert.Equal(331_838, Identifications(orn, FiltersAtDefaults));
+        Assert.Equal((4_008, 61_491), (atDefaults.TotalProteinGroups, atDefaults.ProteinQuantMatrix.Values.Sum(cells => cells.Count)));
 
         using var file = OrnFile.Open(orn);
         var precursors = new HashSet<string>(StringComparer.Ordinal);
@@ -245,7 +256,8 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         Assert.All(kept.Reopened.RawFileNames, run => Assert.Equal(run, RunIdentity.CleanName(run)));
         var identified = IdentifiedMode(orn);
         Assert.Equal((334_292, 5_310, 17_582), (identified.Rows, identified.Groups, identified.AddedByParallax));
-        Assert.Equal(331_929, Identifications(orn));
+        Assert.Equal(331_929, Identifications(orn, FiltersOff));
+        Assert.Equal(331_838, Identifications(orn, FiltersAtDefaults));
         Assert.Equal(17_458, kept.Reopened.ParallaxAddedPerFile.Values.Sum());
         Assert.Equal("17,458 IDs added by Parallax (included)", kept.Reopened.DescribeParallax());
         Assert.Equal(4_008, kept.Reopened.TotalProteinGroups);
@@ -254,8 +266,11 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
         const string FirstCell = "20240425_6cmJYR_HY_MCF7_DIA_noreduction_B1_1_14533";
         Assert.Equal(1_973, kept.Reopened.ProteinCountPerFile[FirstCell]);
         int firstCellRows = 0;
-        OrionResultReader.ReadCountedRows(orn, null, row => { if (row.Run == FirstCell) firstCellRows++; });
+        OrionResultReader.ReadCountedRows(orn, FiltersOff, row => { if (row.Run == FirstCell) firstCellRows++; });
         Assert.Equal(11_517, firstCellRows);
+        int firstCellRowsAtDefaults = 0;
+        OrionResultReader.ReadCountedRows(orn, FiltersAtDefaults, row => { if (row.Run == FirstCell) firstCellRowsAtDefaults++; });
+        Assert.Equal(11_515, firstCellRowsAtDefaults);
 
         Assert.Equal(314_471, Identifications(orn, exclude));
         Assert.True(ImportOptions.FromJson(excluded.Record.ImportOptionsJson)!.ExcludeParallaxAdded);

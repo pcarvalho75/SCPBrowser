@@ -585,13 +585,13 @@ namespace SCPBrowser.Services
                 if (loaded?.DescribeParallax(runs) is { Length: > 0 } parallax)
                     parts.Add(parallax);
 
-                var filters = ProteinFilterValues.From(options);
+                var filters = ReadProteinFilters(options);
                 if (filters.FiltersQ)
                     parts.Add(FormattableString.Invariant($"protein q {filters.ProteinGroupQ}"));
                 if (filters.FiltersPeptides)
                     parts.Add(FormattableString.Invariant($"at least {filters.MinimumPeptides} peptides"));
                 if (record.Engine == SearchEngines.Orion && filters.FiltersFragments)
-                    parts.Add(FormattableString.Invariant($"at least {filters.MinimumFragments} fragments"));
+                    parts.Add(FormattableString.Invariant($"at least {filters.MinimumFragments} {(filters.MinimumFragments == 1 ? "fragment" : "fragments")}"));
                 lines.Add($"{record.FileName}: {string.Join(", ", parts)}");
             }
             return lines;
@@ -602,6 +602,13 @@ namespace SCPBrowser.Services
         {
             try { return ImportOptions.FromJson(record.ImportOptionsJson); }
             catch (System.Text.Json.JsonException) { return null; }
+        }
+
+        /// <summary>The stored protein filters used in the import description; out-of-range values read as off rather than failing the list.</summary>
+        private static ProteinFilterValues ReadProteinFilters(ImportOptions? options)
+        {
+            try { return ProteinFilterValues.From(options); }
+            catch (ArgumentOutOfRangeException) { return ProteinFilterValues.Off; }
         }
 
         /// <summary>An import's stored time; text no version of the program wrote reads as no time rather than failing the list.</summary>

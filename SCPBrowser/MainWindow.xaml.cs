@@ -40,7 +40,11 @@ namespace SCPBrowser
         private bool _hasOpenProject = false;
         // The project database is also the reference database (one file holds both).
         private string _projectReferenceDatabasePath => _session?.ReferenceDatabasePath;
-        private GoTermResolver _goTermResolver;
+        // The GO terms of the map's proteins, in the species BioTessera is set to (see RefreshMapGoTerms).
+        private readonly GoTermResolver _goTermResolver = new();
+        // The GO database as this window last read it (GoTermResolver.DatabaseStamp).
+        private string _goDatabaseStamp = "";
+        private string? _goTermFailureTold;
         private BioTessera.GO.GoStatusService _goStatusService;
         private bool _bioTesseraNeedsUpdate = false;
         private bool _bioTesseraRefreshing;
@@ -187,6 +191,8 @@ namespace SCPBrowser
             _defaultBioTesseraSettings = BioTesseraTab.CaptureSettings();
             BioTesseraTab.Engine.HostProgram = ProgramName.WithBuild();
             BioTesseraTab.SettingsChanged += BioTesseraTab_SettingsChanged;
+            // BioTessera opens the GO database manager itself too; this window becomes active again when it closes.
+            Activated += async (_, _) => await RefreshAfterGoDatabaseChangeAsync();
 
             // Migrate settings from previous version after ClickOnce update
             if (Settings.Default.UpgradeRequired)
@@ -247,7 +253,6 @@ namespace SCPBrowser
             SettingsDialog.SettingsSaved += (s, args) => PeptideTicTab.ApplyConfidenceThresholdFromSettings();
             PeptideTicTab.ConfidenceLabelsChanged += (_, _) => _session?.NotifyChanged(SessionChange.View);
 
-            _goTermResolver = new GoTermResolver(9606); // Human default
             UpdateWindowTitle();
 
             // Build the protein-cutoff debounce timer once so rapid slider drags
@@ -1114,9 +1119,6 @@ namespace SCPBrowser
                     return;
                 }
 
-                // Resolve GO terms from central database
-                _goTermResolver.ResolveGoTerms(proteins);
-
                 if (hasLasso)
                 {
                     var settings = BioTesseraTab.CaptureSettings();
@@ -1125,7 +1127,10 @@ namespace SCPBrowser
                         BioTesseraTab.ApplySettings(settings with { Mode = ViewMode.Differential });
                 }
 
+                // The terms are read after the proteins are handed over: that settles the species (one no longer installed
+                // is replaced), and the map is only drawn below.
                 BioTesseraTab.LoadProteins(proteins);
+                _goTermResolver.ResolveGoTerms(proteins, BioTesseraTab.SelectedTaxonId);
                 BioTesseraTab.Engine.SetRunMetadata(runs);
                 await BioTesseraTab.GenerateAsync();
             }
@@ -1183,8 +1188,40 @@ namespace SCPBrowser
             PeptideTicTab.ShowBioTesseraModuleScores(cluster.Name, BioTesseraTab.Engine.GetModuleScores(cluster));
         }
 
+        /// <summary>
+        /// Gives the proteins BioTessera holds the GO terms of the species it is set to now, from the GO database as it is
+        /// now; does nothing when they have them. BioTessera redraws its map itself after a change of species.
+        /// </summary>
+        private void RefreshMapGoTerms()
+        {
+            var proteins = BioTesseraTab.Engine.LoadedProteins;
+            int species = BioTesseraTab.SelectedTaxonId;
+            if (proteins.Count == 0 || _goTermResolver.IsCurrentFor(species))
+                return;
+            try
+            {
+                _goTermResolver.ResolveGoTerms(proteins, species);
+                _goTermFailureTold = null;
+            }
+            catch (Exception ex)
+            {
+                // Never the terms of another species: without its own, a protein is left out of the map. Said once, as
+                // every further change of a setting tries again.
+                foreach (var protein in proteins)
+                    protein.GoTerms = new List<string>();
+                string failure = $"{species}|{ex.Message}";
+                if (failure == _goTermFailureTold)
+                    return;
+                _goTermFailureTold = failure;
+                MessageBox.Show(
+                    $"The GO terms of the species chosen could not be read, so proteins matched by their gene name are left out of the map:\n\n{ex.Message}",
+                    "BioTessera", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
         private async void BioTesseraTab_SettingsChanged(object? sender, EventArgs e)
         {
+            RefreshMapGoTerms();
             if (_projectLoadInProgress || !_hasOpenProject || _projectDatabaseService is not { } database)
                 return;
 
@@ -2070,7 +2107,7 @@ namespace SCPBrowser
             await loading;
         }
 
-        private void GoDatabase_Click(object sender, RoutedEventArgs e)
+        private async void GoDatabase_Click(object sender, RoutedEventArgs e)
         {
             var manager = new BioTessera.GoAnnotationManager();
             var window = new Window
@@ -2085,8 +2122,30 @@ namespace SCPBrowser
             };
             window.ShowDialog();
 
-            // Refresh status after dialog closes
-            CheckGoStatus();
+            await RefreshAfterGoDatabaseChangeAsync();
+        }
+
+        /// <summary>
+        /// Takes up a GO database set up, updated or extended since this window last read it: the welcome screen's status
+        /// and the BioTessera tab, BioTessera's own status and species list, and the map, whose proteins get the new terms
+        /// at once when it is on screen and otherwise when it is next shown. Does nothing when the file did not change.
+        /// </summary>
+        private async Task RefreshAfterGoDatabaseChangeAsync()
+        {
+            if (GoTermResolver.DatabaseStamp() == _goDatabaseStamp)
+                return;
+            try
+            {
+                CheckGoStatus();
+                BioTesseraTab.RefreshGoStatus();
+                _bioTesseraNeedsUpdate = true;
+                await RefreshBioTesseraWhenVisibleAsync();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"The GO database was changed, but it could not be read again:\n\n{ex.Message}",
+                    "GO Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void Exit_Click(object sender, RoutedEventArgs e)
@@ -4193,6 +4252,7 @@ namespace SCPBrowser
             // already degrades gracefully without it - so only the GO-dependent surface is gated. Gating Open /
             // New / Recent on it meant a fresh install could not open its own data until an ontology plus species
             // annotations had been downloaded.
+            _goDatabaseStamp = GoTermResolver.DatabaseStamp();
             BioTesseraTabItem.IsEnabled = isReady;
             BioTesseraTabItem.ToolTip = isReady
                 ? null

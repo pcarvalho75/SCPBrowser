@@ -69,6 +69,10 @@ namespace TransmutationLearning
     /// </summary>
     public class TransmutationDataset
     {
+        /// <summary>The names of the two files the data came from, as an export states them.</summary>
+        public string DataFile { get; init; } = "";
+        public string ClassificationFile { get; init; } = "";
+
         // Raw data
         public List<CellClassification> Classifications { get; set; } = new List<CellClassification>();
         public Dictionary<string, Dictionary<string, double>> ProteinMatrix { get; set; } = new Dictionary<string, Dictionary<string, double>>();
@@ -97,6 +101,39 @@ namespace TransmutationLearning
             return sorted.Count % 2 == 0
                 ? (sorted[mid - 1] + sorted[mid]) / 2.0
                 : sorted[mid];
+        }
+
+        /// <summary>
+        /// Splits the classified cells three ways: retained (a valid label and at least the threshold), filtered out (a
+        /// valid label, a lower delta) and invalid label (excluded whatever the delta).
+        /// </summary>
+        public FilteredDataset Filter(double threshold, IEnumerable<string> validLabels)
+        {
+            var filtered = new FilteredDataset { DeltaThreshold = threshold, ValidLabelSet = new HashSet<string>(validLabels) };
+            foreach (var cell in Classifications)
+            {
+                if (!filtered.ValidLabelSet.Contains(cell.Labels))
+                    filtered.InvalidLabelCells.Add(cell);
+                else if (cell.DeltaNext >= threshold)
+                    filtered.RetainedCells.Add(cell);
+                else
+                    filtered.FilteredOutCells.Add(cell);
+            }
+
+            foreach (var group in filtered.RetainedCells.Concat(filtered.FilteredOutCells).GroupBy(c => c.Labels).OrderBy(g => g.Key))
+            {
+                var deltas = group.Select(c => c.DeltaNext).ToList();
+                filtered.CellTypeStats.Add(new CellTypeStatistics
+                {
+                    CellType = group.Key,
+                    TotalCount = deltas.Count,
+                    RetainedCount = deltas.Count(d => d >= threshold),
+                    MedianDelta = StatisticsHelper.Median(deltas),
+                    MinDelta = deltas.Min(),
+                    MaxDelta = deltas.Max()
+                });
+            }
+            return filtered;
         }
 
         /// <summary>
@@ -816,10 +853,27 @@ namespace TransmutationLearning
     }
 
     /// <summary>
+    /// The data a feature selection was made from. It travels with the result, so that an exported panel can only be
+    /// described by the files, the threshold and the labels its markers came from.
+    /// </summary>
+    public sealed record FeatureSource
+    {
+        public string DataFile { get; init; } = "";
+        public string ClassificationFile { get; init; } = "";
+        public double DeltaThreshold { get; init; }
+        public int CellCount { get; init; }
+        public IReadOnlyList<string> CellTypes { get; init; } = Array.Empty<string>();
+        public bool DistillationApplied { get; init; }
+        public double DistillationSensitivity { get; init; }
+        public int CellsReclassified { get; init; }
+    }
+
+    /// <summary>
     /// Result of feature selection process
     /// </summary>
     public class FeatureSelectionResult
     {
+        public FeatureSource Source { get; init; } = new FeatureSource();
         public List<ProteinStatistics> AllProteinStats { get; set; } = new List<ProteinStatistics>();
         public List<ProteinStatistics> SelectedMarkers { get; set; } = new List<ProteinStatistics>();
         public FeatureSelectionCriteria Criteria { get; set; }

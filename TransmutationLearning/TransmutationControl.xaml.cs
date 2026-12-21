@@ -37,8 +37,15 @@ namespace TransmutationLearning
         private PPIService _ppiService = new PPIService();
         private List<ProteinStatistics> _autoSelectedMarkers = null;
 
-        // Sticky order: remembers user's expected distribution order across data reloads
-        private static List<string> _savedExpectedOrder = new List<string>();
+        // The expected order and weights saved beside the parquet file, read once per file and kept here. The order is also
+        // remembered when other data are loaded.
+        private List<string> _savedExpectedOrder = new List<string>();
+        private Dictionary<string, double> _savedExpectedWeights = new Dictionary<string, double>();
+        private string _parquetPath;
+        private string _metadataPath;
+
+        private int _loadRequest;
+        private bool _draggingThreshold;
 
         public event EventHandler DataLoaded;
 
@@ -71,7 +78,7 @@ namespace TransmutationLearning
                 Title = "Select DIA-NN Parquet File"
             };
 
-            if (dialog.ShowDialog() == true)
+            if (FilePicker.Show(dialog, Window.GetWindow(this)))
             {
                 ParquetPathTextBox.Text = dialog.FileName;
                 TryAutoLoad();
@@ -86,7 +93,7 @@ namespace TransmutationLearning
                 Title = "Select Classification Metadata File"
             };
 
-            if (dialog.ShowDialog() == true)
+            if (FilePicker.Show(dialog, Window.GetWindow(this)))
             {
                 MetadataPathTextBox.Text = dialog.FileName;
                 TryAutoLoad();
@@ -98,95 +105,112 @@ namespace TransmutationLearning
             if (!string.IsNullOrEmpty(ParquetPathTextBox.Text) && !string.IsNullOrEmpty(MetadataPathTextBox.Text))
             {
                 // Both files selected - auto-load
-                _ = LoadData();
+                _ = LoadDataAsync(ParquetPathTextBox.Text, MetadataPathTextBox.Text);
             }
         }
 
-        private async Task LoadData()
+        /// <summary>
+        /// Loads the two files and shows them. Until both are read the data on screen stay as they are; then everything
+        /// made from the earlier data (labels, markers, reports) goes with it.
+        /// </summary>
+        internal async Task LoadDataAsync(string parquetPath, string metadataPath)
         {
+            int request = ++_loadRequest;
             try
             {
                 LoadingOverlay.Visibility = Visibility.Visible;
 
-                // Capture UI values before background thread
-                string parquetPath = ParquetPathTextBox.Text;
-                string metadataPath = MetadataPathTextBox.Text;
-                await System.Threading.Tasks.Task.Run(async () =>
+                var (loaded, skippedRows) = await Task.Run(async () =>
                 {
-                    // Use SCPBrowser's ParquetDataService
-                    var parquetService = new ParquetDataService();
-                    var mapping = new ColumnMapping
-                    {
-                        RawFileColumn = "Run",
-                        ProteinGroupColumn = "Protein.Group",
-                        PeptideColumn = "Precursor.Id",
-                        TotalIonCurrentColumn = "Precursor.Quantity"
-                    };
-                    var proteomicsData = await parquetService.LoadParquetFileAsync(parquetPath, mapping);
+                    // Load classification metadata first: a file that cannot be used is refused before the long read
+                    var classification = ClassificationMetadataParser.Parse(metadataPath);
+                    var proteomicsData = await new ParquetDataService().LoadParquetFileAsync(parquetPath, ColumnMapping.CreateDiannDefault());
 
-                    // Load classification metadata
-                    var classifications = ClassificationMetadataParser.Parse(metadataPath);
-                    var cellTypes = ClassificationMetadataParser.GetCellTypes(classifications);
-
-                    // Create dataset - ProteinQuantMatrix is Dictionary<protein, Dictionary<run, double>>
-                    Dataset = new TransmutationDataset
+                    // ProteinQuantMatrix is Dictionary<protein, Dictionary<run, double>>
+                    return (new TransmutationDataset
                     {
+                        DataFile = System.IO.Path.GetFileName(parquetPath),
+                        ClassificationFile = System.IO.Path.GetFileName(metadataPath),
                         ProteinMatrix = proteomicsData.ProteinQuantMatrix,
                         AllProteins = proteomicsData.ProteinQuantMatrix.Keys.ToList(),
                         AllRuns = proteomicsData.RawFileNames,
-                        Classifications = classifications,
-                        CellTypes = cellTypes
-                    };
+                        Classifications = classification.Cells,
+                        CellTypes = ClassificationMetadataParser.GetCellTypes(classification.Cells)
+                    }, classification.SkippedRows);
                 });
 
-                // Initialize all cell types as valid by default
-                _validCellTypes = new HashSet<string>(Dataset.CellTypes);
-
-                // Assign fixed colors to each cell type
-                _colorService.AssignColors(Dataset.CellTypes);
-
-                // Build the valid cell types checkbox list
-                BuildValidCellTypesCheckboxList();
-
-                // Calculate Otsu threshold on valid labels only
-                RecalculateOtsuOnValidLabels();
-
-                // Update UI
-                UpdateSummaryStats();
-
-                // Set slider range based on data
-                var deltaValues = Dataset.GetDeltaValues();
-                if (deltaValues.Count > 0)
+                if (request == _loadRequest)
                 {
-                    ThresholdSlider.Minimum = 0;
-                    ThresholdSlider.Maximum = Math.Min(deltaValues.Max(), 0.5);
-                    ThresholdSlider.Value = Math.Min(_otsuThreshold, ThresholdSlider.Maximum);
+                    _metadataPath = metadataPath;
+                    ShowDataset(loaded, parquetPath, skippedRows);
                 }
-
-                OtsuSuggestionText.Text = $"(Otsu suggests: {_otsuThreshold:F4})";
-
-                // Show main content
-                MainTabControl.Visibility = Visibility.Visible;
-
-                // Apply initial filtering
-                ApplyThresholdFilter(ThresholdSlider.Value);
-
-                // Draw charts after layout pass completes
-                Dispatcher.BeginInvoke(new Action(() => RedrawCharts()), System.Windows.Threading.DispatcherPriority.Loaded);
-
-                DataLoaded?.Invoke(this, EventArgs.Empty);
-                StatusText.Text = $"Loaded {Dataset.TotalMatchedRuns:N0} matched runs. " +
-                                  $"{Dataset.UnmatchedClassifications} classifications had no proteomic data.";
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error loading data: {ex.Message}", "Error",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                if (request == _loadRequest)
+                {
+                    // The data of the last good load are still on screen, so the boxes name its files again.
+                    if (Dataset != null)
+                    {
+                        ParquetPathTextBox.Text = _parquetPath;
+                        MetadataPathTextBox.Text = _metadataPath;
+                    }
+                    MessageBox.Show($"The data could not be loaded: {ex.Message}", "Load data",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
             }
             finally
             {
-                LoadingOverlay.Visibility = Visibility.Collapsed;
+                if (request == _loadRequest)
+                    LoadingOverlay.Visibility = Visibility.Collapsed;
             }
+        }
+
+        /// <summary>Shows a loaded data set in place of the one before.</summary>
+        internal void ShowDataset(TransmutationDataset dataset, string parquetPath = null, int skippedRows = 0)
+        {
+            Dataset = dataset;
+            _parquetPath = parquetPath;
+            var (order, weights, problem) = _settingsService.Load(parquetPath);
+            if (order.Count > 0)
+                _savedExpectedOrder = order;
+            _savedExpectedWeights = weights;
+
+            // Initialize all cell types as valid by default
+            _validCellTypes = new HashSet<string>(Dataset.CellTypes);
+
+            // Assign fixed colors to each cell type
+            _colorService.AssignColors(Dataset.CellTypes);
+
+            // Build the valid cell types checkbox list
+            BuildValidCellTypesCheckboxList();
+
+            // Calculate Otsu threshold on valid labels only
+            RecalculateOtsuOnValidLabels();
+
+            // Update UI
+            UpdateSummaryStats();
+
+            // The slider covers every delta, so the threshold that acts can always be the one it shows.
+            _isUpdating = true;
+            ThresholdSlider.Minimum = 0;
+            ThresholdSlider.Maximum = Math.Max(Dataset.MaxDelta, 0);
+            _isUpdating = false;
+
+            // Show main content
+            MainTabControl.Visibility = Visibility.Visible;
+
+            // Apply initial filtering
+            ApplyThresholdFilter(_otsuThreshold);
+
+            // Draw charts after layout pass completes
+            Dispatcher.BeginInvoke(new Action(() => RedrawCharts()), System.Windows.Threading.DispatcherPriority.Loaded);
+
+            DataLoaded?.Invoke(this, EventArgs.Empty);
+            StatusText.Text = $"Loaded {Dataset.TotalMatchedRuns:N0} matched runs. " +
+                              $"{Dataset.UnmatchedClassifications} classifications had no proteomic data." +
+                              (skippedRows > 0 ? $" {skippedRows:N0} {(skippedRows == 1 ? "row" : "rows")} of the classification file had too few columns and {(skippedRows == 1 ? "was" : "were")} left out." : "") +
+                              (problem != null ? " " + problem : "");
         }
 
         private void UpdateSummaryStats()
@@ -230,22 +254,34 @@ namespace TransmutationLearning
             var cellType = checkbox?.Tag as string;
             if (cellType == null) return;
 
+            if (!MayDropResults())
+            {
+                _isUpdating = true;
+                checkbox.IsChecked = _validCellTypes.Contains(cellType);
+                _isUpdating = false;
+                return;
+            }
+
             if (checkbox.IsChecked == true)
                 _validCellTypes.Add(cellType);
             else
                 _validCellTypes.Remove(cellType);
 
-            // Recalculate Otsu on valid labels only
-            RecalculateOtsuOnValidLabels();
-            OtsuSuggestionText.Text = $"(Otsu suggests: {_otsuThreshold:F4})";
+            ValidCellTypesChanged();
+        }
 
-            // Re-apply filter with current threshold
+        /// <summary>The Otsu suggestion and the retained cells for the valid types now ticked, at the threshold in use.</summary>
+        private void ValidCellTypesChanged()
+        {
+            RecalculateOtsuOnValidLabels();
             ApplyThresholdFilter(ThresholdSlider.Value);
             RedrawCharts();
         }
 
         private void SelectAllValid_Click(object sender, RoutedEventArgs e)
         {
+            if (!MayDropResults()) return;
+
             _isUpdating = true;
             foreach (CheckBox cb in ValidCellTypesPanel.Children)
             {
@@ -254,14 +290,13 @@ namespace TransmutationLearning
             }
             _isUpdating = false;
 
-            RecalculateOtsuOnValidLabels();
-            OtsuSuggestionText.Text = $"(Otsu suggests: {_otsuThreshold:F4})";
-            ApplyThresholdFilter(ThresholdSlider.Value);
-            RedrawCharts();
+            ValidCellTypesChanged();
         }
 
         private void SelectNoneValid_Click(object sender, RoutedEventArgs e)
         {
+            if (!MayDropResults()) return;
+
             _isUpdating = true;
             foreach (CheckBox cb in ValidCellTypesPanel.Children)
             {
@@ -270,20 +305,11 @@ namespace TransmutationLearning
             _validCellTypes.Clear();
             _isUpdating = false;
 
-            RecalculateOtsuOnValidLabels();
-            OtsuSuggestionText.Text = $"(Otsu suggests: {_otsuThreshold:F4})";
-            ApplyThresholdFilter(ThresholdSlider.Value);
-            RedrawCharts();
+            ValidCellTypesChanged();
         }
 
         private void RecalculateOtsuOnValidLabels()
         {
-            if (Dataset == null || _validCellTypes.Count == 0)
-            {
-                _otsuThreshold = 0;
-                return;
-            }
-
             // Compute Otsu ONLY on valid-labeled cells
             var validDeltas = Dataset.Classifications
                 .Where(c => _validCellTypes.Contains(c.Labels))
@@ -293,6 +319,7 @@ namespace TransmutationLearning
             _otsuThreshold = validDeltas.Count >= 2
                 ? StatisticsHelper.ComputeOtsuThreshold(validDeltas)
                 : 0;
+            OtsuSuggestionText.Text = $"(Otsu suggests: {_otsuThreshold:F4})";
         }
 
         private void ShowMethodologyInfo_Click(object sender, RoutedEventArgs e)
@@ -308,79 +335,80 @@ namespace TransmutationLearning
         {
             if (_isUpdating || Dataset == null) return;
 
+            // While the thumb is dragged only the number and the line follow it; the cells change on release.
             ThresholdValueText.Text = e.NewValue.ToString("F4");
-            ApplyThresholdFilter(e.NewValue);
-            RedrawCharts();
+            DrawHistogram();
+            if (!_draggingThreshold)
+                ApplySliderThreshold();
+        }
+
+        private void ThresholdSlider_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) =>
+            _draggingThreshold = true;
+
+        private void ThresholdSlider_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+        {
+            _draggingThreshold = false;
+            ApplySliderThreshold();
+        }
+
+        private void ApplySliderThreshold()
+        {
+            if (Dataset == null || FilteredData == null || ThresholdSlider.Value == FilteredData.DeltaThreshold) return;
+            RequestThreshold(ThresholdSlider.Value);
         }
 
         private void ApplyOtsu_Click(object sender, RoutedEventArgs e)
         {
-            if (Dataset == null) return;
+            if (Dataset == null || FilteredData == null || FilteredData.DeltaThreshold == _otsuThreshold) return;
+            RequestThreshold(_otsuThreshold);
+        }
 
-            _isUpdating = true;
-            ThresholdSlider.Value = Math.Min(_otsuThreshold, ThresholdSlider.Maximum);
-            _isUpdating = false;
-
-            ApplyThresholdFilter(_otsuThreshold);
+        /// <summary>Applies a threshold, or goes back to the one in use when the user keeps the results made with it.</summary>
+        private void RequestThreshold(double threshold)
+        {
+            if (MayDropResults())
+                ApplyThresholdFilter(threshold);
+            else
+                ShowThreshold(FilteredData.DeltaThreshold);
             RedrawCharts();
         }
 
+        /// <summary>Puts a threshold on the slider and beside it, without applying it again.</summary>
+        private void ShowThreshold(double threshold)
+        {
+            _isUpdating = true;
+            ThresholdSlider.Value = threshold;
+            _isUpdating = false;
+            ThresholdValueText.Text = threshold.ToString("F4");
+        }
+
+        /// <summary>
+        /// True when the retained cells may change: nothing made from them would be lost, or the user agrees to lose it.
+        /// </summary>
+        private bool MayDropResults()
+        {
+            var made = new List<string>();
+            if (DistilledData?.DistillationApplied == true)
+                made.Add($"the distillation ({DistilledData.ReclassifiedCount:N0} of {DistilledData.TotalCells:N0} cells relabelled)");
+            if (_featureResult?.TotalMarkersSelected > 0)
+                made.Add($"the {_featureResult.TotalMarkersSelected:N0} selected markers");
+            if (made.Count == 0)
+                return true;
+
+            return MessageBox.Show(
+                $"This changes the cells that {string.Join(" and ", made)} were made from, so they will be cleared.\n\nContinue?",
+                "Change the retained cells", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        }
+
+        /// <summary>
+        /// Makes the retained cells for a threshold. The labels and markers made from the cells before go with them.
+        /// </summary>
         private void ApplyThresholdFilter(double threshold)
         {
             if (Dataset == null) return;
 
-            FilteredData = new FilteredDataset
-            {
-                DeltaThreshold = threshold,
-                ValidLabelSet = new HashSet<string>(_validCellTypes)
-            };
-
-            // Three-bucket filtering:
-            // 1. Retained: valid label AND passes threshold
-            // 2. FilteredOut: valid label BUT low delta
-            // 3. InvalidLabel: invalid label (excluded regardless of delta)
-            foreach (var cell in Dataset.Classifications)
-            {
-                bool isValidLabel = _validCellTypes.Contains(cell.Labels);
-                bool passesThreshold = cell.DeltaNext >= threshold;
-
-                if (!isValidLabel)
-                {
-                    // Invalid label - always excluded
-                    FilteredData.InvalidLabelCells.Add(cell);
-                }
-                else if (passesThreshold)
-                {
-                    // Valid label + passes threshold = retained
-                    FilteredData.RetainedCells.Add(cell);
-                }
-                else
-                {
-                    // Valid label + low delta = filtered out
-                    FilteredData.FilteredOutCells.Add(cell);
-                }
-            }
-
-            // Compute per-cell-type statistics (only for valid cell types)
-            var validCellTypeGroups = Dataset.Classifications
-                .Where(c => _validCellTypes.Contains(c.Labels))
-                .GroupBy(c => c.Labels);
-
-            foreach (var group in validCellTypeGroups.OrderBy(g => g.Key))
-            {
-                var deltas = group.Select(c => c.DeltaNext).ToList();
-                var retained = group.Count(c => c.DeltaNext >= threshold);
-
-                FilteredData.CellTypeStats.Add(new CellTypeStatistics
-                {
-                    CellType = group.Key,
-                    TotalCount = group.Count(),
-                    RetainedCount = retained,
-                    MedianDelta = StatisticsHelper.Median(deltas),
-                    MinDelta = deltas.Min(),
-                    MaxDelta = deltas.Max()
-                });
-            }
+            FilteredData = Dataset.Filter(threshold, _validCellTypes);
+            ShowThreshold(threshold);
 
             // Update main UI
             RetainedCountText.Text = FilteredData.TotalRetained.ToString("N0");
@@ -458,7 +486,7 @@ namespace TransmutationLearning
                 .Select(c => c.DeltaNext)
                 .ToList();
 
-            _chartRenderer.DrawHistogram(HistogramCanvas, deltaValues, ThresholdSlider?.Value ?? 0, _validCellTypes);
+            _chartRenderer.DrawHistogram(HistogramCanvas, deltaValues, ThresholdSlider.Value, _validCellTypes);
         }
 
         #endregion
@@ -468,7 +496,9 @@ namespace TransmutationLearning
         private FeatureSelectionService _featureService = new FeatureSelectionService();
         private FeatureSelectionResult _featureResult;
 
-        private async void RunFeatureSelection_Click(object sender, RoutedEventArgs e)
+        private async void RunFeatureSelection_Click(object sender, RoutedEventArgs e) => await RunFeatureSelectionAsync();
+
+        internal async Task RunFeatureSelectionAsync()
         {
             if (FilteredData == null || FilteredData.TotalRetained == 0)
             {
@@ -483,25 +513,20 @@ namespace TransmutationLearning
                 LoadingOverlay.Visibility = Visibility.Visible;
                 LoadingText.Text = "Computing protein statistics...";
 
-                // Get criteria from UI
-                var criteria = FeatureSelectionService.ParseCriteriaFromUI(
-                    (MaxPValueCombo.SelectedItem as ComboBoxItem)?.Content?.ToString(),
-                    (MinDetectionCombo.SelectedItem as ComboBoxItem)?.Content?.ToString(),
-                    (MinSpecificityCombo.SelectedItem as ComboBoxItem)?.Content?.ToString(),
-                    (MinCellFractionCombo.SelectedItem as ComboBoxItem)?.Content?.ToString(),
-                    RequireRobustCheckbox.IsChecked == true);
-
-                // Run feature selection on background thread
+                var criteria = ReadCriteria();
                 HashSet<string> restrictToProteins = null;
                 if (FilterFromDistillationCheckbox.IsChecked == true && _autoSelectedMarkers != null)
                 {
                     restrictToProteins = new HashSet<string>(_autoSelectedMarkers.Select(m => m.ProteinName));
                 }
 
-                await System.Threading.Tasks.Task.Run(() =>
-                {
-                    _featureResult = _featureService.ComputeProteinStatistics(FilteredData, Dataset, criteria, DistilledData, restrictToProteins);
-                });
+                // Run feature selection on background thread, on the data shown when it starts
+                var (cells, dataset, labels) = (FilteredData, Dataset, DistilledData);
+                var result = await Task.Run(() => _featureService.ComputeProteinStatistics(cells, dataset, criteria, labels, restrictToProteins));
+                if (!IsCurrent(cells, labels))
+                    return;
+                ClearFeatureResult();
+                _featureResult = result;
 
                 // Update UI
                 ProteinStatsGrid.ItemsSource = _featureResult.AllProteinStats;
@@ -530,6 +555,53 @@ namespace TransmutationLearning
                 LoadingOverlay.Visibility = Visibility.Collapsed;
                 LoadingText.Text = "Loading...";
             }
+        }
+
+        /// <summary>The criteria chosen on the screen. Each choice carries its number in its Tag, written with a decimal point.</summary>
+        internal FeatureSelectionCriteria ReadCriteria() => new FeatureSelectionCriteria
+        {
+            MaxPValue = ChosenNumber(MaxPValueCombo),
+            MinDetectionRate = ChosenNumber(MinDetectionCombo),
+            MinSpecificityDelta = ChosenNumber(MinSpecificityCombo),
+            MinCellFraction = ChosenNumber(MinCellFractionCombo),
+            RequireRobustness = RequireRobustCheckbox.IsChecked == true
+        };
+
+        private static double ChosenNumber(ComboBox combo) =>
+            MachineText.TryParseQuantity((combo.SelectedItem as ComboBoxItem)?.Tag, out double value)
+                ? value
+                : throw new InvalidOperationException($"{combo.Name} has no number for its choice.");
+
+        /// <summary>True while the cells and labels a background step started from are still the ones on screen.</summary>
+        private bool IsCurrent(FilteredDataset cells, DistilledDataset labels) =>
+            ReferenceEquals(cells, FilteredData) && ReferenceEquals(labels, DistilledData);
+
+        /// <summary>
+        /// Clears the protein statistics, the selected markers and the panel report. Called whenever the cells or the labels
+        /// they were made from change, so that no export can carry the markers of other data.
+        /// </summary>
+        private void ClearFeatureResult()
+        {
+            _featureResult = null;
+            ProteinStatsGrid.ItemsSource = null;
+            ProteinStatsCountText.Text = "";
+            UpdateFeatureSelectionSummary();
+
+            PanelReportSubtitle.Text = "No markers selected yet";
+            foreach (var text in new[] { PanelTotalMarkersText, PanelCellTypesText, PanelMedianDeltaText, PanelTrainingCellsText })
+                text.Text = "-";
+            TopMarkersPanel.Children.Clear();
+            DotPlotCanvas.Children.Clear();
+            MarkersPerTypeCanvas.Children.Clear();
+        }
+
+        /// <summary>Hides the results of the two checks: they were measured on another selection of markers.</summary>
+        private void ClearValidationResults()
+        {
+            ValidationResultsPanel.Visibility = Visibility.Collapsed;
+            ValidationWarningText.Visibility = Visibility.Collapsed;
+            CVResultsPanel.Visibility = Visibility.Collapsed;
+            CVWarningText.Visibility = Visibility.Collapsed;
         }
 
         private void UpdateAutoSelectedMarkersBanner()
@@ -624,6 +696,7 @@ namespace TransmutationLearning
 
         private void UpdateFeatureSelectionSummary()
         {
+            ClearValidationResults();
             if (_featureResult == null)
             {
                 SelectedMarkersCountText.Text = "0";
@@ -656,29 +729,22 @@ namespace TransmutationLearning
                 return;
             }
 
+            var result = _featureResult;
             var dialog = new SaveFileDialog
             {
                 Filter = "Proteomics Reference (*.pref)|*.pref|All files (*.*)|*.*",
                 Title = "Export Proteomics Reference",
-                FileName = $"proteomics_reference_{DateTime.Now:yyyyMMdd}.pref"
+                FileName = FormattableString.Invariant($"proteomics_reference_{DateTime.Now:yyyyMMdd}.pref")
             };
 
-            if (dialog.ShowDialog() == true)
+            if (FilePicker.Show(dialog, Window.GetWindow(this)))
             {
                 try
                 {
                     var exporter = new ProteomicsReferenceExporter();
-                    var reference = exporter.BuildReference(
-                        _featureResult,
-                        FilteredData,
-                        Dataset,
-                        System.IO.Path.GetFileName(ParquetPathTextBox.Text),
-                        System.IO.Path.GetFileName(MetadataPathTextBox.Text),
-                        DistilledData);
+                    exporter.Export(exporter.BuildReference(result), dialog.FileName);
 
-                    exporter.Export(reference, dialog.FileName);
-
-                    MessageBox.Show($"Exported {_featureResult.TotalMarkersSelected} markers to:\n{dialog.FileName}",
+                    MessageBox.Show($"Exported {result.TotalMarkersSelected} markers to:\n{dialog.FileName}",
                         "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
                 catch (Exception ex)
@@ -717,13 +783,14 @@ namespace TransmutationLearning
             PanelTotalMarkersText.Text = _featureResult.TotalMarkersSelected.ToString();
             PanelCellTypesText.Text = _featureResult.MarkersByCellType.Count.ToString();
             PanelMedianDeltaText.Text = _featureResult.MedianSpecificityDelta.ToString("F2");
-            PanelTrainingCellsText.Text = FilteredData?.TotalRetained.ToString("N0") ?? "-";
+            var source = _featureResult.Source;
+            PanelTrainingCellsText.Text = source.CellCount.ToString("N0");
 
             // Build subtitle with optional distillation info
             var subtitle = $"Generated from TransmutationLearning • {_featureResult.TotalMarkersSelected} markers • {_featureResult.MarkersByCellType.Count} cell types";
-            if (DistilledData != null && DistilledData.DistillationApplied)
+            if (source.DistillationApplied)
             {
-                subtitle += $" • Distilled (sensitivity={DistilledData.Sensitivity:F2}, {DistilledData.ReclassifiedCount} reclassified)";
+                subtitle += $" • Distilled (sensitivity={source.DistillationSensitivity:F2}, {source.CellsReclassified} reclassified)";
             }
             PanelReportSubtitle.Text = subtitle;
 
@@ -1156,10 +1223,7 @@ namespace TransmutationLearning
                 .Distinct()
                 .ToList();
 
-            // Try to load saved order from disk first, then fall back to in-memory saved order
-            var savedOrder = _settingsService.LoadExpectedOrder(ParquetPathTextBox?.Text);
-            if (savedOrder.Count == 0)
-                savedOrder = _savedExpectedOrder;
+            var savedOrder = _savedExpectedOrder;
 
             // Try to restore saved order if we have one and it contains relevant types
             if (savedOrder.Count > 0)
@@ -1202,9 +1266,9 @@ namespace TransmutationLearning
             // Assign default weights (will be overwritten if saved weights exist)
             AssignDefaultWeights();
 
-            // Try to load saved weights
-            var savedWeights = _settingsService.LoadExpectedWeights(ParquetPathTextBox?.Text);
-            if (savedWeights != null && savedWeights.Count > 0)
+            // Use the saved weights
+            var savedWeights = _savedExpectedWeights;
+            if (savedWeights.Count > 0)
             {
                 foreach (var item in _expectedDistributionItems)
                 {
@@ -1222,19 +1286,7 @@ namespace TransmutationLearning
             UpdateWeightSumText();
 
             // Reset distillation state
-            DistilledData = null;
-            _autoSelectedMarkers = null;
-            ReclassifiedCountText.Text = "0";
-            DistillationTotalText.Text = FilteredData.TotalRetained.ToString();
-            ReclassifiedPercentText.Text = "(0%)";
-            ReclassificationGrid.ItemsSource = null;
-            TransitionSummaryPanel.Children.Clear();
-
-            // Hide iteration progress panel
-            IterationProgressPanel.Visibility = Visibility.Collapsed;
-
-            // Draw initial pie charts
-            DrawDistillationPieCharts();
+            ClearDistillation();
 
             // Update protection hint
             UpdateProtectionHint();
@@ -1245,17 +1297,38 @@ namespace TransmutationLearning
             // when some cell types are temporarily filtered out
         }
 
+        /// <summary>Drops the refined labels and the markers chosen with them, and what the later steps made from them.</summary>
+        private void ClearDistillation()
+        {
+            SetDistillation(null, null);
+            ReclassifiedCountText.Text = "0";
+            DistillationTotalText.Text = FilteredData.TotalRetained.ToString();
+            ReclassifiedPercentText.Text = "(0%)";
+            ReclassificationGrid.ItemsSource = null;
+            TransitionSummaryPanel.Children.Clear();
+            IterationProgressPanel.Visibility = Visibility.Collapsed;
+            IterationHistoryList.ItemsSource = null;
+            DrawDistillationPieCharts();
+        }
+
+        /// <summary>Puts new labels in place, with the markers chosen with them. Markers chosen for the labels before go.</summary>
+        private void SetDistillation(DistilledDataset labels, List<ProteinStatistics> autoSelectedMarkers)
+        {
+            DistilledData = labels;
+            _autoSelectedMarkers = autoSelectedMarkers;
+            UpdateAutoSelectedMarkersBanner();
+            ClearFeatureResult();
+        }
+
         /// <summary>
-        /// Saves the current expected distribution order and weights to JSON files
+        /// Keeps the current expected order and weights, and saves them beside the parquet file
         /// </summary>
         private void SaveExpectedOrder()
         {
             _savedExpectedOrder = _expectedDistributionItems.Select(x => x.CellType).ToList();
-            _settingsService.SaveExpectedOrder(ParquetPathTextBox?.Text, _savedExpectedOrder);
-
-            // Also save weights
-            var weights = _expectedDistributionItems.ToDictionary(x => x.CellType, x => x.Weight);
-            _settingsService.SaveExpectedWeights(ParquetPathTextBox?.Text, weights);
+            _savedExpectedWeights = _expectedDistributionItems.ToDictionary(x => x.CellType, x => x.Weight);
+            if (_settingsService.Save(_parquetPath, _savedExpectedOrder, _savedExpectedWeights) is string problem)
+                StatusText.Text = problem;
         }
 
         private void SensitivitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1492,6 +1565,7 @@ namespace TransmutationLearning
         private void PriorWeight_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
             if (_expectedDistributionItems == null || _expectedDistributionItems.Count == 0) return;
+            if (e.OldValue == null) return; // the box is being filled as the list appears; nobody typed
 
             // In manual mode, just update the sum display without normalizing
             if (ManualWeightsCheckBox?.IsChecked == true)
@@ -1704,9 +1778,7 @@ namespace TransmutationLearning
         /// </summary>
         private int GetKNeighbors()
         {
-            if (KNeighborsCombo == null) return 10; // Default
-            var content = (KNeighborsCombo.SelectedItem as ComboBoxItem)?.Content?.ToString();
-            return int.TryParse(content, out int k) ? k : 10;
+            return (int)ChosenNumber(KNeighborsCombo);
         }
 
         /// <summary>
@@ -1714,15 +1786,7 @@ namespace TransmutationLearning
         /// </summary>
         private double GetMinConfidence()
         {
-            if (MinConfidenceCombo == null) return 0.6; // Default
-            var content = (MinConfidenceCombo.SelectedItem as ComboBoxItem)?.Content?.ToString();
-            if (content != null && content.EndsWith("%"))
-            {
-                var numStr = content.TrimEnd('%');
-                if (double.TryParse(numStr, out double pct))
-                    return pct / 100.0;
-            }
-            return 0.6;
+            return ChosenNumber(MinConfidenceCombo);
         }
 
         /// <summary>
@@ -1809,24 +1873,24 @@ namespace TransmutationLearning
                     proteinSubset = new HashSet<string>(_autoSelectedMarkers.Select(m => m.ProteinName));
                 }
 
-                await System.Threading.Tasks.Task.Run(() =>
-                {
-                    DistilledData = _distillationService.RunKnnDistillation(
-                        FilteredData.RetainedCells,
-                        Dataset.ProteinMatrix,
-                        expectedDist,
-                        k,
-                        sensitivity,
-                        minConfidence,
-                        protectionRank,
-                        proteinSubset,
-                        detectionWeight,
-                        ppiService,
-                        ppiWeight);
-                });
+                var (cells, dataset) = (FilteredData, Dataset);
+                var labels = await Task.Run(() => _distillationService.RunKnnDistillation(
+                    cells.RetainedCells,
+                    dataset.ProteinMatrix,
+                    expectedDist,
+                    k,
+                    sensitivity,
+                    minConfidence,
+                    protectionRank,
+                    proteinSubset,
+                    detectionWeight,
+                    ppiService,
+                    ppiWeight));
+                if (!ReferenceEquals(cells, FilteredData))
+                    return;
 
-                // Clear auto-selected markers (manual distillation doesn't auto-select)
-                _autoSelectedMarkers = null;
+                // Manual distillation chooses no markers of its own
+                SetDistillation(labels, null);
 
                 // Update UI
                 ReclassifiedCountText.Text = DistilledData.ReclassifiedCount.ToString();
@@ -1849,7 +1913,7 @@ namespace TransmutationLearning
                 // Hide iteration progress panel (if it was shown from a previous smart distillation)
                 IterationProgressPanel.Visibility = Visibility.Collapsed;
 
-                StatusText.Text = $"kNN Distillation complete. {DistilledData.ReclassifiedCount} cells reclassified.";
+                StatusText.Text = $"Distillation finished on {(proteinSubset == null ? "all proteins" : $"the {proteinSubset.Count} selected markers")}. {DistilledData.ReclassifiedCount} cells relabelled.";
             }
             catch (Exception ex)
             {
@@ -1868,8 +1932,11 @@ namespace TransmutationLearning
         private void SkipDistillation_Click(object sender, RoutedEventArgs e)
         {
             // Move to Feature Selection tab without applying distillation
-            DistilledData = null;
-            _autoSelectedMarkers = null;
+            if (DistilledData != null)
+            {
+                if (!MayDropResults()) return;
+                ClearDistillation();
+            }
             MainTabControl.SelectedIndex = 2; // Feature Selection tab
         }
 
@@ -1941,20 +2008,23 @@ namespace TransmutationLearning
                 var progress = new Progress<IterationProgress>(UpdateIterationProgress);
 
                 // Run iterative distillation on background thread
-                IterativeDistillationResult result = null;
-                await System.Threading.Tasks.Task.Run(() =>
+                var (cells, dataset) = (FilteredData, Dataset);
+                var result = await Task.Run(() => _iterativeDistillationService.RunIterativeDistillation(
+                    cells.RetainedCells,
+                    dataset.ProteinMatrix,
+                    expectedDist,
+                    settings,
+                    progress));
+
+                // The cells were changed while it ran: these labels are not theirs
+                if (!ReferenceEquals(cells, FilteredData))
                 {
-                    result = _iterativeDistillationService.RunIterativeDistillation(
-                        FilteredData.RetainedCells,
-                        Dataset.ProteinMatrix,
-                        expectedDist,
-                        settings,
-                        progress);
-                });
+                    StatusText.Text = "Smart Distillation was discarded, because the retained cells changed while it ran.";
+                    return;
+                }
 
                 // Store results
-                DistilledData = result.FinalLabels;
-                _autoSelectedMarkers = result.AutoSelectedMarkers;
+                SetDistillation(result.FinalLabels, result.AutoSelectedMarkers);
 
                 // Update UI with final results
                 DisplayIterativeResults(result);

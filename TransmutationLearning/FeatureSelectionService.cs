@@ -24,8 +24,6 @@ namespace TransmutationLearning
             DistilledDataset distilledData = null,
             HashSet<string> restrictToProteins = null)
         {
-            var result = new FeatureSelectionResult { Criteria = criteria };
-
             // Get retained runs for lookup
             var retainedRuns = new HashSet<string>(filteredData.RetainedCells.Select(c => c.Run));
 
@@ -54,6 +52,23 @@ namespace TransmutationLearning
                 .Distinct()
                 .OrderBy(c => c)
                 .ToList();
+
+            bool distilled = distilledData?.DistillationApplied == true;
+            var result = new FeatureSelectionResult
+            {
+                Criteria = criteria,
+                Source = new FeatureSource
+                {
+                    DataFile = dataset.DataFile,
+                    ClassificationFile = dataset.ClassificationFile,
+                    DeltaThreshold = filteredData.DeltaThreshold,
+                    CellCount = filteredData.TotalRetained,
+                    CellTypes = cellTypes,
+                    DistillationApplied = distilled,
+                    DistillationSensitivity = distilled ? distilledData.Sensitivity : 0,
+                    CellsReclassified = distilled ? distilledData.ReclassifiedCount : 0
+                }
+            };
 
             // Determine which proteins to process
             var proteinsToProcess = restrictToProteins != null && restrictToProteins.Count > 0
@@ -578,63 +593,5 @@ namespace TransmutationLearning
             return selected;
         }
 
-        /// <summary>
-        /// Parse criteria from UI combo box values
-        /// </summary>
-        public static FeatureSelectionCriteria ParseCriteriaFromUI(
-            string pValueText,
-            string detectionText,
-            string specificityText,
-            string cellFractionText,
-            bool requireRobust)
-        {
-            var criteria = new FeatureSelectionCriteria { RequireRobustness = requireRobust };
-
-            // Parse p-value (e.g., "0.01", "0.001", "0.05")
-            if (!string.IsNullOrEmpty(pValueText))
-            {
-                var cleaned = pValueText.Replace("p < ", "").Replace("≤ ", "").Trim();
-                if (double.TryParse(cleaned, out var pVal))
-                    criteria.MaxPValue = pVal;
-            }
-
-            // Parse detection rate (e.g., "30%", "50%", "Any")
-            if (!string.IsNullOrEmpty(detectionText) && detectionText != "Any")
-            {
-                var cleaned = detectionText.Replace("%", "").Replace("≥ ", "").Trim();
-                if (double.TryParse(cleaned, out var det))
-                    criteria.MinDetectionRate = det / 100.0;
-            }
-            else if (detectionText == "Any")
-            {
-                criteria.MinDetectionRate = 0;
-            }
-
-            // Parse specificity delta (e.g., "0.5", "1.0", "Any")
-            if (!string.IsNullOrEmpty(specificityText) && specificityText != "Any")
-            {
-                var cleaned = specificityText.Replace("Δ ≥ ", "").Replace("≥ ", "").Trim();
-                if (double.TryParse(cleaned, out var delta))
-                    criteria.MinSpecificityDelta = delta;
-            }
-            else if (specificityText == "Any")
-            {
-                criteria.MinSpecificityDelta = 0;
-            }
-
-            // Parse cell fraction (e.g., "30%", "50%", "Any")
-            if (!string.IsNullOrEmpty(cellFractionText) && cellFractionText != "Any")
-            {
-                var cleaned = cellFractionText.Replace("%", "").Replace("≥ ", "").Trim();
-                if (double.TryParse(cleaned, out var frac))
-                    criteria.MinCellFraction = frac / 100.0;
-            }
-            else if (cellFractionText == "Any")
-            {
-                criteria.MinCellFraction = 0;
-            }
-
-            return criteria;
-        }
     }
 }

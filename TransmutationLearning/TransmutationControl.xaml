@@ -212,7 +212,9 @@
                                 <Slider x:Name="ThresholdSlider" Grid.Row="1"
                                         Minimum="0" Maximum="0.5" Value="0.05"
                                         TickFrequency="0.01" IsSnapToTickEnabled="False"
-                                        ValueChanged="ThresholdSlider_ValueChanged"/>
+                                        ValueChanged="ThresholdSlider_ValueChanged"
+                                        Thumb.DragStarted="ThresholdSlider_DragStarted"
+                                        Thumb.DragCompleted="ThresholdSlider_DragCompleted"/>
 
                                 <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,8,0,0">
                                     <TextBlock Text="Retained:" Style="{StaticResource StatLabel}" VerticalAlignment="Center"/>
@@ -354,20 +356,20 @@
                                     <TextBlock Text="Neighbors (k):" FontWeight="SemiBold" VerticalAlignment="Center"
                                                ToolTip="Number of nearest proteomic neighbors to consider for voting."/>
                                     <ComboBox x:Name="KNeighborsCombo" Margin="8,0,20,0" Width="60" SelectedIndex="1">
-                                        <ComboBoxItem Content="5"/>
-                                        <ComboBoxItem Content="10"/>
-                                        <ComboBoxItem Content="15"/>
-                                        <ComboBoxItem Content="20"/>
-                                        <ComboBoxItem Content="30"/>
+                                        <ComboBoxItem Content="5" Tag="5"/>
+                                        <ComboBoxItem Content="10" Tag="10"/>
+                                        <ComboBoxItem Content="15" Tag="15"/>
+                                        <ComboBoxItem Content="20" Tag="20"/>
+                                        <ComboBoxItem Content="30" Tag="30"/>
                                     </ComboBox>
 
                                     <TextBlock Text="Min Confidence:" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     <ComboBox x:Name="MinConfidenceCombo" Margin="8,0,20,0" Width="70" SelectedIndex="2">
-                                        <ComboBoxItem Content="50%"/>
-                                        <ComboBoxItem Content="55%"/>
-                                        <ComboBoxItem Content="60%"/>
-                                        <ComboBoxItem Content="70%"/>
-                                        <ComboBoxItem Content="80%"/>
+                                        <ComboBoxItem Content="50%" Tag="0.5"/>
+                                        <ComboBoxItem Content="55%" Tag="0.55"/>
+                                        <ComboBoxItem Content="60%" Tag="0.6"/>
+                                        <ComboBoxItem Content="70%" Tag="0.7"/>
+                                        <ComboBoxItem Content="80%" Tag="0.8"/>
                                     </ComboBox>
 
                                     <TextBlock Text="Protection:" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -704,10 +706,10 @@
                                         ToolTip="Discrimination Score based on Kruskal-Wallis H test.&#x0a;&#x0a;IMPORTANT: Since cell labels are iteratively refined during&#x0a;distillation, these are NOT true p-values for hypothesis testing.&#x0a;They represent each protein's contribution to cluster separation.&#x0a;&#x0a;UNDERLYING TEST: Kruskal-Wallis H (non-parametric rank ANOVA)&#x0a;• Tests if expression ranks differ across cell types&#x0a;• Robust to non-normal distributions&#x0a;• Does NOT assume equal variances&#x0a;&#x0a;INTERPRETATION (as discrimination scores):&#x0a;• &lt; 0.001: Excellent discriminator&#x0a;• &lt; 0.01: Strong discriminator&#x0a;• &lt; 0.05: Good discriminator&#x0a;• &lt; 0.10: Moderate discriminator&#x0a;&#x0a;Use in combination with Specificity Δ for biological relevance.">
                                 <TextBlock Text="Max Disc. Score" Style="{StaticResource StatLabel}"/>
                                 <ComboBox x:Name="MaxPValueCombo" Width="80" SelectedIndex="3">
-                                    <ComboBoxItem Content="0.001"/>
-                                    <ComboBoxItem Content="0.01"/>
-                                    <ComboBoxItem Content="0.05"/>
-                                    <ComboBoxItem Content="0.10"/>
+                                    <ComboBoxItem Content="0.001" Tag="0.001"/>
+                                    <ComboBoxItem Content="0.01" Tag="0.01"/>
+                                    <ComboBoxItem Content="0.05" Tag="0.05"/>
+                                    <ComboBoxItem Content="0.10" Tag="0.10"/>
                                 </ComboBox>
                             </StackPanel>
 
@@ -715,10 +717,10 @@
                                         ToolTip="Minimum detection rate in the best cell type.&#x0a;&#x0a;A protein detected in only 20% of cells may be noisy or&#x0a;unreliable. Higher thresholds (40-50%) ensure the marker&#x0a;is consistently present in its target cell type.&#x0a;&#x0a;Recommended: 30-40% for typical SCP data.">
                                 <TextBlock Text="Min Detection %" Style="{StaticResource StatLabel}"/>
                                 <ComboBox x:Name="MinDetectionCombo" Width="80" SelectedIndex="1">
-                                    <ComboBoxItem Content="20%"/>
-                                    <ComboBoxItem Content="30%"/>
-                                    <ComboBoxItem Content="40%"/>
-                                    <ComboBoxItem Content="50%"/>
+                                    <ComboBoxItem Content="20%" Tag="0.2"/>
+                                    <ComboBoxItem Content="30%" Tag="0.3"/>
+                                    <ComboBoxItem Content="40%" Tag="0.4"/>
+                                    <ComboBoxItem Content="50%" Tag="0.5"/>
                                 </ComboBox>
                             </StackPanel>
 
@@ -726,10 +728,10 @@
                                         ToolTip="Minimum specificity delta (Δ) between best and second-best cell type.&#x0a;&#x0a;Higher values select proteins that are more uniquely expressed&#x0a;in one cell type vs. others. A Δ of 0.5 means the protein's&#x0a;expression in its best type is 0.5 log2 units higher than&#x0a;the next best type.&#x0a;&#x0a;Recommended: 0.50 for balanced panels, 0.75+ for high specificity.">
                                 <TextBlock Text="Min Specificity Δ" Style="{StaticResource StatLabel}"/>
                                 <ComboBox x:Name="MinSpecificityCombo" Width="80" SelectedIndex="1">
-                                    <ComboBoxItem Content="0.25"/>
-                                    <ComboBoxItem Content="0.50"/>
-                                    <ComboBoxItem Content="0.75"/>
-                                    <ComboBoxItem Content="1.00"/>
+                                    <ComboBoxItem Content="0.25" Tag="0.25"/>
+                                    <ComboBoxItem Content="0.50" Tag="0.50"/>
+                                    <ComboBoxItem Content="0.75" Tag="0.75"/>
+                                    <ComboBoxItem Content="1.00" Tag="1.00"/>
                                 </ComboBox>
                             </StackPanel>
 
@@ -737,10 +739,10 @@
                                         ToolTip="Minimum fraction of cells (across all types) where the protein is detected.&#x0a;&#x0a;Filters out proteins that are only detected in a tiny subset&#x0a;of the dataset. A marker detected in only 10% of all cells&#x0a;may not generalize well.&#x0a;&#x0a;Recommended: 30% for robust panels.">
                                 <TextBlock Text="Min Cell %" Style="{StaticResource StatLabel}"/>
                                 <ComboBox x:Name="MinCellFractionCombo" Width="80" SelectedIndex="1">
-                                    <ComboBoxItem Content="20%"/>
-                                    <ComboBoxItem Content="30%"/>
-                                    <ComboBoxItem Content="40%"/>
-                                    <ComboBoxItem Content="50%"/>
+                                    <ComboBoxItem Content="20%" Tag="0.2"/>
+                                    <ComboBoxItem Content="30%" Tag="0.3"/>
+                                    <ComboBoxItem Content="40%" Tag="0.4"/>
+                                    <ComboBoxItem Content="50%" Tag="0.5"/>
                                 </ComboBox>
                             </StackPanel>
 

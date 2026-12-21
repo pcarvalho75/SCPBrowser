@@ -35,8 +35,9 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Takes out of <paramref name="data"/>, as just loaded from the project's files, every run that
         /// <paramref name="registered"/> does not hold: from the run list, every per-run map and the quantity matrix (a
-        /// protein left with no run goes too), and the counts are made again from what is left. Returns the runs taken
-        /// out, in the order they were loaded; nothing changes when every loaded run is registered.
+        /// protein no run left holds goes too, <see cref="ProteomicsData.IdentifiedIn"/>), and the counts are made again
+        /// from what is left. Returns the runs taken out, in the order they were loaded; nothing changes when every loaded
+        /// run is registered.
         /// </summary>
         public static List<string> KeepOnly(ProteomicsData data, IReadOnlySet<string> registered)
         {
@@ -61,14 +62,14 @@ namespace SCPBrowser.Services
                 data.ParallaxExcludedRuns.Remove(run);
                 data.FilterRecordPerFile.Remove(run);
             }
-            foreach (string protein in data.ProteinQuantMatrix.Keys.ToList())
-            {
-                var perRun = data.ProteinQuantMatrix[protein];
+            foreach (var perRun in data.ProteinQuantMatrix.Values)
                 foreach (string run in removed)
                     perRun.Remove(run);
-                if (perRun.Count == 0)
+            var empty = data.ProteinQuantMatrix.Where(row => row.Value.Count == 0).Select(row => row.Key).ToList();
+            var stays = data.IdentifiedIn(data.RawFileNames, empty);
+            foreach (string protein in empty)
+                if (!stays.Contains(protein))
                     data.ProteinQuantMatrix.Remove(protein);
-            }
 
             data.TotalRawFiles = data.RawFileNames.Count;
             data.TotalProteinGroups = data.ProteinQuantMatrix.Count;

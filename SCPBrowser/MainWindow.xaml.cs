@@ -3117,8 +3117,9 @@ namespace SCPBrowser
             if (filtered == null || loaded == null)
                 return null;   // no data loaded: the matrix holds none
             var runs = new HashSet<string>(filtered.RawFileNames, StringComparer.Ordinal);
+            // The matrix lists quantities: a protein group identified without one in these runs is counted elsewhere.
             var rows = new Dictionary<string, Dictionary<string, double>>(
-                filtered.ProteinQuantMatrix, filtered.ProteinQuantMatrix.Comparer);
+                filtered.ProteinQuantMatrix.Where(row => row.Value.Count > 0), filtered.ProteinQuantMatrix.Comparer);
             foreach (string protein in loaded.ContaminantIds)
             {
                 if (rows.ContainsKey(protein) || !loaded.ProteinQuantMatrix.TryGetValue(protein, out var perRun))

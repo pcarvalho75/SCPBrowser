@@ -178,4 +178,47 @@ public sealed class RegisteredRunsTests : IDisposable
         Assert.Equal(["P1", "P2"], data.ProteinQuantMatrix.Keys.Order());
         Assert.Equal((1, 2, 1), (data.TotalRawFiles, data.TotalProteinGroups, data.TotalPeptides));
     }
+
+    /// <summary>
+    /// The three runs with two groups Orion identifies without a protein quantity: P4 in r2 and r3, P5 in r1 alone. The
+    /// reader counts both, each with an empty row.
+    /// </summary>
+    private static ProteomicsData ThreeRunsWithUnquantifiedGroups()
+    {
+        var data = ThreeRuns();
+        data.ProteinQuantMatrix["P4"] = new();
+        data.ProteinQuantMatrix["P5"] = new();
+        data.ProteinsPerFile = new() { ["r1"] = ["P1", "P2", "P5"], ["r2"] = ["P1", "P2", "P4"], ["r3"] = ["P3", "P4"] };
+        data.ProteinCountPerFile = new() { ["r1"] = 3, ["r2"] = 3, ["r3"] = 2 };
+        data.TotalProteinGroups = 5;
+        return data;
+    }
+
+    [Fact]
+    public void ARemovedRunTakesOnlyTheProteinsNoRunLeftHolds()
+    {
+        var data = ThreeRunsWithUnquantifiedGroups();
+
+        RegisteredRuns.KeepOnly(data, new HashSet<string>(["r2", "r3"], StringComparer.Ordinal));
+
+        Assert.Equal(["P1", "P2", "P3", "P4"], data.ProteinQuantMatrix.Keys);   // P5 was r1's alone; P4 has no value anywhere
+        Assert.Equal(4, data.TotalProteinGroups);
+        Assert.Equal(data.CountDistinctAcrossRuns(data.RawFileNames).Proteins, data.TotalProteinGroups);
+    }
+
+    [Fact]
+    public void AFilteredCopyHoldsTheProteinsItsRunsHoldWithAValueOrWithout()
+    {
+        var data = ThreeRunsWithUnquantifiedGroups();
+
+        var copy = new DataFilterService().SubsetRuns(data, ["r2", "r3"]);
+
+        Assert.Equal(["P1", "P2", "P3", "P4"], copy.ProteinQuantMatrix.Keys);
+        Assert.Equal(4, copy.TotalProteinGroups);
+        Assert.Empty(copy.ProteinQuantMatrix["P4"]);
+        // A run that holds neither P3 nor P4 leaves both, and P1's value of the run left out is not in the copy.
+        var one = new DataFilterService().SubsetRuns(data, ["r1"]);
+        Assert.Equal(["P1", "P2", "P5"], one.ProteinQuantMatrix.Keys);
+        Assert.Equal(["r1"], one.ProteinQuantMatrix["P1"].Keys);
+    }
 }

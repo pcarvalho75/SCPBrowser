@@ -594,7 +594,8 @@ namespace SCPBrowser
                 }
                 else
                 {
-                    proteins = data.ProteinQuantMatrix.Keys.ToList();
+                    // A protein group identified without a value in any of these runs has nothing to embed.
+                    proteins = data.ProteinQuantMatrix.Where(row => row.Value.Count > 0).Select(row => row.Key).ToList();
 
                 }
 

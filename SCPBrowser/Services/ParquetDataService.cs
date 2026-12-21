@@ -140,6 +140,28 @@ namespace SCPBrowser.Services
         public Dictionary<string, string[]> ProteinsPerFile { get; set; } = new();
 
         /// <summary>
+        /// The rule for which protein groups belong to a set of runs, one for the total, a deleted run and every filtered
+        /// copy: those with a value in one of <paramref name="runs"/>, and those identified in one of them without a value
+        /// (Orion lists such groups, and the reader counts them). Of <paramref name="withoutValue"/>, the groups left with
+        /// no value in the runs, this gives the ones that stay, each with an empty row.
+        /// </summary>
+        public HashSet<string> IdentifiedIn(IEnumerable<string> runs, IEnumerable<string> withoutValue)
+        {
+            var open = new HashSet<string>(withoutValue, StringComparer.Ordinal);
+            var identified = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string run in runs)
+            {
+                if (open.Count == 0)
+                    break;
+                if (ProteinsPerFile.TryGetValue(run, out var proteins))
+                    foreach (string protein in proteins)
+                        if (open.Remove(protein))
+                            identified.Add(protein);
+            }
+            return identified;
+        }
+
+        /// <summary>
         /// The distinct peptide sequences identified in each run (the set behind PeptideCountPerFile). Empty for a gene
         /// matrix, which has no peptide dimension.
         /// </summary>

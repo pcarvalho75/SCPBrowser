@@ -52,4 +52,33 @@ public class SummedSignalNameTests
 
         Assert.Equal((header, label), (column, summary));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheExplorerTablesNameTheSumForTheKindOfData(bool geneMatrix)
+    {
+        string name = SummedSignal.Name(geneMatrix);
+        var (selection, copied, excluded) = Sta.Run(() =>
+        {
+            var grid = new SelectedPointsGridControl();
+            grid.SetGeneMatrixMode(geneMatrix);
+            var shown = (DataGrid)grid.FindName("SelectedPointsGrid");
+            string selectionHeader = shown.Columns.Select(column => column.Header as string)
+                .Single(header => header is "Summed Precursor Quantity" or "Total Intensity");
+            string copied = SelectedPointsGridControl.BuildClipboardText(
+                [new SelectedPointData { RunName = "r1", TicValue = 1 }], geneMatrix);
+
+            var explorer = new PeptideTicControl();
+            explorer.UpdateChart(new ProteomicsData { IsGeneMatrix = geneMatrix });
+            var excludedGrid = (DataGrid)explorer.FindName("ExcludedRunsGrid");
+            string excludedHeader = excludedGrid.Columns.Select(column => column.Header as string)
+                .Single(header => header is "Summed Precursor Quantity" or "Total Intensity");
+            return (selectionHeader, copied, excludedHeader);
+        });
+
+        Assert.Equal(name, selection);
+        Assert.Contains("\t" + name + "\t", copied.Split('\n')[0]);
+        Assert.Equal(name, excluded);
+    }
 }

@@ -228,7 +228,7 @@ namespace SCPBrowser
                              && HasPendingNegativeControlChanges;
             _databasePath = databasePath;
             _parquetService = new ParquetDataService(databasePath);
-            _savedSettings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(databasePath));
+            _savedSettings = await ReadSavedSettingsAsync(databasePath);
             if (!keepDraft)
             {
                 _draft = _savedSettings.Clone();
@@ -236,6 +236,24 @@ namespace SCPBrowser
             }
             await PopulateConditionsListAsync();
             ResetDetailsPane();
+        }
+
+        // Why the stored negative-control settings could not be read, for the preview; null when they were.
+        private string? _unreadableSettings;
+
+        /// <summary>The stored settings; the defaults, with the reason kept for the preview, when they cannot be read, so that they can be set again here.</summary>
+        private async Task<NegativeControlSettings> ReadSavedSettingsAsync(string databasePath)
+        {
+            _unreadableSettings = null;
+            try
+            {
+                return await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(databasePath));
+            }
+            catch (UnreadableSettingException ex)
+            {
+                _unreadableSettings = ex.Message;
+                return new NegativeControlSettings();
+            }
         }
 
         /// <summary>True when the negative controls were changed here and not applied.</summary>
@@ -518,7 +536,7 @@ namespace SCPBrowser
                 return;
             string? selected = (ConditionsListBox.SelectedItem as ConditionListItem)?.Name;
             var tab = DetailTabs.SelectedItem;
-            _savedSettings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(_databasePath));
+            _savedSettings = await ReadSavedSettingsAsync(_databasePath);
             _draft = _savedSettings.Clone();
             NcSuggestText.Visibility = Visibility.Collapsed;
             await PopulateConditionsListAsync();
@@ -770,7 +788,7 @@ namespace SCPBrowser
             string subtitle = lost
                 ? $"Identified only in this condition's runs, in {IdentificationFilterText.AsLoaded(data)}, so deleting the condition removes them from the project."
                 : $"Identified in at least one run outside this condition, in {IdentificationFilterText.AsLoaded(data)}, so they stay in the project if it is deleted. Runs in condition 0 means the condition never identified it.";
-            var dialog = new ProteinListDialog(title, subtitle, rows, idHeader: data.IsGeneMatrix ? "Gene" : "Protein")
+            var dialog = new ProteinListDialog(title, subtitle, rows, idHeader: data.IsGeneMatrix && !data.RowsAreProteinGroups ? "Gene" : "Protein")
             {
                 Owner = Window.GetWindow(this)
             };
@@ -1019,6 +1037,8 @@ namespace SCPBrowser
             });
             var warn = new SolidColorBrush(Color.FromRgb(0xb4, 0x53, 0x09));
 
+            if (_unreadableSettings != null)
+                Line(_unreadableSettings + " These are the defaults; set the negative controls again and press Apply.", warn, bold: true);
             if (data == null || _plan == null)
             {
                 Line("Nothing to preview yet.");
@@ -1470,7 +1490,7 @@ namespace SCPBrowser
 
             // 3. A deleted negative control is no longer one in that project: its reload must not look for its blanks.
             var projectDatabase = new ProjectDatabaseService(databasePath);
-            var stored = await NegativeControlSettings.LoadAsync(projectDatabase);
+            var stored = await ReadSavedSettingsAsync(databasePath);   // unreadable ones stay as they are
             if (stored.IsNegativeControl(condition))
             {
                 stored.Conditions.RemoveAll(c => string.Equals(c, condition, StringComparison.Ordinal));

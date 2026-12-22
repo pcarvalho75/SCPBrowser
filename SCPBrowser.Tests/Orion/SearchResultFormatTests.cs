@@ -38,8 +38,6 @@ public sealed class SearchResultFormatTests : IDisposable
         {
             var format = SearchResultFormat.Detect(path);
             Assert.Equal(SearchEngines.Orion, format.Engine);
-            Assert.True(format.IsOrion);
-            Assert.False(format.IsDiaNn);
             Assert.Null(format.Refusal);
             Assert.Equal(path, format.Path);
         }
@@ -54,8 +52,6 @@ public sealed class SearchResultFormatTests : IDisposable
         var format = SearchResultFormat.Detect(path);
 
         Assert.Equal(SearchEngines.DiaNn, format.Engine);
-        Assert.True(format.IsDiaNn);
-        Assert.False(format.IsOrion);
         Assert.Null(format.Refusal);
     }
 
@@ -68,7 +64,6 @@ public sealed class SearchResultFormatTests : IDisposable
         var format = SearchResultFormat.Detect(path);
 
         Assert.Null(format.Engine);
-        Assert.False(format.IsOrion || format.IsDiaNn);
         Assert.Equal($"{path}: {PackageRefusal(path)}", format.Refusal);
         Assert.Contains("unsupported result format", format.Refusal);
     }
@@ -85,6 +80,25 @@ public sealed class SearchResultFormatTests : IDisposable
         // Named as an Orion result, it gets the package's word on why it is not one.
         Assert.Equal($"{orn}: {PackageRefusal(orn)}", SearchResultFormat.Detect(orn).Refusal);
         Assert.Null(SearchResultFormat.Detect(orn).Engine);
+    }
+
+    /// <summary>A report copied in part is a damaged report, not another kind of file: the user is not sent looking for one.</summary>
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(0.01)]
+    public async Task AReportCutShortIsSaidToBeDamaged(double kept)
+    {
+        string whole = PathOf("whole.parquet"), cut = PathOf("cut.parquet");
+        await SyntheticReport.WriteAsync(whole, [new("Cell_01", "P1", "PEPTIDEK", 100)]);
+        byte[] bytes = File.ReadAllBytes(whole);
+        File.WriteAllBytes(cut, bytes[..Math.Max(8, (int)(bytes.Length * kept))]);
+
+        var format = SearchResultFormat.Detect(cut);
+
+        Assert.Null(format.Engine);
+        Assert.StartsWith($"{cut} is a Parquet file that cannot be read, so it may be damaged or only part of it may have been copied. " +
+                          "Copy it again, or write it again with the search engine. The reader says: ", format.Refusal);
+        Assert.DoesNotContain("not a Parquet file", format.Refusal);
     }
 
     [Fact]

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -41,11 +40,9 @@ internal static class CellenOneRunFolder
     /// <summary>
     /// Writes the run folder <paramref name="runDir"/>: one drop per entry of <paramref name="images"/> (drop 1 first; null
     /// for an image the sheet names and the folder lacks), and the background (null for none, not named either).
-    /// <paramref name="number"/> writes a decimal number of the sheet; with a point when null.
     /// </summary>
-    public static void Write(string runDir, IReadOnlyList<byte[]?> images, byte[]? background, Func<double, string>? number = null)
+    public static void Write(string runDir, IReadOnlyList<byte[]?> images, byte[]? background)
     {
-        number ??= value => value.ToString(CultureInfo.InvariantCulture);
         Directory.CreateDirectory(runDir);
         if (background != null)
             File.WriteAllBytes(Path.Combine(runDir, "background.png"), background);

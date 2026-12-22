@@ -284,7 +284,9 @@ namespace SCPBrowser
                 // back instead of the value it replaced.
                 await _settingsSaves;
                 _databasePath = databasePath;
-                var stored = await ClassificationSettingsStore.LoadAsync(databasePath);
+                var stored = await ClassificationSettingsStore.LoadAsync(databasePath, unreadable =>
+                    MessageBox.Show($"{unreadable.Message}\n\nEvery cell type is ticked here. Untick the ones to leave out to store the list again.",
+                        "Excluded Cell Types", MessageBoxButton.OK, MessageBoxImage.Warning));
                 _excludedCellTypes = stored.ExcludedCellTypes;
                 _applyKeyMarkers = stored.ApplyKeyMarkers;
                 _markerOptions = stored.MarkerOptions;

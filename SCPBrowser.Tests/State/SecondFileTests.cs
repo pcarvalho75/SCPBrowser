@@ -150,10 +150,10 @@ public sealed class SecondFileTests : IDisposable
                 await LoadProject.OpenAsync(window, project);
                 await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
                 windowThread = Environment.CurrentManagedThreadId;
-                typeof(MainWindow).GetField("_importFasta", Private)!.SetValue(window, (Func<string, string, IProgress<string>, Task<int>>)((_, _, _) =>
+                typeof(MainWindow).GetField("_importFasta", Private)!.SetValue(window, (Func<string, string, IProgress<string>, Task<FastaParserService.FastaImport>>)((_, _, _) =>
                 {
                     importThread = Environment.CurrentManagedThreadId;
-                    return Task.FromResult(7);
+                    return Task.FromResult(new FastaParserService.FastaImport(7, []));
                 }));
                 using var messages = TestMessages.Start();
                 await (Task)typeof(MainWindow).GetMethod("ImportFastaFileAsync", Private)!.Invoke(window, [Path.Combine(_folder, "db.fasta")])!;

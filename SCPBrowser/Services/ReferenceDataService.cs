@@ -175,7 +175,7 @@ namespace SCPBrowser.Services
                 {
                     CellType = cellType,
                     CellCount = CellTypeMetadata.CellsNotRecorded,
-                    GenesExpressed = profile.MedianExpression.Count
+                    GenesExpressed = profile.TotalGenesExpressed   // the file writes 0 for a protein without a value here
                 };
             }
 
@@ -231,37 +231,6 @@ namespace SCPBrowser.Services
         // ==================== TRANSCRIPTOMIC DATA (CELL TYPE PROFILES) ====================
 
         /// <summary>
-        /// Clears all transcriptomic data (cell type profiles and metadata) from the database
-        /// </summary>
-        public async Task ClearTranscriptomicDataAsync(string databasePath)
-        {
-            if (!File.Exists(databasePath))
-                return;
-
-            var connectionString = DatabaseServiceBase.ConnectionStringFor(databasePath);
-
-            using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync();
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = @"
-                        DELETE FROM cell_type_profiles;
-                        DELETE FROM cell_type_metadata;
-                    " + ReferenceInfoTable + "DELETE FROM reference_info;" + HeldOutTable + "DELETE FROM reference_held_out;";
-                    await command.ExecuteNonQueryAsync();
-                }
-
-
-            }
-        }
-
-        /// <summary>
-        /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
-        /// project or reference file made before it existed is read as having no stored scales.
-        /// </summary>
-        /// <summary>
         /// Deletes the stored cell-type labels (the calls, their class scores and their marker terms), on the connection's
         /// transaction. A table the file does not have is skipped.
         /// </summary>
@@ -285,6 +254,10 @@ namespace SCPBrowser.Services
             }
         }
 
+        /// <summary>
+        /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
+        /// project or reference file made before it existed is read as having no stored scales.
+        /// </summary>
         private const string ReferenceInfoTable =
             "CREATE TABLE IF NOT EXISTS reference_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
 

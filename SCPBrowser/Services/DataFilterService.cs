@@ -485,9 +485,6 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Filters proteomics data to only include raw files from selected plates
-        /// </summary>
-        /// <summary>
         /// The runs of the selected plates, looked up in the run-to-plate map loaded with the data (the host reloads it
         /// after every load, so runs imported after the project was opened are in it). A pass makes no database query;
         /// only a pass that finds no map loaded reads it once. A run the map does not know is left out, as a run absent
@@ -617,6 +614,7 @@ namespace SCPBrowser.Services
                 ProteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>(source.ProteinQuantMatrix.Count),
                 ContaminantIds = new HashSet<string>(contaminants, StringComparer.OrdinalIgnoreCase),
                 IsGeneMatrix = source.IsGeneMatrix, // preserve the gene-matrix flag through filtering (drives the axis relabel)
+                RowsAreProteinGroups = source.RowsAreProteinGroups,
                 // The per-run identification lists (shared arrays, not copies), so the filtered data can still report
                 // distinct counts over its own runs, also after a second filter stage.
                 ProteinsPerFile = Kept(source.ProteinsPerFile),

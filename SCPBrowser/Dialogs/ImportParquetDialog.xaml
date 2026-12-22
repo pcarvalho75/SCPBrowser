@@ -630,9 +630,9 @@
                                                 ElementStyle="{StaticResource RunCount}"/>
 
                             <DataGridTextColumn x:Name="SignalColumn"
-                                                Header="Total Ion Current"
+                                                Header="Summed Precursor Quantity"
                                                 Binding="{Binding TotalIonCurrent, StringFormat=E2}"
-                                                Width="130"
+                                                Width="180"
                                                 IsReadOnly="True"
                                                 ElementStyle="{StaticResource RunCount}"/>
 

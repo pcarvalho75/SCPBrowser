@@ -18,6 +18,14 @@ public sealed class GeneMatrixAnnotationTests
     /// </summary>
     internal static void WriteMatrix(string path, IReadOnlyList<IReadOnlyList<object?>> rows)
     {
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        using var writer = new StreamWriter(zip.CreateEntry("xl/worksheets/sheet1.xml").Open());
+        writer.Write(SheetXml(rows));
+    }
+
+    /// <summary>The worksheet part of <see cref="WriteMatrix"/>.</summary>
+    internal static string SheetXml(IReadOnlyList<IReadOnlyList<object?>> rows)
+    {
         var sheet = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
         for (int r = 0; r < rows.Count; r++)
         {
@@ -37,11 +45,7 @@ public sealed class GeneMatrixAnnotationTests
             }
             sheet.Append("</row>");
         }
-        sheet.Append("</sheetData></worksheet>");
-
-        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
-        using var writer = new StreamWriter(zip.CreateEntry("xl/worksheets/sheet1.xml").Open());
-        writer.Write(sheet.ToString());
+        return sheet.Append("</sheetData></worksheet>").ToString();
     }
 
     [Fact]

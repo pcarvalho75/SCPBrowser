@@ -47,7 +47,7 @@ namespace SCPBrowser.Services
             var database = new ProjectDatabaseService(projectDbPath);
             await database.EnsureProteinAnnotationsTableExistsAsync();
             await database.MigrateProteinAnnotationsAddSourceColumnAsync();
-            string existingPath = await database.GetSettingAsync("fasta_path", "") ?? "";
+            string existingPath = await database.GetFastaPathAsync();   // in the imports folder when the project was moved
             int existingAnnotations = (await new FastaParserService(projectDbPath).GetAllAnnotationsAsync()).Count;
 
             progress?.Report("Reading the search database in the Orion result...");
@@ -101,10 +101,11 @@ namespace SCPBrowser.Services
 
             try
             {
-                int count = await new FastaParserService(projectDbPath).ImportFastaAsync(target, progress);
+                var imported = await new FastaParserService(projectDbPath).ImportFastaAsync(target, progress);
                 return new EmbeddedFastaOutcome(EmbeddedFastaResult.Imported,
-                    $"The search database {Path.GetFileName(target)}, carried in {ornName}, was imported: {count:N0} proteins.",
-                    count, target);
+                    $"The search database {Path.GetFileName(target)}, carried in {ornName}, was imported: {imported.Proteins:N0} proteins." +
+                    (imported.RepeatedText.Length == 0 ? "" : " " + imported.RepeatedText),
+                    imported.Proteins, target);
             }
             catch when (written)
             {

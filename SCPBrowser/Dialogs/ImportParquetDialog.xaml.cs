@@ -319,25 +319,33 @@ namespace SCPBrowser
                 if (!filePath.Equals(expectedPath, StringComparison.OrdinalIgnoreCase))
                 {
                     // Check if a file with the same name already exists in imports folder
-                    if (File.Exists(expectedPath))
+                    if (File.Exists(expectedPath) && await SameContentsAsync(filePath, expectedPath))
                     {
-                        var overwriteResult = ShowMessage(
-                            $"A file with the same name already exists in the imports folder:\n\n{fileName}\n\n" +
+                        filePath = expectedPath;   // the folder already has this very file
+                    }
+                    else if (File.Exists(expectedPath))
+                    {
+                        string free = await GeneMatrixImport.FreeImportNameAsync(_parquetService, importsPath, fileName);
+                        var answer = ShowMessage(
+                            $"The project's imports folder already has another file named {fileName}, with other contents. " +
+                            "Search engines give every result the same name by default, so this may be the result of another plate.\n\n" +
                             $"The selected file:\n{filePath}\n\n" +
-                            $"Would you like to use the existing file in the imports folder instead?",
+                            $"Yes: keep both. The selected file is stored as {free}.\n" +
+                            "No: replace the file that is there. You are asked once more.\n" +
+                            "Cancel: pick nothing.",
                             "File Already Exists",
                             MessageBoxButton.YesNoCancel,
                             MessageBoxImage.Question);
+                        if (!IsCurrentPick(generation))
+                            return;
 
-                        if (overwriteResult == MessageBoxResult.Yes)
+                        if (answer == MessageBoxResult.Yes)
                         {
-                            // Use the existing file in imports folder, checked for format and engine on its own contents.
-                            filePath = expectedPath;
-                            engine = await DetectAllowedEngineAsync(filePath);
-                            if (engine == null)
-                                return;
+                            // Import copies it under the free name; until then it is read from where it is.
+                            fileName = free;
+                            expectedPath = Path.Combine(importsPath, free);
                         }
-                        else if (overwriteResult == MessageBoxResult.No)
+                        else if (answer == MessageBoxResult.No)
                         {
                             // Offer to replace the existing file
                             var replaceResult = ShowMessage(
@@ -395,22 +403,23 @@ namespace SCPBrowser
                 using var previewSource = await System.Threading.Tasks.Task.Run(() => File.OpenRead(filePath));
                 string fileHash = await System.Threading.Tasks.Task.Run(
                     () => _parquetService.CalculateFileHash(filePath));
-                string existingImportName = await _parquetService.GetImportedFileNameByHashAsync(fileHash)
-                    ?? await _parquetService.GetImportedFileNameAsync(fileName);
+                string sameContents = await _parquetService.GetImportedFileNameByHashAsync(fileHash);
+                string existingImportName = sameContents ?? await _parquetService.GetImportedFileNameAsync(fileName);
 
                 if (!IsCurrentPick(generation))
                     return;
 
                 if (existingImportName != null)
                 {
-                    string sameName = existingImportName.Equals(fileName, StringComparison.OrdinalIgnoreCase)
-                        ? existingImportName
-                        : $"{existingImportName}  (imported under a different name; identical contents)";
+                    string what = sameContents == null
+                        ? $"The project already has an import of a file with this name, and other contents:\n\n{existingImportName}"
+                        : "This file has already been imported into the project:\n\n" + existingImportName +
+                          (existingImportName.Equals(fileName, StringComparison.OrdinalIgnoreCase) ? "" : "  (imported under a different name; identical contents)");
 
                     var result = ShowMessage(
-                        $"This file has already been imported into the project:\n\n{sameName}\n\n" +
-                        "Do you want to replace the existing import with this file? The existing import is " +
-                        "deleted when you press Import; closing this window without importing keeps it.",
+                        what + "\n\nDo you want to replace the existing import with this file? The existing import is " +
+                        "deleted, with the labels and exclusions of its runs, when you press Import; closing this window without " +
+                        "importing keeps it.",
                         "File Already Imported",
                         MessageBoxButton.YesNo,
                         MessageBoxImage.Warning);
@@ -505,6 +514,11 @@ namespace SCPBrowser
                     MessageBoxImage.Error);
             }
         }
+
+        /// <summary>Whether two files hold the same bytes: the same size, then the same content hash.</summary>
+        private System.Threading.Tasks.Task<bool> SameContentsAsync(string first, string second) => System.Threading.Tasks.Task.Run(() =>
+            new FileInfo(first).Length == new FileInfo(second).Length
+            && _parquetService.CalculateFileHash(first) == _parquetService.CalculateFileHash(second));
 
         private void NewCondition_Click(object sender, RoutedEventArgs e)
         {
@@ -1280,9 +1294,7 @@ namespace SCPBrowser
             else if (unassignedConditions > 0)
                 reason = $"{unassignedConditions} run(s) have no biological condition assigned.";
             else if (_conflictingRunNames.Count > 0)
-                reason = $"{_conflictingRunNames.Count} run(s) in this file are already in this project " +
-                         $"(e.g. {_conflictingRunNames[0]}{(_conflictingImport == null ? "" : $", in {_conflictingImport}")}). " +
-                         $"Delete that import first: {ParquetDataService.DeleteImportPlace}.";
+                reason = ParquetDataService.RunsAlreadyInProjectMessage(_conflictingRunNames, _conflictingImport);
 
             ImportButton.IsEnabled = reason == null;
             ImportBlockedText.Text = reason ?? string.Empty;
@@ -1691,7 +1703,9 @@ namespace SCPBrowser
                 var database = new ProjectDatabaseService(project);
                 await database.EnsureProteinAnnotationsTableExistsAsync();
                 await database.MigrateProteinAnnotationsAddSourceColumnAsync();
-                await new FastaParserService(project).ImportFastaAsync(fasta, progress);
+                var imported = await new FastaParserService(project).ImportFastaAsync(fasta, progress);
+                if (imported.RepeatedText.Length > 0)
+                    ShowMessage(imported.RepeatedText, "Search Database", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {

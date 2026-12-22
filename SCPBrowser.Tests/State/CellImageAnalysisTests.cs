@@ -44,6 +44,27 @@ public sealed class CellImageAnalysisTests : IDisposable
         Assert.Equal("1 cell image(s) could not be read, so those cells were not checked for doublets: drop 4.", Assert.Single(warnings));
     }
 
+    /// <summary>The size stored with an image is the image's own, not that of the part its thumbnail shows.</summary>
+    [Fact]
+    public async Task TheStoredSizeIsTheImagesOwn()
+    {
+        var (project, plate) = await ProjectAsync(_scratch.Path);
+        string runDir = Path.Combine(_scratch.Path, "plate.Run");
+        Write(runDir, [OneCell], Image());
+        // The cell's position and diameter, which the thumbnail is cut around.
+        File.AppendAllText(Path.Combine(runDir, "R_isolated.xls"), "\r\n1\t100\t75\t24\t1.1\t0.95\t88");
+        await new CellenOneImportService(project).ImportRunAsync(runDir, plate);
+        SqlitePools.Release(project);
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={project};Mode=ReadOnly;Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT width, height FROM cell_images";
+        using var reader = command.ExecuteReader();
+
+        Assert.True(reader.Read());
+        Assert.Equal((Width, Height), (reader.GetInt32(0), reader.GetInt32(1)));
+    }
+
     [Fact]
     public async Task ARunWithoutABackgroundImageIsReportedAsNotChecked()
     {
@@ -51,6 +72,20 @@ public sealed class CellImageAnalysisTests : IDisposable
 
         Assert.All(Counts(project).Values, count => Assert.Null(count));
         Assert.Contains("no background image", Assert.Single(warnings));
+    }
+
+    /// <summary>A run folder copied without all its images: the import names them, and those cells are not checked.</summary>
+    [Fact]
+    public async Task ImagesTheFolderLacksAreCountedAndNamed()
+    {
+        var (project, warnings) = await ImportAsync([OneCell, null, null, TwoCells], Image());
+
+        Assert.Equal(new Dictionary<int, int?> { [1] = 1, [2] = null, [3] = null, [4] = 2 }, Counts(project));
+        Assert.Equal(
+        [
+            "2 images that the isolation sheet names are not in the run folder (a folder copied in part, for example): " + $"{ImageName(2)}, {ImageName(3)}.",
+            "2 of 4 cells have no brightfield image, so they were not checked for doublets.",
+        ], warnings);
     }
 
     /// <summary>Either check fails (a database trigger refuses its write; a background cut short): the import stands and says so.</summary>

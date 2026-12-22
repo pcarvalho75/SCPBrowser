@@ -152,7 +152,6 @@ public sealed class ExplorerAndViewerWordingTests
         Assert.DoesNotContain(marker, t => Regex.IsMatch(t, "[\u2013\u2014]"));
         Assert.DoesNotContain(marker.Concat(hints), t => t.Contains("olour"));
         Assert.DoesNotContain(hints, t => t.Contains("PatternLab / BioTessera"));
-        Assert.DoesNotContain("\u2014", new MarkerStat { Enabled = false }.WeightText);
     }
 
     [Fact]

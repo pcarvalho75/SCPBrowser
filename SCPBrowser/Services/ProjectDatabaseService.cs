@@ -161,9 +161,6 @@ namespace SCPBrowser.Services
         ";
 
         /// <summary>
-        /// Creates a new project database with all necessary tables
-        /// </summary>
-        /// <summary>
         /// Creates the schema WITHOUT inserting a project_info row.
         ///
         /// For standalone reference databases (the transcriptomic converter): they need the reference tables but
@@ -180,6 +177,10 @@ namespace SCPBrowser.Services
             }
         }
 
+        /// <summary>
+        /// Creates a new project database with all necessary tables, its project_info row and the settings a new project
+        /// starts with.
+        /// </summary>
         public async Task CreateProjectAsync(string projectName, string description)
         {
             var connectionString = ConnectionString;
@@ -338,6 +339,12 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// Project setting holding the path of the search database as it was when it was imported. To read the file, ask
+        /// <see cref="GetFastaPathAsync"/>, which finds it in a project that was moved too.
+        /// </summary>
+        internal const string FastaPathSetting = "fasta_path";
+
+        /// <summary>
         /// The project's search database (FASTA) as a file to read: the path the project recorded (setting fasta_path)
         /// when that file is there; else the file of the same name in the imports folder beside the project, where an Orion
         /// import puts the search database it carries, so a project folder that was moved or copied keeps it; else the
@@ -345,7 +352,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<string> GetFastaPathAsync()
         {
-            string recorded = await GetSettingAsync("fasta_path", "") ?? "";
+            string recorded = await GetSettingAsync(FastaPathSetting, "") ?? "";
             if (recorded.Length == 0 || System.IO.File.Exists(recorded))
                 return recorded;
             string? projectFolder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(DatabasePath));
@@ -380,29 +387,36 @@ namespace SCPBrowser.Services
             using var connection = await OpenSettingsConnectionAsync();
             int connectionsOpened = 1;   // this save's own; the service may open others for other calls meanwhile
             using var transaction = connection.BeginTransaction();
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = @"
-                INSERT INTO project_settings (setting_key, setting_value, updated_at)
-                VALUES (@key, @value, @timestamp)
-                ON CONFLICT(setting_key) DO UPDATE SET 
-                    setting_value = @value,
-                    updated_at = @timestamp
-            ";
-            var key = command.Parameters.Add("@key", SqliteType.Text);
-            var value = command.Parameters.Add("@value", SqliteType.Text);
-            command.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
             foreach (var (name, text) in settings)
             {
-                key.Value = name;
-                value.Value = (object)text ?? DBNull.Value;
-                await command.ExecuteNonQueryAsync();
+                await WriteSettingAsync(connection, transaction, name, text);
                 keys++;
             }
             transaction.Commit();
             perf.Detail = $"keys={keys} connections={connectionsOpened}";
         }
 
+
+        /// <summary>
+        /// Writes one project setting on <paramref name="connection"/> in its open <paramref name="transaction"/>, for a
+        /// change that records a setting together with its other rows. The settings table is there: every open makes it, and
+        /// this makes it when a file was not opened first.
+        /// </summary>
+        internal static async Task WriteSettingAsync(SqliteConnection connection, SqliteTransaction transaction, string name, string text)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = ProjectSettingsTableSql + @"
+                INSERT INTO project_settings (setting_key, setting_value, updated_at)
+                VALUES (@key, @value, @timestamp)
+                ON CONFLICT(setting_key) DO UPDATE SET
+                    setting_value = @value,
+                    updated_at = @timestamp";
+            command.Parameters.AddWithValue("@key", name);
+            command.Parameters.AddWithValue("@value", (object)text ?? DBNull.Value);
+            command.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
+            await command.ExecuteNonQueryAsync();
+        }
 
         /// <summary>
         /// The columns of an import's record that came after release 1.0.0.22: the search engine that made the file, the
@@ -744,6 +758,29 @@ namespace SCPBrowser.Services
                 await EnsureColumnAsync(connection, "raw_file_cell_type_classifications", "confidence", "REAL NOT NULL DEFAULT 0.0");
                 await EnsureColumnAsync(connection, "raw_file_cell_type_classifications", "scorer_method", "TEXT NOT NULL DEFAULT 'Standard'");
             }
+        }
+
+        /// <summary>
+        /// Why the file at <paramref name="path"/> is not a project this program can open, for the user, or null when it is
+        /// one. The file is opened read-only and not changed: every step of an open that adds tables comes after this.
+        /// </summary>
+        public static async Task<string?> RefusalAsync(string path)
+        {
+            if (!System.IO.File.Exists(path))
+                return $"The project file was not found:\n\n{path}";
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionStringFor(path, SqliteOpenMode.ReadOnly, pooling: false));
+                await connection.OpenAsync();
+                using var command = connection.CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('project_info', 'raw_files', 'plates')";
+                if (Convert.ToInt64(await command.ExecuteScalarAsync()) == 3)
+                    return null;
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 26)   // SQLITE_NOTADB
+            {
+            }
+            return $"This file is not an SCPBrowser project:\n\n{path}\n\nNothing in it was changed. A project is the file project.db in the project's folder.";
         }
 
         /// <summary>

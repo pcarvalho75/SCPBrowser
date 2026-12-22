@@ -14,6 +14,17 @@ namespace SCPBrowser.Services
     /// </summary>
     public class FastaParserService : DatabaseServiceBase
     {
+        /// <summary>What an import of a FASTA file left in the project.</summary>
+        /// <param name="Proteins">The proteins the project has annotations of: one per accession.</param>
+        /// <param name="Repeated">The accessions more than one header of the file names, in the file's order.</param>
+        public sealed record FastaImport(int Proteins, IReadOnlyList<string> Repeated)
+        {
+            /// <summary>For the user: which accessions the file repeats and what was kept of them; empty when it repeats none.</summary>
+            public string RepeatedText => Repeated.Count == 0 ? ""
+                : $"{Repeated.Count:N0} {(Repeated.Count == 1 ? "accession has" : "accessions have")} more than one entry in the file, and the last " +
+                  $"one gives the protein's name and gene: {string.Join(", ", Repeated.Take(10))}{(Repeated.Count > 10 ? ", ..." : "")}.";
+        }
+
         public FastaParserService(string projectDbPath) : base(projectDbPath)
         {
         }
@@ -44,9 +55,9 @@ namespace SCPBrowser.Services
         /// the project's FASTA (setting fasta_path, which the coverage viewer reads), both in one transaction, so they
         /// change together or not at all. A file that yields no annotation (no line starting with '>' that names a
         /// protein: an empty file, a wrong file picked) is refused with <see cref="InvalidDataException"/> before
-        /// anything is changed. Returns the number of annotations stored.
+        /// anything is changed. An accession that several headers name is one protein, with the last header's annotation.
         /// </summary>
-        public async Task<int> ImportFastaAsync(string fastaPath, IProgress<string> progress = null)
+        public async Task<FastaImport> ImportFastaAsync(string fastaPath, IProgress<string> progress = null)
         {
             if (!File.Exists(fastaPath))
                 throw new FileNotFoundException("FASTA file not found", fastaPath);
@@ -84,10 +95,21 @@ namespace SCPBrowser.Services
                     $"No protein entry was found in {Path.GetFileName(fastaPath)}: no line starts with '>' and names a " +
                     "protein. Nothing was imported, and the project's protein annotations and FASTA file are unchanged.");
 
-            progress?.Report($"Storing {annotations.Count:N0} annotations in database...");
-            await StoreAnnotationsAsync(annotations, fastaPath, progress);
+            // One annotation per accession, as the table keeps them: the count is of proteins, not of headers.
+            var byAccession = new Dictionary<string, ProteinAnnotation>(annotations.Count, StringComparer.Ordinal);
+            var repeated = new List<string>();
+            var named = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var annotation in annotations)
+            {
+                if (byAccession.ContainsKey(annotation.Accession) && named.Add(annotation.Accession))
+                    repeated.Add(annotation.Accession);
+                byAccession[annotation.Accession] = annotation;
+            }
 
-            return annotations.Count;
+            progress?.Report($"Storing {byAccession.Count:N0} annotations in database...");
+            await StoreAnnotationsAsync(byAccession.Values.ToList(), fastaPath, progress);
+
+            return new FastaImport(byAccession.Count, repeated);
         }
 
         /// <summary>
@@ -106,7 +128,8 @@ namespace SCPBrowser.Services
 
             // Try UniProt format: >sp|P36578|RL4_HUMAN 60S ribosomal protein L4 OS=Homo sapiens OX=9606 GN=RPL4 PE=1 SV=5
             // Or: >tr|A0A123|A0A123_HUMAN Description OS=...
-            var uniprotMatch = Regex.Match(header, @"^(sp|tr)\|([A-Za-z0-9_-]+)\|([A-Za-z0-9_]+)\s+(.*)$");
+            // The description may be missing (>sp|P36578|RL4_HUMAN): the accession is still P36578.
+            var uniprotMatch = Regex.Match(header, @"^(sp|tr)\|([A-Za-z0-9_-]+)\|([A-Za-z0-9_]+)(?:\s+(.*))?$");
             if (uniprotMatch.Success)
             {
                 annotation.Source = uniprotMatch.Groups[1].Value.ToLower(); // "sp" or "tr"
@@ -119,7 +142,10 @@ namespace SCPBrowser.Services
             }
 
             // Try simple UniProt without sp|tr prefix: >P36578|RL4_HUMAN Description
+            // Without a description only when the second part is an entry name (RL4_HUMAN), which "gi|12345" is not.
             var simpleUniprotMatch = Regex.Match(header, @"^([A-Za-z0-9_-]+)\|([A-Za-z0-9_]+)\s+(.*)$");
+            if (!simpleUniprotMatch.Success)
+                simpleUniprotMatch = Regex.Match(header, @"^([A-Za-z0-9_-]+)\|([A-Za-z0-9]+_[A-Za-z0-9]+)()$");
             if (simpleUniprotMatch.Success)
             {
                 annotation.Source = "other";
@@ -253,23 +279,7 @@ namespace SCPBrowser.Services
                         }
 
                         _beforeFastaPathRecordedForTest?.Invoke();
-                        using (var pathCmd = connection.CreateCommand())
-                        {
-                            pathCmd.CommandText = @"
-                                CREATE TABLE IF NOT EXISTS project_settings (
-                                    setting_key TEXT PRIMARY KEY,
-                                    setting_value TEXT NOT NULL,
-                                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-                                );
-                                INSERT INTO project_settings (setting_key, setting_value, updated_at)
-                                VALUES ('fasta_path', @path, @timestamp)
-                                ON CONFLICT(setting_key) DO UPDATE SET
-                                    setting_value = @path,
-                                    updated_at = @timestamp";
-                            pathCmd.Parameters.AddWithValue("@path", fastaPath);
-                            pathCmd.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
-                            await pathCmd.ExecuteNonQueryAsync();
-                        }
+                        await ProjectDatabaseService.WriteSettingAsync(connection, transaction, ProjectDatabaseService.FastaPathSetting, fastaPath);
 
                         await transaction.CommitAsync();
                     }

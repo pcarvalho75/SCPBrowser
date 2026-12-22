@@ -92,8 +92,8 @@ namespace SCPBrowser
 
             // Configure the upper limit control
             MaxProteinCutoffControl.Label = "Max protein groups";
-            MaxProteinCutoffControl.Maximum = 99999;
-            MaxProteinCutoffControl.Value = 99999;
+            MaxProteinCutoffControl.Maximum = DataFilterService.NoUpperProteinCutoff;
+            MaxProteinCutoffControl.Value = DataFilterService.NoUpperProteinCutoff;
             MaxProteinCutoffControl.Minimum = 0;
             MaxProteinCutoffControl.Increment = 50;
             MaxProteinCutoffControl.ShowInfinityAtMax = true;
@@ -334,13 +334,13 @@ namespace SCPBrowser
 
 
         /// <summary>
-        /// Builds ProteomicsData from one or more Excel gene-matrix files (unioning genes/runs if several). Each file is read
+        /// Builds ProteomicsData from one or more Excel gene-matrix files (<see cref="ProteomicsMerge"/>). Each file is read
         /// the way its import recorded, <paramref name="readings"/>, so that its stored quantities agree; what an earlier
         /// way of reading leaves out or keeps is told to the user through <paramref name="keptGenes"/> (its repeated genes)
-        /// and <paramref name="keptUnread"/> (a message per file).
+        /// and <paramref name="keptUnread"/> and <paramref name="keptOther"/> (a message per file).
         /// </summary>
         private static ProteomicsData LoadXlsxMatrices(List<string> paths, IReadOnlyDictionary<string, GeneMatrixReading> readings,
-            ICollection<string> keptGenes, ICollection<string> keptUnread)
+            ICollection<string> keptGenes, ICollection<string> keptUnread, ICollection<string> keptOther)
         {
             ProteomicsData Read(string p)
             {
@@ -353,36 +353,16 @@ namespace SCPBrowser
                         keptGenes.Add(gene);
                 if (!reading.TextNumbersWithEitherSeparator && notes.Unread.Count > 0)
                     keptUnread.Add(GeneMatrixImport.KeptUnreadMessage(file, notes.Unread));
+                if (GeneMatrixImport.KeptMessage(file, notes, reading) is { } kept)
+                    keptOther.Add(kept);
                 return d;
             }
 
-            if (paths.Count == 1)
-                return Read(paths[0]);
-
-            var merged = new ProteomicsData { IsGeneMatrix = true };
-            foreach (var p in paths)
-            {
-                var d = Read(p);
-                foreach (var run in d.RawFileNames)
-                    if (!merged.RawFileNames.Contains(run)) merged.RawFileNames.Add(run);
-                foreach (var kv in d.ProteinCountPerFile) merged.ProteinCountPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.PeptideCountPerFile) merged.PeptideCountPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.ProteinsPerFile) merged.ProteinsPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.TotalIonCurrentPerFile) merged.TotalIonCurrentPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.BiologicalConditionPerFile) merged.BiologicalConditionPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.ProteinToGeneMap) merged.ProteinToGeneMap[kv.Key] = kv.Value;
-                foreach (var kv in d.ProteinQuantMatrix)
-                {
-                    if (!merged.ProteinQuantMatrix.TryGetValue(kv.Key, out var inner))
-                    { inner = new Dictionary<string, double>(); merged.ProteinQuantMatrix[kv.Key] = inner; }
-                    foreach (var rv in kv.Value) inner[rv.Key] = rv.Value;
-                }
-            }
-            merged.RawFileNames.Sort(StringComparer.Ordinal);
-            merged.TotalRawFiles = merged.RawFileNames.Count;
-            merged.TotalProteinGroups = merged.ProteinQuantMatrix.Count;
-            merged.TotalPeptides = merged.TotalProteinGroups;
-            return merged;
+            var merge = new ProteomicsMerge();
+            foreach (var path in paths)
+                merge.Add(Path.GetFileName(path), Read(path));
+            merge.Data.RawFileNames.Sort(StringComparer.Ordinal);
+            return merge.Data;
         }
 
         private async System.Threading.Tasks.Task<DataLoadResult> LoadDataAsync()
@@ -440,7 +420,10 @@ namespace SCPBrowser
                                 readings[file] = GeneMatrixReading.FromRecord(recorded);
                         var keptGenes = new List<string>();
                         var keptUnread = new List<string>();
-                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths, readings, keptGenes, keptUnread));
+                        var keptOther = new List<string>();
+                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths, readings, keptGenes, keptUnread, keptOther));
+                        if (keptOther.Count > 0)
+                            MessageBox.Show(string.Join("\n\n", keptOther), "Excel Matrix Imported Earlier", MessageBoxButton.OK, MessageBoxImage.Information);
                         if (keptUnread.Count > 0)
                             MessageBox.Show(string.Join("\n\n", keptUnread), "Cells Not Read", MessageBoxButton.OK, MessageBoxImage.Warning);
                         if (keptGenes.Count > 0)
@@ -531,7 +514,21 @@ namespace SCPBrowser
             if (string.IsNullOrEmpty(_projectDatabasePath))
                 return loaded;
 
-            var settings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(_projectDatabasePath));
+            NegativeControlSettings settings;
+            try
+            {
+                settings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(_projectDatabasePath));
+            }
+            catch (UnreadableSettingException ex)
+            {
+                // The blanks would count as cells: the user decides whether the project is shown that way.
+                if (MessageBox.Show($"{ex.Message}\n\nWithout them no run is known to be a blank: the blanks count as cells and no " +
+                        "background is removed. Show the project that way? What is stored stays until you set the negative controls " +
+                        "again (Project Browser, Conditions) and press Apply.\n\nNo loads no data.",
+                        "Negative Controls Not Readable", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    throw;
+                return loaded;
+            }
             if (!settings.ChangesAnalysis)
                 return loaded;
 
@@ -591,7 +588,7 @@ namespace SCPBrowser
                 TotalPeptidesText.Text = _currentData.TotalPeptides.ToString();
                 // A gene matrix has no peptide dimension — the "Peptides" card shows the detected-gene count, so
                 // relabel it honestly (see XlsxGeneMatrixParser: PeptideCountPerFile is substituted with gene counts).
-                PeptidesCaptionText.Text = _currentData.IsGeneMatrix ? "Genes" : "Peptides";
+                PeptidesCaptionText.Text = !_currentData.IsGeneMatrix ? "Peptides" : _currentData.RowsAreProteinGroups ? "Protein groups" : "Genes";
 
                 UpdateChart(_currentData);
 

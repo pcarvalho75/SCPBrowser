@@ -48,7 +48,6 @@ namespace SCPBrowser.Services
         private readonly ConcurrentDictionary<string, UniProtEntry> _cache = new();
 
         private const string UniProtApiBase = "https://rest.uniprot.org/uniprotkb/";
-        private const string UniProtWebBase = "https://www.uniprot.org/uniprotkb/";
 
         public UniProtService() => _httpClient = SharedClient;
 
@@ -237,29 +236,15 @@ namespace SCPBrowser.Services
             var entry = new UniProtEntry
             {
                 AccessionId = GetFirstAccession(root),
-                SecondaryAccessions = GetSecondaryAccessions(root),
                 EntryName = GetStringProperty(root, "uniProtkbId"),
                 ProteinName = GetProteinName(root),
-                AlternativeNames = GetAlternativeNames(root),
                 GeneName = GetGeneName(root),
-                GeneNameSynonyms = GetGeneNameSynonyms(root),
                 Organism = GetOrganism(root),
-                OrganismId = GetOrganismId(root),
                 Function = GetFunction(root),
                 SubcellularLocations = GetSubcellularLocations(root),
-                TissueSpecificity = GetTissueSpecificity(root),
-                Involvement = GetInvolvement(root),
                 SequenceLength = GetSequenceLength(root),
                 MolecularWeight = GetMolecularWeight(root),
-                Keywords = GetKeywords(root),
-                GoTerms = GetGoTerms(root),
                 PdbIds = GetPdbIds(root),
-                InterProDomains = GetInterProDomains(root),
-                PathwayIds = GetPathwayIds(root),
-                PubMedIds = GetPubMedIds(root),
-                ProteinExistence = GetProteinExistence(root),
-                LastModified = GetLastModified(root),
-                SequenceString = GetSequenceString(root),
                 Features = GetFeatures(root)
             };
 
@@ -294,23 +279,6 @@ namespace SCPBrowser.Services
             if (root.TryGetProperty("primaryAccession", out var acc))
                 return acc.GetString();
             return null;
-        }
-
-        private List<string> GetSecondaryAccessions(JsonElement root)
-        {
-            var result = new List<string>();
-            try
-            {
-                if (root.TryGetProperty("secondaryAccessions", out var accs))
-                {
-                    foreach (var acc in accs.EnumerateArray())
-                    {
-                        result.Add(acc.GetString());
-                    }
-                }
-            }
-            catch { }
-            return result;
         }
 
         private string GetStringProperty(JsonElement root, string propertyName)
@@ -353,30 +321,6 @@ namespace SCPBrowser.Services
             return null;
         }
 
-        private List<string> GetAlternativeNames(JsonElement root)
-        {
-            var result = new List<string>();
-            try
-            {
-                if (root.TryGetProperty("proteinDescription", out var desc))
-                {
-                    if (desc.TryGetProperty("alternativeNames", out var altNames))
-                    {
-                        foreach (var altName in altNames.EnumerateArray())
-                        {
-                            if (altName.TryGetProperty("fullName", out var fullName))
-                            {
-                                if (fullName.TryGetProperty("value", out var value))
-                                    result.Add(value.GetString());
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-            return result;
-        }
-
         private string GetGeneName(JsonElement root)
         {
             try
@@ -396,28 +340,6 @@ namespace SCPBrowser.Services
             return null;
         }
 
-        private List<string> GetGeneNameSynonyms(JsonElement root)
-        {
-            var result = new List<string>();
-            try
-            {
-                if (root.TryGetProperty("genes", out var genes) && genes.GetArrayLength() > 0)
-                {
-                    var firstGene = genes[0];
-                    if (firstGene.TryGetProperty("synonyms", out var synonyms))
-                    {
-                        foreach (var syn in synonyms.EnumerateArray())
-                        {
-                            if (syn.TryGetProperty("value", out var value))
-                                result.Add(value.GetString());
-                        }
-                    }
-                }
-            }
-            catch { }
-            return result;
-        }
-
         private string GetOrganism(JsonElement root)
         {
             try
@@ -430,20 +352,6 @@ namespace SCPBrowser.Services
             }
             catch { }
 
-            return null;
-        }
-
-        private int? GetOrganismId(JsonElement root)
-        {
-            try
-            {
-                if (root.TryGetProperty("organism", out var org))
-                {
-                    if (org.TryGetProperty("taxonId", out var taxId))
-                        return taxId.GetInt32();
-                }
-            }
-            catch { }
             return null;
         }
 
@@ -502,55 +410,6 @@ namespace SCPBrowser.Services
             return result;
         }
 
-        private string GetTissueSpecificity(JsonElement root)
-        {
-            try
-            {
-                if (root.TryGetProperty("comments", out var comments))
-                {
-                    foreach (var comment in comments.EnumerateArray())
-                    {
-                        if (comment.TryGetProperty("commentType", out var type) &&
-                            type.GetString() == "TISSUE SPECIFICITY")
-                        {
-                            if (comment.TryGetProperty("texts", out var texts) && texts.GetArrayLength() > 0)
-                            {
-                                if (texts[0].TryGetProperty("value", out var value))
-                                    return value.GetString();
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-            return null;
-        }
-
-        private List<string> GetInvolvement(JsonElement root)
-        {
-            var result = new List<string>();
-            try
-            {
-                if (root.TryGetProperty("comments", out var comments))
-                {
-                    foreach (var comment in comments.EnumerateArray())
-                    {
-                        if (comment.TryGetProperty("commentType", out var type) &&
-                            type.GetString() == "DISEASE")
-                        {
-                            if (comment.TryGetProperty("disease", out var disease))
-                            {
-                                if (disease.TryGetProperty("diseaseId", out var diseaseId))
-                                    result.Add(diseaseId.GetString());
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-            return result;
-        }
-
         private int? GetSequenceLength(JsonElement root)
         {
             try
@@ -573,20 +432,6 @@ namespace SCPBrowser.Services
                 {
                     if (seq.TryGetProperty("molWeight", out var weight))
                         return weight.GetDouble();
-                }
-            }
-            catch { }
-            return null;
-        }
-
-        private string GetSequenceString(JsonElement root)
-        {
-            try
-            {
-                if (root.TryGetProperty("sequence", out var seq))
-                {
-                    if (seq.TryGetProperty("value", out var value))
-                        return value.GetString();
                 }
             }
             catch { }
@@ -662,65 +507,6 @@ namespace SCPBrowser.Services
             };
         }
 
-        private List<string> GetKeywords(JsonElement root)
-        {
-            var result = new List<string>();
-            try
-            {
-                if (root.TryGetProperty("keywords", out var keywords))
-                {
-                    foreach (var kw in keywords.EnumerateArray())
-                    {
-                        if (kw.TryGetProperty("name", out var name))
-                            result.Add(name.GetString());
-                    }
-                }
-            }
-            catch { }
-            return result;
-        }
-
-        private List<GoTermReference> GetGoTerms(JsonElement root)
-        {
-            var result = new List<GoTermReference>();
-            try
-            {
-                if (root.TryGetProperty("uniProtKBCrossReferences", out var refs))
-                {
-                    foreach (var reference in refs.EnumerateArray())
-                    {
-                        if (reference.TryGetProperty("database", out var db) && db.GetString() == "GO")
-                        {
-                            var goRef = new GoTermReference();
-
-                            if (reference.TryGetProperty("id", out var id))
-                                goRef.Id = id.GetString();
-
-                            if (reference.TryGetProperty("properties", out var props))
-                            {
-                                foreach (var prop in props.EnumerateArray())
-                                {
-                                    if (prop.TryGetProperty("key", out var key) &&
-                                        prop.TryGetProperty("value", out var value))
-                                    {
-                                        if (key.GetString() == "GoTerm")
-                                            goRef.Term = value.GetString();
-                                        else if (key.GetString() == "GoEvidenceType")
-                                            goRef.EvidenceType = value.GetString();
-                                    }
-                                }
-                            }
-
-                            if (!string.IsNullOrEmpty(goRef.Id))
-                                result.Add(goRef);
-                        }
-                    }
-                }
-            }
-            catch { }
-            return result;
-        }
-
         private List<string> GetPdbIds(JsonElement root)
         {
             var result = new List<string>();
@@ -742,144 +528,6 @@ namespace SCPBrowser.Services
             return result;
         }
 
-        private List<DomainReference> GetInterProDomains(JsonElement root)
-        {
-            var result = new List<DomainReference>();
-            try
-            {
-                if (root.TryGetProperty("uniProtKBCrossReferences", out var refs))
-                {
-                    foreach (var reference in refs.EnumerateArray())
-                    {
-                        if (reference.TryGetProperty("database", out var db) && db.GetString() == "InterPro")
-                        {
-                            var domain = new DomainReference();
-
-                            if (reference.TryGetProperty("id", out var id))
-                                domain.Id = id.GetString();
-
-                            if (reference.TryGetProperty("properties", out var props))
-                            {
-                                foreach (var prop in props.EnumerateArray())
-                                {
-                                    if (prop.TryGetProperty("key", out var key) &&
-                                        prop.TryGetProperty("value", out var value) &&
-                                        key.GetString() == "EntryName")
-                                    {
-                                        domain.Name = value.GetString();
-                                    }
-                                }
-                            }
-
-                            if (!string.IsNullOrEmpty(domain.Id))
-                                result.Add(domain);
-                        }
-                    }
-                }
-            }
-            catch { }
-            return result;
-        }
-
-        private List<PathwayReference> GetPathwayIds(JsonElement root)
-        {
-            var result = new List<PathwayReference>();
-            try
-            {
-                if (root.TryGetProperty("uniProtKBCrossReferences", out var refs))
-                {
-                    foreach (var reference in refs.EnumerateArray())
-                    {
-                        if (reference.TryGetProperty("database", out var db))
-                        {
-                            var dbName = db.GetString();
-                            if (dbName == "Reactome" || dbName == "KEGG")
-                            {
-                                var pathway = new PathwayReference { Database = dbName };
-
-                                if (reference.TryGetProperty("id", out var id))
-                                    pathway.Id = id.GetString();
-
-                                if (reference.TryGetProperty("properties", out var props))
-                                {
-                                    foreach (var prop in props.EnumerateArray())
-                                    {
-                                        if (prop.TryGetProperty("key", out var key) &&
-                                            prop.TryGetProperty("value", out var value) &&
-                                            key.GetString() == "PathwayName")
-                                        {
-                                            pathway.Name = value.GetString();
-                                        }
-                                    }
-                                }
-
-                                if (!string.IsNullOrEmpty(pathway.Id))
-                                    result.Add(pathway);
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-            return result;
-        }
-
-        private List<string> GetPubMedIds(JsonElement root)
-        {
-            var result = new HashSet<string>();
-            try
-            {
-                if (root.TryGetProperty("references", out var refs))
-                {
-                    foreach (var reference in refs.EnumerateArray())
-                    {
-                        if (reference.TryGetProperty("citation", out var citation))
-                        {
-                            if (citation.TryGetProperty("citationCrossReferences", out var crossRefs))
-                            {
-                                foreach (var crossRef in crossRefs.EnumerateArray())
-                                {
-                                    if (crossRef.TryGetProperty("database", out var db) &&
-                                        db.GetString() == "PubMed")
-                                    {
-                                        if (crossRef.TryGetProperty("id", out var id))
-                                            result.Add(id.GetString());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-            return result.ToList();
-        }
-
-        private string GetProteinExistence(JsonElement root)
-        {
-            try
-            {
-                if (root.TryGetProperty("proteinExistence", out var pe))
-                    return pe.GetString();
-            }
-            catch { }
-            return null;
-        }
-
-        private DateTime? GetLastModified(JsonElement root)
-        {
-            try
-            {
-                if (root.TryGetProperty("entryAudit", out var audit))
-                {
-                    if (audit.TryGetProperty("lastSequenceUpdateDate", out var date))
-                        return DateTime.Parse(date.GetString());
-                }
-            }
-            catch { }
-            return null;
-        }
-
         #endregion
 
         private string NormalizeProteinId(string proteinId)
@@ -898,76 +546,39 @@ namespace SCPBrowser.Services
             // Handle RPL4_HUMAN or P36578 format - use directly
             return proteinId.Trim();
         }
-
-        /// <summary>
-        /// Clears the cache
-        /// </summary>
-        public void ClearCache()
-        {
-            _cache.Clear();
-        }
-
-        /// <summary>
-        /// Gets number of cached entries
-        /// </summary>
-        public int CacheCount => _cache.Count;
     }
 
     #region Data Models
 
-    /// <summary>
-    /// Comprehensive protein information from UniProt
-    /// </summary>
+    /// <summary>What the PCA loadings and the coverage map show of a UniProt entry; a field the answer lacks is null or empty.</summary>
     public class UniProtEntry
     {
         // Identifiers
         public string AccessionId { get; set; } = string.Empty;
-        public List<string> SecondaryAccessions { get; set; } = new();
         public string EntryName { get; set; } = string.Empty;
 
         // Names
         public string ProteinName { get; set; } = string.Empty;
-        public List<string> AlternativeNames { get; set; } = new();
         public string GeneName { get; set; } = string.Empty;
-        public List<string> GeneNameSynonyms { get; set; } = new();
 
         // Organism
         public string Organism { get; set; } = string.Empty;
-        public int? OrganismId { get; set; }
 
         // Function & Location
         public string Function { get; set; } = string.Empty;
         public List<string> SubcellularLocations { get; set; } = new();
-        public string TissueSpecificity { get; set; } = string.Empty;
-        public List<string> Involvement { get; set; } = new(); // Disease associations
 
         // Sequence info
         public int? SequenceLength { get; set; }
         public double? MolecularWeight { get; set; }
-        public string SequenceString { get; set; } = string.Empty;
 
         // Structural features (domains, regions, sites from UniProt)
         public List<ProteinFeature> Features { get; set; } = new();
 
-        // Annotations
-        public List<string> Keywords { get; set; } = new();
-        public List<GoTermReference> GoTerms { get; set; } = new();
-
         // Cross-references
         public List<string> PdbIds { get; set; } = new();
-        public List<DomainReference> InterProDomains { get; set; } = new();
-        public List<PathwayReference> PathwayIds { get; set; } = new();
-        public List<string> PubMedIds { get; set; } = new();
-
-        // Metadata
-        public string ProteinExistence { get; set; } = string.Empty;
-        public DateTime? LastModified { get; set; }
 
         // Computed properties
-        public string DisplayName => !string.IsNullOrEmpty(ProteinName)
-            ? ProteinName
-            : (!string.IsNullOrEmpty(GeneName) ? GeneName : EntryName);
-
         public string MolecularWeightFormatted => MolecularWeight.HasValue
             ? $"{MolecularWeight.Value / 1000:F1} kDa"
             : null;
@@ -977,94 +588,10 @@ namespace SCPBrowser.Services
             ? $"https://www.uniprot.org/uniprotkb/{AccessionId}"
             : null;
 
-        public string AlphaFoldUrl => !string.IsNullOrEmpty(AccessionId)
-            ? $"https://alphafold.ebi.ac.uk/entry/{AccessionId}"
-            : null;
-
-        public string StringDbUrl => !string.IsNullOrEmpty(AccessionId) && OrganismId.HasValue
-            ? $"https://string-db.org/network/{OrganismId}.{AccessionId}"
-            : null;
-
-        public string NcbiGeneUrl => !string.IsNullOrEmpty(GeneName)
-            ? $"https://www.ncbi.nlm.nih.gov/gene/?term={GeneName}"
-            : null;
-
-        public string GetPdbUrl(string pdbId) => $"https://www.rcsb.org/structure/{pdbId}";
-
-        public string GetPubMedUrl(string pmid) => $"https://pubmed.ncbi.nlm.nih.gov/{pmid}";
-
-        public string GetReactomeUrl(string reactomeId) => $"https://reactome.org/content/detail/{reactomeId}";
-
-        // Summary for tooltips
-        public string TooltipSummary
-        {
-            get
-            {
-                var lines = new List<string>();
-
-                if (!string.IsNullOrEmpty(ProteinName))
-                    lines.Add(ProteinName);
-
-                if (!string.IsNullOrEmpty(GeneName))
-                    lines.Add($"Gene: {GeneName}");
-
-                if (!string.IsNullOrEmpty(Organism))
-                    lines.Add($"Organism: {Organism}");
-
-                if (SequenceLength.HasValue)
-                    lines.Add($"Length: {SequenceLength} aa");
-
-                if (MolecularWeight.HasValue)
-                    lines.Add($"Mass: {MolecularWeightFormatted}");
-
-                if (SubcellularLocations.Count > 0)
-                    lines.Add($"Location: {string.Join(", ", SubcellularLocations.Take(3))}");
-
-                if (!string.IsNullOrEmpty(Function))
-                {
-                    var funcShort = Function.Length > 150 ? Function.Substring(0, 147) + "..." : Function;
-                    lines.Add($"Function: {funcShort}");
-                }
-
-                return string.Join("\n", lines);
-            }
-        }
-
         public override string ToString()
         {
             return $"{GeneName ?? EntryName}: {ProteinName ?? "Unknown"}";
         }
-    }
-
-    public class GoTermReference
-    {
-        public string Id { get; set; } = string.Empty;
-        public string Term { get; set; } = string.Empty;
-        public string EvidenceType { get; set; } = string.Empty;
-
-        public string Url => $"https://www.ebi.ac.uk/QuickGO/term/{Id}";
-    }
-
-    public class DomainReference
-    {
-        public string Id { get; set; } = string.Empty;
-        public string Name { get; set; } = string.Empty;
-
-        public string Url => $"https://www.ebi.ac.uk/interpro/entry/InterPro/{Id}";
-    }
-
-    public class PathwayReference
-    {
-        public string Database { get; set; } = string.Empty;
-        public string Id { get; set; } = string.Empty;
-        public string Name { get; set; } = string.Empty;
-
-        public string Url => Database switch
-        {
-            "Reactome" => $"https://reactome.org/content/detail/{Id}",
-            "KEGG" => $"https://www.kegg.jp/entry/{Id}",
-            _ => null
-        };
     }
 
     /// <summary>

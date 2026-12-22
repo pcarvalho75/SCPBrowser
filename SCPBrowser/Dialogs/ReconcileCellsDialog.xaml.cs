@@ -334,7 +334,7 @@ namespace SCPBrowser
             {
                 CellId = row.CellId,
                 RawFileId = row.RawFileName != None && shown.IdByName.TryGetValue(row.RawFileName, out var id) ? id : (int?)null,
-                Confidence = double.TryParse(row.ConfidenceText, NumberStyles.Any, CultureInfo.InvariantCulture, out var cf) ? cf : null,
+                Confidence = double.TryParse(row.ConfidenceText, NumberStyles.Float, CultureInfo.InvariantCulture, out var cf) ? cf : null,
                 Method = string.IsNullOrEmpty(row.Method) ? CellRunReconciliationService.ManualMethod : row.Method
             }).Where(l => l.RawFileId != null).ToList();
 

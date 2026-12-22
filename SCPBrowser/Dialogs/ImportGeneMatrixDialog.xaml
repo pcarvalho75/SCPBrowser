@@ -118,7 +118,7 @@
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="Sample (run)" Binding="{Binding RawFileName}" Width="*" IsReadOnly="True"/>
                         <DataGridTextColumn Header="Condition (cell type)" Binding="{Binding BiologicalCondition, UpdateSourceTrigger=PropertyChanged}" Width="200"/>
-                        <DataGridTextColumn Header="Detected genes" Binding="{Binding ProteinCount, StringFormat=N0}" Width="110" IsReadOnly="True"/>
+                        <DataGridTextColumn x:Name="DetectedColumn" Header="Detected genes" Binding="{Binding ProteinCount, StringFormat=N0}" Width="150" IsReadOnly="True"/>
                         <DataGridTextColumn Header="Summed intensity" Binding="{Binding TotalIonCurrent, StringFormat=E2}" Width="130" IsReadOnly="True"/>
                     </DataGrid.Columns>
                 </DataGrid>

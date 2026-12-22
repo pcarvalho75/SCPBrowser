@@ -369,6 +369,15 @@ namespace SCPBrowser
                 // Allow UI to render the overlay
                 await Task.Delay(50);
 
+                // Another program's database, or no file: refused before the open project is let go and before any step
+                // below adds this program's tables to the file.
+                if (await ProjectDatabaseService.RefusalAsync(projectDbPath) is string refusal)
+                {
+                    LoadingOverlay.Hide();
+                    MessageBox.Show(refusal, "Not a Project", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
                 // Detach the previous project's handlers BEFORE its services are replaced below.
                 // PlateFilterControl and MainControlTab are XAML-declared singletons that survive a project
                 // switch and no open path calls CloseProject(), so without this the delegates accumulate and
@@ -441,16 +450,16 @@ namespace SCPBrowser
                 _dataFilterService.FilteredDataChanged += DataFilterService_FilteredDataChanged;
 
                 // Load saved protein cutoff
-                var savedCutoff = await _projectDatabaseService.GetSettingAsync(SETTING_PROTEIN_CUTOFF, "800");
-                if (int.TryParse(savedCutoff, out int cutoffValue))
+                var savedCutoff = await _projectDatabaseService.GetSettingAsync(SETTING_PROTEIN_CUTOFF);
+                if (int.TryParse(savedCutoff ?? DataFilterService.DefaultProteinCutoff.ToString(), out int cutoffValue))
                 {
                     MainControlTab.ProteinCutoff = cutoffValue;
                     _dataFilterService.ProteinCutoff = cutoffValue;
                 }
 
                 // Load saved upper protein cutoff
-                var savedUpperCutoff = await _projectDatabaseService.GetSettingAsync(SETTING_UPPER_PROTEIN_CUTOFF, "99999");
-                if (int.TryParse(savedUpperCutoff, out int upperCutoffValue))
+                var savedUpperCutoff = await _projectDatabaseService.GetSettingAsync(SETTING_UPPER_PROTEIN_CUTOFF);
+                if (int.TryParse(savedUpperCutoff ?? DataFilterService.NoUpperProteinCutoff.ToString(), out int upperCutoffValue))
                 {
                     MainControlTab.MaxProteinCutoff = upperCutoffValue;
                     _dataFilterService.UpperProteinCutoff = upperCutoffValue;
@@ -3295,6 +3304,7 @@ namespace SCPBrowser
                 ContaminantIds = new HashSet<string>(loaded.ContaminantIds, StringComparer.OrdinalIgnoreCase),
                 ProteinQuantMatrix = rows,
                 IsGeneMatrix = filtered.IsGeneMatrix,
+                RowsAreProteinGroups = filtered.RowsAreProteinGroups,
                 TotalRawFiles = filtered.RawFileNames.Count,
                 TotalProteinGroups = rows.Count,
                 // What the numbers are stays with the runs the matrix shows, so its status can say so.
@@ -4412,7 +4422,7 @@ namespace SCPBrowser
         }
 
         // Reads a FASTA file (project, file, progress) into the project; a test sees where it runs.
-        private Func<string, string, IProgress<string>, Task<int>> _importFasta = async (project, file, progress) =>
+        private Func<string, string, IProgress<string>, Task<FastaParserService.FastaImport>> _importFasta = async (project, file, progress) =>
         {
             var database = new ProjectDatabaseService(project);
             await database.EnsureProteinAnnotationsTableExistsAsync();
@@ -4440,7 +4450,7 @@ namespace SCPBrowser
                 // file with no protein entry is refused before anything changes. On a worker thread: the rows of a whole
                 // proteome take seconds to write, and SQLite waits on the thread that calls it.
                 string project = _currentProjectPath;
-                int count = await Task.Run(() => _importFasta(project, fileName, progress));
+                var imported = await Task.Run(() => _importFasta(project, fileName, progress));
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);
@@ -4453,7 +4463,8 @@ namespace SCPBrowser
                 await UpdatePipelineStatusAsync();
 
                 MessageBox.Show(
-                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(fileName)}",
+                    $"Successfully imported {imported.Proteins:N0} protein annotations from:\n\n{Path.GetFileName(fileName)}" +
+                    (imported.RepeatedText.Length == 0 ? "" : $"\n\n{imported.RepeatedText}"),
                     "FASTA Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

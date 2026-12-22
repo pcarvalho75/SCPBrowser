@@ -315,12 +315,36 @@ namespace SCPBrowser
             if (ConditionsListBox.SelectedItem is ConditionListItem selected)
             {
                 IdentificationsPlot.HighlightedKey = selected.Name;
+                ShowConditionBeingRead(selected);
                 await LoadConditionStatsAsync(selected.Name);
             }
             else
             {
                 ResetDetailsPane();
             }
+        }
+
+        private const string NotReadYet = "\u2026";   // an ellipsis where a number is still being read
+
+        /// <summary>
+        /// The panel of a condition just selected, before its numbers are read: its own name and box at once, no number of
+        /// the condition shown before, and no delete until the numbers of what it deletes are there.
+        /// </summary>
+        private void ShowConditionBeingRead(ConditionListItem selected)
+        {
+            ConditionHeaderText.Text = $"Condition: {selected.Name}";
+            ConditionSubText.Text = "Reading what depends on this condition...";
+            ConditionSubText.Visibility = Visibility.Visible;
+            _syncingNegativeControls = true;
+            NegativeControlCheckBox.IsChecked = _draft.IsNegativeControl(selected.Name);
+            _syncingNegativeControls = false;
+            NegativeControlCheckBox.Visibility = Visibility.Visible;
+            foreach (var number in new[] { StatRawFilesText, StatPlatesText, StatProteinsAfterText, StatClassificationsText, StatExclusionsText, StatOrphanImportsText })
+                number.Text = NotReadYet;
+            StatProteinsDetailText.Visibility = Visibility.Collapsed;
+            PlateNamesList.ItemsSource = null;
+            HighlightOverlapRow(selected.Name);
+            DeleteConditionButton.IsEnabled = false;
         }
 
         private async Task LoadConditionStatsAsync(string condition)
@@ -387,6 +411,9 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                if (request != _statsRequest)
+                    return;   // the numbers of a condition no longer selected
+                ConditionSubText.Text = "What depends on this condition could not be read. Select it again to retry.";
                 MessageBox.Show(
                     $"Error loading condition statistics:\n\n{ex.Message}",
                     "Stats Error",
@@ -815,11 +842,12 @@ namespace SCPBrowser
                 RemovalEnabledCheckBox.IsChecked = _draft.RemovalEnabled;
                 FrequencyCheckBox.IsChecked = _draft.UseFrequency;
                 IntensityCheckBox.IsChecked = _draft.UseIntensity;
-                string fraction = (_draft.MinFraction * 100).ToString("0.##", CultureInfo.CurrentCulture);
+                // In full: the boxes are read back together at every edit, so a number shown rounded would become the rounded one.
+                string fraction = (_draft.MinFraction * 100).ToString("0.##########", CultureInfo.CurrentCulture);
                 if (!TryParseNumber(MinFractionBox.Text, out var shown) || Math.Abs(shown - _draft.MinFraction * 100) > 1e-9)
                     MinFractionBox.Text = fraction;
                 if (!TryParseNumber(IntensityFactorBox.Text, out var factor) || Math.Abs(factor - _draft.IntensityFactor) > 1e-9)
-                    IntensityFactorBox.Text = _draft.IntensityFactor.ToString("0.##", CultureInfo.CurrentCulture);
+                    IntensityFactorBox.Text = _draft.IntensityFactor.ToString("0.##########", CultureInfo.CurrentCulture);
                 if (!int.TryParse(MinBlanksBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var minBlanks) || minBlanks != _draft.MinBlanksPerScope)
                     MinBlanksBox.Text = _draft.MinBlanksPerScope.ToString(CultureInfo.CurrentCulture);
                 BlankLevelCombo.SelectedIndex = _draft.BlankLevel == BlankLevelStatistic.Max ? 0 : 1;
@@ -842,6 +870,37 @@ namespace SCPBrowser
             {
                 _syncingNegativeControls = false;
             }
+            // A box whose text was no number holds the draft's again: it is valid now, though nobody typed in it.
+            ReadNumberBoxes();
+        }
+
+        private static readonly Brush ValidBoxBorder = Frozen(Color.FromRgb(0xab, 0xad, 0xb3));
+        private static readonly Brush InvalidBoxBorder = Frozen(Color.FromRgb(0xdc, 0x26, 0x26));
+
+        /// <summary>
+        /// Reads the number boxes: a red border on each that holds no valid number, <see cref="_numbersValid"/> for them
+        /// together, and each valid number into the draft. True when the draft changed.
+        /// </summary>
+        private bool ReadNumberBoxes()
+        {
+            bool Check(TextBox box, bool valid)
+            {
+                box.BorderBrush = valid ? ValidBoxBorder : InvalidBoxBorder;
+                return valid;
+            }
+
+            bool changed = false;
+            bool percentValid = Check(MinFractionBox, TryParseNumber(MinFractionBox.Text, out var percent) && percent > 0 && percent <= 100);
+            if (percentValid && Math.Abs(_draft.MinFraction - percent / 100) > 1e-12) { _draft.MinFraction = percent / 100; changed = true; }
+
+            bool factorValid = Check(IntensityFactorBox, TryParseNumber(IntensityFactorBox.Text, out var factor) && factor > 0);
+            if (factorValid && Math.Abs(_draft.IntensityFactor - factor) > 1e-12) { _draft.IntensityFactor = factor; changed = true; }
+
+            bool minBlanksValid = Check(MinBlanksBox, int.TryParse(MinBlanksBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var minBlanks) && minBlanks >= 1);
+            if (minBlanksValid && _draft.MinBlanksPerScope != minBlanks) { _draft.MinBlanksPerScope = minBlanks; changed = true; }
+
+            _numbersValid = percentValid && factorValid && minBlanksValid;
+            return changed;
         }
 
         private static bool TryParseNumber(string text, out double value) =>
@@ -986,7 +1045,7 @@ namespace SCPBrowser
                     double blankSignal = MedianSignal(data, scope.SelectedBlanks);
                     double cellSignal = MedianSignal(data, scope.Runs.Where(r => !_plan.BlankRuns.Contains(r)));
                     if (blankSignal > 0 && cellSignal > 0)
-                        parts.Add($"blank signal {blankSignal / cellSignal:0.#}x that of the cells");
+                        parts.Add($"blank signal {RatioText(blankSignal / cellSignal)}");
                     Line($"{scope.Name}: {string.Join(", ", parts)}.");
                     if (_draft.UseFrequency && scope.SelectedBlanks.Count == 1)
                         Line($"   With a single blank, every protein in it is frequent, whatever the percentage.", warn);
@@ -1000,7 +1059,7 @@ namespace SCPBrowser
                 string byRule = _draft.UseFrequency && _draft.UseIntensity && !_draft.RequireBothRules
                     ? $" ({_preview.MeasurementsRemovedByFrequency:N0} by frequency, {_preview.MeasurementsRemovedByIntensity:N0} by intensity)"
                     : "";
-                Line($"Protein measurements removed from the analysed runs: {removed:N0} of {_preview.MeasurementsTotal:N0} ({share:P0}){byRule}. " +
+                Line($"Protein measurements removed from the analysed runs: {removed:N0} of {_preview.MeasurementsTotal:N0} ({ShareText(share)}){byRule}. " +
                      $"{_preview.ProteinsRemovedEverywhere:N0} proteins are left with no measurement.");
 
                 // How much each condition loses: the share of a run's protein groups removed, over the condition's runs.
@@ -1029,6 +1088,22 @@ namespace SCPBrowser
             if (_plan.ManuallyExcludedBlanks.Count > 0)
                 Line($"{_plan.ManuallyExcludedBlanks.Count} blank run(s) excluded in the Explorer are not used for the estimate.");
         }
+
+        /// <summary>
+        /// A share as a percentage with the digits it needs: 46%, 3.2%, 0.24%. A share above zero never reads 0%.
+        /// </summary>
+        internal static string ShareText(double share)
+        {
+            double percent = share * 100;
+            if (percent > 0 && percent < 0.01)
+                return "less than " + 0.01.ToString("0.##", CultureInfo.CurrentCulture) + "%";
+            return percent.ToString(percent >= 10 ? "0" : percent >= 1 ? "0.#" : "0.##", CultureInfo.CurrentCulture) + "%";
+        }
+
+        /// <summary>The blanks' signal against the cells': a share of it below one, so many times it from there on.</summary>
+        internal static string RatioText(double ratio) => ratio < 1
+            ? $"{ShareText(ratio)} of the cells'"
+            : $"{ratio.ToString("0.#", CultureInfo.CurrentCulture)} times the cells'";
 
         private static double MedianSignal(ProteomicsData data, IEnumerable<string> runs)
         {
@@ -1092,46 +1167,7 @@ namespace SCPBrowser
         {
             if (_syncingNegativeControls || MinFractionBox == null || IntensityFactorBox == null || MinBlanksBox == null)
                 return;
-            var normal = new SolidColorBrush(Color.FromRgb(0xab, 0xad, 0xb3));
-            var bad = new SolidColorBrush(Color.FromRgb(0xdc, 0x26, 0x26));
-            bool changed = false;
-            bool valid = true;
-
-            if (TryParseNumber(MinFractionBox.Text, out var percent) && percent > 0 && percent <= 100)
-            {
-                MinFractionBox.BorderBrush = normal;
-                if (Math.Abs(_draft.MinFraction - percent / 100) > 1e-12) { _draft.MinFraction = percent / 100; changed = true; }
-            }
-            else
-            {
-                MinFractionBox.BorderBrush = bad;
-                valid = false;
-            }
-
-            if (TryParseNumber(IntensityFactorBox.Text, out var factor) && factor > 0)
-            {
-                IntensityFactorBox.BorderBrush = normal;
-                if (Math.Abs(_draft.IntensityFactor - factor) > 1e-12) { _draft.IntensityFactor = factor; changed = true; }
-            }
-            else
-            {
-                IntensityFactorBox.BorderBrush = bad;
-                valid = false;
-            }
-
-            if (int.TryParse(MinBlanksBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var minBlanks) && minBlanks >= 1)
-            {
-                MinBlanksBox.BorderBrush = normal;
-                if (_draft.MinBlanksPerScope != minBlanks) { _draft.MinBlanksPerScope = minBlanks; changed = true; }
-            }
-            else
-            {
-                MinBlanksBox.BorderBrush = bad;
-                valid = false;
-            }
-
-            _numbersValid = valid;
-            if (changed)
+            if (ReadNumberBoxes())
             {
                 _numberDebounce.Stop();
                 _numberDebounce.Start();
@@ -1147,13 +1183,15 @@ namespace SCPBrowser
         private void SuggestOutliersButton_Click(object sender, RoutedEventArgs e)
         {
             var data = LoadedDataSource?.Invoke();
-            if (data == null || _plan == null || _plan.BlankRuns.Count < 3)
+            // The blanks that can estimate the background: one excluded in the Explorer never does, and is no measure of the others.
+            var blanks = _plan?.BlankRuns.Where(r => !_plan.ManuallyExcludedBlanks.Contains(r)).ToList();
+            if (data == null || blanks == null || blanks.Count < 3)
             {
-                NcSuggestText.Text = "Suggestions need at least 3 blank runs.";
+                NcSuggestText.Text = "Suggestions need at least 3 blank runs that are not excluded.";
                 NcSuggestText.Visibility = Visibility.Visible;
                 return;
             }
-            var counts = _plan.BlankRuns.ToDictionary(r => r, r => data.ProteinCountPerFile.TryGetValue(r, out var n) ? n : 0);
+            var counts = blanks.ToDictionary(r => r, r => data.ProteinCountPerFile.TryGetValue(r, out var n) ? n : 0);
             double median = MedianOf(counts.Values.Select(v => (double)v));
             double mad = MedianOf(counts.Values.Select(v => Math.Abs(v - median)));
             double bar = Math.Max(median + 3 * 1.4826 * mad, 1.5 * median);
@@ -1162,8 +1200,7 @@ namespace SCPBrowser
             _draft.LeftOutRuns = outliers.Select(kv => kv.Key).ToList();
             NcSuggestText.Text = outliers.Count == 0
                 ? $"No outlier: every blank has at most {bar:N0} protein groups (median {median:N0}). All blanks are used."
-                : $"Left out {outliers.Count} blank(s) with {outliers.Min(kv => kv.Value):N0} to {outliers.Max(kv => kv.Value):N0} protein groups " +
-                  $"(the other blanks have a median of {median:N0}). Check them in the plot before applying.";
+                : OutlierText(outliers.Select(kv => kv.Value).Order().ToList(), counts.Where(kv => kv.Value <= bar).Select(kv => kv.Value).Order().ToList());
             NcSuggestText.Visibility = Visibility.Visible;
             RefreshNegativeControls();
 
@@ -1172,6 +1209,15 @@ namespace SCPBrowser
                 var v = values.OrderBy(x => x).ToList();
                 return v.Count == 0 ? 0 : v.Count % 2 == 1 ? v[v.Count / 2] : (v[v.Count / 2 - 1] + v[v.Count / 2]) / 2;
             }
+        }
+
+        /// <summary>What was left out and what the blanks that stay hold, each by its own numbers (both lists in ascending order).</summary>
+        private static string OutlierText(IReadOnlyList<int> leftOut, IReadOnlyList<int> kept)
+        {
+            string groups = leftOut[0] == leftOut[^1] ? $"{leftOut[0]:N0}" : $"{leftOut[0]:N0} to {leftOut[^1]:N0}";
+            double median = (kept[(kept.Count - 1) / 2] + kept[kept.Count / 2]) / 2.0;
+            return $"Left out {leftOut.Count} {(leftOut.Count == 1 ? "blank" : "blanks")} with {groups} protein groups " +
+                   $"(the {kept.Count} used have a median of {median:#,0.#}). Check {(leftOut.Count == 1 ? "it" : "them")} in the plot before applying.";
         }
 
         private void UseAllBlanksButton_Click(object sender, RoutedEventArgs e)
@@ -1190,8 +1236,15 @@ namespace SCPBrowser
         /// </summary>
         public async Task<bool> ApplyNegativeControlsAsync()
         {
-            if (string.IsNullOrEmpty(_databasePath) || !_numbersValid)
+            if (string.IsNullOrEmpty(_databasePath))
                 return false;
+            if (!_numbersValid)
+            {
+                DetailTabs.SelectedItem = NegativeControlsTab;
+                MessageBox.Show("Nothing was applied: a box with a red border in the Negative Controls tab does not hold a valid number. Correct it and apply again.",
+                    "Negative Controls", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
             try
             {
                 ApplyNegativeControlsButton.IsEnabled = false;

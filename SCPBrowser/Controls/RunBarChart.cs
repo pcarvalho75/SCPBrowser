@@ -126,13 +126,26 @@ namespace SCPBrowser
 
         private int BarCount => _groups.Sum(g => g.Bars.Count);
 
+        private bool AnyRemoved => _groups.SelectMany(g => g.Bars).Any(b => b.Kept < b.Total);
+
+        private const string KeptLegend = "Kept", RemovedLegend = "Removed as background";
+
+        // Two marks with their texts and the space between them, or the one mark when nothing was removed.
+        private static double LegendWidth(bool anyRemoved, double ppd)
+        {
+            double kept = Text(KeptLegend, 11, HeaderTextColor, ppd).Width;
+            return anyRemoved ? kept + Text(RemovedLegend, 11, HeaderTextColor, ppd).Width + 46 : kept + 16;
+        }
+
         /// <summary>The saved figure's size: wider with more runs, within the box plot's limits.</summary>
         public Size ExportSize
         {
             get
             {
                 double width = Math.Clamp(PadLeft + PadRight + BarCount * 16 + Math.Max(0, _groups.Count - 1) * 24, 420, 1400);
-                return new Size(width, 460);
+                // The title and the legend share a row: a saved figure is at least wide enough for both.
+                double header = _groupTitle.Length == 0 ? 0 : Text(_groupTitle, 12, HeaderTextColor, 1.0, semiBold: true).Width + FigureLayout.TitleGap;
+                return new Size(Math.Max(width, Math.Min(1400, PadLeft + PadRight + header + LegendWidth(AnyRemoved, 1.0))), 460);
             }
         }
 
@@ -216,7 +229,7 @@ namespace SCPBrowser
             double slot = plot.Width / slots;
             double barWidth = Math.Clamp(slot * 0.78, 1, 34);
             bool muting = !forExport && _highlightedKey != null && _groups.Any(g => g.Key == _highlightedKey);
-            bool anyRemoved = _groups.SelectMany(g => g.Bars).Any(b => b.Kept < b.Total);
+            bool anyRemoved = AnyRemoved;
 
             double x = plot.Left + slot * 0.5;
             foreach (var group in _groups)
@@ -266,16 +279,19 @@ namespace SCPBrowser
                 x += slot * gapSlots;
             }
 
-            // Header: title and legend.
+            // Header: legend and title in one row; a title with no room left beside the legend ends in an ellipsis.
+            var keptLegend = Text(KeptLegend, 11, HeaderTextColor, ppd);
+            var removedLegend = Text(RemovedLegend, 11, HeaderTextColor, ppd);
+            var legendColor = Color.FromRgb(0x5F, 0x66, 0x72);
+            double lx = plot.Right - LegendWidth(anyRemoved, ppd);
             if (_groupTitle.Length > 0)
             {
                 var title = Text(_groupTitle, 12, HeaderTextColor, ppd, semiBold: true);
-                dc.DrawText(title, new Point(plot.Left + plot.Width / 2 - title.Width / 2, 8));
+                double room = Math.Max(20, lx - FigureLayout.TitleGap - plot.Left);
+                if (title.Width > room)
+                    title = Text(_groupTitle, 12, HeaderTextColor, ppd, room, semiBold: true);
+                dc.DrawText(title, new Point(FigureLayout.TitleCentre(plot.Left, plot.Width, title.Width, lx) - title.Width / 2, 8));
             }
-            var keptLegend = Text("Kept", 11, HeaderTextColor, ppd);
-            var removedLegend = Text("Removed as background", 11, HeaderTextColor, ppd);
-            var legendColor = Color.FromRgb(0x5F, 0x66, 0x72);
-            double lx = plot.Right - (anyRemoved ? keptLegend.Width + removedLegend.Width + 46 : keptLegend.Width + 16);
             dc.DrawRectangle(Brush(Color.FromArgb(0xD9, legendColor.R, legendColor.G, legendColor.B)), null, new Rect(lx, 11, 10, 10));
             dc.DrawText(keptLegend, new Point(lx + 14, 16 - keptLegend.Height / 2));
             if (anyRemoved)
@@ -369,12 +385,11 @@ namespace SCPBrowser
             BarClicked?.Invoke(this, new RunBarClickedEventArgs { RunName = hit.Run.RunName, RemovedPart = removedPart });
         }
 
-        // An axis top and tick step of 1, 2 or 5 times a power of ten, about five ticks.
+        // An axis top and a whole tick step (FigureLayout.WholeSteps), about five ticks.
         private static (double Top, double Step) NiceScale(double max)
         {
             double raw = max / 5;
-            double magnitude = Math.Pow(10, Math.Floor(Math.Log10(raw)));
-            double step = new[] { 1.0, 2.0, 2.5, 5.0, 10.0 }.Select(m => m * magnitude).First(s => s >= raw);
+            double step = FigureLayout.WholeSteps(raw).First(s => s >= raw || s >= 10 * raw);
             return (Math.Ceiling(max * 1.04 / step) * step, step);
         }
 

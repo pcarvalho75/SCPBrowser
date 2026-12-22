@@ -241,6 +241,8 @@ namespace SCPBrowser
         /// </summary>
         public void ResetForProjectSwitch()
         {
+            _buildGeneration++;   // a table still being built is the project's that goes: it is not put in the grid
+            _searchTimer.Stop();
             _sessionSync.Follow(null);
             _sessionContent = null;
             _currentData = null;
@@ -355,13 +357,20 @@ namespace SCPBrowser
         {
             if (_contaminantsNotRead == null || string.IsNullOrEmpty(_projectDbPath))
                 return true;
+            string project = _projectDbPath;
+            bool Switched() => !string.Equals(project, _projectDbPath, StringComparison.OrdinalIgnoreCase);
             try
             {
-                _contaminantIds = await ReadSavedContaminantsAsync(_projectDbPath);
+                var saved = await ReadSavedContaminantsAsync(project);
+                if (Switched())
+                    return false;
+                _contaminantIds = saved;
                 _contaminantsNotRead = null;
             }
             catch (Exception ex)
             {
+                if (Switched())
+                    return false;
                 _contaminantsNotRead = ex.Message;
                 UpdateContaminantStatusText();
                 MessageBox.Show(
@@ -859,6 +868,7 @@ namespace SCPBrowser
             }
 
             _draftContaminantIds = toApply;
+            string project = _projectDbPath;
 
             // Saved first. The matrix, the Explorer and the analyses take the set only once the project holds it: a save
             // that fails (its write rolled back) leaves them, and the next opening of the project, on the set saved
@@ -880,6 +890,10 @@ namespace SCPBrowser
                     return;
                 }
             }
+
+            // Another project was opened while this one's set was saved: the saved set is not that project's.
+            if (!string.Equals(project, _projectDbPath, StringComparison.OrdinalIgnoreCase))
+                return;
 
             // In place: the set is read through ContaminantIds.
             _contaminantIds.Clear();
@@ -1279,8 +1293,8 @@ namespace SCPBrowser
 
             try
             {
-                WriteCsv(dialog.FileName);
-                MessageBox.Show($"Data exported successfully to:\n{dialog.FileName}", "Export Complete",
+                string notes = WriteCsvWithNotes(dialog.FileName);
+                MessageBox.Show($"Data exported successfully to:\n{dialog.FileName}\n\nWhat the table holds is described in:\n{Path.GetFileName(notes)}", "Export Complete",
                     MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
@@ -1290,7 +1304,49 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>Writes the rows the matrix shows (its search applied), every column, to a CSV file.</summary>
+        /// <summary>
+        /// Writes the matrix (<see cref="WriteCsv"/>) and, beside it, a text file with what the screen says about it: the
+        /// status line, the protein filters, the search that hides rows and the contaminant changes not applied. Returns
+        /// the path of the text file.
+        /// </summary>
+        public string WriteCsvWithNotes(string path)
+        {
+            WriteCsv(path);
+            string notes = Path.ChangeExtension(path, ".about.txt");
+            File.WriteAllLines(notes, DescribeExport());
+            return notes;
+        }
+
+        /// <summary>What the matrix written now holds, one line per fact.</summary>
+        private IEnumerable<string> DescribeExport()
+        {
+            var inv = CultureInfo.InvariantCulture;
+            int shown = _fullDataTable.DefaultView.Count, all = _fullDataTable.Rows.Count;
+            yield return "SCPBrowser protein matrix";
+            yield return $"Project: {(string.IsNullOrEmpty(_projectDbPath) ? "(not recorded)" : _projectDbPath)}";
+            yield return $"Runs: {(_currentData?.RawFileNames.Count ?? 0).ToString(inv)}, those the filters keep";
+            yield return shown == all
+                ? $"Protein rows: {all.ToString(inv)}"
+                : $"Protein rows: {shown.ToString(inv)} of {all.ToString(inv)}: only those that match the search \"{SearchTextBox.Text.Trim()}\"";
+            string values = ProteinValues.Caption(_currentData);
+            if (values.Length > 0)
+                yield return values;
+            if (!string.IsNullOrEmpty(_currentData?.IdentificationFilter))
+                yield return $"Identification filter: {_currentData.IdentificationFilter}";
+            foreach (string filters in ProteinFilterText.LinesForRuns(_currentData))
+                yield return filters;
+            yield return ContaminantsNotReadNote is string notRead
+                ? notRead + "."
+                : $"Contaminants left out of the analyses: {_contaminantIds.Count.ToString(inv)}, True in the column Contaminant";
+            int pending = PendingContaminantChanges();
+            if (pending > 0)
+                yield return $"Contaminant changes ticked in the matrix but not applied: {pending.ToString(inv)}. The column Contaminant holds the set in use, not the ticks.";
+        }
+
+        /// <summary>
+        /// Writes the rows the matrix shows (its search applied), every column, to a CSV file. The column Contaminant is the
+        /// set the analyses leave out; a tick not applied yet changes nothing in them, nor here.
+        /// </summary>
         public void WriteCsv(string path)
         {
             if (_fullDataTable == null)
@@ -1300,9 +1356,13 @@ namespace SCPBrowser
                 .Select(column => TextEscape.CsvField(column.ColumnName));
             writer.WriteLine(string.Join(",", columnNames));
 
+            int tick = _fullDataTable.Columns.IndexOf("Contaminant"), group = _fullDataTable.Columns.IndexOf("Protein Group");
             foreach (DataRowView rowView in _fullDataTable.DefaultView)
             {
-                var fields = rowView.Row.ItemArray.Select(field =>
+                object[] cells = rowView.Row.ItemArray;
+                if (tick >= 0 && group >= 0)
+                    cells[tick] = _contaminantIds.Contains(cells[group].ToString());
+                var fields = cells.Select(field =>
                 {
                     if (field == DBNull.Value)
                         return "";

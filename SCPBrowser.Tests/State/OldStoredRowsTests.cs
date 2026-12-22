@@ -110,7 +110,7 @@ public sealed class OldStoredRowsTests : IDisposable
                     && ((DataGrid)plates.FindName("RawFilesGrid")).ItemsSource != null), "The plate's runs did not show.");
                 grid = ((IEnumerable<RawFileInfo>)((DataGrid)plates.FindName("RawFilesGrid")).ItemsSource)
                     .ToDictionary(r => r.RawFileName, r => (r.ProteinCount, r.PeptideCount, r.TotalIonCurrent));
-                Assert.True(await LoadProject.UntilAsync(() => totalText.Text != "0" && totalText.Text.Length > 0), "The plate's total did not show.");
+                Assert.True(await LoadProject.UntilAsync(() => totalText.Text is not ("" or "0" or "\u2026")), "The plate's total did not show.");   // the ellipsis: still being read
                 total = totalText.Text;
 
                 // Classify the cells on their markers again, as after a change of the negative controls.

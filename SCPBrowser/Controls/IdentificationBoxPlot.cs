@@ -574,17 +574,9 @@ namespace SCPBrowser
             layout.GroupThousands = layout.Ticks.Count > 0 && layout.Ticks.Max() >= 10000;
         }
 
-        /// <summary>The 1, 2, 2.5 or 5 x 10^k step closest (on a log scale) to the rough step, never below 1.</summary>
-        private static double NiceStep(double rough)
-        {
-            if (rough <= 0 || double.IsNaN(rough)) return 1;
-            double magnitude = Math.Pow(10, Math.Floor(Math.Log10(rough)));
-            double best = magnitude;
-            foreach (double nice in new[] { 1.0, 2.0, 2.5, 5.0, 10.0 })
-                if (Math.Abs(Math.Log(nice * magnitude / rough)) < Math.Abs(Math.Log(best / rough)))
-                    best = nice * magnitude;
-            return Math.Max(1, best);
-        }
+        /// <summary>The whole step (<see cref="FigureLayout.WholeSteps"/>) closest to the rough step on a log scale.</summary>
+        private static double NiceStep(double rough) =>
+            FigureLayout.WholeSteps(rough).MinBy(step => Math.Abs(Math.Log(step / rough)));
 
         private static string FormatTick(Layout layout, double value) =>
             value.ToString(layout.GroupThousands ? "N0" : "0", NumberCulture(layout.ForExport));
@@ -810,11 +802,8 @@ namespace SCPBrowser
             if (_groupTitle.Length > 0 && layout.ShowHeader)
             {
                 var title = MakeText(_groupTitle, 12, HeaderTextColor, layout.PixelsPerDip, semiBold: true);
-                double center = layout.Plot.Left + layout.Plot.Width / 2;
-                double legendLeft = right - legendWidth;
-                // Keep the header centred over the boxes unless the legend needs that space.
-                if (legendItems.Count > 0 && center + title.Width / 2 > legendLeft - 12)
-                    center = Math.Max(layout.Plot.Left + title.Width / 2, (layout.Plot.Left + legendLeft - 12) / 2);
+                double center = FigureLayout.TitleCentre(layout.Plot.Left, layout.Plot.Width, title.Width,
+                    legendItems.Count > 0 ? right - legendWidth : null);
                 dc.DrawText(title, new Point(center - title.Width / 2, layout.HeaderBaseline));
             }
         }

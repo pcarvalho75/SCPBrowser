@@ -24,6 +24,9 @@ namespace SCPBrowser
         // CloseButton_Click so we don't fire a needless reclassify on a "look only" close.
         private bool _omicChanged;
 
+        // The prior weights changed: a reason to reclassify on close only when the classifier method chosen then uses them.
+        private bool _priorsChanged;
+
         // Event to bubble reclassify request to MainWindow
         public event EventHandler<ReclassifyRequestedEventArgs> ReclassifyRequested;
 
@@ -280,7 +283,7 @@ namespace SCPBrowser
 
         private async void OmicBrowser_PriorWeightsChanged(object? sender, PriorWeightsChangedEventArgs e)
         {
-            _omicChanged = true;
+            _priorsChanged = true;
 
             if (_projectDbService == null || string.IsNullOrEmpty(e.CellType))
                 return;
@@ -323,7 +326,7 @@ namespace SCPBrowser
             PlateBrowser.IdentificationsPlot.ResetForProjectSwitch();
             _databasePath = null;
             _projectDbService = null;
-            _omicChanged = false;
+            _omicChanged = _priorsChanged = false;
             ClearNotice();
             // Each tab forgets the project too: a tab the next project cannot fill (no reference, a failed read) would
             // otherwise go on showing, and storing edits of, the one before.
@@ -515,7 +518,7 @@ namespace SCPBrowser
                 // SetKeyMarkers / SetPriorWeights fires its change events, which would
                 // otherwise leave _omicChanged = true and force a needless reclassify
                 // on close.
-                _omicChanged = false;
+                _omicChanged = _priorsChanged = false;
 
 
             }
@@ -581,7 +584,7 @@ namespace SCPBrowser
                     if (!await ConditionsBrowser.ApplyNegativeControlsAsync())
                         return;
                     // The reprocess classifies again with the current markers, weights and exclusions.
-                    _omicChanged = false;
+                    _omicChanged = _priorsChanged = false;
                 }
                 else
                     ConditionsBrowser.DiscardNegativeControlChanges();
@@ -589,7 +592,7 @@ namespace SCPBrowser
 
             this.Visibility = Visibility.Collapsed;
 
-            if (!_omicChanged)
+            if (!_omicChanged && !(_priorsChanged && ClassifierMethods.AppliesPriors(OmicBrowser.SelectedClassificationMethod)))
                 return;
 
             // User changed key markers, prior weights, or excluded cell types.
@@ -607,7 +610,7 @@ namespace SCPBrowser
 
             // Edits have been flushed via the reclassify; clear the flag so
             // a subsequent close without further edits doesn't reclassify again.
-            _omicChanged = false;
+            _omicChanged = _priorsChanged = false;
         }
     }
 }

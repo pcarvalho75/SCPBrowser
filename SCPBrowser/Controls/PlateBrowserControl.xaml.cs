@@ -449,7 +449,17 @@ namespace SCPBrowser
             {
                 IdentificationsPlot.HighlightedKey = selectedPlate.PlateId.ToString(CultureInfo.InvariantCulture);
                 ShowGridArea(true);
-                await ShowPlateRawFilesAsync(selectedPlate);
+                // Nothing of the plate shown before stays under this one's name while its runs are read.
+                RawFilesGrid.ItemsSource = null;
+                SelectedPlateRawFilesText.Text = SelectedPlateProteinsText.Text = SelectedPlatePeptidesText.Text = SelectedPlateTICText.Text = "\u2026";
+                try
+                {
+                    await ShowPlateRawFilesAsync(selectedPlate);
+                }
+                catch (Exception ex)
+                {
+                    ProblemFound?.Invoke(this, $"The runs of plate {selectedPlate.PlateName} could not be read ({ex.Message.TrimEnd('.')}). Select it again to retry.");
+                }
             }
             else
             {

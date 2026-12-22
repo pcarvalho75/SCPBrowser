@@ -21,6 +21,18 @@ namespace SCPBrowser.Controls
         // Plate color map from PlateFilterControl (plate ID -> WPF Color)
         private Dictionary<int, System.Windows.Media.Color> _plateColorMap;
 
+        /// <summary>
+        /// Whether the analyses leave a run with this many protein groups out (a cutoff, or an exclusion). Set by the host,
+        /// from the per-run chart, so the two views leave out the same runs. Null: none is.
+        /// </summary>
+        public Func<string, int, bool>? IsLeftOut { get; set; }
+
+        /// <summary>The colour of the curve of the runs left out: the grey their bars have in the per-run chart.</summary>
+        private static readonly ScottPlot.Color LeftOutColour = ProteinHistogramControl.CutoffExcludedGrey;
+
+        /// <summary>The legend's name of that curve.</summary>
+        public const string LeftOutName = "Left out of the analyses";
+
         public ProteinDistributionControl()
         {
             InitializeComponent();
@@ -48,12 +60,21 @@ namespace SCPBrowser.Controls
             _cachedPlateIdToName = plateIdToName;
 
             DistributionChart.Plot.Clear();
+            DistributionChart.Plot.Legend.ManualItems.Clear();
+            DistributionChart.Plot.Legend.IsVisible = false;
 
             if (data == null || data.ProteinCountPerFile.Count == 0)
             {
                 DistributionChart.Refresh();
                 return;
             }
+
+            // The runs the analyses leave out have a curve of their own: among the others, the empty wells below the cutoff
+            // read as a population of cells.
+            var allRuns = data.ProteinCountPerFile;
+            var leftOut = allRuns.Where(run => IsLeftOut?.Invoke(run.Key, run.Value) == true).Select(run => run.Value).ToList();
+            if (leftOut.Count > 0)
+                data = new ProteomicsData { ProteinCountPerFile = allRuns.Where(run => IsLeftOut?.Invoke(run.Key, run.Value) != true).ToDictionary(run => run.Key, run => run.Value) };
 
             // The runs of each plate in plate order, then those on no plate (null), which are a curve of their own and not
             // part of a plate that happens to have the number 0. Without a plate map all runs are one unnamed curve.
@@ -66,8 +87,8 @@ namespace SCPBrowser.Controls
                 .ToList();
 
             // Compute global bin range
-            int globalMin = data.ProteinCountPerFile.Values.Min();
-            int globalMax = data.ProteinCountPerFile.Values.Max();
+            int globalMin = allRuns.Values.Min();
+            int globalMax = allRuns.Values.Max();
             int binStart = (globalMin / _binSize) * _binSize;
             int binEnd = ((globalMax / _binSize) + 1) * _binSize;
             int binCount = (binEnd - binStart) / _binSize;
@@ -75,6 +96,22 @@ namespace SCPBrowser.Controls
             double[] binCenters = new double[binCount];
             for (int i = 0; i < binCount; i++)
                 binCenters[i] = binStart + i * _binSize + _binSize / 2.0;
+
+            // A curve starts and ends on the axis, at the outer edges of the bins: runs that all fall in one bin are one
+            // point, and one point draws no line.
+            double[] curveX = [binStart, .. binCenters, binEnd];
+            double[] Curve(double[] perBin) => [0, .. perBin, 0];
+
+            if (leftOut.Count > 0)
+            {
+                var perBin = new double[binCount];
+                foreach (int count in leftOut)
+                    perBin[(count - binStart) / _binSize]++;
+                var line = DistributionChart.Plot.Add.ScatterLine(curveX, Curve(perBin));
+                line.Color = LeftOutColour;
+                line.LineWidth = 2;
+                line.LinePattern = LinePattern.Dashed;
+            }
 
             // Draw one curve per plate
             foreach (var (_, counts, color) in plateData)
@@ -87,12 +124,12 @@ namespace SCPBrowser.Controls
                         histogram[binIndex]++;
                 }
 
-                var scatter = DistributionChart.Plot.Add.ScatterLine(binCenters, histogram);
+                var scatter = DistributionChart.Plot.Add.ScatterLine(curveX, Curve(histogram));
                 scatter.Color = color;
                 scatter.LineWidth = 2;
 
                 // Fill under the curve with transparency
-                var fill = DistributionChart.Plot.Add.FillY(binCenters, histogram, new double[binCount]);
+                var fill = DistributionChart.Plot.Add.FillY(curveX, Curve(histogram), new double[curveX.Length]);
                 fill.FillColor = color.WithAlpha(0.15);
                 fill.LineWidth = 0;
             }
@@ -114,8 +151,16 @@ namespace SCPBrowser.Controls
                 DistributionChart.Plot.Legend.Alignment = Alignment.UpperRight;
             }
 
-            DistributionChart.Plot.Axes.Left.Label.Text = "Number of Cells";
-            DistributionChart.Plot.Axes.Bottom.Label.Text = "Protein Groups";
+            if (leftOut.Count > 0)
+            {
+                DistributionChart.Plot.Legend.ManualItems.Add(new LegendItem { LabelText = $"{LeftOutName} ({leftOut.Count})", FillColor = LeftOutColour });
+                DistributionChart.Plot.Legend.IsVisible = true;
+                DistributionChart.Plot.Legend.Alignment = Alignment.UpperRight;
+            }
+
+            DistributionChart.Plot.Axes.Left.Label.Text = "Number of Runs";
+            DistributionChart.Plot.Axes.Bottom.Label.Text = "Protein Groups per Run";
+            DistributionChart.Plot.Axes.Margins(bottom: 0);
 
             DistributionChart.Refresh();
         }
@@ -160,6 +205,8 @@ namespace SCPBrowser.Controls
             _cachedRawFileToPlateId = null;
             _cachedPlateIdToName = null;
             DistributionChart.Plot.Clear();
+            DistributionChart.Plot.Legend.ManualItems.Clear();   // Clear takes the curves only
+            DistributionChart.Plot.Legend.IsVisible = false;
             DistributionChart.Refresh();
         }
     }

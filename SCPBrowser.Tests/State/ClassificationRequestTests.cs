@@ -27,7 +27,7 @@ public sealed class ClassificationRequestTests : IDisposable
         typeof(MainWindow).GetMethod("PeptideTicTab_CellTypePredictionsRequested", Private)!.Invoke(window, [window, EventArgs.Empty]);
 
     private static Task AutomaticPass(MainWindow window) =>
-        (Task)typeof(MainWindow).GetMethod("AutoRunCellTypeClassificationAsync", Private)!.Invoke(window, [false])!;
+        (Task)typeof(MainWindow).GetMethod("AutoRunCellTypeClassificationAsync", Private)!.Invoke(window, [false, true])!;
 
     [Fact]
     public async Task WithNoDataTheExplorersRequestSaysSoAndTheAutomaticPassSaysNothing()

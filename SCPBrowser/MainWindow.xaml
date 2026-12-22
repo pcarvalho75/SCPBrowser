@@ -124,6 +124,11 @@
       IsEnabled="False"
       ToolTip="Record the settings behind the current figures (filters, normalisation, HVP state, batch correction, seeds, excluded runs) so an analysis can be reproduced and described"/>
                 <Separator/>
+                <MenuItem Header="Earlier Cell _Type Calls..."
+      x:Name="EarlierCallsMenuItem"
+      Click="EarlierCalls_Click"
+      IsEnabled="False"
+      ToolTip="The cell type calls a later classification replaced: compare them with the present ones, or bring them back"/>
                 <MenuItem Header="_Clear Cell Type Classifications" 
       x:Name="ClearCellTypeClassificationsMenuItem"
       Click="ClearCellTypeClassifications_Click"

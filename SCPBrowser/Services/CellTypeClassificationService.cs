@@ -169,12 +169,13 @@ namespace SCPBrowser.Services
         /// <param name="parameters">What the pass was run with (reference classes, the method's settings, key markers,
         /// priors, exclusions), stored on every row; null when unknown.</param>
         public Task SaveCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
-            string scorerMethod = "Standard", string parameters = null) =>
-            WriteCellTypeClassificationsAsync(predictions, scorerMethod, parameters, replace: false, keptRuns: null);
+            string scorerMethod = "Standard", string parameters = null, bool onlyNew = false) =>
+            WriteCellTypeClassificationsAsync(predictions, scorerMethod, parameters, replace: false, keptRuns: null, onlyNew);
 
         /// <summary>
         /// Replaces the stored classifications with <paramref name="predictions"/> in one transaction: every stored
         /// classification (call, per-class values and marker terms) is deleted except those of <paramref name="keptRuns"/>,
+        /// after a copy of them went to the project's earlier calls when the new ones differ (<see cref="EarlierCallsService"/>),
         /// then the new ones are saved as <see cref="SaveCellTypeClassificationsAsync"/> saves them. If any step fails,
         /// nothing is changed: the previous classifications stay as they were.
         /// </summary>
@@ -184,7 +185,7 @@ namespace SCPBrowser.Services
             WriteCellTypeClassificationsAsync(predictions, scorerMethod, parameters, replace: true, keptRuns);
 
         private async Task WriteCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
-            string scorerMethod, string parameters, bool replace, IReadOnlyCollection<string> keptRuns)
+            string scorerMethod, string parameters, bool replace, IReadOnlyCollection<string> keptRuns, bool onlyNew = false)
         {
             await WithConnectionAsync(async connection =>
             {
@@ -222,6 +223,7 @@ namespace SCPBrowser.Services
 
                         if (replace)
                         {
+                            await EarlierCallsService.KeepAsync(connection, keptIds, predictions, scorerMethod ?? "Standard", parameters);
                             using var delete = connection.CreateCommand();
                             delete.Transaction = transaction;
                             delete.CommandText = DeleteStatement(keptIds);
@@ -231,8 +233,9 @@ namespace SCPBrowser.Services
                         int savedCount = 0;
                         using (var insertCmd = connection.CreateCommand())
                         {
-                            insertCmd.CommandText = @"
-                                INSERT OR REPLACE INTO raw_file_cell_type_classifications
+                            string insertMode = onlyNew ? "IGNORE" : "REPLACE";
+                            insertCmd.CommandText = $@"
+                                INSERT OR {insertMode} INTO raw_file_cell_type_classifications
                                 (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method, classified_at,
                                  marker_coverage, key_marker_adjustment, prior_adjustment, parameters, decision_margin, margin_percentile, input_fingerprint, missing_values)
                                 VALUES (@rawFileId, @cellType, @compositeScore, @spearman, @specificity, @pvalue, @confidence, @scorerMethod, @timestamp,
@@ -318,7 +321,7 @@ namespace SCPBrowser.Services
                                 insertCmd.Parameters.AddWithValue("@marginPercentile", DbValue(prediction.MarginPercentile));
                                 insertCmd.Parameters.AddWithValue("@inputFingerprint", (object)prediction.InputFingerprint ?? DBNull.Value);
 
-                                await insertCmd.ExecuteNonQueryAsync();
+                                if (await insertCmd.ExecuteNonQueryAsync() == 0) continue;
                                 savedCount++;
 
                                 clearId.Value = rawFileId;
@@ -399,6 +402,7 @@ namespace SCPBrowser.Services
                 bool hasInputFingerprint = columns.Contains("input_fingerprint");
                 bool hasParameters = columns.Contains("parameters");
                 bool hasMissingValues = columns.Contains("missing_values");
+                bool hasTime = columns.Contains("classified_at");
                 var scoreColumns = await ColumnsAsync(connection, ClassScoresTable);
                 bool hasClassScores = scoreColumns.Count > 0;
                 // The passes of a project share a few parameter texts, so each is read once.
@@ -429,6 +433,7 @@ namespace SCPBrowser.Services
                             {(hasInputFingerprint ? ", c.input_fingerprint" : ", NULL")}
                             {(hasParameters ? ", c.parameters" : ", NULL")}
                             {(hasMissingValues ? ", c.missing_values" : ", NULL")}
+                            {(hasTime ? ", c.classified_at" : ", NULL")}
                         FROM raw_file_cell_type_classifications c
                         JOIN raw_files rf ON c.raw_file_id = rf.raw_file_id";
                     using var reader = await command.ExecuteReaderAsync();
@@ -464,6 +469,9 @@ namespace SCPBrowser.Services
                             MarginPercentile = reader.IsDBNull(13) ? double.NaN : reader.GetDouble(13),
                             InputFingerprint = reader.IsDBNull(14) ? null : reader.GetString(14),
                             CalculationVersion = CalculationOf(reader.IsDBNull(15) ? null : reader.GetString(15)),
+                            Parameters = reader.IsDBNull(15) ? null : reader.GetString(15),
+                            ClassifiedAt = !reader.IsDBNull(17) && DateTime.TryParse(reader.GetString(17), System.Globalization.CultureInfo.InvariantCulture,
+                                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var made) ? made : null,
                             Scores = cellType == null ? new Dictionary<string, CellTypeScore>() : new Dictionary<string, CellTypeScore> { { cellType, topScore } }
                         };
                         runOfId[reader.GetInt64(8)] = run;
@@ -572,6 +580,7 @@ namespace SCPBrowser.Services
             {
                 await EnsureStoredResultSchemaAsync(connection);
                 using var transaction = connection.BeginTransaction();
+                await EarlierCallsService.KeepAsync(connection, Array.Empty<long>(), null, null);
                 using (var command = connection.CreateCommand())
                 {
                     command.Transaction = transaction;

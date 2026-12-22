@@ -41,8 +41,9 @@ internal static class LoadProject
     /// (two runs of each, so each plate holds both classes), a two-class reference (A, B) over the report's genes, and a
     /// protein cutoff of 0 so the Explorer draws every run. With <paramref name="contaminatedRuns"/> the protein
     /// <see cref="Contaminant"/> is marked as a contaminant and is 200 times higher in <see cref="ContaminatedRuns"/>.
-    /// Without <paramref name="withReference"/> the project has no reference profile, like a project classified by
-    /// marker classes alone. Returns the path of project.db.
+    /// Its cells have the calls an import gives them (<see cref="ClassifyAsImportedAsync"/>). Without
+    /// <paramref name="withReference"/> the project has no reference profile, like a project classified by marker classes
+    /// alone, and no calls. Returns the path of project.db.
     /// </summary>
     public static async Task<string> CreateTwoPlateProjectAsync(string folder, bool contaminatedRuns = false,
         bool withReference = true, IReadOnlyList<string>? referenceClasses = null)
@@ -93,8 +94,31 @@ internal static class LoadProject
             await db.EnsureProteinContaminantsTableExistsAsync();
             await db.SaveContaminantsAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Contaminant });
         }
+        if (withReference)
+            await ClassifyAsImportedAsync(project);
         SqlitePools.Release(project);
         return project;
+    }
+
+    /// <summary>The data of the project's reports, as an open reads it.</summary>
+    public static Task<ProteomicsData> ReportsAsync(string project) =>
+        new ParquetDataService(project).LoadMultipleParquetFilesAsync(
+            Directory.GetFiles(Path.Combine(Path.GetDirectoryName(project)!, "imports"), "*.parquet").Order(StringComparer.Ordinal).ToList(),
+            ColumnMapping.CreateDiannDefault());
+
+    /// <summary>
+    /// Gives every run of the project's reports a stored call, as the load after their import does: an open shows the calls
+    /// a project holds and makes none.
+    /// </summary>
+    public static async Task ClassifyAsImportedAsync(string project)
+    {
+        var data = await ReportsAsync(project);
+        var settings = await ClassificationSettingsStore.LoadAsync(project);
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(project);
+        await manager.GetOrComputePredictionsAsync(data, project, importId: 1, keyMarkers: settings.MarkersToApply,
+            excludedCellTypes: settings.ExcludedCellTypes, priorWeights: settings.PriorWeights, markerOptions: settings.MarkerOptions);
+        SqlitePools.Release(project);
     }
 
     /// <summary>

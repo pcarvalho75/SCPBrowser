@@ -1306,9 +1306,9 @@ namespace SCPBrowser
             }
 
             sb.AppendLine(ReportLine("Classifier method", classificationMethod));
-            string earlier = ClassifierMethods.EarlierCalculationNote(selectedRuns.Select(run => _cellTypePredictions?.GetValueOrDefault(run)));
+            string earlier = ClassifierMethods.StoredCallsNote(selectedRuns.Select(run => _cellTypePredictions?.GetValueOrDefault(run)));
             if (earlier.Length > 0)
-                sb.AppendLine(ReportLine("Classifier calculation", earlier));
+                sb.AppendLine(ReportLine("Stored calls", earlier));
             string panel = MarkerPanel.Note(selectedRuns.Select(run => _cellTypePredictions?.GetValueOrDefault(run)));
             if (panel.Length > 0)
                 sb.AppendLine(ReportLine("Marker panel", panel));

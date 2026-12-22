@@ -55,6 +55,12 @@ namespace SCPBrowser.Services
         /// <summary>Project setting holding "true" or "false": whether the key markers are applied.</summary>
         public const string ApplyKeyMarkersSetting = "classification_apply_key_markers";
 
+        /// <summary>
+        /// Project setting holding "True" while a change of the contaminants or of the negative controls has not been
+        /// followed by a classification: the stored calls were made before it.
+        /// </summary>
+        public const string ReclassifyPendingSetting = "negctrl.ReclassifyPending";
+
         /// <summary>Table of the strength ("Off", "Normal", "Strong") and direction ("High", "Low") set for key markers.</summary>
         public const string MarkerOptionsTable = "cell_type_key_marker_options";
 

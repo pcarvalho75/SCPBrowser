@@ -66,7 +66,7 @@ public sealed class EarlierCalculationTests
         Assert.All(labels.Values, call => Assert.Equal(0.123, call.Confidence));
         Assert.All(labels.Values, call => Assert.True(ClassifierMethods.IsEarlierCalculation(call)));
         Assert.Equal("24 cell type calls were made with an earlier calculation of the Standard method; Reclassify All Cells updates them",
-            ClassifierMethods.EarlierCalculationNote(labels.Values));
+            ClassifierMethods.StoredCallsNote(labels.Values));
         Assert.EndsWith(" confidence (earlier calculation)", ClassifierMethods.DescribeConfidence(labels.Values.First()));
         var shown = ConfidenceThresholdView.Apply(labels, 0.9)!.Values.First();
         Assert.Equal("Undetermined", shown.TopCellType);
@@ -77,12 +77,12 @@ public sealed class EarlierCalculationTests
 
         var (after, again) = await OpenAsync(path, data, force: true);
         Assert.All(again.Values, call => Assert.False(ClassifierMethods.IsEarlierCalculation(call)));
-        Assert.Equal("", ClassifierMethods.EarlierCalculationNote(again.Values));
+        Assert.Equal("", ClassifierMethods.StoredCallsNote(again.Values));
         Assert.Equal([""], (await ExportedAsync(after, again, data)).Distinct());
 
         var reopened = (await OpenAsync(path, data)).Labels;
         Assert.All(reopened.Values, call => Assert.Equal(2, call.CalculationVersion));
-        Assert.Equal("", ClassifierMethods.EarlierCalculationNote(reopened.Values));
+        Assert.Equal("", ClassifierMethods.StoredCallsNote(reopened.Values));
         foreach (var (run, call) in reopened)
             Assert.Equal(again[run].TopScore.MinusLog10PValue, call.TopScore.MinusLog10PValue);
     }
@@ -100,7 +100,7 @@ public sealed class EarlierCalculationTests
 
         Assert.Equal(before, MissingImportLabelTests.StoredRows(path));
         Assert.Equal(earlier.Order(), labels.Where(kv => ClassifierMethods.IsEarlierCalculation(kv.Value)).Select(kv => kv.Key).Order());
-        Assert.StartsWith("5 cell type calls were made", ClassifierMethods.EarlierCalculationNote(labels.Values));
+        Assert.StartsWith("5 cell type calls were made", ClassifierMethods.StoredCallsNote(labels.Values));
     }
 
     /// <summary>The methods whose calculation has not changed store the same text as before, so none of their calls is touched.</summary>

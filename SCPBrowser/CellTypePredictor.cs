@@ -632,10 +632,23 @@ namespace SCPBrowser
 
         /// <summary>
         /// The fingerprint of what this call was made from (the run's values, the reference, the method and its
-        /// settings; Services.ClassificationInputs). A stored call is served again only for the same fingerprint. Null
-        /// for a call stored before calls carried one, and for the marker panels' calls.
+        /// settings; Services.ClassificationInputs), which tells whether a stored call was made from what the project
+        /// holds now. Null for a call stored before calls carried one.
         /// </summary>
         public string InputFingerprint { get; set; }
+
+        /// <summary>The parameters of the pass that made a stored call, as stored with it; null for a call made in this session, or stored without.</summary>
+        public string Parameters { get; set; }
+
+        /// <summary>When a stored call was made (UTC); null for a call made in this session.</summary>
+        public DateTime? ClassifiedAt { get; set; }
+
+        /// <summary>
+        /// Why a pass would not make this stored call the same way now, as the end of "1 cell type call was made ..."
+        /// (Services.StoredCallOrigin): another input, other settings, another method. Null when it would, or when nothing
+        /// known says otherwise.
+        /// </summary>
+        public string MadeOtherwise { get; set; }
 
         /// <summary>
         /// The version of its method's calculation a stored call was made with (Services.ClassifierMethods.CalculationVersion),

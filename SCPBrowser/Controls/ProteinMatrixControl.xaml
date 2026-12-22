@@ -41,7 +41,7 @@
                     Click="ApplyContaminantsButton_Click"
                     Padding="10,5"
                     Margin="0,0,16,6"
-                    ToolTip="Recalculate contaminant ratios based on marked proteins"/>
+                    ToolTip="Leaves the marked proteins out of the analyses and recalculates the contaminant ratios. Cell type calls will change: the cells are classified again, and the present calls are kept (Utils, Earlier Cell Type Calls)."/>
 
             <!-- Keep both list-driven marking actions together when the toolbar wraps. -->
             <StackPanel>

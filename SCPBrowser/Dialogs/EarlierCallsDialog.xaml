@@ -1,0 +1,45 @@
+<Window x:Class="SCPBrowser.EarlierCallsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Earlier Cell Type Calls"
+        Height="420" Width="820" MinHeight="300" MinWidth="620"
+        WindowStartupLocation="CenterOwner"
+        Background="#f8fafc">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="Earlier Cell Type Calls" FontSize="18" FontWeight="Bold" Foreground="#0f172a"/>
+            <TextBlock FontSize="11" Foreground="#64748b" Margin="0,3,0,0" TextWrapping="Wrap"
+                       Text="When a classification replaces calls with other ones, the project keeps the earlier calls here. Bring a set back to work with it again: the present calls are then kept in its place."/>
+        </StackPanel>
+
+        <DataGrid Grid.Row="1" x:Name="SetsGrid" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                  CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  RowHeight="28" Background="White" BorderBrush="#e2e8f0" BorderThickness="1" SelectionChanged="SetsGrid_SelectionChanged">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Replaced on" Binding="{Binding KeptOn}" Width="130"/>
+                <DataGridTextColumn Header="Made on" Binding="{Binding MadeOn}" Width="130"/>
+                <DataGridTextColumn Header="Method" Binding="{Binding MethodName}" Width="*"/>
+                <DataGridTextColumn Header="Cells" Binding="{Binding Calls}" Width="70"/>
+                <DataGridTextColumn Header="Differ from the present calls" Binding="{Binding Difference}" Width="190"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <TextBlock Grid.Row="2" x:Name="StatusText" Margin="0,8,0,0" Foreground="#64748b" TextWrapping="Wrap"/>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button x:Name="RestoreButton" Content="Bring back" Click="Restore_Click" IsEnabled="False" Padding="16,6" Margin="0,0,10,0"
+                    ToolTip="Makes these calls the project's calls again, for the runs the project still has"/>
+            <Button x:Name="ExportButton" Content="Export comparison..." Click="Export_Click" IsEnabled="False" Padding="16,6" Margin="0,0,10,0"
+                    ToolTip="A table with the earlier and the present call of every cell"/>
+            <Button x:Name="DeleteButton" Content="Delete" Click="Delete_Click" IsEnabled="False" Padding="16,6" Margin="0,0,10,0"/>
+            <Button Content="Close" IsCancel="True" Padding="16,6"/>
+        </StackPanel>
+    </Grid>
+</Window>

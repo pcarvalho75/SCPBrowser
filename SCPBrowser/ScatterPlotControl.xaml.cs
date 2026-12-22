@@ -1330,7 +1330,8 @@ namespace SCPBrowser
         /// <paramref name="options"/>, and its condition, plate and cell type. The labels do not depend on the view or
         /// the mode: the selection filters by them (<see cref="UpdateSelectionWithFilters"/>), so a point without one
         /// would pass a filter that leaves it out under another colour. Only the colour a run gets when its mode has none
-        /// for it differs: cornflower blue in an embedding, light grey in the Peptide/TIC view. K-means is neutral until
+        /// for it differs: cornflower blue in an embedding, light grey in the Peptide/TIC view and for a cell without a
+        /// call, which a blue would pass for one of a class. K-means is neutral until
         /// the clusters are stamped, and stays so for a run without one.
         /// </summary>
         private static PointStyle ResolvePointStyle(string run, PointView view, ScatterPlotOptions options, ProteomicsData data, double maxContaminantRatio)
@@ -1348,7 +1349,7 @@ namespace SCPBrowser
 
             Color ColourOf(string label, Dictionary<string, Color> colours) =>
                 !string.IsNullOrEmpty(label) && colours != null && colours.TryGetValue(label, out var colour) ? colour
-                : embedding ? UnassignedEmbeddingColour : UnassignedPeptideTicColour;
+                : embedding && !options.UseCellTypeColoring ? UnassignedEmbeddingColour : UnassignedPeptideTicColour;
 
             if (options.UseCellTypeColoring && options.CellTypePredictions != null)
                 style.Colour = ColourOf(style.CellType, options.CellTypeColorMap);

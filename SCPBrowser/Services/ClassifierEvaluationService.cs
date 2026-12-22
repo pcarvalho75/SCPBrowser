@@ -249,7 +249,7 @@ namespace SCPBrowser.Services
             public double TopScore { get; set; } = double.NaN;
             public int DetectedGenes { get; set; }
             public Dictionary<string, double> ClassScores { get; set; } = new Dictionary<string, double>();
-            /// <summary>class -> [spearman, specificity, hypergeometricP, markerCoverage] as returned by the engine.</summary>
+            /// <summary>class -> [spearman, specificity, -log10 of the hypergeometric p, markerCoverage] as returned by the engine.</summary>
             public Dictionary<string, double[]> RawMetrics { get; set; } = new Dictionary<string, double[]>();
             /// <summary>False when the cell's class was left out of the reference (leave-one-class-out).</summary>
             public bool TrueClassInReference { get; set; } = true;
@@ -908,7 +908,7 @@ namespace SCPBrowser.Services
                         {
                             kv.Value.SpearmanCorrelation,
                             kv.Value.SpecificityScore,
-                            kv.Value.HypergeometricPValue,
+                            kv.Value.MinusLog10PValue,
                             kv.Value.MarkerCoverage
                         };
                     }

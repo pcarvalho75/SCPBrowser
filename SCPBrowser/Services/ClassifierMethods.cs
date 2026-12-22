@@ -40,6 +40,30 @@ namespace SCPBrowser.Services
         };
 
         /// <summary>
+        /// The version of a method's calculation, raised with every change that gives the same cell other numbers. It is
+        /// stored with each pass, so a call made by an earlier one is kept, recognised and named as such
+        /// (<see cref="IsEarlierCalculation"/>), never replaced on its own. Standard 2: the enrichment p-value is summed over
+        /// its tail instead of being lost to rounding, and a class without a correlation is not scored.
+        /// </summary>
+        public static int CalculationVersion(string method) => Normalize(method, null) == Standard ? 2 : 1;
+
+        /// <summary>True for a stored call its method would now compute otherwise.</summary>
+        public static bool IsEarlierCalculation(CellTypePredictionResult result) =>
+            result != null && result.CalculationVersion > 0 && result.CalculationVersion < CalculationVersion(result.ScorerMethod);
+
+        /// <summary>
+        /// What the Explorer's header and the PLP settings file say when any of the calls shown was made by an earlier
+        /// calculation of its method; empty otherwise.
+        /// </summary>
+        public static string EarlierCalculationNote(IEnumerable<CellTypePredictionResult> results)
+        {
+            var earlier = (results ?? Enumerable.Empty<CellTypePredictionResult>()).Where(IsEarlierCalculation).ToList();
+            return earlier.Count == 0 ? "" :
+                $"{earlier.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)} cell type call{(earlier.Count == 1 ? " was" : "s were")} made with an earlier calculation of the " +
+                $"{Normalize(earlier[0].ScorerMethod, "")} method; Reclassify All Cells updates {(earlier.Count == 1 ? "it" : "them")}";
+        }
+
+        /// <summary>
         /// Builds the classifier of a method over a reference. Profile and QScore need at least two classes; with fewer
         /// the Standard classifier is built, which tolerates them (its <see cref="IClassifier.MethodName"/> says so).
         /// A name that is none of the three builds Standard.
@@ -108,13 +132,15 @@ namespace SCPBrowser.Services
         /// margin and the two raw correlations it separates, "decision margin 0.013 (0.912 H1975 against 0.899 R67)",
         /// the classifier's call first and its runner-up second, as stored, whatever label the result is shown with;
         /// "runner-up not available" when the runner-up was not stored (a row saved before the per-class values were).
-        /// For the other methods the text of <see cref="DescribeConfidence(string, double)"/>. A Profile result stored
+        /// For the other methods the text of <see cref="DescribeConfidence(string, double)"/>, marked when the call was made
+        /// with an earlier calculation. A Profile result stored
         /// before the margin had its own field shows its confidence, which then held the margin.
         /// </summary>
         public static string DescribeConfidence(CellTypePredictionResult result)
         {
             if (result == null) return "";
-            if (ConfidenceThresholdApplies(result.ScorerMethod)) return DescribeConfidence(result.ScorerMethod, result.Confidence);
+            if (ConfidenceThresholdApplies(result.ScorerMethod))
+                return DescribeConfidence(result.ScorerMethod, result.Confidence) + (IsEarlierCalculation(result) ? " (earlier calculation)" : "");
 
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             double margin = double.IsNaN(result.DecisionMargin) ? result.Confidence : result.DecisionMargin;

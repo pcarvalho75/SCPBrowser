@@ -467,7 +467,8 @@ namespace SCPBrowser.Services
             {
                 var hvpService = new HighlyVariableProteinsService();
                 return hvpService.FindHighlyVariableProteins(
-                    filtered.ProteinQuantMatrix,
+                    // A protein group identified without a value has no variance to rank.
+                    filtered.ProteinQuantMatrix.Where(row => row.Value.Count > 0).ToDictionary(row => row.Key, row => row.Value),
                     nTopProteins: 2000,
                     loessSpan: 0.3,
                     minDetectionRate: 0.05,
@@ -610,15 +611,12 @@ namespace SCPBrowser.Services
                 FilterRecordPerFile = Kept(source.FilterRecordPerFile),
             };
 
-            // Filter protein quant matrix
-            foreach (var protein in source.ProteinQuantMatrix)
-            {
-                var filteredRawFiles = Kept(protein.Value);
-                if (filteredRawFiles.Count > 0)
-                {
-                    filtered.ProteinQuantMatrix[protein.Key] = filteredRawFiles;
-                }
-            }
+            // The proteins of the runs kept, in the source's order: with a value there, or identified there without one.
+            var rows = source.ProteinQuantMatrix.Select(row => (Protein: row.Key, Values: Kept(row.Value))).ToList();
+            var identified = source.IdentifiedIn(filtered.RawFileNames, rows.Where(row => row.Values.Count == 0).Select(row => row.Protein));
+            foreach (var (protein, values) in rows)
+                if (values.Count > 0 || identified.Contains(protein))
+                    filtered.ProteinQuantMatrix[protein] = values;
 
             // Update totals
             filtered.TotalRawFiles = filtered.RawFileNames.Count;

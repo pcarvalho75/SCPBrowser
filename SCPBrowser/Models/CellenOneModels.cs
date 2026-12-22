@@ -73,8 +73,9 @@ namespace SCPBrowser.Models
         public List<CellDetection> Detections { get; set; } = new();
 
         /// <summary>
-        /// One plain sentence per file of the run that was not read: an image the isolation sheet names outside the run
-        /// folder, or a file that is not a PNG image or is too large. The import shows them to the user.
+        /// One plain sentence per file of the run that was not read (an image the isolation sheet names outside the run
+        /// folder, or a file that is not a PNG image or is too large) and per image check that was not made
+        /// (<see cref="Services.CellImageReport.Problems"/>). The import shows them to the user.
         /// </summary>
         public List<string> Warnings { get; set; } = new();
     }
@@ -135,7 +136,10 @@ namespace SCPBrowser.Models
         /// <summary>Objects the instrument detected in this cell's drop (from geoprops); &gt;1 ⇒ doublet/multiplet risk.</summary>
         public int? NObjects { get; set; }
 
-        /// <summary>Cell-sized blobs found in the brightfield frame by image analysis; &gt;1 ⇒ likely doublet (catches ones the instrument missed).</summary>
+        /// <summary>
+        /// Cell-sized blobs found in the brightfield frame by image analysis; &gt;1 ⇒ likely doublet (catches ones the
+        /// instrument missed). Null: the image was not checked, which is not the same as one cell found.
+        /// </summary>
         public int? BlobCount { get; set; }
 
         /// <summary>

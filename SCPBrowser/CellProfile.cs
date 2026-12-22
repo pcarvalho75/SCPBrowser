@@ -46,8 +46,20 @@ namespace SCPBrowser
     /// </summary>
     public class CellTypeMetadata
     {
+        /// <summary>The <see cref="CellCount"/> of a cell type whose reference does not say how many cells it has.</summary>
+        public const int CellsNotRecorded = 0;
+
         public string CellType { get; set; }
+
+        /// <summary>The cells the profile was made from; <see cref="CellsNotRecorded"/> when the reference does not say.</summary>
         public int CellCount { get; set; }
+
+        /// <summary>The number of cells for a screen: "1,234", or "not recorded".</summary>
+        public string CellCountText => CellCount == CellsNotRecorded ? "not recorded" : CellCount.ToString("N0");
+
+        /// <summary>The number of cells in words: "1,234 cells", or "cells not recorded".</summary>
+        public string CellsText => CellCount == CellsNotRecorded ? "cells not recorded" : $"{CellCount:N0} cells";
+
         public int GenesExpressed { get; set; }
         public string BatchInfo { get; set; }
         public string AgeRange { get; set; }

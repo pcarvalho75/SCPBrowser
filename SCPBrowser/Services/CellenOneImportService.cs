@@ -108,31 +108,10 @@ namespace SCPBrowser.Services
                 }
             });
 
-            // The run's images, read once for both analyses below, each image decoded once between them.
-            CellImageRunInputs? images = null;
-            try
-            {
-                images = await CellImageRunInputs.LoadAsync(_projectDbPath, newRunId, ct);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch { /* non-critical: each analysis below reads the run itself */ }
-
-            // Image-based doublet detection (best-effort; never fails the import).
-            try
-            {
-                await new CellImageAnalysisService(_projectDbPath).AnalyzeRunAsync(newRunId, progress, ct, images);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch { /* non-critical */ }
-
-            // CellProfiler-style phenotype features (best-effort; never fails the import).
-            try
-            {
-                await new CellPhenotypeService(_projectDbPath).AnalyzeRunAsync(newRunId, progress, ct, images);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch { /* non-critical */ }
-
+            // The doublet check and the phenotype features. They never fail the import, which is written; what they could
+            // not do is among the import's warnings, so no cell passes for checked that is not.
+            var images = await CellImageAnalysis.AnalyzeRunAsync(_projectDbPath, newRunId, progress, ct);
+            run.Warnings.AddRange(images.Problems);
             return newRunId;
         }
 

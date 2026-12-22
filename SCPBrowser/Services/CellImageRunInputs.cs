@@ -17,13 +17,14 @@ namespace SCPBrowser.Services
     /// </summary>
     public sealed class CellImageRunInputs
     {
-        /// <summary>A cell with a Trans image: its id, its position in the image and its diameter (when known), and the image.</summary>
-        public sealed record Cell(int CellId, double? ImageX, double? ImageY, double? Diameter, byte[] Png);
+        /// <summary>A cell with a Trans image: its id, its drop number, its position in the image and its diameter (when known), and the image.</summary>
+        public sealed record Cell(int CellId, int DropNo, double? ImageX, double? ImageY, double? Diameter, byte[] Png);
 
         private readonly (byte[] Px, int W, int H)?[] _gray;
 
-        private CellImageRunInputs((byte[] Px, int W, int H) background, int? ejectionBound, int? sedimentationBound, List<Cell> cells)
+        private CellImageRunInputs((byte[] Px, int W, int H) background, int? ejectionBound, int? sedimentationBound, List<Cell> cells, int runCells)
         {
+            RunCells = runCells;
             Background = background;
             EjectionBound = ejectionBound;
             SedimentationBound = sedimentationBound;
@@ -38,10 +39,29 @@ namespace SCPBrowser.Services
         public int? EjectionBound { get; }
         public int? SedimentationBound { get; }
 
+        /// <summary>The run's cells that have a Trans image.</summary>
         public IReadOnlyList<Cell> Cells { get; }
+
+        /// <summary>All cells of the run, with an image or without.</summary>
+        public int RunCells { get; }
 
         /// <summary>The Trans image of <see cref="Cells"/>[<paramref name="index"/>] in gray, decoded on first use. An image that cannot be decoded throws, each time.</summary>
         public (byte[] Px, int W, int H) Gray(int index) => _gray[index] ??= ToGray(Cells[index].Png);
+
+        /// <summary><see cref="Gray"/>, or false for an image that cannot be decoded (cut short, damaged).</summary>
+        public bool TryGray(int index, out (byte[] Px, int W, int H) image)
+        {
+            try
+            {
+                image = Gray(index);
+                return true;
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+            {
+                image = default;
+                return false;
+            }
+        }
 
         /// <summary>
         /// Reads the inputs of run <paramref name="cellenOneRunId"/> from the project, decoding its background; null when the
@@ -104,23 +124,25 @@ namespace SCPBrowser.Services
                 var background = ToGray(backgroundPng);
 
                 var cells = new List<Cell>();
+                int runCells = await ExecuteScalarAsync<int>("SELECT COUNT(*) FROM isolated_cells WHERE cellenone_run_id = @r",
+                    cmd => cmd.Parameters.AddWithValue("@r", runId));
                 await WithConnectionAsync(async conn =>
                 {
                     using var cmd = conn.CreateCommand();
-                    cmd.CommandText = @"SELECT ic.cell_id, ic.image_x, ic.image_y, ic.diameter, ci.image_blob
+                    cmd.CommandText = @"SELECT ic.cell_id, ic.image_x, ic.image_y, ic.diameter, ci.image_blob, ic.drop_no
                                         FROM isolated_cells ic
                                         JOIN cell_images ci ON ci.cell_id = ic.cell_id AND ci.channel = 'Trans'
                                         WHERE ic.cellenone_run_id = @r AND ci.image_blob IS NOT NULL";
                     cmd.Parameters.AddWithValue("@r", runId);
                     using var reader = await cmd.ExecuteReaderAsync(ct);
                     while (await reader.ReadAsync(ct))
-                        cells.Add(new Cell(reader.GetInt32(0),
+                        cells.Add(new Cell(reader.GetInt32(0), reader.GetInt32(5),
                                            reader.IsDBNull(1) ? null : reader.GetDouble(1),
                                            reader.IsDBNull(2) ? null : reader.GetDouble(2),
                                            reader.IsDBNull(3) ? null : reader.GetDouble(3),
                                            (byte[])reader[4]));
                 });
-                return new CellImageRunInputs(background, ejectionBound, sedimentationBound, cells);
+                return new CellImageRunInputs(background, ejectionBound, sedimentationBound, cells, runCells);
             }
         }
     }

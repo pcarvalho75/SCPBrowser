@@ -29,32 +29,26 @@ namespace SCPBrowser.Services
             "N.Sequences", "N.Proteotypic.Sequences",
         };
 
-        public static ProteomicsData Parse(string filePath) => Parse(filePath, null);
+        /// <summary>Whether a column with this header describes the rows and is no sample (<see cref="AnnotationHeaders"/>).</summary>
+        internal static bool IsAnnotation(string? header) => AnnotationHeaders.Contains(header?.Trim() ?? "");
 
         /// <summary>
-        /// As <see cref="Parse(string, ICollection{string})"/>; with <paramref name="sumRepeatedRows"/> false a sample's value
-        /// of a gene with more than one row is the last row's, the reading of files imported before the rows were added
-        /// (their stored quantities hold that value). The genes concerned are still named in <paramref name="mergedGenes"/>.
+        /// Reads the matrix by <paramref name="reading"/>, the current rules when null: a file of the project is read as its
+        /// import recorded (<see cref="GeneMatrixReading.FromRecord"/>), so that every view and the stored quantities agree.
+        /// The rows of a gene that has more than one are combined: a sample with a value in more than one of them gets the
+        /// sum of those values, in the matrix and in the sample's summed intensity alike, and the gene counts once among the
+        /// sample's detected genes (by the first reading, the last row's value). What the user has to know about the reading
+        /// is added to <paramref name="notes"/>.
         /// </summary>
-        public static ProteomicsData Parse(string filePath, ICollection<string>? mergedGenes, bool sumRepeatedRows)
-            => ParseCore(filePath, mergedGenes, sumRepeatedRows);
-
-        /// <summary>
-        /// As <see cref="Parse(string)"/>, and the genes that have more than one row with values in the matrix are added to
-        /// <paramref name="mergedGenes"/>, once each, in the order they first repeat. The rows of such a gene are
-        /// combined: a sample with a value in more than one of them gets the sum of those values, in the matrix and in
-        /// the sample's summed intensity alike, and the gene counts once among the sample's detected genes.
-        /// </summary>
-        public static ProteomicsData Parse(string filePath, ICollection<string>? mergedGenes)
-            => ParseCore(filePath, mergedGenes, sumRepeatedRows: true);
-
-        private static ProteomicsData ParseCore(string filePath, ICollection<string>? mergedGenes, bool sumRepeatedRows)
+        public static ProteomicsData Parse(string filePath, GeneMatrixNotes? notes = null, GeneMatrixReading? reading = null)
         {
-            var m = XlsxGeneMatrixReader.Read(filePath);
+            reading ??= GeneMatrixReading.Current;
+            bool sumRepeatedRows = reading.SumsRepeatedRows;
+            var m = XlsxGeneMatrixReader.Read(filePath, reading);
             int n = m.SampleHeaders.Count;
 
             // Annotation columns are left out before anything counts them as samples.
-            var isAnnotation = m.SampleHeaders.Select(h => AnnotationHeaders.Contains(h?.Trim() ?? "")).ToArray();
+            var isAnnotation = m.SampleHeaders.Select(IsAnnotation).ToArray();
 
             // Derive a canonical run name + biological condition (cell type) per sample column, guaranteeing unique runs.
             var runNames = new string[n];
@@ -127,9 +121,12 @@ namespace SCPBrowser.Services
                 {
                     data.ProteinToGeneMap[gene] = gene; // identity map keeps classification / converters happy
                     if (!genesWithRows.Add(gene) && genesMerged.Add(gene))
-                        mergedGenes?.Add(gene);
+                        notes?.RepeatedGenes.Add(gene);
                 }
             }
+
+            foreach (var (sample, cells) in m.Unread.OrderBy(cell => cell.Key))
+                notes?.Unread.Add(new UnreadCells(runNames[sample], cells.Count, cells.Gene, cells.Text));
 
             // Drop sample columns with zero detected genes — either leading annotation columns of a pg-style matrix
             // (their cells are text, not intensities) or genuinely empty samples; neither is a real run.

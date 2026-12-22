@@ -25,7 +25,7 @@ namespace SCPBrowser
     {
         public string Label { get; set; }
         public int Count { get; set; }
-        public string CountText => $"{Count} runs";
+        public string CountText => $"{Count} {Services.CountText.Noun(Count, "run")}";
         public double BarWidth { get; set; }
     }
 
@@ -422,8 +422,7 @@ namespace SCPBrowser
             MergeCellTypesPanel.Children.Clear();
             MergeCellTypesExpander.Visibility = Visibility.Collapsed;
             UpdateProteinValuesText(null);
-            if (DescriptionTextBox.Text == _autoDescription)
-                DescriptionTextBox.Text = _autoDescription = "SCPBrowser Export";
+            DescriptionTextBox.Text = _autoDescription = "SCPBrowser Export";   // one typed for this project describes no other
         }
 
         public Models.ViewState DescribeState()
@@ -891,7 +890,7 @@ namespace SCPBrowser
         {
             try
             {
-                AppShell.Open("http://patternlabforproteomics.org");
+                AppShell.Open("https://patternlabforproteomics.org");
             }
             catch { }
         }
@@ -1023,7 +1022,7 @@ namespace SCPBrowser
                 ? $"their own plate (a plate with fewer than {s.MinBlanksPerScope.ToString(inv)} selected blanks uses all of them)"
                 : "the whole project"));
             foreach (var scope in plan.Scopes)
-                sb.AppendLine($"    {scope.Name}: {scope.SelectedBlanks.Count.ToString(inv)} blank(s), " +
+                sb.AppendLine($"    {scope.Name}: {scope.SelectedBlanks.Count.ToString(inv)} {Services.CountText.Noun(scope.SelectedBlanks.Count, "blank")}, " +
                               $"{scope.BlankProteins.Count.ToString(inv)} proteins in them, {scope.FrequentProteins.Count.ToString(inv)} frequent");
             if (plan.PlatesUsingProjectBlanks.Count > 0)
                 sb.AppendLine("    using all selected blanks: " + string.Join(", ", plan.PlatesUsingProjectBlanks));
@@ -1256,7 +1255,7 @@ namespace SCPBrowser
                     ? dimRed.MinDetectionRate.ToString("P0", inv) + " of cells" : "none"));
                 sb.AppendLine(ReportLine("Depth regression", dimRed.RegressDepth.ToString()));
                 sb.AppendLine(ReportLine("kNN smoothing", dimRed.SmoothingNeighbors > 0
-                    ? $"k = {dimRed.SmoothingNeighbors.ToString(inv)}, {dimRed.SmoothingSteps.ToString(inv)} step(s)" : "none"));
+                    ? $"k = {dimRed.SmoothingNeighbors.ToString(inv)}, {dimRed.SmoothingSteps.ToString(inv)} {Services.CountText.Noun(dimRed.SmoothingSteps, "step")}" : "none"));
                 sb.AppendLine(ReportLine("UMAP engine", dimRed.UmapEngine == Models.UmapEngineKind.Uwot
                     ? $"uwot (min_dist {dimRed.UmapMinDist.ToString("0.###", inv)}, spread {dimRed.UmapSpread.ToString("0.###", inv)})"
                     : "legacy managed UMAP"));
@@ -1357,7 +1356,7 @@ namespace SCPBrowser
             foreach (var cls in summary.ClassBreakdown.OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase))
             {
                 var labels = summary.ClassLabels[cls.Key];
-                sb.AppendLine($"    [{cls.Key}]    {cls.Value.ToString(inv)} run(s)    primary: {labels.Primary}    secondary: {labels.Secondary}");
+                sb.AppendLine($"    [{cls.Key}]    {cls.Value.ToString(inv)} {Services.CountText.Noun(cls.Value, "run")}    primary: {labels.Primary}    secondary: {labels.Secondary}");
             }
 
             // --- Run list ---

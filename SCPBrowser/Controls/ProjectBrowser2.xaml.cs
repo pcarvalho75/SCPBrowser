@@ -541,30 +541,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Gets the current key markers (for use by cell type predictor)
-        /// </summary>
-        public System.Collections.Generic.Dictionary<string, System.Collections.Generic.HashSet<string>> GetKeyMarkers()
-        {
-            return OmicBrowser.GetKeyMarkers();
-        }
-
-        /// <summary>
-        /// Gets the excluded cell types (not considered in classification)
-        /// </summary>
-        public System.Collections.Generic.HashSet<string> GetExcludedCellTypes()
-        {
-            return OmicBrowser.GetExcludedCellTypes();
-        }
-
-        /// <summary>
-        /// Gets the current prior weights (for use by cell type predictor)
-        /// </summary>
-        public System.Collections.Generic.Dictionary<string, double> GetPriorWeights()
-        {
-            return OmicBrowser.GetPriorWeights();
-        }
-
-        /// <summary>
         /// Close button handler - hides the control and triggers reclassification
         /// only if the user actually changed something inside OmicBrowser.
         /// </summary>
@@ -597,11 +573,9 @@ namespace SCPBrowser
 
             // User changed key markers, prior weights, or excluded cell types.
             // Trigger reclassification so the analysis tabs reflect those edits.
-            var priorWeights = OmicBrowser.GetPriorWeights();
             ReclassifyRequested?.Invoke(this, new ReclassifyRequestedEventArgs
             {
                 ApplyKeyMarkers = true,
-                PriorWeights = priorWeights,
                 // Carry the browser's current selector value. The event args default to "Quantitative" and
                 // MainWindow persists whatever arrives, so leaving this unset would silently switch a project
                 // the user had deliberately set to "Standard" onto the other classifier on a plain close.

@@ -60,16 +60,16 @@
 
             <StackPanel>
                 <Button x:Name="SelectAllVisibleButton"
-                        Content="☣ Select All Visible"
+                        Content="☣ Mark all shown"
                         Click="SelectAllVisibleButton_Click"
                         Padding="10,5"
                         Margin="0,0,5,0"
-                        ToolTip="Mark all currently visible proteins as contaminants"/>
+                        ToolTip="Mark every protein the table shows, with its search applied, as a contaminant. Apply Contaminants puts the marks in use."/>
                 <Button x:Name="DeselectAllVisibleButton"
-                        Content="☣ Deselect All Visible"
+                        Content="☣ Unmark all shown"
                         Click="DeselectAllVisibleButton_Click"
                         Padding="10,5"
-                        ToolTip="Unmark all currently visible proteins as contaminants"/>
+                        ToolTip="Take the contaminant mark off every protein the table shows, with its search applied. Apply Contaminants puts the change in use."/>
             </StackPanel>
 
             <Button x:Name="ExportButton"

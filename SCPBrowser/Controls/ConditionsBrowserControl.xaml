@@ -69,7 +69,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                            FontSize="15"
                            FontWeight="SemiBold"
                            Margin="0,0,0,4"/>
-                <TextBlock Text="Select a condition on the left to inspect what would be deleted by a cascade purge."
+                <TextBlock Text="Select a condition on the left to see its runs and what deleting it would remove."
                            FontSize="11"
                            Foreground="#64748b"/>
             </StackPanel>
@@ -95,6 +95,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                FontWeight="SemiBold"
                                Margin="5,5,5,10"/>
                     <ListBox x:Name="ConditionsListBox"
+                             HorizontalContentAlignment="Stretch"
                              SelectionChanged="ConditionsListBox_SelectionChanged"
                              BorderThickness="0"
                              Background="Transparent"
@@ -134,7 +135,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                                    FontSize="11"
                                                    Foreground="#64748b"
                                                    Margin="0,2,0,0">
-                                            <Run Text="{Binding RawFileCount, StringFormat='{}{0} raw files'}"/>
+                                            <Run Text="{Binding RawFilesText, Mode=OneTime}"/>
                                         </TextBlock>
                                     </Grid>
                                 </Border>
@@ -180,7 +181,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                           Checked="NegativeControlCheckBox_Changed"
                                           Unchecked="NegativeControlCheckBox_Changed"/>
                                 <TextBlock x:Name="ConditionHeaderText"
-                                           Text="Select a condition to view its impact"
+                                           Text="Select a condition"
                                            FontSize="14"
                                            FontWeight="SemiBold"
                                            TextTrimming="CharacterEllipsis"
@@ -257,7 +258,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                         <!-- The selected condition's blast radius, and the project's negative controls -->
                         <TabControl x:Name="DetailTabs" Grid.Row="2" Visibility="Collapsed" Padding="8"
                                     SelectionChanged="DetailTabs_SelectionChanged">
-                        <TabItem x:Name="BlastRadiusTab" Header="Blast Radius">
+                        <TabItem x:Name="BlastRadiusTab" Header="What Deleting Removes">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="StatsPanel" Visibility="Collapsed">
 

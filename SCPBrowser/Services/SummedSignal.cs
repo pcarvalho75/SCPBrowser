@@ -14,9 +14,6 @@ namespace SCPBrowser.Services
         /// <summary>Its name for a gene matrix, which has no precursors.</summary>
         public const string GeneMatrixName = "Total Intensity";
 
-        /// <summary>Its name where a table or a list has room for two words.</summary>
-        public const string ShortName = "Summed Quantity";
-
         /// <summary>What it is and what it is not, for a tooltip.</summary>
         public const string Explanation =
             "The quantities of the run's identified precursors added together (for a gene matrix, the sample's values). "
@@ -24,8 +21,5 @@ namespace SCPBrowser.Services
 
         /// <summary>Its name for this kind of data.</summary>
         public static string Name(bool isGeneMatrix) => isGeneMatrix ? GeneMatrixName : PrecursorName;
-
-        /// <summary>Its name for this kind of data, as the header of a column.</summary>
-        public static string ColumnName(bool isGeneMatrix) => isGeneMatrix ? GeneMatrixName : ShortName;
     }
 }

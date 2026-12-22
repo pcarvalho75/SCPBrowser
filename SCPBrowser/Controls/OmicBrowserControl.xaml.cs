@@ -78,7 +78,6 @@ namespace SCPBrowser
         /// <summary>
         /// Gets the set of excluded cell types
         /// </summary>
-        public HashSet<string> GetExcludedCellTypes() => new HashSet<string>(_excludedCellTypes);
 
         /// <summary>Whether the key markers adjust the scores of the next classification.</summary>
         public bool ApplyKeyMarkers => _applyKeyMarkers;
@@ -403,6 +402,7 @@ namespace SCPBrowser
             _priorWeightBox = null;
             _priorWeightNote = null;
             _keyMarkersInfo = null;
+            _markersCountText = null;
             _methodSelector = null;
             CellTypeDetailsPanel.Children.Clear();
             CellTypeDetailsPanel.Children.Add(new TextBlock
@@ -530,6 +530,33 @@ namespace SCPBrowser
         private TextBlock _priorWeightNote;
         private TextBlock _keyMarkersInfo;
 
+        private TextBlock _markersCountText;
+
+        /// <summary>The box under a hint shown while it is empty. The hint is no text of the box, so no reader of it has to tell the two apart.</summary>
+        private static Grid WithHint(TextBox box, string hint)
+        {
+            var text = new TextBlock
+            {
+                Text = hint,
+                FontSize = box.FontSize,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)), // slate-500
+                Margin = new Thickness(box.Padding.Left + box.BorderThickness.Left + 2, box.Padding.Top + box.BorderThickness.Top, 4, 0),
+                VerticalAlignment = box.VerticalAlignment == VerticalAlignment.Center ? VerticalAlignment.Center : VerticalAlignment.Top,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsHitTestVisible = false
+            };
+            if (text.VerticalAlignment == VerticalAlignment.Center)
+                text.Margin = new Thickness(text.Margin.Left, 0, 4, 0);
+            text.SetBinding(TextBlock.FontFamilyProperty, new System.Windows.Data.Binding(nameof(box.FontFamily)) { Source = box });
+            void ShowWhenEmpty() => text.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            box.TextChanged += (_, _) => ShowWhenEmpty();
+            ShowWhenEmpty();
+            var both = new Grid();
+            both.Children.Add(box);
+            both.Children.Add(text);
+            return both;
+        }
+
         /// <summary>Says beside the prior weight and the key markers what the chosen method does with them.</summary>
         private void DescribeUseByMethod()
         {
@@ -598,18 +625,14 @@ namespace SCPBrowser
             mainStack.Children.Add(headerStack);
 
             // Selected markers count
-            var selectedMarkers = CurrentMarkers();
-            var countText = new TextBlock
+            _markersCountText = new TextBlock
             {
-                Text = selectedMarkers.Count == 0 
-                    ? "No markers selected - click genes below to add"
-                    : $"{selectedMarkers.Count} marker(s) selected",
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)),
-                Margin = new Thickness(0, 0, 0, 10),
-                FontStyle = selectedMarkers.Count == 0 ? FontStyles.Italic : FontStyles.Normal
+                Margin = new Thickness(0, 0, 0, 10)
             };
-            mainStack.Children.Add(countText);
+            RefreshMarkersCountText();
+            mainStack.Children.Add(_markersCountText);
 
             // Each key marker held against the loaded reference: its level and detection per class, flagged when the
             // reference does not place it highest in this type or does not hold it.
@@ -652,29 +675,9 @@ namespace SCPBrowser
             };
             _searchBox.TextChanged += SearchBox_TextChanged;
             
-            // Placeholder text behavior
-            var placeholderText = "Search genes (e.g., GFAP, MAP2, IBA1...)";
-            _searchBox.Text = placeholderText;
-            _searchBox.Foreground = Brushes.Gray;
-            _searchBox.GotFocus += (s, e) =>
-            {
-                if (_searchBox.Text == placeholderText)
-                {
-                    _searchBox.Text = "";
-                    _searchBox.Foreground = Brushes.Black;
-                }
-            };
-            _searchBox.LostFocus += (s, e) =>
-            {
-                if (string.IsNullOrWhiteSpace(_searchBox.Text))
-                {
-                    _searchBox.Text = placeholderText;
-                    _searchBox.Foreground = Brushes.Gray;
-                }
-            };
-
-            Grid.SetColumn(_searchBox, 1);
-            searchGrid.Children.Add(_searchBox);
+            var searchField = WithHint(_searchBox, "Search genes (e.g., GFAP, MAP2, IBA1...)");
+            Grid.SetColumn(searchField, 1);
+            searchGrid.Children.Add(searchField);
 
             searchBorder.Child = searchGrid;
             mainStack.Children.Add(searchBorder);
@@ -871,28 +874,7 @@ namespace SCPBrowser
                 Padding = new Thickness(5)
             };
 
-            // Placeholder behavior
-            var pastePlaceholder = "Paste genes here: GFAP, S100B, AQP4, ALDH1L1, SLC1A3";
-            _pasteTextBox.Text = pastePlaceholder;
-            _pasteTextBox.Foreground = Brushes.Gray;
-            _pasteTextBox.GotFocus += (s, e) =>
-            {
-                if (_pasteTextBox.Text == pastePlaceholder)
-                {
-                    _pasteTextBox.Text = "";
-                    _pasteTextBox.Foreground = Brushes.Black;
-                }
-            };
-            _pasteTextBox.LostFocus += (s, e) =>
-            {
-                if (string.IsNullOrWhiteSpace(_pasteTextBox.Text))
-                {
-                    _pasteTextBox.Text = pastePlaceholder;
-                    _pasteTextBox.Foreground = Brushes.Gray;
-                }
-            };
-
-            expanderStack.Children.Add(_pasteTextBox);
+            expanderStack.Children.Add(WithHint(_pasteTextBox, "Paste genes here: GFAP, S100B, AQP4, ALDH1L1, SLC1A3"));
 
             // Button row
             var buttonRow = new StackPanel
@@ -932,13 +914,13 @@ namespace SCPBrowser
             };
             var clearButtonText = new TextBlock
             {
-                Text = "Clear All Markers",
+                Text = "Clear the markers of this cell type",
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)),
                 TextDecorations = TextDecorations.Underline
             };
             clearButton.Child = clearButtonText;
-            clearButton.MouseLeftButtonUp += ClearAllMarkers_Click;
+            clearButton.MouseLeftButtonUp += ClearMarkersOfType_Click;
 
             buttonRow.Children.Add(clearButton);
             expanderStack.Children.Add(buttonRow);
@@ -980,10 +962,8 @@ namespace SCPBrowser
 
         private void PasteAddButton_Click(object sender, MouseButtonEventArgs e)
         {
-            var placeholder = "Paste genes here: GFAP, S100B, AQP4, ALDH1L1, SLC1A3";
             var text = _pasteTextBox.Text;
-            
-            if (string.IsNullOrWhiteSpace(text) || text == placeholder)
+            if (string.IsNullOrWhiteSpace(text))
             {
                 _pasteResultText.Text = "Please paste a list of genes first.";
                 _pasteResultText.Foreground = new SolidColorBrush(Color.FromRgb(220, 38, 38)); // red
@@ -1050,10 +1030,7 @@ namespace SCPBrowser
             _pasteResultText.Visibility = Visibility.Visible;
 
             // Refresh the markers list
-            var searchText = _searchBox?.Text ?? "";
-            if (searchText == "Search genes (e.g., GFAP, MAP2, IBA1...)")
-                searchText = "";
-            PopulateMarkersList(searchText);
+            PopulateMarkersList(_searchBox.Text);
 
             // Update count text and fire event
             RefreshMarkersCountText();
@@ -1065,31 +1042,35 @@ namespace SCPBrowser
             }
 
             // Clear the textbox
-            _pasteTextBox.Text = placeholder;
-            _pasteTextBox.Foreground = Brushes.Gray;
+            _pasteTextBox.Text = "";
         }
 
-        private void ClearAllMarkers_Click(object sender, MouseButtonEventArgs e)
+        private void ClearMarkersOfType_Click(object sender, MouseButtonEventArgs e)
         {
-            if (_currentCellType != null && _keyMarkers.TryGetValue(_currentCellType, out var markers))
-            {
-                int count = markers.Count;
-                markers.Clear();
+            int count = CurrentMarkers().Count;
+            if (count == 0)
+                SayUnderPaste($"{_currentCellType} has no key markers.");
+            else if (MessageBox.Show($"Clear the {CountText.Of(count, "key marker")} of {_currentCellType}?\n\nThe markers of the other cell types stay.",
+                         "Clear Key Markers", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                ClearMarkersOfType();
+        }
 
-                _pasteResultText.Text = $"Cleared {count} marker(s).";
-                _pasteResultText.Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)); // slate
-                _pasteResultText.Visibility = Visibility.Visible;
+        /// <summary>Clears the key markers of the cell type shown; those of the other types stay.</summary>
+        private void ClearMarkersOfType()
+        {
+            var markers = CurrentMarkers();
+            SayUnderPaste($"Cleared {CountText.Of(markers.Count, "marker")} of {_currentCellType}.");
+            markers.Clear();
+            PopulateMarkersList(_searchBox.Text);
+            RefreshMarkersCountText();
+            OnKeyMarkersChanged(new HashSet<string>());
+        }
 
-                // Refresh UI
-                var searchText = _searchBox?.Text ?? "";
-                if (searchText == "Search genes (e.g., GFAP, MAP2, IBA1...)")
-                    searchText = "";
-                PopulateMarkersList(searchText);
-                RefreshMarkersCountText();
-
-                // Fire event
-                OnKeyMarkersChanged(new HashSet<string>());
-            }
+        private void SayUnderPaste(string text)
+        {
+            _pasteResultText.Text = text;
+            _pasteResultText.Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)); // slate
+            _pasteResultText.Visibility = Visibility.Visible;
         }
 
         private void ApplyKeyMarkers_Changed(object sender, RoutedEventArgs e)
@@ -1114,7 +1095,7 @@ namespace SCPBrowser
 
             if (applyMarkers)
             {
-                _reclassifyStatusText.Text = $"Reclassifying with {totalMarkers} key marker(s)...";
+                _reclassifyStatusText.Text = $"Reclassifying with {CountText.Of(totalMarkers, "key marker")}...";
             }
             else
             {
@@ -1127,7 +1108,6 @@ namespace SCPBrowser
             ReclassifyRequested?.Invoke(this, new ReclassifyRequestedEventArgs
             {
                 ApplyKeyMarkers = applyMarkers,
-                PriorWeights = GetPriorWeights(),
                 ClassificationMethod = SelectedClassificationMethod
             });
         }
@@ -1236,31 +1216,14 @@ namespace SCPBrowser
 
         private void RefreshMarkersCountText()
         {
-            // Find and update the count text in the panel
-            foreach (var child in CellTypeDetailsPanel.Children)
-            {
-                if (child is Border b && b.Background is LinearGradientBrush)
-                {
-                    if (b.Child is StackPanel sp && sp.Children.Count > 1 && sp.Children[1] is TextBlock countText)
-                    {
-                        var selectedMarkers = CurrentMarkers();
-                        countText.Text = selectedMarkers.Count == 0
-                            ? "No markers selected - click genes below to add"
-                            : $"{selectedMarkers.Count} marker(s) selected";
-                        countText.FontStyle = selectedMarkers.Count == 0 ? FontStyles.Italic : FontStyles.Normal;
-                    }
-                    break;
-                }
-            }
+            int count = CurrentMarkers().Count;
+            _markersCountText.Text = count == 0 ? "No markers selected - click genes below to add" : $"{CountText.Of(count, "marker")} selected";
+            _markersCountText.FontStyle = count == 0 ? FontStyles.Italic : FontStyles.Normal;
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            var searchText = _searchBox.Text;
-            if (searchText == "Search genes (e.g., GFAP, MAP2, IBA1...)")
-                searchText = "";
-            
-            PopulateMarkersList(searchText);
+            PopulateMarkersList(_searchBox.Text);
         }
 
         private void PopulateMarkersList(string searchFilter)
@@ -1443,32 +1406,8 @@ namespace SCPBrowser
                 else
                     selectedMarkers.Add(geneName);
 
-                // Refresh the list
-                var searchText = _searchBox?.Text ?? "";
-                if (searchText == "Search genes (e.g., GFAP, MAP2, IBA1...)")
-                    searchText = "";
-                PopulateMarkersList(searchText);
-
-                // Refresh the details panel to update the count
-                if (_transcriptomicData.CellTypeMetadata.TryGetValue(_currentCellType, out var metadata))
-                {
-                    // Find and update the count text
-                    foreach (var child in CellTypeDetailsPanel.Children)
-                    {
-                        if (child is Border b && b.Background is LinearGradientBrush)
-                        {
-                            // Found the markers section, update count text
-                            if (b.Child is StackPanel sp && sp.Children.Count > 1 && sp.Children[1] is TextBlock countText)
-                            {
-                                countText.Text = selectedMarkers.Count == 0
-                                    ? "No markers selected - click genes below to add"
-                                    : $"{selectedMarkers.Count} marker(s) selected";
-                                countText.FontStyle = selectedMarkers.Count == 0 ? FontStyles.Italic : FontStyles.Normal;
-                            }
-                            break;
-                        }
-                    }
-                }
+                PopulateMarkersList(_searchBox.Text);
+                RefreshMarkersCountText();
 
                 // Raise event to notify listeners
                 OnKeyMarkersChanged(new HashSet<string>(selectedMarkers, GeneNameUtility.Comparer));
@@ -1583,7 +1522,6 @@ namespace SCPBrowser
     public class ReclassifyRequestedEventArgs : EventArgs
     {
         public bool ApplyKeyMarkers { get; set; }
-        public Dictionary<string, double> PriorWeights { get; set; }
         /// <summary>
         /// Selected classifier method to persist and apply ("Profile", "Quantitative" or "Standard"); null keeps the
         /// project's own method (ProjectClassificationMethod).

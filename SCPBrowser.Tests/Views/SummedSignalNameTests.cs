@@ -24,11 +24,11 @@ public class SummedSignalNameTests
 
         Assert.Empty(texts.Where(text => TotalIonCurrent.IsMatch(text)));
         Assert.Contains(texts, text => text.Contains(SummedSignal.PrecursorName));
-        Assert.Contains(SummedSignal.ShortName, texts);
+        Assert.Contains(SummedSignal.PrecursorName, texts);
     }
 
     [Theory]
-    [InlineData(false, "Summed Quantity", "Summed Precursor Quantity: ")]
+    [InlineData(false, "Summed Precursor Quantity", "Summed Precursor Quantity: ")]
     [InlineData(true, "Total Intensity", "Total Intensity: ")]
     public async Task ThePlateTabNamesItForTheKindOfDataLoaded(bool geneMatrix, string header, string label)
     {

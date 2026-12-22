@@ -164,6 +164,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                FontWeight="SemiBold"
                                Margin="5,5,5,10"/>
                     <ListBox x:Name="PlateListBox"
+                             HorizontalContentAlignment="Stretch"
                              SelectionChanged="PlateListBox_SelectionChanged"
                              BorderThickness="0"
                              Background="Transparent"
@@ -197,7 +198,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                                    FontSize="10"
                                                    Foreground="#94a3b8"
                                                    Margin="0,2,0,0">
-                                            <Run Text="{Binding FileCount, StringFormat='{}{0} raw files'}"
+                                            <Run Text="{Binding FileCountText, Mode=OneWay}"
                                                  ToolTip="Every run imported into this plate, from any report (counted from the raw files, not the report files)"/>
                                         </TextBlock>
                                     </Grid>
@@ -354,7 +355,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                 <!-- Raw File ID -->
                                 <DataGridTextColumn Header="ID" 
                                                     Binding="{Binding RawFileId}" 
-                                                    Width="60">
+                                                    Width="60" MinWidth="50">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Padding" Value="8"/>
@@ -369,7 +370,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                 <DataGridTextColumn Header="Raw File Name" 
                                                     Binding="{Binding RawFileName}" 
                                                     Width="*"
-                                                    MinWidth="250">
+                                                    MinWidth="150">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Padding" Value="8"/>
@@ -382,7 +383,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                 <!-- Biological Condition -->
                                 <DataGridTextColumn Header="Biological Condition" 
                                                     Binding="{Binding BiologicalCondition}" 
-                                                    Width="180">
+                                                    Width="180" MinWidth="160">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Padding" Value="8"/>
@@ -396,7 +397,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                 <!-- Protein Count -->
                                 <DataGridTextColumn Header="Proteins" 
                                                     Binding="{Binding ProteinCount, StringFormat=N0}" 
-                                                    Width="100">
+                                                    Width="100" MinWidth="85">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Padding" Value="8"/>
@@ -409,7 +410,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                 <!-- Peptide Count -->
                                 <DataGridTextColumn Header="Peptides" 
                                                     Binding="{Binding PeptideCount, StringFormat=N0}" 
-                                                    Width="100">
+                                                    Width="100" MinWidth="85">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Padding" Value="8"/>
@@ -421,9 +422,9 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
 
                                 <!-- The run's summed signal; its header is named for the kind of data (SummedSignal) -->
                                 <DataGridTextColumn x:Name="SignalColumn"
-                                                    Header="{x:Static services:SummedSignal.ShortName}"
+                                                    Header="{x:Static services:SummedSignal.PrecursorName}"
                                                     Binding="{Binding TotalIonCurrent, StringFormat=N0}" 
-                                                    Width="150">
+                                                    Width="200" MinWidth="195">
                                     <DataGridTextColumn.HeaderStyle>
                                         <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource PlateRunsHeader}">
                                             <Setter Property="ToolTip" Value="{x:Static services:SummedSignal.Explanation}"/>

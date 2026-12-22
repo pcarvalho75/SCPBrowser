@@ -87,6 +87,7 @@ namespace SCPBrowser
         {
             public string Name { get; set; } = string.Empty;
             public int RawFileCount { get; set; }
+            public string RawFilesText => CountText.Of(RawFileCount, "raw file");
             public bool IsNegativeControl { get; set; }
         }
 
@@ -237,34 +238,6 @@ namespace SCPBrowser
             ResetDetailsPane();
         }
 
-        /// <summary>
-        /// Forgets the open project: its conditions, runs, negative controls and their edits, plot and tables, so nothing
-        /// of it is shown under the next one.
-        /// </summary>
-        public void ResetForProjectSwitch()
-        {
-            _numberDebounce.Stop();
-            _statsRequest++;   // numbers still being read are the project's that goes
-            _databasePath = string.Empty;
-            _parquetService = null;
-            _savedSettings = new NegativeControlSettings();
-            _draft = new NegativeControlSettings();
-            _allRawFiles = new List<RawFileInfo>();
-            _plates = new List<PlateInfo>();
-            _excludedRuns = new HashSet<string>(StringComparer.Ordinal);
-            _blankProteins = new List<BlankProteinView>();
-            InvalidateOverlap();
-            BuildOverlapChart(null, null);
-            NcSuggestText.Visibility = Visibility.Collapsed;
-            BlankProteinFilterBox.Text = string.Empty;
-            BlankProteinsGrid.ItemsSource = null;
-            BlankProteinsSummaryText.Text = string.Empty;
-            ConditionsListBox.ItemsSource = null;
-            RefreshNegativeControls(rebuildPlot: false);
-            IdentificationsPlot.SetData(_allRawFiles, _plates, null, new HashSet<string>());
-            ResetDetailsPane();
-        }
-
         /// <summary>True when the negative controls were changed here and not applied.</summary>
         public bool HasPendingNegativeControlChanges => !_draft.SameAs(_savedSettings);
 
@@ -384,7 +357,7 @@ namespace SCPBrowser
 
                 ConditionHeaderText.Text = $"Condition: {condition}";
                 ConditionSubText.Text =
-                    $"Removing this condition will purge {stats.RawFileCount:N0} raw file(s) and all dependent rows.";
+                    $"Deleting this condition removes its {CountText.Of(stats.RawFileCount, "raw file")} and everything stored for {(stats.RawFileCount == 1 ? "it" : "them")}.";
                 ConditionSubText.Visibility = Visibility.Visible;
 
                 _syncingNegativeControls = true;
@@ -466,10 +439,38 @@ namespace SCPBrowser
             return required;
         }
 
+        /// <summary>
+        /// Forgets the open project: its conditions, runs, negative controls and their edits, plot and tables, so nothing
+        /// of it is shown under the next one.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            _numberDebounce.Stop();
+            _statsRequest++;   // numbers still being read are the project's that goes
+            _databasePath = string.Empty;
+            _parquetService = null;
+            _savedSettings = new NegativeControlSettings();
+            _draft = new NegativeControlSettings();
+            _allRawFiles = new List<RawFileInfo>();
+            _plates = new List<PlateInfo>();
+            _excludedRuns = new HashSet<string>(StringComparer.Ordinal);
+            _blankProteins = new List<BlankProteinView>();
+            InvalidateOverlap();
+            BuildOverlapChart(null, null);
+            NcSuggestText.Visibility = Visibility.Collapsed;
+            BlankProteinFilterBox.Text = string.Empty;
+            BlankProteinsGrid.ItemsSource = null;
+            BlankProteinsSummaryText.Text = string.Empty;
+            ConditionsListBox.ItemsSource = null;
+            RefreshNegativeControls(rebuildPlot: false);
+            IdentificationsPlot.SetData(_allRawFiles, _plates, null, new HashSet<string>());
+            ResetDetailsPane();
+        }
+
         private void ResetDetailsPane()
         {
             IdentificationsPlot.HighlightedKey = null;
-            ConditionHeaderText.Text = "Select a condition to view its impact";
+            ConditionHeaderText.Text = "Select a condition";
             ConditionSubText.Text = string.Empty;
             ConditionSubText.Visibility = Visibility.Collapsed;
             NegativeControlCheckBox.Visibility = Visibility.Collapsed;
@@ -674,7 +675,7 @@ namespace SCPBrowser
 
             var counts = new TextBlock
             {
-                Text = $"{s.AfterRemoval:N0} / {total:N0}  (-{s.Lost:N0})",
+                Text = $"{s.AfterRemoval:N0} / {total:N0}  " + (s.Lost == 0 ? "(none lost)" : $"(-{s.Lost:N0})"),
                 FontSize = 11,
                 Foreground = ChartCountBrush,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1051,8 +1052,8 @@ namespace SCPBrowser
                         Line($"   With a single blank, every protein in it is frequent, whatever the percentage.", warn);
                 }
                 if (_draft.PerPlate && _plan.PlatesUsingProjectBlanks.Count > 0)
-                    Line($"{string.Join(", ", _plan.PlatesUsingProjectBlanks)}: fewer than {_draft.MinBlanksPerScope} selected blanks of its own, " +
-                         $"so its runs use all {_plan.SelectedBlanks.Count} selected blanks.");
+                    Line($"{string.Join(", ", _plan.PlatesUsingProjectBlanks)}: fewer than {CountText.Of(_draft.MinBlanksPerScope, "selected blank")}, " +
+                         $"so these runs use every selected blank of the project ({_plan.SelectedBlanks.Count}).");
 
                 int removed = _preview.MeasurementsRemovedByFrequency + _preview.MeasurementsRemovedByIntensity;
                 double share = _preview.MeasurementsTotal > 0 ? removed / (double)_preview.MeasurementsTotal : 0;
@@ -1084,9 +1085,9 @@ namespace SCPBrowser
             }
 
             if (_draft.ExcludeBlankRunsFromAnalysis && _plan.BlankRuns.Count > 0)
-                Line($"{_plan.BlankRuns.Count} blank run(s) are left out of the cell analyses.");
+                Line($"{CountText.Of(_plan.BlankRuns.Count, "blank run")} {(_plan.BlankRuns.Count == 1 ? "is" : "are")} left out of the cell analyses.");
             if (_plan.ManuallyExcludedBlanks.Count > 0)
-                Line($"{_plan.ManuallyExcludedBlanks.Count} blank run(s) excluded in the Explorer are not used for the estimate.");
+                Line($"{CountText.Of(_plan.ManuallyExcludedBlanks.Count, "blank run")} excluded in the Explorer {(_plan.ManuallyExcludedBlanks.Count == 1 ? "is" : "are")} not used for the estimate.");
         }
 
         /// <summary>
@@ -1336,7 +1337,7 @@ namespace SCPBrowser
             int removed = _blankProteins.Count(v => v.Status == "Removed");
             int partly = _blankProteins.Count(v => v.Status == "Partly removed");
             BlankProteinsSummaryText.Text =
-                $"{_blankProteins.Count:N0} protein rows in the selected blanks ({_plan?.Scopes.Count ?? 0} plate scope(s)); " +
+                $"{CountText.Of(_blankProteins.Count, "protein row")} in the selected blanks ({CountText.Of(_plan?.Scopes.Count ?? 0, "group of runs", "groups of runs")}); " +
                 $"{removed:N0} removed, {partly:N0} partly removed with these settings" + (_draft.RemovalEnabled ? "" : " (if switched on)") +
                 (filter.Length > 0 ? $"; {shown.Count:N0} shown" : "") + ".";
         }

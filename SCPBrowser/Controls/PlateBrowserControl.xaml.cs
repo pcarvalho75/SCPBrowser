@@ -69,21 +69,6 @@ namespace SCPBrowser
             ScrollingPaneLayout.Attach(RightPaneScroller, RightPane, RequiredRightPaneHeight);
         }
 
-        /// <summary>Forgets the open project: its plates, runs, counts and plot, so nothing of it is shown under the next one.</summary>
-        public void ResetForProjectSwitch()
-        {
-            _databasePath = null;
-            _pendingRunSelection = null;
-            _plates = new List<PlateInfo>();
-            _allRawFiles = new List<RawFileInfo>();
-            PlateListBox.ItemsSource = null;   // no plate selected: the header, grid and summary go with it
-            TotalPlatesText.Text = TotalRawFilesText.Text = TotalConditionsText.Text = "0";
-            ImportsList.ItemsSource = null;
-            ImportsArea.Visibility = Visibility.Collapsed;
-            IdentificationsPlot.SetNegativeControls(null, rebuild: false);
-            IdentificationsPlot.SetData(_allRawFiles, _plates, null, new HashSet<string>());
-        }
-
         /// <summary>
         /// Loads plate data from the database and populates the UI
         /// </summary>
@@ -405,6 +390,21 @@ namespace SCPBrowser
             return required;
         }
 
+        /// <summary>Forgets the open project: its plates, runs, counts and plot, so nothing of it is shown under the next one.</summary>
+        public void ResetForProjectSwitch()
+        {
+            _databasePath = null;
+            _pendingRunSelection = null;
+            _plates = new List<PlateInfo>();
+            _allRawFiles = new List<RawFileInfo>();
+            PlateListBox.ItemsSource = null;   // no plate selected: the header, grid and summary go with it
+            TotalPlatesText.Text = TotalRawFilesText.Text = TotalConditionsText.Text = "0";
+            ImportsList.ItemsSource = null;
+            ImportsArea.Visibility = Visibility.Collapsed;
+            IdentificationsPlot.SetNegativeControls(null, rebuild: false);
+            IdentificationsPlot.SetData(_allRawFiles, _plates, null, new HashSet<string>());
+        }
+
         /// <summary>
         /// The raw-file grid takes room under the plot only while a plate is selected (it is empty otherwise); the plot
         /// has the whole area until then. A split the user dragged is restored the next time a plate is selected.
@@ -527,9 +527,9 @@ namespace SCPBrowser
             AnalysisNoteColumn.Visibility = (applied != null && applied.Plan.BlankRuns.Count > 0) || asStored.Count > 0
                 ? Visibility.Visible : Visibility.Collapsed;
 
-            bool geneMatrix = LoadedDataSource?.Invoke()?.IsGeneMatrix == true;
-            SignalColumn.Header = SummedSignal.ColumnName(geneMatrix);
-            SelectedPlateSignalLabel.Text = SummedSignal.Name(geneMatrix) + ": ";
+            string signal = SummedSignal.Name(LoadedDataSource?.Invoke()?.IsGeneMatrix == true);
+            SignalColumn.Header = signal;
+            SelectedPlateSignalLabel.Text = signal + ": ";
 
             // Bind to DataGrid
             RawFilesGrid.ItemsSource = rawFiles;

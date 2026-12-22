@@ -425,9 +425,6 @@ namespace SCPBrowser
             return colorMap;
         }
 
-        private FastaParserService.ProteinAnnotation GetBestAnnotation(string proteinGroup) =>
-            BestAnnotation(_proteinAnnotations, proteinGroup);
-
         /// <summary>The SwissProt annotation of an accession of the group if there is one, else the first annotated.</summary>
         private static FastaParserService.ProteinAnnotation BestAnnotation(
             Dictionary<string, FastaParserService.ProteinAnnotation> annotations, string proteinGroup)
@@ -943,16 +940,6 @@ namespace SCPBrowser
                     _draftContaminantIds.Add(proteinGroup);
                 else
                     _draftContaminantIds.Remove(proteinGroup);
-
-                // Also update the full table
-                foreach (DataRow fullRow in _fullDataTable.Rows)
-                {
-                    if (fullRow["Protein Group"].ToString() == proteinGroup)
-                    {
-                        fullRow["Contaminant"] = mark;
-                        break;
-                    }
-                }
             }
 
             // Force row visual refresh
@@ -1099,7 +1086,7 @@ namespace SCPBrowser
                 previewLines.Add("  ... and " + (matched.Count - 15) + " more");
 
             var answer = MessageBox.Show(
-                $"Mark {matched.Count} protein group(s) as contaminants, from the {sourceDescription}?\n\n" +
+                $"Mark {CountText.Of(matched.Count, "protein group")} as {CountText.Noun(matched.Count, "a contaminant", "contaminants")}, from the {sourceDescription}?\n\n" +
                 string.Join("\n", previewLines) +
                 "\n\nNothing is excluded from the analysis until you press Apply Contaminants.",
                 "Mark Contaminants", MessageBoxButton.YesNo, MessageBoxImage.Question);
@@ -1137,15 +1124,7 @@ namespace SCPBrowser
                 else
                     _draftContaminantIds.Remove(proteinGroup);
 
-                // Sync to full table
-                foreach (DataRow fullRow in _fullDataTable.Rows)
-                {
-                    if (fullRow["Protein Group"].ToString() == proteinGroup)
-                    {
-                        fullRow["Contaminant"] = isChecked;
-                        break;
-                    }
-                }
+                rowView["Contaminant"] = isChecked;   // the grid's row is the table's row
 
                 // The status line says at once that a change is pending; the grid's commit and redraw wait until the edit
                 // has ended.
@@ -1177,7 +1156,7 @@ namespace SCPBrowser
             string contaminantInfo = ContaminantsNotReadNote is string notRead
                 ? $" | {notRead} (File, Reload Project Data reads them again)"
                 : contaminantCount > 0
-                ? $" | {contaminantCount} contaminants marked"
+                ? $" | {Counted(contaminantCount, "contaminant")} marked"
                 : " | no contaminants marked - contaminant-ratio QC inactive (right-click a row to mark a list)";
             int pending = PendingContaminantChanges();
             if (pending > 0)
@@ -1185,7 +1164,9 @@ namespace SCPBrowser
             // What the values are, when the reader says so (an Orion result); a DIA-NN report's line is as before.
             string values = ProteinValues.Caption(_currentData);
             string valuesInfo = values.Length > 0 ? $" | {values}" : "";
-            StatusText.Text = $"Displaying {_fullDataTable?.DefaultView.Count ?? 0} proteins across {_currentData?.RawFileNames.Count ?? 0} raw files{valuesInfo}{hvpInfo}{contaminantInfo}";
+            // Without separators, as the line always wrote its numbers.
+            static string Counted(int count, string noun) => $"{count} {CountText.Noun(count, noun)}";
+            StatusText.Text = $"Displaying {Counted(_fullDataTable?.DefaultView.Count ?? 0, "protein")} across {Counted(_currentData?.RawFileNames.Count ?? 0, "raw file")}{valuesInfo}{hvpInfo}{contaminantInfo}";
             var methods = ProteinFilterText.LinesForRuns(_currentData);
             if (methods.Count > 0)
                 StatusText.Text += Environment.NewLine + string.Join(Environment.NewLine, methods);

@@ -753,6 +753,7 @@ namespace SCPBrowser
                 {
                     _classificationMethod = tag;
                     DescribeUseByMethod();
+                    ShowSilentChannels();
                     RefreshMarkerCheck();   // each method has its own rule for a marker
                 }
             };
@@ -771,6 +772,15 @@ namespace SCPBrowser
                     Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                     Margin = new Thickness(0, 0, 0, 4)
                 });
+            _silentChannelsText = new TextBlock
+            {
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)),   // amber-700
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            mainStack.Children.Add(_silentChannelsText);
+            ShowSilentChannels();
 
             // Reclassify button (always visible, prominent green)
             var reclassifyButton = new Border
@@ -814,6 +824,23 @@ namespace SCPBrowser
         private ComboBox _methodSelector;
 
         private TextBlock _reclassifyStatusText;
+        private TextBlock _silentChannelsText;
+        // The notes of the reference shown, by method: the panel is rebuilt at every click on a cell type.
+        private readonly Dictionary<string, string> _silentChannelNotes = new();
+        private TranscriptomicDatabase _silentChannelNotesOf;
+
+        /// <summary>Says under the method selector which of the method's metrics the reference gives nothing to work with.</summary>
+        private void ShowSilentChannels()
+        {
+            if (_silentChannelsText == null) return;
+            if (!ReferenceEquals(_silentChannelNotesOf, _transcriptomicData))
+                _silentChannelNotes.Clear();
+            _silentChannelNotesOf = _transcriptomicData;
+            if (!_silentChannelNotes.TryGetValue(_classificationMethod, out string note))
+                _silentChannelNotes[_classificationMethod] = note = ClassifierMethods.SilentChannelsNote(_classificationMethod, _transcriptomicData);
+            _silentChannelsText.Text = note;
+            _silentChannelsText.Visibility = note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         private TextBox _pasteTextBox;
         private TextBlock _pasteResultText;

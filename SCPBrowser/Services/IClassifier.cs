@@ -21,6 +21,12 @@ namespace SCPBrowser.Services
         /// <summary>Per-class marker/signature sets, for the diagnostics consumers. May be null.</summary>
         IReadOnlyDictionary<string, HashSet<string>> MarkerSets { get; }
 
+        /// <summary>
+        /// The channels its reference gives nothing to work with, each with the reason: they have the same value for every
+        /// class in every cell and take no part in a call. Empty when all of them can.
+        /// </summary>
+        IReadOnlyList<string> SilentChannels => Array.Empty<string>();
+
         CellTypePredictionResult PredictCellType(
             Dictionary<string, double> abundances,
             Dictionary<string, HashSet<string>> keyMarkers,
@@ -36,6 +42,8 @@ namespace SCPBrowser.Services
 
         public string MethodName => "Standard";
         public IReadOnlyDictionary<string, HashSet<string>> MarkerSets => _predictor.CellTypeMarkers;
+        public IReadOnlyList<string> SilentChannels => _predictor.CellTypeMarkers.Values.Any(markers => markers.Count > 0) ? Array.Empty<string>()
+            : new[] { "marker enrichment and marker coverage (no gene is a marker: present in at most two cell types and expressed by enough of their cells)" };
 
         public CellTypePredictionResult PredictCellType(
             Dictionary<string, double> abundances,
@@ -61,6 +69,18 @@ namespace SCPBrowser.Services
 
         public string MethodName => "Quantitative";
         public IReadOnlyDictionary<string, HashSet<string>> MarkerSets => _scorer.Signatures;
+        public IReadOnlyList<string> SilentChannels
+        {
+            get
+            {
+                var silent = new List<string>();
+                if (_scorer.Signatures.Values.All(signature => signature.Count == 0))
+                    silent.Add("signature rank and AUROC (no gene is higher in one cell type than in every other)");
+                if (!_scorer.HasDetectionEvidence)
+                    silent.Add("detection likelihood (no gene is detected in clearly different shares of the cell types' cells)");
+                return silent;
+            }
+        }
 
         /// <summary>The weight of each channel in the pooled score, in channel order.</summary>
         public IReadOnlyList<double> ChannelWeights => _scorer.ChannelWeights;

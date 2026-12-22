@@ -47,6 +47,9 @@ namespace SCPBrowser.Services
         private readonly Dictionary<string, Dictionary<string, double>> _median = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _detectionInformative = new();
 
+        /// <summary>False when no gene's detection rate differs enough between the classes for the detection channel.</summary>
+        public bool HasDetectionEvidence => _detectionInformative.Count > 0;
+
         private readonly double[] _channelWeight = { 1, 1, 1, 1 };
 
         /// <summary>Pooled probabilities closer than this are a tie (decided by the profile correlation).</summary>

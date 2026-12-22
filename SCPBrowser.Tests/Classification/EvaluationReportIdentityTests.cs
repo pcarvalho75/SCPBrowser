@@ -38,7 +38,7 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
 
     [Theory]
     [InlineData(true, "5FF1872643C51F1A2C75200D95A2A113231E19423D349B1E66DEFA10E01736A9")]
-    [InlineData(false, "C663A90F74CFC9B692384BD12052523846E459C23977917D7B03E6C90C5270F1")]
+    [InlineData(false, "65E16A5144C47A45ACC2E95BE32DF8D850A550E928813AAC6B447802C732124A")]
     public void TheReportOnASyntheticSetIsUnchanged(bool quantitative, string expected)
     {
         var data = TestProjects.ClassData(classes: 3, cellsPerClass: 12, genes: 150, seed: 10);
@@ -59,7 +59,7 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void TheDialogReportOnGroundTruth2IsUnchangedForStandard() =>
-        DialogReportOnGroundTruth2(quantitative: false, "B5405F9817C2ADA59DA29E14786BB19ECE0DE9CA794C0C56FF611818563DBB40");
+        DialogReportOnGroundTruth2(quantitative: false, "0DB4202101B54A603ACE9F575574BA3F3FD71FD2A6EE043BAC198A7DC25E64AF");
 
     private void DialogReportOnGroundTruth2(bool quantitative, string expected)
     {

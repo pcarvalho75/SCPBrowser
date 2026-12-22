@@ -560,6 +560,11 @@ earlier version keeps QScore or Standard; results from one method are never disp
       <td>Reproducing analyses made with it.</td></tr>
 </table>
 
+<p>A reference can leave part of a method without anything to work with. The Standard method takes a gene as a marker when at
+most two cell types have it and enough of their cells express it; when no gene of the reference qualifies, marker enrichment
+and marker coverage are the same for every cell type and the calls rest on correlation and specificity alone. The program says
+so below the method box, at the end of a classification, and in the report of Evaluate Classifier.</p>
+
 <p>Details of the Profile method: a class needs at least 3 shared genes with variable abundances on both sides.
 Unscored classes are omitted from the result. The initial ranking breaks ties by ordinal class name. Only ranks enter the correlation, so the
 scale of the reference (log2 or linear) does not matter, and gene names match whatever their case.</p>

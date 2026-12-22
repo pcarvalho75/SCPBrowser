@@ -1247,13 +1247,16 @@ namespace SCPBrowser.Services
             sb.AppendLine("                   applies those if configured, so this measures the unaided classifier)");
             if (r.ChannelWeights.Length > 0)
                 sb.AppendLine($"Channel weights : {r.ChannelWeights}, as the program uses for your cells");
+            var silentChannels = ChannelStats(r).Where(s => s.TotalCells > 0 && s.FlatCells == s.TotalCells).Select(s => s.Name).ToList();
+            if (silentChannels.Count > 0)
+                sb.AppendLine($"Silent channels : {string.Join(", ", silentChannels)} (as good as the same for every class in every cell; the calls rest on the others)");
             if (r.DescribeSplit() is string split)
                 sb.AppendLine($"Cross-validation: {split}");
             sb.AppendLine($"Cells in scope  : {r.TotalCells}   evaluated: {r.EvaluatedCells}   predictions: {r.PredictionsTotal}");
             sb.AppendLine($"Classes         : {r.Labels.Count} ({string.Join(", ", r.Labels)})");
-            int silent = r.TotalCells - r.EvaluatedCells - r.CellsWithoutTheirClass.Count;
-            if (silent > 0)
-                sb.AppendLine($"  !! {silent} cell(s) produced no prediction; the accuracies among classified predictions leave them out, coverage and the accuracies over eligible predictions count them.");
+            int uncalled = r.TotalCells - r.EvaluatedCells - r.CellsWithoutTheirClass.Count;
+            if (uncalled > 0)
+                sb.AppendLine($"  !! {uncalled} cell(s) produced no prediction; the accuracies among classified predictions leave them out, coverage and the accuracies over eligible predictions count them.");
             if (r.DescribeCellsWithoutTheirClass() is string alone)
                 sb.AppendLine($"  !! {alone}");
             sb.AppendLine();

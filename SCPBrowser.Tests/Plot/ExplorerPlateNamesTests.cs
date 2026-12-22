@@ -34,7 +34,7 @@ namespace SCPBrowser.Tests.Plot
                 var names = Names(control);
 
                 foreach (var (run, plateId) in runToPlateId)
-                    Assert.Equal(PeptideTicControl.PlateDisplayName(plateId, plateIdToName), names[run]);
+                    Assert.Equal(SCPBrowser.Services.PlateNames.Of(plateId, plateIdToName), names[run]);
                 Assert.Equal("Plate 8", names["a"]);
                 Assert.Equal("Plate 10", names["b"]);
             });

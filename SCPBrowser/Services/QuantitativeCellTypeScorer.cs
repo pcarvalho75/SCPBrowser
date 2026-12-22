@@ -341,7 +341,7 @@ namespace SCPBrowser.Services
         public static double[] StandardisedSoftmax(IReadOnlyList<double> values, out double spread)
         {
             double mean = values.Average();
-            double sd = Math.Sqrt(values.Sum(v => (v - mean) * (v - mean)) / Math.Max(1, values.Count - 1));
+            double sd = RobustStats.SampleDeviation(values);
             spread = sd;
             if (sd < 1e-12) return null;
 

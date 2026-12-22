@@ -816,10 +816,10 @@ namespace SCPBrowser.Services
                                 double percentExpressing = (detectedValues.Count / (double)totalRuns) * 100.0;
                                 pctDict[gene] = percentExpressing;
 
+                                // Sorted for the mean: it is summed in this order, and another order could change its last
+                                // bits, by which a stored label would no longer match its reference.
                                 detectedValues.Sort();
-                                double median = detectedValues.Count % 2 == 0
-                                    ? (detectedValues[detectedValues.Count / 2 - 1] + detectedValues[detectedValues.Count / 2]) / 2.0
-                                    : detectedValues[detectedValues.Count / 2];
+                                double median = RobustStats.Median(detectedValues);
                                 double mean = detectedValues.Average();
 
                                 medianDict[gene] = median;

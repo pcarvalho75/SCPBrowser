@@ -99,14 +99,7 @@ namespace SCPBrowser
         }
 
         // The start point's two colours: a drawing sets one at every move of the mouse.
-        private static readonly Brush Closes = Frozen(Color.FromRgb(34, 197, 94)), StaysOpen = Frozen(Color.FromRgb(220, 38, 38));
-
-        private static Brush Frozen(Color colour)
-        {
-            var brush = new SolidColorBrush(colour);
-            brush.Freeze();
-            return brush;
-        }
+        private static readonly Brush Closes = ColorMapper.FrozenBrush(Color.FromRgb(34, 197, 94)), StaysOpen = ColorMapper.FrozenBrush(Color.FromRgb(220, 38, 38));
 
         public void FinishDrawing()
         {

@@ -254,8 +254,7 @@ namespace SCPBrowser
             if (n >= 15)
             {
                 var values = runs.Select(r => r.Value).ToArray();
-                double mean = values.Average();
-                double sd = Math.Sqrt(values.Sum(v => (v - mean) * (v - mean)) / (n - 1));
+                double sd = Services.RobustStats.SampleDeviation(values);
                 var sorted = values.OrderBy(v => v).ToArray();
                 double iqr = Quantile(sorted, 0.75) - Quantile(sorted, 0.25);
                 double spread = iqr > 0 ? Math.Min(sd, iqr / 1.34) : sd;

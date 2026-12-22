@@ -719,10 +719,7 @@ namespace SCPBrowser
                         var vals = new List<double>(nProteins);
                         for (int j = 0; j < nProteins; j++) if (observed[i, j]) vals.Add(matrix[i, j]);
                         if (vals.Count == 0) continue;
-                        vals.Sort();
-                        double median = vals.Count % 2 == 1
-                            ? vals[vals.Count / 2]
-                            : (vals[vals.Count / 2 - 1] + vals[vals.Count / 2]) / 2.0;
+                        double median = RobustStats.Median(vals);
                         for (int j = 0; j < nProteins; j++) if (observed[i, j]) matrix[i, j] -= median;
                     }
                 }

@@ -236,10 +236,10 @@ namespace SCPBrowser
 
         private static string Opacity(double opacity) => opacity < 1 ? " opacity=\"" + N(opacity) + "\"" : "";
 
-        private static string Hex(Color c) => "#" + c.R.ToString("X2", Inv) + c.G.ToString("X2", Inv) + c.B.ToString("X2", Inv);
+        private static string Hex(Color c) => ColorMapper.Hex(c);
 
         private static double Coordinate(double value) => double.IsNaN(value) ? 0 : value;
 
-        private static string N(double value) => Math.Round(value, 3).ToString("0.###", Inv);
+        private static string N(double value) => DrawingSvgWriter.N(value);
     }
 }

@@ -163,14 +163,7 @@ namespace SCPBrowser
         private readonly List<string> _highlightedRuns = new();
         private readonly Dictionary<DataPoint, Ellipse> _highlightRingOf = new();
         private const double HighlightRingDiameter = 18;
-        private static readonly SolidColorBrush HighlightBrush = FrozenBrush(Color.FromRgb(232, 89, 12));
-
-        private static SolidColorBrush FrozenBrush(Color colour)
-        {
-            var brush = new SolidColorBrush(colour);
-            brush.Freeze();
-            return brush;
-        }
+        private static readonly SolidColorBrush HighlightBrush = ColorMapper.FrozenBrush(Color.FromRgb(232, 89, 12));
 
         /// <summary>
         /// The points on screen now: those the point layer draws, while it is on the canvas. Hidden points (grey dots

@@ -553,20 +553,13 @@ namespace SCPBrowser
         // Proteins after removal
         // ------------------------------------------------------------------------------------------------------------
 
-        private static readonly Brush KeptBrush = Frozen(Color.FromRgb(0x10, 0xb9, 0x81));
-        private static readonly Brush LostBrush = Frozen(Color.FromRgb(0xdc, 0x26, 0x26));
-        private static readonly Brush TrackBrush = Frozen(Color.FromRgb(0xe2, 0xe8, 0xf0));
-        private static readonly Brush SelectedRowBrush = Frozen(Color.FromRgb(0xf1, 0xf5, 0xf9));
-        private static readonly Brush ChartTextBrush = Frozen(Color.FromRgb(0x33, 0x41, 0x55));
-        private static readonly Brush ChartCountBrush = Frozen(Color.FromRgb(0x47, 0x55, 0x69));
-        private static readonly Brush ChartMutedBrush = Frozen(Color.FromRgb(0x94, 0xa3, 0xb8));
-
-        private static Brush Frozen(Color color)
-        {
-            var brush = new SolidColorBrush(color);
-            brush.Freeze();
-            return brush;
-        }
+        private static readonly Brush KeptBrush = ColorMapper.FrozenBrush(Color.FromRgb(0x10, 0xb9, 0x81));
+        private static readonly Brush LostBrush = ColorMapper.FrozenBrush(Color.FromRgb(0xdc, 0x26, 0x26));
+        private static readonly Brush TrackBrush = ColorMapper.FrozenBrush(Color.FromRgb(0xe2, 0xe8, 0xf0));
+        private static readonly Brush SelectedRowBrush = ColorMapper.FrozenBrush(Color.FromRgb(0xf1, 0xf5, 0xf9));
+        private static readonly Brush ChartTextBrush = ColorMapper.FrozenBrush(Color.FromRgb(0x33, 0x41, 0x55));
+        private static readonly Brush ChartCountBrush = ColorMapper.FrozenBrush(Color.FromRgb(0x47, 0x55, 0x69));
+        private static readonly Brush ChartMutedBrush = ColorMapper.FrozenBrush(Color.FromRgb(0x94, 0xa3, 0xb8));
 
         /// <summary>
         /// The overlap for the data as loaded now and the current raw-file list: the cached task when both are the
@@ -893,8 +886,8 @@ namespace SCPBrowser
             ReadNumberBoxes();
         }
 
-        private static readonly Brush ValidBoxBorder = Frozen(Color.FromRgb(0xab, 0xad, 0xb3));
-        private static readonly Brush InvalidBoxBorder = Frozen(Color.FromRgb(0xdc, 0x26, 0x26));
+        private static readonly Brush ValidBoxBorder = ColorMapper.FrozenBrush(Color.FromRgb(0xab, 0xad, 0xb3));
+        private static readonly Brush InvalidBoxBorder = ColorMapper.FrozenBrush(Color.FromRgb(0xdc, 0x26, 0x26));
 
         /// <summary>
         /// Reads the number boxes: a red border on each that holds no valid number, <see cref="_numbersValid"/> for them

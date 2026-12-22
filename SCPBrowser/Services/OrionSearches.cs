@@ -27,13 +27,11 @@ namespace SCPBrowser.Services
             if (others.Count == 0)
                 return null;
             var limits = others.GroupBy(r => r.Q!.Value).OrderBy(g => g.Key)
-                .Select(g => $"{Percent(g.Key)} ({string.Join(", ", g.Select(r => r.File))})");
-            return $"{fileName} was searched with a q limit of {Percent(q)}, and this project's other Orion results with " +
+                .Select(g => $"{LimitText.Percent(g.Key)} ({string.Join(", ", g.Select(r => r.File))})");
+            return $"{fileName} was searched with a q limit of {LimitText.Percent(q)}, and this project's other Orion results with " +
                    $"{string.Join(" and ", limits)}.\n\n" +
                    "Identifications from searches with different limits are not equally strict, and " + SeparateSearchesNote +
                    ". The import goes on.";
         }
-
-        private static string Percent(double q) => q.ToString("0.##%", CultureInfo.InvariantCulture);
     }
 }

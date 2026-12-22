@@ -13,11 +13,11 @@ namespace SCPBrowser.Controls;
 
 public sealed class ProteinFilterHistogram : Canvas
 {
-    private static readonly Brush KeptBrush = FrozenBrush(0x25, 0x63, 0xeb);
-    private static readonly Brush RemovedBrush = FrozenBrush(0x9a, 0x9a, 0x9a);
-    private static readonly Brush GridBrush = FrozenBrush(0xec, 0xec, 0xec);
-    private static readonly Brush TextBrush = FrozenBrush(0x3f, 0x3f, 0x3f);
-    private static readonly Brush MarkerBrush = FrozenBrush(0x8c, 0x4a, 0x08);
+    private static readonly Brush KeptBrush = ColorMapper.FrozenBrush(Color.FromRgb(0x25, 0x63, 0xeb));
+    private static readonly Brush RemovedBrush = ColorMapper.FrozenBrush(Color.FromRgb(0x9a, 0x9a, 0x9a));
+    private static readonly Brush GridBrush = ColorMapper.FrozenBrush(Color.FromRgb(0xec, 0xec, 0xec));
+    private static readonly Brush TextBrush = ColorMapper.FrozenBrush(Color.FromRgb(0x3f, 0x3f, 0x3f));
+    private static readonly Brush MarkerBrush = ColorMapper.FrozenBrush(Color.FromRgb(0x8c, 0x4a, 0x08));
 
     private sealed record ChartBin(int? Value, string Label, string Details, int Kept, int Removed)
     {
@@ -205,12 +205,5 @@ public sealed class ProteinFilterHistogram : Canvas
         SetLeft(element, x);
         SetTop(element, y);
         Children.Add(element);
-    }
-
-    private static Brush FrozenBrush(byte red, byte green, byte blue)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
-        brush.Freeze();
-        return brush;
     }
 }

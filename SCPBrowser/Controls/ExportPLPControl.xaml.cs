@@ -445,8 +445,7 @@ namespace SCPBrowser
             if (_rawFileToPlateId != null)
                 foreach (string run in state.RunsShown)
                     if (_rawFileToPlateId.TryGetValue(run, out int plateId))
-                        state.PlateOfRun[run] = _plateIdToName != null && _plateIdToName.TryGetValue(plateId, out var name)
-                            ? name : $"Plate {plateId}";
+                        state.PlateOfRun[run] = PlateNames.Of(plateId, _plateIdToName);
             return state;
         }
 
@@ -1011,7 +1010,7 @@ namespace SCPBrowser
             }
             sb.AppendLine(ReportLine("Background removal", "on"));
             sb.AppendLine(ReportLine("Frequency rule", s.UseFrequency
-                ? $"a protein found in at least {(s.MinFraction * 100).ToString("0.##", inv)}% of the selected blanks" : "off"));
+                ? $"a protein found in at least {LimitText.Percent(s.MinFraction, inv)} of the selected blanks" : "off"));
             sb.AppendLine(ReportLine("Intensity rule", s.UseIntensity
                 ? $"a measurement below {s.IntensityFactor.ToString("0.##", inv)} x the {(s.BlankLevel == Models.BlankLevelStatistic.Max ? "max" : "median")} blank level" : "off"));
             if (s.UseFrequency && s.UseIntensity)

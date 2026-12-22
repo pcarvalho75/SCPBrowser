@@ -69,7 +69,7 @@ namespace SCPBrowser.Controls
                     BorderBrush = isCurrent ? Brushes.Black : new SolidColorBrush(Color.FromRgb(180, 180, 180)),
                     BorderThickness = new Thickness(isCurrent ? 2 : 1),
                     Cursor = Cursors.Hand,
-                    ToolTip = $"#{color.R:X2}{color.G:X2}{color.B:X2}"
+                    ToolTip = ColorMapper.Hex(color)
                 };
                 swatch.MouseLeftButtonUp += (_, _) =>
                 {

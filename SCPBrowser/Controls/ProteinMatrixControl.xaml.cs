@@ -434,8 +434,7 @@ namespace SCPBrowser
                     continue;
                 }
                 // Generate hue-based colors with HIGH lightness (pastel)
-                double hue = (double)i / uniqueConditions.Count * 360.0;
-                colorMap[uniqueConditions[i]] = ColorMapper.HsvToRgb(hue, 0.25, 0.95); // Low saturation, high value = light pastel
+                colorMap[uniqueConditions[i]] = ColorMapper.EvenHue(i, uniqueConditions.Count, 0.25, 0.95); // Low saturation, high value = light pastel
             }
 
             return colorMap;
@@ -713,13 +712,7 @@ namespace SCPBrowser
         // styles and brushes); cleared when new data brings new colours.
         private readonly Dictionary<string, Style> _conditionHeaderStyles = new(StringComparer.Ordinal);
 
-        private static readonly Brush HeaderBorderBrush = Frozen(new SolidColorBrush(Color.FromRgb(203, 213, 225)));
-
-        private static Brush Frozen(Brush brush)
-        {
-            brush.Freeze();
-            return brush;
-        }
+        private static readonly Brush HeaderBorderBrush = ColorMapper.FrozenBrush(Color.FromRgb(203, 213, 225));
 
         /// <summary>The sealed header style of <paramref name="condition"/>'s run columns, with frozen brushes.</summary>
         private Style ConditionHeaderStyle(string condition, Color colour)
@@ -727,7 +720,7 @@ namespace SCPBrowser
             if (_conditionHeaderStyles.TryGetValue(condition, out var style))
                 return style;
             style = new Style(typeof(DataGridColumnHeader));
-            style.Setters.Add(new Setter(DataGridColumnHeader.BackgroundProperty, Frozen(new SolidColorBrush(colour))));
+            style.Setters.Add(new Setter(DataGridColumnHeader.BackgroundProperty, ColorMapper.FrozenBrush(colour)));
             style.Setters.Add(new Setter(DataGridColumnHeader.FontWeightProperty, FontWeights.SemiBold));
             style.Setters.Add(new Setter(DataGridColumnHeader.PaddingProperty, new Thickness(8, 5, 8, 5)));
             style.Setters.Add(new Setter(DataGridColumnHeader.BorderBrushProperty, HeaderBorderBrush));

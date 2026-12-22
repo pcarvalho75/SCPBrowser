@@ -56,6 +56,29 @@ public sealed class MovedProjectFastaTests
         Assert.Contains("FASTA ✓", strip);
     }
 
+    /// <summary>
+    /// A second Orion result searched with the same database, imported into a project that was moved since the first: the
+    /// database is there, so nothing is said to have been left out.
+    /// </summary>
+    [Fact]
+    public async Task AMovedProjectKnowsItHasTheDatabaseOfTheNextOrionResult()
+    {
+        string folder = TestData.NewScratchFolder("moved-embedded"), before = Path.Combine(folder, "before"), after = Path.Combine(folder, "after");
+        Directory.CreateDirectory(before);
+        await new ProjectDatabaseService(Path.Combine(before, "project.db")).CreateProjectAsync("moved", "");
+        string orn = Path.Combine(folder, "cells.orn");
+        OrnFixture.Write(orn);
+        Assert.Equal(EmbeddedFastaResult.Imported, (await EmbeddedFasta.ImportAsync(Path.Combine(before, "project.db"), orn)).Result);
+        SqlitePools.Release(Path.Combine(before, "project.db"));
+        Directory.Move(before, after);
+
+        var outcome = await EmbeddedFasta.ImportAsync(Path.Combine(after, "project.db"), orn);
+        SqlitePools.Release(Path.Combine(after, "project.db"));
+
+        Assert.Equal(EmbeddedFastaResult.AlreadyThere, outcome.Result);
+        Assert.Null(outcome.Message);
+    }
+
     private static string InlineText(System.Windows.Documents.Inline inline) => inline switch
     {
         System.Windows.Documents.Run run => run.Text,

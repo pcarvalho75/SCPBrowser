@@ -15,8 +15,22 @@ namespace SCPBrowser.Services
     /// </summary>
     public sealed class GeneMatrix
     {
-        /// <summary>Header text of column 0 (e.g. "Genes").</summary>
+        /// <summary>Header text of column 0 ("Genes" of a gene matrix, "Protein.Group" of a protein-group matrix).</summary>
         public string RowLabelHeader { get; set; } = string.Empty;
+
+        /// <summary>Whether each row is a protein group, as in DIA-NN's pg_matrix, and not a gene.</summary>
+        public bool RowsAreProteinGroups => string.Equals(RowLabelHeader?.Trim(), "Protein.Group", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The gene names a protein-group matrix gives in its Genes column, per data row (null where it gives none).</summary>
+        public List<string?> GeneNames { get; } = new();
+
+        /// <summary>The name of the sheet read, the name of the first visible one, and how many visible sheets the workbook has.</summary>
+        public string Sheet { get; set; } = string.Empty;
+        public string FirstTab { get; set; } = string.Empty;
+        public int Tabs { get; set; }
+
+        /// <summary>0-based sample columns whose cells hold text and nothing that is or looks like a number: descriptions, not samples.</summary>
+        public HashSet<int> TextColumns { get; } = new();
 
         /// <summary>Sample column headers (columns 1..N), typically full raw-file paths.</summary>
         public List<string> SampleHeaders { get; } = new();
@@ -83,14 +97,22 @@ namespace SCPBrowser.Services
 
             var shared = ReadSharedStrings(zip);
 
-            var wsEntry = zip.GetEntry("xl/worksheets/sheet1.xml")
+            var tabs = Tabs(zip);
+            var firstTab = tabs.FirstOrDefault(tab => tab.Visible) ?? tabs.FirstOrDefault();
+            var wsEntry = (reading.FirstVisibleTab ? firstTab?.Part : null)
+                ?? zip.GetEntry("xl/worksheets/sheet1.xml")
                 ?? zip.Entries.FirstOrDefault(e =>
                         e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase) &&
                         e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
             if (wsEntry == null)
                 throw new InvalidDataException("Workbook has no worksheet.");
 
-            var matrix = new GeneMatrix();
+            var matrix = new GeneMatrix
+            {
+                Sheet = tabs.FirstOrDefault(tab => tab.Part == wsEntry)?.Name ?? "",
+                FirstTab = firstTab?.Name ?? "",
+                Tabs = tabs.Count(tab => tab.Visible),
+            };
             using var ws = wsEntry.Open();
             var sheetData = XDocument.Load(ws).Root?.Element(Ns + "sheetData");
             if (sheetData == null)
@@ -98,6 +120,8 @@ namespace SCPBrowser.Services
 
             bool headerParsed = false;
             bool decimalCommaSeen = false;
+            int genesColumn = -1;                    // the Genes column of a protein-group matrix
+            var withNumbers = new HashSet<int>();    // sample columns with a cell that is a number, or looks like one
             // Text cells of the 1,234 and 1.234 shapes, judged once the whole matrix has been read.
             var undecided = new List<(int Row, int Sample, string Text, double AsDecimal, bool Comma)>();
             foreach (var rowEl in sheetData.Elements(Ns + "row"))
@@ -150,6 +174,8 @@ namespace SCPBrowser.Services
                     matrix.RowLabelHeader = cells.TryGetValue(0, out var h0) ? h0.text : null;
                     for (int col = 1; col <= maxCol; col++)
                         matrix.SampleHeaders.Add(cells.TryGetValue(col, out var hc) ? (hc.text ?? "") : "");
+                    if (matrix.RowsAreProteinGroups)
+                        genesColumn = 1 + matrix.SampleHeaders.FindIndex(h => string.Equals(h.Trim(), "Genes", StringComparison.OrdinalIgnoreCase));
                     headerParsed = true;
                 }
                 else
@@ -166,11 +192,17 @@ namespace SCPBrowser.Services
                             continue;
                         int sample = col - 1; // 0-based sample index; blank / non-positive = not detected
                         double value = cell.num;
-                        if (!cell.isNumeric)
+                        if (cell.isNumeric)
+                            withNumbers.Add(sample);
+                        else
                         {
                             string text = cell.text?.Trim() ?? "";
                             if (text.Length == 0 || NoValue.Contains(text) || XlsxGeneMatrixParser.IsAnnotation(matrix.SampleHeaders[sample]))
                                 continue;
+                            if (text.Any(char.IsAsciiDigit) && text.All(ch => char.IsAsciiDigit(ch) || " .,+-eE".Contains(ch)))
+                                withNumbers.Add(sample);
+                            else
+                                matrix.TextColumns.Add(sample);
                             if (TryInvariant(text, out value))
                             {
                                 if (reading.TextNumbersWithEitherSeparator && MayBeThousands(text, '.'))
@@ -202,9 +234,12 @@ namespace SCPBrowser.Services
                     }
 
                     matrix.Genes.Add(gene);
+                    matrix.GeneNames.Add(genesColumn > 0 && cells.TryGetValue(genesColumn, out var names) && !string.IsNullOrWhiteSpace(names.text)
+                        ? names.text.Trim() : null);
                     matrix.Rows.Add(values);
                 }
             }
+            matrix.TextColumns.ExceptWith(withNumbers);
 
             foreach (var (row, sample, text, asDecimal, comma) in undecided)
             {
@@ -219,6 +254,39 @@ namespace SCPBrowser.Services
             }
 
             return matrix;
+        }
+
+        private sealed record Tab(string Name, bool Visible, ZipArchiveEntry Part);
+
+        /// <summary>
+        /// The workbook's worksheets in the order of its tabs, each with its name, whether it is visible, and its part:
+        /// xl/workbook.xml lists the tabs, and its relationships say which file each one is (the files' numbers follow the
+        /// tabs only in a workbook no one reordered). Empty for a workbook without that list.
+        /// </summary>
+        private static List<Tab> Tabs(ZipArchive zip)
+        {
+            var tabs = new List<Tab>();
+            XElement? Root(string part)
+            {
+                using var stream = zip.GetEntry(part)?.Open();
+                return stream == null ? null : XDocument.Load(stream).Root;
+            }
+            var workbook = Root("xl/workbook.xml");
+            var relationships = Root("xl/_rels/workbook.xml.rels");
+            if (workbook == null || relationships == null)
+                return tabs;
+            var parts = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var relationship in relationships.Elements())
+                if ((string?)relationship.Attribute("Id") is { } id && (string?)relationship.Attribute("Target") is { } target
+                    && ((string?)relationship.Attribute("Type"))?.EndsWith("/worksheet", StringComparison.Ordinal) == true)
+                    parts[id] = target.StartsWith('/') ? target[1..] : "xl/" + target;
+            foreach (var sheet in workbook.Descendants().Where(element => element.Name.LocalName == "sheet"))
+            {
+                string? id = sheet.Attributes().FirstOrDefault(a => a.Name.LocalName == "id" && a.Name.NamespaceName.Length > 0)?.Value;
+                if (id != null && parts.TryGetValue(id, out string? part) && zip.GetEntry(part) is { } entry)
+                    tabs.Add(new Tab((string?)sheet.Attribute("name") ?? "", (string?)sheet.Attribute("state") is null or "visible", entry));
+            }
+            return tabs;
         }
 
         private static List<string> ReadSharedStrings(ZipArchive zip)

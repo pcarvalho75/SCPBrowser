@@ -24,6 +24,9 @@ namespace SCPBrowser
         // CloseButton_Click so we don't fire a needless reclassify on a "look only" close.
         private bool _omicChanged;
 
+        // The prior weights changed: a reason to reclassify on close only when the classifier method chosen then uses them.
+        private bool _priorsChanged;
+
         // Event to bubble reclassify request to MainWindow
         public event EventHandler<ReclassifyRequestedEventArgs> ReclassifyRequested;
 
@@ -110,7 +113,32 @@ namespace SCPBrowser
             MarkerClassesBrowser.CellsClassified += (s, e) => MarkerCellsClassified?.Invoke(this, e);
 
             _sessionSync = new SessionViewSync(this, SessionChange.Data, StartReload);
+
+            OmicBrowser.ProblemFound += (_, problem) => ShowNotice(problem);
+            PlateBrowser.ProblemFound += (_, problem) => ShowNotice(problem);
+            ConditionsBrowser.ProblemFound += (_, problem) => ShowNotice(problem);
         }
+
+        /// <summary>
+        /// Says under the browser's title what it could not read or store. What is on screen is then not what the project
+        /// holds, so it is never left to a log. Kept until the user closes it or the tabs are loaded again.
+        /// </summary>
+        private void ShowNotice(string problem)
+        {
+            var lines = NoticeText.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (!lines.Contains(problem))
+                lines.Add(problem);
+            NoticeText.Text = string.Join("\n", lines);
+            NoticeBar.Visibility = Visibility.Visible;
+        }
+
+        private void ClearNotice()
+        {
+            NoticeText.Text = string.Empty;
+            NoticeBar.Visibility = Visibility.Collapsed;
+        }
+
+        private void NoticeCloseButton_Click(object sender, RoutedEventArgs e) => ClearNotice();
 
         // The browser follows the open project's session: after a filter pass (a cutoff, a plate, a run excluded by hand)
         // its Plate Data and Conditions tabs read their runs and the runs excluded by hand again, at once if it is open,
@@ -171,6 +199,8 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[ProjectBrowser2] load failed: {ex}");
+                if (binding == _binding)
+                    ShowNotice($"The browser could not be brought up to date ({ex.Message.TrimEnd('.')}). It still shows what it read before; close it and open it again to retry.");
             }
         }
 
@@ -247,13 +277,13 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[OmicBrowser_KeyMarkersChanged] {ex}");
+                ShowNotice(OmicBrowserControl.NotStored($"The key markers of {e.CellType}", ex));
             }
         }
 
         private async void OmicBrowser_PriorWeightsChanged(object? sender, PriorWeightsChangedEventArgs e)
         {
-            _omicChanged = true;
+            _priorsChanged = true;
 
             if (_projectDbService == null || string.IsNullOrEmpty(e.CellType))
                 return;
@@ -265,7 +295,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[OmicBrowser_PriorWeightsChanged] {ex}");
+                ShowNotice(OmicBrowserControl.NotStored($"The prior weight of {e.CellType}", ex));
             }
         }
 
@@ -296,7 +326,14 @@ namespace SCPBrowser
             PlateBrowser.IdentificationsPlot.ResetForProjectSwitch();
             _databasePath = null;
             _projectDbService = null;
-            _omicChanged = false;
+            _omicChanged = _priorsChanged = false;
+            ClearNotice();
+            // Each tab forgets the project too: a tab the next project cannot fill (no reference, a failed read) would
+            // otherwise go on showing, and storing edits of, the one before.
+            OmicBrowser.ResetForProjectSwitch();
+            PlateBrowser.ResetForProjectSwitch();
+            ConditionsBrowser.ResetForProjectSwitch();
+            MarkerClassesBrowser.ResetForProjectSwitch();
         }
 
         public async Task ShowWithDatabaseAsync(string databasePath)
@@ -402,6 +439,7 @@ namespace SCPBrowser
         {
             var mainWindow = Window.GetWindow(this) as MainWindow;
             bool completed = false;
+            ClearNotice();
 
             try
             {
@@ -446,7 +484,12 @@ namespace SCPBrowser
                         return;   // another project was bound while the method was read
                     OmicBrowser.SetSelectedClassificationMethod(method);
                 }
-                catch { /* leave the selector at its default */ }
+                catch (Exception ex)
+                {
+                    // The selector stays on the default (ResetForProjectSwitch), never on another project's method.
+                    if (binding == _binding)
+                        ShowNotice($"The project's classification method could not be read ({ex.Message.TrimEnd('.')}): the Omic Data tab shows the default one. Check it before reclassifying.");
+                }
 
 
                 if (mainWindow != null)
@@ -475,7 +518,7 @@ namespace SCPBrowser
                 // SetKeyMarkers / SetPriorWeights fires its change events, which would
                 // otherwise leave _omicChanged = true and force a needless reclassify
                 // on close.
-                _omicChanged = false;
+                _omicChanged = _priorsChanged = false;
 
 
             }
@@ -498,30 +541,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Gets the current key markers (for use by cell type predictor)
-        /// </summary>
-        public System.Collections.Generic.Dictionary<string, System.Collections.Generic.HashSet<string>> GetKeyMarkers()
-        {
-            return OmicBrowser.GetKeyMarkers();
-        }
-
-        /// <summary>
-        /// Gets the excluded cell types (not considered in classification)
-        /// </summary>
-        public System.Collections.Generic.HashSet<string> GetExcludedCellTypes()
-        {
-            return OmicBrowser.GetExcludedCellTypes();
-        }
-
-        /// <summary>
-        /// Gets the current prior weights (for use by cell type predictor)
-        /// </summary>
-        public System.Collections.Generic.Dictionary<string, double> GetPriorWeights()
-        {
-            return OmicBrowser.GetPriorWeights();
-        }
-
-        /// <summary>
         /// Close button handler - hides the control and triggers reclassification
         /// only if the user actually changed something inside OmicBrowser.
         /// </summary>
@@ -541,7 +560,7 @@ namespace SCPBrowser
                     if (!await ConditionsBrowser.ApplyNegativeControlsAsync())
                         return;
                     // The reprocess classifies again with the current markers, weights and exclusions.
-                    _omicChanged = false;
+                    _omicChanged = _priorsChanged = false;
                 }
                 else
                     ConditionsBrowser.DiscardNegativeControlChanges();
@@ -549,16 +568,14 @@ namespace SCPBrowser
 
             this.Visibility = Visibility.Collapsed;
 
-            if (!_omicChanged)
+            if (!_omicChanged && !(_priorsChanged && ClassifierMethods.AppliesPriors(OmicBrowser.SelectedClassificationMethod)))
                 return;
 
             // User changed key markers, prior weights, or excluded cell types.
             // Trigger reclassification so the analysis tabs reflect those edits.
-            var priorWeights = OmicBrowser.GetPriorWeights();
             ReclassifyRequested?.Invoke(this, new ReclassifyRequestedEventArgs
             {
                 ApplyKeyMarkers = true,
-                PriorWeights = priorWeights,
                 // Carry the browser's current selector value. The event args default to "Quantitative" and
                 // MainWindow persists whatever arrives, so leaving this unset would silently switch a project
                 // the user had deliberately set to "Standard" onto the other classifier on a plain close.
@@ -567,7 +584,7 @@ namespace SCPBrowser
 
             // Edits have been flushed via the reclassify; clear the flag so
             // a subsequent close without further edits doesn't reclassify again.
-            _omicChanged = false;
+            _omicChanged = _priorsChanged = false;
         }
     }
 }

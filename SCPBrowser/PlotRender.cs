@@ -22,10 +22,6 @@ namespace SCPBrowser
         private const int NumTicksX = 5;
         private const int NumTicksY = 5;
 
-        // Selection styling constants
-        private static readonly Color UnselectedGray = Color.FromRgb(210, 210, 210);
-        private const double UnselectedOpacity = 0.5;
-
         private double _minX, _maxX, _minY, _maxY;
         private bool _useLogLog;
 
@@ -82,9 +78,6 @@ namespace SCPBrowser
         /// <summary>The exact inverse of <see cref="DataToScreen"/>: peptide count and TIC, not their log10.</summary>
         public Point ScreenToData(Point screenPoint, double canvasWidth, double canvasHeight) =>
             CreateTransform(canvasWidth, canvasHeight).ScreenToData(screenPoint);
-
-        public bool IsPointInPlotArea(Point screenPoint, double canvasWidth, double canvasHeight) =>
-            CreateTransform(canvasWidth, canvasHeight).IsInPlotArea(screenPoint);
 
         /// <summary>Draws the empty plot frame with a message in its middle, for a view that has nothing to plot.</summary>
         public void DrawMessageFrame(Canvas canvas, double canvasWidth, double canvasHeight, string message)
@@ -258,7 +251,7 @@ namespace SCPBrowser
 
             // The Y value of a run is the sum of DIA-NN's Precursor.Quantity over its passing precursors
             // (ParquetDataService, ColumnMapping.DefaultQuantityColumn): neither a total ion current nor an MS1 area.
-            string yBase = IsGeneMatrix ? "Total Intensity" : "Summed Precursor Quantity";
+            string yBase = Services.SummedSignal.Name(IsGeneMatrix);
             var yLabel = new TextBlock
             {
                 Text = _useLogLog ? $"{yBase} [Log Scale]" : yBase,

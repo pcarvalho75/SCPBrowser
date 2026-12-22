@@ -58,6 +58,27 @@ public sealed class ClosedProjectTests : IDisposable
     }
 
     [Fact]
+    public async Task ApplyingContaminantsKeepsWhatIsTickedInTheExplorer()
+    {
+        List<string> before = [], after = [];
+        await WithProjectAsync(async (window, _) =>
+        {
+            var explorer = Part<PeptideTicControl>(window, "PeptideTicTab");
+            await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "setColour", Mode = "Plate" });
+            var ticked = Part<HashSet<string>>(explorer, "_checkedPlates");
+            ticked.Remove(LoadProject.SecondPlate);
+            Part<HashSet<string>>(explorer, "_untickedPlates").Add(LoadProject.SecondPlate);
+            before = ticked.Order(StringComparer.Ordinal).ToList();
+            await (Task)Call(window, "RecomputeContaminantRatiosAsync")!;
+            await explorer.WhenChartIdleAsync();
+            after = Part<HashSet<string>>(explorer, "_checkedPlates").Order(StringComparer.Ordinal).ToList();
+        });
+
+        Assert.Equal(["Plate 1"], before);
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
     public async Task ANewPlateIsKnownByNameInTheCohortAtOnce()
     {
         AnalysisCohort? cohort = null;

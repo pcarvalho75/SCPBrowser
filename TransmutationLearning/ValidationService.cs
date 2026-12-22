@@ -13,7 +13,7 @@ namespace TransmutationLearning
         /// <summary>
         /// k-fold cross-validation of the whole procedure. Each fold calls <paramref name="train"/> with its training cells
         /// only, so the labels it votes for and the markers it chooses know nothing of the held-out cells; these are then
-        /// classified by the nearest class average and compared with their original labels. The folds have the same mix of
+        /// classified (see <see cref="PanelClassifier"/>) and compared with their original labels. The folds have the same mix of
         /// types and are the same at every call.
         /// </summary>
         /// <param name="cells">The retained cells, with their original labels</param>
@@ -49,14 +49,13 @@ namespace TransmutationLearning
                 var markers = panel.Markers.ToList();
                 if (markers.Count > 0)
                     result.FoldsWithMarkers++;
-                var training = cells.Where(c => !heldRuns.Contains(c.Run) && panel.Labels[c.Run] != KnnDistillationService.Unassigned).ToList();
-                var centroids = BuildCentroids(training, proteinMatrix, markers, panel.Labels);
+                var training = cells.Where(c => !heldRuns.Contains(c.Run));
+                var classifier = new PanelClassifier(training, proteinMatrix, markers, panel.Labels);
 
                 int correct = 0;
                 foreach (var cell in held)
                 {
-                    var vector = GetCellVector(cell.Run, proteinMatrix, markers);
-                    string label = vector == null ? null : ClassifyByNearestCentroid(vector, centroids).label;
+                    string label = classifier.Classify(cell.Run);
                     if (label == null)
                         result.CellsNotScored++;
                     else if (label == cell.Labels)
@@ -131,17 +130,17 @@ namespace TransmutationLearning
             // Get marker protein names
             var markerProteins = selectedMarkers.Select(m => m.ProteinName).ToList();
 
-            // Step 1: Build centroids for each cell type using training data
-            var centroids = BuildCentroids(retainedCells, proteinMatrix, markerProteins, effectiveLabels);
+            // Step 1: Learn the types from the cells
+            var classifier = new PanelClassifier(retainedCells, proteinMatrix, markerProteins, effectiveLabels);
 
-            if (centroids.Count < 2)
+            if (classifier.Types.Count < 2)
             {
                 result.IsValid = false;
                 result.ErrorMessage = "Need at least 2 cell types to validate";
                 return result;
             }
 
-            // Step 2: Re-classify each cell using centroid similarity
+            // Step 2: Classify each cell again
             int totalCells = 0;
             int agreementCount = 0;
             var confusionMatrix = new Dictionary<string, Dictionary<string, int>>();
@@ -149,16 +148,10 @@ namespace TransmutationLearning
 
             foreach (var cell in retainedCells)
             {
-                if (!effectiveLabels.TryGetValue(cell.Run, out var originalLabel))
+                if (!effectiveLabels.TryGetValue(cell.Run, out var originalLabel) || originalLabel == KnnDistillationService.Unassigned)
                     continue;
 
-                // Get cell's expression vector for marker proteins
-                var cellVector = GetCellVector(cell.Run, proteinMatrix, markerProteins);
-                if (cellVector == null)
-                    continue;
-
-                // Find most similar centroid
-                var (predictedLabel, confidence) = ClassifyByNearestCentroid(cellVector, centroids);
+                string predictedLabel = classifier.Classify(cell.Run);
                 if (predictedLabel == null)
                     continue;
 
@@ -173,7 +166,6 @@ namespace TransmutationLearning
                     Run = cell.Run,
                     OriginalLabel = originalLabel,
                     PredictedLabel = predictedLabel,
-                    Confidence = confidence,
                     IsMatch = isMatch
                 });
 
@@ -191,7 +183,7 @@ namespace TransmutationLearning
             result.AgreementRate = totalCells > 0 ? (double)agreementCount / totalCells : 0;
             result.ConfusionMatrix = confusionMatrix;
             result.PerCellResults = perCellResults;
-            result.CellTypes = centroids.Keys.ToList();
+            result.CellTypes = classifier.Types.ToList();
 
             // Determine if validation passed (>= 80% agreement)
             result.PassesValidation = result.AgreementRate >= 0.80;
@@ -203,162 +195,86 @@ namespace TransmutationLearning
                 result.WarningMessage = $"Self-consistency check: {result.AgreementRate:P1} agreement " +
                     $"(threshold: 80%).\n\n" +
                     $"This may indicate:\n" +
-                    $"• Noisy or poorly separated clusters\n" +
-                    $"• Complex non-spherical cluster shapes (e.g., developmental trajectories)\n" +
-                    $"• Insufficient marker coverage for some cell types\n\n" +
-                    $"Note: Centroid-based validation assumes spherical clusters. " +
-                    $"Trajectory-like data (e.g., differentiating cells) may fail validation " +
-                    $"even when the classifier is valid.";
+                    $"• Types that differ little in these markers\n" +
+                    $"• Cells that pass gradually from one type to another (differentiation, for example)\n" +
+                    $"• Too few markers for some cell types";
             }
 
             return result;
         }
+    }
 
-        /// <summary>
-        /// Build centroid (mean expression) for each cell type
-        /// </summary>
-        private Dictionary<string, double[]> BuildCentroids(
-            List<CellClassification> cells,
-            Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            List<string> markerProteins,
-            IReadOnlyDictionary<string, string> effectiveLabels)
+    /// <summary>
+    /// Classifies a cell with a panel. For every type and marker it learns how often the marker is detected and its mean
+    /// log2 value where it is; a cell goes to the type under which its detections and values are most likely (a naive
+    /// Bayes rule: the markers count one by one, and a common type is not preferred). A marker that is absent therefore
+    /// speaks too, which a panel with proteins of one type only needs. This is the check of this program; SCPBrowser has
+    /// its own methods.
+    /// </summary>
+    internal sealed class PanelClassifier
+    {
+        private readonly Dictionary<string, double>[] _markers;
+        private readonly Dictionary<string, (double Detection, double Mean)[]> _types = new();
+        private readonly double[] _variance;
+
+        /// <param name="cells">The cells to learn from; one without a type in <paramref name="labels"/>, or left unassigned, is passed over</param>
+        public PanelClassifier(IEnumerable<CellClassification> cells, Dictionary<string, Dictionary<string, double>> proteinMatrix,
+            List<string> markers, IReadOnlyDictionary<string, string> labels)
         {
-            var centroids = new Dictionary<string, double[]>();
-            var cellTypeVectors = new Dictionary<string, List<double[]>>();
+            _markers = markers.Select(m => proteinMatrix.GetValueOrDefault(m) ?? new Dictionary<string, double>()).ToArray();
+            _variance = new double[_markers.Length];
+            var runs = cells
+                .Where(c => labels.TryGetValue(c.Run, out string type) && type != KnnDistillationService.Unassigned)
+                .GroupBy(c => labels[c.Run], c => c.Run)
+                .OrderBy(g => g.Key, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.ToList());
+            foreach (string type in runs.Keys)
+                _types[type] = new (double, double)[_markers.Length];
 
-            // Group cells by type
-            foreach (var cell in cells)
+            for (int m = 0; m < _markers.Length; m++)
             {
-                if (!effectiveLabels.TryGetValue(cell.Run, out var cellType))
-                    continue;
-
-                var vector = GetCellVector(cell.Run, proteinMatrix, markerProteins);
-                if (vector == null)
-                    continue;
-
-                if (!cellTypeVectors.ContainsKey(cellType))
-                    cellTypeVectors[cellType] = new List<double[]>();
-                cellTypeVectors[cellType].Add(vector);
-            }
-
-            // Compute mean for each type
-            foreach (var kvp in cellTypeVectors)
-            {
-                if (kvp.Value.Count == 0)
-                    continue;
-
-                int nProteins = markerProteins.Count;
-                var centroid = new double[nProteins];
-
-                for (int p = 0; p < nProteins; p++)
+                var values = runs.ToDictionary(r => r.Key, r => r.Value.Select(run => Value(m, run)).OfType<double>().ToList());
+                double overall = values.Values.Where(v => v.Count > 0).Select(v => v.Average()).DefaultIfEmpty(0).Average();
+                double squares = 0;
+                foreach (var (type, own) in values)
                 {
-                    var values = kvp.Value
-                        .Select(v => v[p])
-                        .Where(x => !double.IsNaN(x))
-                        .ToList();
-
-                    centroid[p] = values.Count > 0 ? values.Average() : double.NaN;
+                    // With few cells every estimate leans on one made-up cell more: one with the marker's overall mean,
+                    // and one cell that detects it and one that does not.
+                    double mean = (own.Sum() + overall) / (own.Count + 1);
+                    _types[type][m] = ((own.Count + 1.0) / (runs[type].Count + 2.0), mean);
+                    squares += own.Sum(v => (v - mean) * (v - mean));
                 }
-
-                centroids[kvp.Key] = centroid;
+                // The spread within the types, shared by all of them, with one made-up deviation of 0.5 log2 units.
+                int free = Math.Max(0, values.Values.Sum(v => v.Count) - values.Count);
+                _variance[m] = (squares + 0.25) / (free + 1);
             }
-
-            return centroids;
         }
 
-        /// <summary>
-        /// Get expression vector for a cell (log2 intensities)
-        /// </summary>
-        private double[] GetCellVector(
-            string run,
-            Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            List<string> markerProteins)
+        public IReadOnlyCollection<string> Types => _types.Keys;
+
+        /// <summary>The most likely type of a cell, or null when it detects none of the markers.</summary>
+        public string Classify(string run)
         {
-            var vector = new double[markerProteins.Count];
-            int detected = 0;
-
-            for (int i = 0; i < markerProteins.Count; i++)
-            {
-                string protein = markerProteins[i];
-                if (proteinMatrix.TryGetValue(protein, out var proteinData) &&
-                    proteinData.TryGetValue(run, out var intensity) &&
-                    intensity > 0)
-                {
-                    vector[i] = Math.Log2(intensity);
-                    detected++;
-                }
-                else
-                {
-                    vector[i] = double.NaN;
-                }
-            }
-
-            // Require at least 20% of markers detected
-            if (detected < markerProteins.Count * 0.2)
+            var values = Enumerable.Range(0, _markers.Length).Select(m => Value(m, run)).ToArray();
+            if (values.All(v => v == null) || _types.Count == 0)
                 return null;
 
-            return vector;
-        }
-
-        /// <summary>
-        /// Classify a cell by finding nearest centroid (cosine similarity). The label is null when the cell shares too few
-        /// markers with every centroid.
-        /// </summary>
-        private (string label, double confidence) ClassifyByNearestCentroid(
-            double[] cellVector,
-            Dictionary<string, double[]> centroids)
-        {
-            string bestLabel = null;
-            double bestSimilarity = double.MinValue;
-            double secondBest = double.MinValue;
-
-            foreach (var kvp in centroids)
+            return _types.Keys.MaxBy(type =>
             {
-                if (CosineSimilarity(cellVector, kvp.Value) is not double similarity)
-                    continue;
-                if (similarity > bestSimilarity)
+                double likelihood = 0;
+                for (int m = 0; m < values.Length; m++)
                 {
-                    secondBest = bestSimilarity;
-                    bestSimilarity = similarity;
-                    bestLabel = kvp.Key;
+                    var (detection, mean) = _types[type][m];
+                    likelihood += values[m] is double value
+                        ? Math.Log(detection) - (value - mean) * (value - mean) / (2 * _variance[m])
+                        : Math.Log(1 - detection);
                 }
-                else if (similarity > secondBest)
-                {
-                    secondBest = similarity;
-                }
-            }
-
-            // Confidence is the gap between best and second-best
-            double confidence = bestSimilarity - secondBest;
-            return (bestLabel, confidence);
+                return likelihood;
+            });
         }
 
-        /// <summary>
-        /// Compute cosine similarity between two vectors (pairwise complete), or null with fewer than 3 shared values
-        /// </summary>
-        private double? CosineSimilarity(double[] a, double[] b)
-        {
-            double dotProduct = 0;
-            double normA = 0;
-            double normB = 0;
-            int shared = 0;
-
-            for (int i = 0; i < a.Length; i++)
-            {
-                if (!double.IsNaN(a[i]) && !double.IsNaN(b[i]))
-                {
-                    dotProduct += a[i] * b[i];
-                    normA += a[i] * a[i];
-                    normB += b[i] * b[i];
-                    shared++;
-                }
-            }
-
-            if (shared < 3 || normA == 0 || normB == 0)
-                return null;
-
-            return dotProduct / (Math.Sqrt(normA) * Math.Sqrt(normB));
-        }
+        private double? Value(int marker, string run) =>
+            _markers[marker].TryGetValue(run, out double intensity) && intensity > 0 ? Math.Log2(intensity) : null;
     }
 
     /// <summary>
@@ -407,7 +323,6 @@ namespace TransmutationLearning
         public string Run { get; set; }
         public string OriginalLabel { get; set; }
         public string PredictedLabel { get; set; }
-        public double Confidence { get; set; }
         public bool IsMatch { get; set; }
     }
 
@@ -434,7 +349,7 @@ namespace TransmutationLearning
         /// <summary>The held-out cells that got their original label back.</summary>
         public int CorrectCells { get; set; }
 
-        /// <summary>The cells with too few of their fold's markers to be classified. They count as not correct.</summary>
+        /// <summary>The cells that detect none of their fold's markers. They count as not correct.</summary>
         public int CellsNotScored { get; set; }
 
         /// <summary>The share of the most common original label: what naming it for every cell would get right.</summary>

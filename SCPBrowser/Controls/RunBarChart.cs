@@ -10,7 +10,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace SCPBrowser
 {
@@ -53,28 +52,14 @@ namespace SCPBrowser
         public bool RemovedPart { get; init; }
     }
 
-    public class RunBarChart : FrameworkElement
+    public class RunBarChart : RunFigure
     {
-        private static readonly Color WhiteColor = Color.FromRgb(0xFF, 0xFF, 0xFF);
-        private static readonly Color WarmColor = Color.FromRgb(0xF7, 0xF6, 0xF3);
-        private static readonly Color GridColor = Color.FromRgb(0xEC, 0xEC, 0xEC);
         private static readonly Color AxisColor = Color.FromRgb(0xB8, 0xB8, 0xB8);
-        private static readonly Color TickTextColor = Color.FromRgb(0x6E, 0x6E, 0x6E);
-        private static readonly Color TitleTextColor = Color.FromRgb(0x33, 0x33, 0x33);
-        private static readonly Color HeaderTextColor = Color.FromRgb(0x5C, 0x5C, 0x5C);
-        private static readonly Color ExcludedColor = Color.FromRgb(0x9A, 0x9A, 0x9A);
-        private static readonly Typeface UiFace = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        private static readonly Typeface UiFaceSemiBold = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
         private const double PadLeft = 62, PadRight = 16, PadTop = 34, PadBottom = 42;
+        private const double TitleBand = 26;   // left of the axis numbers
 
         private IReadOnlyList<RunBarGroup> _groups = Array.Empty<RunBarGroup>();
-        private BoxPlotStyle _style = new();
-        private string _valueUnit = "protein groups";
-        private string _yAxisTitle = "Protein groups per run";
-        private string _groupTitle = string.Empty;
-        private string _emptyMessage = string.Empty;
-        private string? _highlightedKey;
 
         // Hit areas of the last screen render, for hover and click.
         private readonly List<(Rect Bar, double SplitY, RunBar Run)> _barHits = new();
@@ -85,29 +70,13 @@ namespace SCPBrowser
 
         public RunBarChart()
         {
-            ClipToBounds = true;
             Cursor = Cursors.Arrow;
-            AddVisualChild(_hoverLayer);
+            ValueUnit = "protein groups";
+            YAxisTitle = "Protein groups per run";
         }
 
-        // The hover outline and label are drawn in this child visual over the chart, so moving the mouse redraws only
-        // them; the bars are drawn again only when their data, style or size change.
-        private readonly DrawingVisual _hoverLayer = new();
         private Size _screenSize;
         private double _screenPpd = 1.0;
-
-        protected override int VisualChildrenCount => 1;
-
-        protected override Visual GetVisualChild(int index) =>
-            index == 0 ? _hoverLayer : throw new ArgumentOutOfRangeException(nameof(index));
-
-        /// <summary>Draws the hover layer for the bar under the mouse (nothing when there is none).</summary>
-        private void RedrawHover()
-        {
-            using var dc = _hoverLayer.RenderOpen();
-            if (_hoverRun != null && _screenSize.Width > 0)
-                DrawHover(dc, _screenSize, _screenPpd);
-        }
 
         public IReadOnlyList<RunBarGroup> Groups
         {
@@ -115,99 +84,83 @@ namespace SCPBrowser
             set { _groups = value ?? Array.Empty<RunBarGroup>(); _hoverRun = null; InvalidateVisual(); }
         }
 
-        public new BoxPlotStyle Style { get => _style; set { _style = value ?? new BoxPlotStyle(); InvalidateVisual(); } }
-        public string ValueUnit { get => _valueUnit; set { _valueUnit = value ?? string.Empty; InvalidateVisual(); } }
-        public string YAxisTitle { get => _yAxisTitle; set { _yAxisTitle = value ?? string.Empty; InvalidateVisual(); } }
-        public string GroupTitle { get => _groupTitle; set { _groupTitle = value ?? string.Empty; InvalidateVisual(); } }
-        public string EmptyMessage { get => _emptyMessage; set { _emptyMessage = value ?? string.Empty; InvalidateVisual(); } }
-
-        /// <summary>Plate id or condition name whose bars are drawn at full strength; the others are muted. Null: all alike.</summary>
-        public string? HighlightedKey { get => _highlightedKey; set { _highlightedKey = value; InvalidateVisual(); } }
-
         private int BarCount => _groups.Sum(g => g.Bars.Count);
 
+        private bool AnyRemoved => _groups.SelectMany(g => g.Bars).Any(b => b.Kept < b.Total);
+
+        /// <summary>
+        /// The marks the bars drawn need a key for, in the order of the legend: the two parts of a bar once something was
+        /// removed, and the letter above the blanks. None: every bar is whole, and there is nothing to tell apart.
+        /// </summary>
+        private IReadOnlyList<string> LegendEntries(bool blanksMarked = true)
+        {
+            var entries = new List<string>();
+            if (AnyRemoved)
+                entries.AddRange([KeptLegend, RemovedLegend]);
+            if (blanksMarked && _groups.SelectMany(g => g.Bars).Any(b => b.IsBlank))
+                entries.Add(BlankLegend);
+            return entries;
+        }
+
+        private const string KeptLegend = "Kept", RemovedLegend = "Removed as background", BlankLegend = "Blank";
+        private const string BlankMark = "B";
+
+        // Each entry is a mark of 14 and its text, 16 from the next one.
+        private static double LegendWidth(IReadOnlyList<string> entries, double ppd) =>
+            entries.Sum(entry => 14 + MakeText(entry, 11, HeaderTextColor, ppd).Width) + 16 * Math.Max(0, entries.Count - 1);
+
         /// <summary>The saved figure's size: wider with more runs, within the box plot's limits.</summary>
-        public Size ExportSize
+        public override Size ExportSize
         {
             get
             {
                 double width = Math.Clamp(PadLeft + PadRight + BarCount * 16 + Math.Max(0, _groups.Count - 1) * 24, 420, 1400);
-                return new Size(width, 460);
+                // The title and the legend share a row: a saved figure is at least wide enough for both.
+                double header = GroupTitle.Length == 0 ? 0 : MakeText(GroupTitle, 12, HeaderTextColor, 1.0, semiBold: true).Width + FigureLayout.TitleGap;
+                return new Size(Math.Max(width, Math.Min(1400, PadLeft + PadRight + header + LegendWidth(LegendEntries(), 1.0))), 460);
             }
         }
 
-        protected override void OnRender(DrawingContext dc)
-        {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            Draw(dc, new Size(ActualWidth, ActualHeight), dpi.PixelsPerDip, forExport: false);
-            RedrawHover();
-        }
-
-        public BitmapSource RenderToBitmap(double dpi)
-        {
-            var size = ExportSize;
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
-                Draw(dc, size, dpi / 96.0, forExport: true);
-            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width * dpi / 96.0), (int)Math.Ceiling(size.Height * dpi / 96.0),
-                dpi, dpi, PixelFormats.Pbgra32);
-            bitmap.Render(visual);
-            bitmap.Freeze();
-            return bitmap;
-        }
-
-        public string RenderToSvg() => DrawingSvgWriter.Write(RenderToDrawing(), ExportSize);
-
-        /// <summary>The figure as saved, at ExportSize, as a drawing (1 unit = 1/96 inch).</summary>
-        public DrawingGroup RenderToDrawing()
-        {
-            var drawing = new DrawingGroup();
-            using (var dc = drawing.Open())
-                Draw(dc, ExportSize, 1.0, forExport: true);
-            return drawing;
-        }
-
-        private void Draw(DrawingContext dc, Size size, double ppd, bool forExport)
+        private protected override void Draw(DrawingContext dc, Size size, double ppd, bool forExport)
         {
             if (!forExport)
+            {
                 _barHits.Clear();
+                (_screenSize, _screenPpd) = (size, ppd);
+            }
             if (size.Width < 10 || size.Height < 10)
                 return;
 
-            if (!(forExport && _style.Background == PlotBackground.Transparent))
-                dc.DrawRectangle(Brush(_style.Background == PlotBackground.Warm ? WarmColor : WhiteColor), null, new Rect(size));
+            DrawBackground(dc, size, forExport);
 
             if (BarCount == 0)
             {
-                var message = Text(_emptyMessage, 12, TickTextColor, ppd, Math.Max(40, size.Width - 40));
-                message.TextAlignment = TextAlignment.Center;
-                dc.DrawText(message, new Point(20, (size.Height - message.Height) / 2));
+                DrawEmptyMessage(dc, size, ppd);
                 return;
             }
 
-            var plot = new Rect(PadLeft, PadTop, Math.Max(10, size.Width - PadLeft - PadRight), Math.Max(10, size.Height - PadTop - PadBottom));
             int max = Math.Max(1, _groups.SelectMany(g => g.Bars).Max(b => b.Total));
             var (top, step) = NiceScale(max);
+            // The widest number of the axis stays clear of the axis title beside it.
+            double left = Math.Max(PadLeft, TitleBand + 6 + MakeText(top.ToString("N0", NumberCulture(forExport)), 10.5, TickTextColor, ppd).Width);
+            var plot = new Rect(left, PadTop, Math.Max(10, size.Width - left - PadRight), Math.Max(10, size.Height - PadTop - PadBottom));
             double Y(double v) => plot.Bottom - v / top * plot.Height;
 
             // Gridlines and the y axis.
-            var gridPen = Frozen(new Pen(Brush(GridColor), 1));
+            var gridPen = GridPen;
             var axisPen = Frozen(new Pen(Brush(AxisColor), 1));
             for (double v = 0; v <= top + 1e-9; v += step)
             {
                 double y = Math.Round(Y(v)) + 0.5;
-                if (_style.ShowGridlines && v > 0)
+                if (Style.ShowGridlines && v > 0)
                     dc.DrawLine(gridPen, new Point(plot.Left, y), new Point(plot.Right, y));
-                var label = Text(v.ToString("N0", IdentificationBoxPlot.NumberCulture(forExport)), 10.5, TickTextColor, ppd);
+                var label = MakeText(v.ToString("N0", NumberCulture(forExport)), 10.5, TickTextColor, ppd);
                 dc.DrawText(label, new Point(plot.Left - 6 - label.Width, y - label.Height / 2));
             }
             dc.DrawLine(axisPen, new Point(plot.Left + 0.5, plot.Top), new Point(plot.Left + 0.5, plot.Bottom));
             dc.DrawLine(axisPen, new Point(plot.Left, plot.Bottom + 0.5), new Point(plot.Right, plot.Bottom + 0.5));
 
-            var yTitle = Text(_yAxisTitle, 11, TitleTextColor, ppd);
-            dc.PushTransform(new RotateTransform(-90, 14, plot.Top + plot.Height / 2));
-            dc.DrawText(yTitle, new Point(14 - yTitle.Width / 2, plot.Top + plot.Height / 2 - yTitle.Height / 2));
-            dc.Pop();
+            DrawYAxisTitle(dc, FitYAxisTitle(plot.Height, size.Height, ppd), 14, plot, size.Height);
 
             // Bar slots: groups separated by a gap of 1.5 slots.
             int bars = BarCount;
@@ -215,14 +168,13 @@ namespace SCPBrowser
             double slots = bars + gapSlots * Math.Max(0, _groups.Count - 1) + 1;
             double slot = plot.Width / slots;
             double barWidth = Math.Clamp(slot * 0.78, 1, 34);
-            bool muting = !forExport && _highlightedKey != null && _groups.Any(g => g.Key == _highlightedKey);
-            bool anyRemoved = _groups.SelectMany(g => g.Bars).Any(b => b.Kept < b.Total);
+            bool muting = !forExport && HighlightedKey != null && _groups.Any(g => g.Key == HighlightedKey);
 
             double x = plot.Left + slot * 0.5;
             foreach (var group in _groups)
             {
                 double groupStart = x;
-                bool muted = muting && group.Key != _highlightedKey;
+                bool muted = muting && group.Key != HighlightedKey;
                 if (muted) dc.PushOpacity(0.32);
                 foreach (var bar in group.Bars)
                 {
@@ -243,7 +195,7 @@ namespace SCPBrowser
                     if (bar.IsBlank && barWidth >= 4)
                     {
                         // Blanks carry a small mark above the bar, so they read apart from the cells.
-                        var mark = Text("B", 9, TickTextColor, ppd);
+                        var mark = MakeText(BlankMark, 9, TickTextColor, ppd);
                         dc.DrawText(mark, new Point(cx - mark.Width / 2, yTotal - mark.Height - 1));
                     }
                     if (!forExport)
@@ -256,63 +208,82 @@ namespace SCPBrowser
                 double groupEnd = x;
                 var bracketPen = Frozen(new Pen(Brush(AxisColor), 1));
                 dc.DrawLine(bracketPen, new Point(groupStart + 2, plot.Bottom + 6.5), new Point(groupEnd - 2, plot.Bottom + 6.5));
-                var label = Text(group.Label, 11, TitleTextColor, ppd, Math.Max(30, groupEnd - groupStart + slot * gapSlots - 4),
-                    semiBold: _highlightedKey == group.Key && !forExport);
+                var label = MakeText(group.Label, 11, TitleTextColor, ppd, Math.Max(30, groupEnd - groupStart + slot * gapSlots - 4),
+                    semiBold: HighlightedKey == group.Key && !forExport);
                 label.TextAlignment = TextAlignment.Center;
                 dc.DrawText(label, new Point((groupStart + groupEnd) / 2 - label.MaxTextWidth / 2, plot.Bottom + 10));
-                var n = Text("n=" + group.StatisticsCount.ToString(IdentificationBoxPlot.NumberCulture(forExport)), 9.5, TickTextColor, ppd);
-                dc.DrawText(n, new Point((groupStart + groupEnd) / 2 - n.Width / 2, plot.Bottom + 10 + label.Height));
+                if (Style.ShowCounts)
+                {
+                    var n = MakeText("n=" + group.StatisticsCount.ToString(NumberCulture(forExport)), 9.5, TickTextColor, ppd);
+                    dc.DrawText(n, new Point((groupStart + groupEnd) / 2 - n.Width / 2, plot.Bottom + 10 + label.Height));
+                }
                 if (muted) dc.Pop();
                 x += slot * gapSlots;
             }
 
-            // Header: title and legend.
-            if (_groupTitle.Length > 0)
-            {
-                var title = Text(_groupTitle, 12, HeaderTextColor, ppd, semiBold: true);
-                dc.DrawText(title, new Point(plot.Left + plot.Width / 2 - title.Width / 2, 8));
-            }
-            var keptLegend = Text("Kept", 11, HeaderTextColor, ppd);
-            var removedLegend = Text("Removed as background", 11, HeaderTextColor, ppd);
-            var legendColor = Color.FromRgb(0x5F, 0x66, 0x72);
-            double lx = plot.Right - (anyRemoved ? keptLegend.Width + removedLegend.Width + 46 : keptLegend.Width + 16);
-            dc.DrawRectangle(Brush(Color.FromArgb(0xD9, legendColor.R, legendColor.G, legendColor.B)), null, new Rect(lx, 11, 10, 10));
-            dc.DrawText(keptLegend, new Point(lx + 14, 16 - keptLegend.Height / 2));
-            if (anyRemoved)
-            {
-                lx += keptLegend.Width + 30;
-                dc.DrawRectangle(Brush(Color.FromArgb(0x40, legendColor.R, legendColor.G, legendColor.B)),
-                    Frozen(new Pen(Brush(legendColor), 1)), new Rect(lx, 11, 10, 10));
-                dc.DrawText(removedLegend, new Point(lx + 14, 16 - removedLegend.Height / 2));
-            }
-
-            if (!forExport)
-                (_screenSize, _screenPpd) = (size, ppd);
+            DrawTitleAndLegend(dc, plot, LegendEntries(blanksMarked: barWidth >= 4), ppd);
         }
 
-        private void DrawHover(DrawingContext dc, Size size, double ppd)
+        /// <summary>The legend and the title in one row; a title with no room left beside the legend ends in an ellipsis.</summary>
+        private void DrawTitleAndLegend(DrawingContext dc, Rect plot, IReadOnlyList<string> entries, double ppd)
         {
+            double x = plot.Right - LegendWidth(entries, ppd);
+            if (GroupTitle.Length > 0)
+            {
+                double? legendLeft = entries.Count > 0 ? x : null;
+                double room = Math.Max(20, (legendLeft - FigureLayout.TitleGap ?? plot.Right) - plot.Left);
+                var title = MakeText(GroupTitle, 12, HeaderTextColor, ppd, semiBold: true);
+                if (title.Width > room)
+                    title = MakeText(GroupTitle, 12, HeaderTextColor, ppd, room, semiBold: true);
+                dc.DrawText(title, new Point(FigureLayout.TitleCentre(plot.Left, plot.Width, title.Width, legendLeft) - title.Width / 2, 8));
+            }
+
+            var grey = Color.FromRgb(0x5F, 0x66, 0x72);
+            foreach (string entry in entries)
+            {
+                var text = MakeText(entry, 11, HeaderTextColor, ppd);
+                if (entry == BlankLegend)
+                {
+                    var mark = MakeText(BlankMark, 9, TickTextColor, ppd);
+                    dc.DrawText(mark, new Point(x + 5 - mark.Width / 2, 16 - mark.Height / 2));
+                }
+                else
+                {
+                    bool kept = entry == KeptLegend;
+                    dc.DrawRectangle(Brush(Color.FromArgb(kept ? (byte)0xD9 : (byte)0x40, grey.R, grey.G, grey.B)),
+                        kept ? null : Frozen(new Pen(Brush(grey), 1)), new Rect(x, 11, 10, 10));
+                }
+                dc.DrawText(text, new Point(x + 14, 16 - text.Height / 2));
+                x += 14 + text.Width + 16;
+            }
+        }
+
+        private protected override void DrawHover(DrawingContext dc)
+        {
+            if (_hoverRun == null || _screenSize.Width <= 0)
+                return;
+            var (size, ppd) = (_screenSize, _screenPpd);
             var hit = _barHits.FirstOrDefault(h => ReferenceEquals(h.Run, _hoverRun));
             if (hit.Run == null)
                 return;
-            dc.DrawRectangle(null, Frozen(new Pen(Brush(Color.FromRgb(0x1F, 0x29, 0x37)), 1.4)), hit.Bar);
+            dc.DrawRectangle(null, Frozen(new Pen(Brush(HoverColor), 1.4)), hit.Bar);
 
             var run = hit.Run;
             int removed = run.Total - run.Kept;
             string counts = removed > 0
-                ? $"{run.Kept.ToString("N0", CultureInfo.CurrentCulture)} kept + {removed.ToString("N0", CultureInfo.CurrentCulture)} removed = {run.Total.ToString("N0", CultureInfo.CurrentCulture)} {_valueUnit}"
-                : $"{run.Total.ToString("N0", CultureInfo.CurrentCulture)} {_valueUnit}";
+                ? $"{run.Kept.ToString("N0", CultureInfo.CurrentCulture)} kept + {removed.ToString("N0", CultureInfo.CurrentCulture)} removed = {run.Total.ToString("N0", CultureInfo.CurrentCulture)} {ValueUnit}"
+                : $"{run.Total.ToString("N0", CultureInfo.CurrentCulture)} {ValueUnit}";
             var lines = new List<FormattedText>
             {
-                Text(run.RunName.Length > 64 ? run.RunName[..61] + "..." : run.RunName, 11, Color.FromRgb(0x0F, 0x17, 0x2A), ppd, semiBold: true),
-                Text(counts, 11, HeaderTextColor, ppd)
+                MakeText(run.RunName.Length > 64 ? run.RunName[..61] + "..." : run.RunName, 11, Color.FromRgb(0x0F, 0x17, 0x2A), ppd, semiBold: true),
+                MakeText(counts, 11, HeaderTextColor, ppd)
             };
             var context = new List<string>();
             if (run.Detail.Length > 0) context.Add(run.Detail);
             if (run.IsBlank) context.Add(run.IsLeftOutBlank ? "blank, left out of the estimate" : "blank");
             if (run.IsExcluded) context.Add("excluded");
             context.Add("click to list its proteins");
-            lines.Add(Text(string.Join("  ·  ", context), 10.5, TickTextColor, ppd));
+            lines.Add(MakeText(string.Join("  ·  ", context), 10.5, TickTextColor, ppd));
 
             double width = lines.Max(l => l.Width) + 20, height = lines.Sum(l => l.Height) + 14;
             double left = Math.Min(Math.Max(4, _hoverPoint.X + 14), size.Width - width - 4);
@@ -369,40 +340,12 @@ namespace SCPBrowser
             BarClicked?.Invoke(this, new RunBarClickedEventArgs { RunName = hit.Run.RunName, RemovedPart = removedPart });
         }
 
-        // An axis top and tick step of 1, 2 or 5 times a power of ten, about five ticks.
+        // An axis top and a whole tick step (FigureLayout.WholeSteps), about five ticks.
         private static (double Top, double Step) NiceScale(double max)
         {
             double raw = max / 5;
-            double magnitude = Math.Pow(10, Math.Floor(Math.Log10(raw)));
-            double step = new[] { 1.0, 2.0, 2.5, 5.0, 10.0 }.Select(m => m * magnitude).First(s => s >= raw);
+            double step = FigureLayout.WholeSteps(raw).First(s => s >= raw || s >= 10 * raw);
             return (Math.Ceiling(max * 1.04 / step) * step, step);
-        }
-
-        private readonly Dictionary<Color, SolidColorBrush> _brushes = new();
-        private SolidColorBrush Brush(Color color)
-        {
-            if (!_brushes.TryGetValue(color, out var brush))
-                _brushes[color] = brush = Frozen(new SolidColorBrush(color));
-            return brush;
-        }
-
-        private static T Frozen<T>(T freezable) where T : Freezable
-        {
-            freezable.Freeze();
-            return freezable;
-        }
-
-        private static FormattedText Text(string text, double size, Color color, double ppd, double maxWidth = 0, bool semiBold = false)
-        {
-            var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                semiBold ? UiFaceSemiBold : UiFace, size, Frozen(new SolidColorBrush(color)), ppd);
-            if (maxWidth > 0)
-            {
-                formatted.MaxTextWidth = maxWidth;
-                formatted.MaxLineCount = 1;
-                formatted.Trimming = TextTrimming.CharacterEllipsis;
-            }
-            return formatted;
         }
     }
 }

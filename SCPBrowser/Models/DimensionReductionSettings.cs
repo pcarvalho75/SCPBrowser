@@ -182,9 +182,7 @@ namespace SCPBrowser.Models
         public bool UseGuidedEmbedding { get; set; } = false;
         public double GuidedWeight { get; set; } = 0.3;
 
-        // ShowPcaView is display-only. The HVP filter and batch correction DO change the embedding: the HVP
-        // fields are compared in DiffersFrom, and batch correction is tracked by ScatterPlotControl from the
-        // options it is handed.
+        // ShowPcaView is display-only. The HVP filter and batch correction DO change the embedding.
         public bool ShowPcaView { get; set; } = false;
         public bool UseHvpFilter { get; set; } = false;
         public int HvpCount { get; set; } = 500;
@@ -293,40 +291,6 @@ namespace SCPBrowser.Models
             Set("UmapSpread", UmapSpread.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
 
             await db.SetSettingsAsync(settings);
-        }
-
-        /// <summary>
-        /// Returns true if any setting differs from another instance.
-        /// Used to detect when recomputation is needed.
-        /// </summary>
-        public bool DiffersFrom(DimensionReductionSettings other)
-        {
-            if (other == null) return true;
-            return ZScoreScale != other.ZScoreScale
-                || Math.Abs(ClipMaxValue - other.ClipMaxValue) > 1e-9
-                || ScaleOnObservedValues != other.ScaleOnObservedValues
-                || CombatOnObservedValues != other.CombatOnObservedValues
-                || AllStepsOnMeasuredValues != other.AllStepsOnMeasuredValues
-                || ClassifiedLabelsOnly != other.ClassifiedLabelsOnly
-                || FastPca != other.FastPca
-                || NumPcaComponents != other.NumPcaComponents
-                || NumPcsForUmap != other.NumPcsForUmap
-                || UmapNeighbors != other.UmapNeighbors
-                || UmapSeed != other.UmapSeed
-                || UseGuidedEmbedding != other.UseGuidedEmbedding
-                || Math.Abs(GuidedWeight - other.GuidedWeight) > 1e-9
-                || UseHvpFilter != other.UseHvpFilter
-                || HvpCount != other.HvpCount
-                // Both change the matrix that PCA/UMAP consumes, so the embedding must be recomputed.
-                || Normalization != other.Normalization
-                || MissingValues != other.MissingValues
-                || Math.Abs(MinDetectionRate - other.MinDetectionRate) > 1e-9
-                || RegressDepth != other.RegressDepth
-                || SmoothingNeighbors != other.SmoothingNeighbors
-                || SmoothingSteps != other.SmoothingSteps
-                || UmapEngine != other.UmapEngine
-                || Math.Abs(UmapMinDist - other.UmapMinDist) > 1e-9
-                || Math.Abs(UmapSpread - other.UmapSpread) > 1e-9;
         }
 
         /// <summary>

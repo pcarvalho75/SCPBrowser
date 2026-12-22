@@ -51,9 +51,13 @@ namespace TransmutationLearning.Services
             if (_cellTypeColors.TryGetValue(cellType, out var color))
                 return color;
 
-            // Deterministic fallback based on cell type name (not loop index)
-            int hash = Math.Abs(cellType.GetHashCode());
-            return PastelColors[hash % PastelColors.Length];
+            // A cell without a type is grey, as in SCPBrowser; any other name gets the color its letters give, at every start.
+            if (cellType == KnnDistillationService.Unassigned)
+                return Color.FromRgb(200, 200, 200);
+            uint sum = 0;
+            foreach (char letter in cellType)
+                sum = sum * 31 + letter;
+            return PastelColors[sum % (uint)PastelColors.Length];
         }
 
         /// <summary>

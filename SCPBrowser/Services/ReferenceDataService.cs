@@ -175,7 +175,7 @@ namespace SCPBrowser.Services
                 {
                     CellType = cellType,
                     CellCount = CellTypeMetadata.CellsNotRecorded,
-                    GenesExpressed = profile.MedianExpression.Count
+                    GenesExpressed = profile.TotalGenesExpressed   // the file writes 0 for a protein without a value here
                 };
             }
 
@@ -191,6 +191,8 @@ namespace SCPBrowser.Services
             if (metadata.TryGetValue("TotalCellsRetained", out var totalCells)
                 && int.TryParse(totalCells, NumberStyles.None, CultureInfo.InvariantCulture, out int total) && total > 0)
                 database.RecordedTotalCells = total;
+
+            database.IsMarkerPanel = metadata.TryGetValue("MarkerPanel", out var panel) && panel.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
 
             // Detection was converted to a percentage above. The file does not say how its expression values are
             // scaled, so that scale is judged once here and stored with the reference.
@@ -222,6 +224,7 @@ namespace SCPBrowser.Services
                 ExpressionScale = database.ExpressionScale,
                 DetectionScale = database.DetectionScale,
                 TotalCells = database.RecordedTotalCells,
+                IsMarkerPanel = database.IsMarkerPanel,
             };
 
             // Write to database using existing method
@@ -230,37 +233,6 @@ namespace SCPBrowser.Services
 
         // ==================== TRANSCRIPTOMIC DATA (CELL TYPE PROFILES) ====================
 
-        /// <summary>
-        /// Clears all transcriptomic data (cell type profiles and metadata) from the database
-        /// </summary>
-        public async Task ClearTranscriptomicDataAsync(string databasePath)
-        {
-            if (!File.Exists(databasePath))
-                return;
-
-            var connectionString = DatabaseServiceBase.ConnectionStringFor(databasePath);
-
-            using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync();
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = @"
-                        DELETE FROM cell_type_profiles;
-                        DELETE FROM cell_type_metadata;
-                    " + ReferenceInfoTable + "DELETE FROM reference_info;" + HeldOutTable + "DELETE FROM reference_held_out;";
-                    await command.ExecuteNonQueryAsync();
-                }
-
-
-            }
-        }
-
-        /// <summary>
-        /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
-        /// project or reference file made before it existed is read as having no stored scales.
-        /// </summary>
         /// <summary>
         /// Deletes the stored cell-type labels (the calls, their class scores and their marker terms), on the connection's
         /// transaction. A table the file does not have is skipped.
@@ -285,6 +257,10 @@ namespace SCPBrowser.Services
             }
         }
 
+        /// <summary>
+        /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
+        /// project or reference file made before it existed is read as having no stored scales.
+        /// </summary>
         private const string ReferenceInfoTable =
             "CREATE TABLE IF NOT EXISTS reference_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
 
@@ -304,6 +280,12 @@ namespace SCPBrowser.Services
             command.Parameters.AddWithValue("@expression", ReferenceScales.ToText(expression));
             command.Parameters.AddWithValue("@detection", ReferenceScales.ToText(detection));
             await command.ExecuteNonQueryAsync();
+
+            using var panel = connection.CreateCommand();
+            panel.CommandText = parsedData.IsMarkerPanel
+                ? "INSERT OR REPLACE INTO reference_info (key, value) VALUES ('marker_panel', '1')"
+                : "DELETE FROM reference_info WHERE key = 'marker_panel'";
+            await panel.ExecuteNonQueryAsync();
 
             // The cells of the whole reference, for one that does not say how many each type has.
             using var total = connection.CreateCommand();
@@ -403,13 +385,14 @@ namespace SCPBrowser.Services
                 if (Convert.ToInt64(await exists.ExecuteScalarAsync()) > 0)
                 {
                     using var command = connection.CreateCommand();
-                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale', 'source_runs', 'total_cells')";
+                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale', 'source_runs', 'total_cells', 'marker_panel')";
                     using var reader = await command.ExecuteReaderAsync();
                     while (await reader.ReadAsync())
                     {
                         string key = reader.GetString(0);
                         if (key == "expression_scale") expression = reader.GetString(1);
                         else if (key == "detection_scale") detection = reader.GetString(1);
+                        else if (key == "marker_panel") database.IsMarkerPanel = reader.GetString(1) == "1";
                         else if (key == "total_cells") database.RecordedTotalCells = PersistedNumber.TryRead(reader.GetString(1), out int cells) ? cells : null;
                         else database.SourceRuns = ReadSourceRuns(reader.GetString(1));
                     }

@@ -120,7 +120,7 @@ namespace SCPBrowser
             var chosen = _conditions.Where(c => c.IsIncluded).Select(c => c.Name).ToList();
             if (chosen.Count < 2)
             {
-                MessageBox.Show("Select at least two conditions — a classifier needs something to discriminate between.",
+                MessageBox.Show("Select at least two conditions to compare.",
                     "Evaluate Classifier", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -135,8 +135,10 @@ namespace SCPBrowser
             if (smallest < folds)
             {
                 var proceed = MessageBox.Show(
-                    $"The smallest selected condition has only {smallest} cells but {folds} folds were requested, " +
-                    $"so some folds will contain no cell of that class.\n\nContinue anyway?",
+                    $"The smallest selected condition has only {smallest} cell{(smallest == 1 ? "" : "s")} but {folds} folds were requested, " +
+                    "so some folds will contain no cell of that class." +
+                    (smallest == 1 ? " A condition of one cell cannot be judged: the report names it and leaves it out of the accuracies." : "") +
+                    "\n\nContinue anyway?",
                     "Evaluate Classifier", MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (proceed != MessageBoxResult.Yes) return;
             }
@@ -182,6 +184,7 @@ namespace SCPBrowser
                 RunSubsetStability = StabilityCheck.IsChecked == true,
                 UseQuantitativeScorer = SelectedScorer == ClassifierMethods.QScore,
                 UseProfileMethod = SelectedScorer == ClassifierMethods.Profile,
+                AlsoWithLearnedWeights = SelectedScorer == ClassifierMethods.QScore,
                 RunPlates = _runPlates,
                 // Learning-curve sizes must stay below the smallest class or it has no test cells left.
                 LearningCurveSizes = new List<int> { 2, 3, 5, 10 }.Where(k => k < smallest).ToList()
@@ -214,9 +217,7 @@ namespace SCPBrowser
                     {
                         sb.AppendLine();
                         sb.AppendLine("──────── PER-CHANNEL CONTRIBUTION ────────");
-                        sb.AppendLine("How much does each scoring metric actually contribute? A channel whose softmax is");
-                        sb.AppendLine("uniform adds a constant to every class: it cannot discriminate, yet still takes a");
-                        sb.AppendLine("full share of the composite.");
+                        sb.AppendLine("How much does each scoring metric actually contribute?");
                         sb.AppendLine();
                         sb.Append(ClassifierEvaluationService.AnalyzeChannels(rep));
                         sb.AppendLine();
@@ -279,6 +280,8 @@ namespace SCPBrowser
                 Title = "Export evaluation report"
             };
             if (!FilePicker.Show(dlg)) return;
+            string txtPath = System.IO.Path.ChangeExtension(dlg.FileName, ".txt");
+            if (!SecondFile.MayWrite(txtPath)) return;
 
             try
             {
@@ -295,7 +298,6 @@ namespace SCPBrowser
                     numbers.AppendLine();
                     numbers.AppendLine(ClassifierEvaluationService.AnalyzeChannelCombinations(_report));
                 }
-                string txtPath = System.IO.Path.ChangeExtension(dlg.FileName, ".txt");
                 System.IO.File.WriteAllText(txtPath, numbers.ToString(), System.Text.Encoding.UTF8);
 
                 StatusText.Text = "Report exported (HTML + numbers .txt).";

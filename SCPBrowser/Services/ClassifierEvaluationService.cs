@@ -10,10 +10,11 @@ namespace SCPBrowser.Services
     /// <summary>
     /// Cross-validated evaluation of the cell-type classifier against ground-truth biological conditions.
     ///
-    /// Design constraints (deliberate — do not "optimise" these away):
-    ///  - The SCORING ENGINE IS NOT TOUCHED. Every prediction goes through the shipped
-    ///    <see cref="ReferenceDataService.BuildProteomicReference"/> + <see cref="CellTypePredictor.PredictCellType"/>.
-    ///    If the benchmark measured a modified scorer the number would be meaningless.
+    /// Design constraints (deliberate: do not "optimise" these away):
+    ///  - IT MEASURES WHAT THE PROGRAM DOES. Every prediction goes through the app's own
+    ///    <see cref="ReferenceDataService.BuildProteomicReference"/> and the classifier <see cref="ClassifierMethods.Create"/>
+    ///    builds for the method, at the settings live classification uses. A figure for anything else (channel weights
+    ///    learned from the labels, a candidate score) is named as such and never the headline.
     ///  - NOTHING IS PERSISTED. The normal reference-build path calls WriteTranscriptomicDataAsync(clearExistingData:true),
     ///    which WIPES the project's reference; and raw_file_cell_type_classifications is global (not import-scoped).
     ///    So every fold builds its reference purely in memory and results leave only via the CSV the caller writes.
@@ -65,18 +66,7 @@ namespace SCPBrowser.Services
             public List<int> LearningCurveSizes { get; set; } = new List<int> { 2, 3, 5, 10, 17 };
             public int LearningCurveRepeats { get; set; } = 5;
 
-            /// <summary>
-            /// Marker robustness threshold passed to CellTypePredictor. 0.2 = the shipped default, which is a no-op
-            /// against percentage-scale proteomic profiles. 20.0 = actually require 20% of the class's cells to
-            /// express the gene. Exposed so the fix can be A/B measured rather than assumed.
-            /// </summary>
-            public double MinPercentExpressing { get; set; } = 0.2;
-
-            /// <summary>
-            /// Use the quantitative redesign (QuantitativeCellTypeScorer) instead of the shipped CellTypePredictor.
-            /// Its channel weights are calibrated by an inner CV on each fold's TRAINING cells, so it is only
-            /// meaningful where ground-truth labels exist — i.e. here, not in live classification.
-            /// </summary>
+            /// <summary>Score with QScore (<see cref="QuantitativeClassifier"/>); false: with the Standard method.</summary>
             public bool UseQuantitativeScorer { get; set; } = true;
 
             /// <summary>
@@ -85,13 +75,21 @@ namespace SCPBrowser.Services
             /// </summary>
             public bool UseProfileMethod { get; set; }
 
+            /// <summary>The app's method these options judge, under its stored name (a <see cref="Candidate"/> comes first).</summary>
+            public string Method => UseProfileMethod ? ClassifierMethods.Profile : UseQuantitativeScorer ? ClassifierMethods.QScore : ClassifierMethods.Standard;
+
             /// <summary>
-            /// Calibrate the redesign's channel weights by inner CV on each fold's training cells. TRUE reflects the
-            /// benchmark (labels available); FALSE (equal weights) reflects what LIVE classification would actually
-            /// run, since the production path has no calibration step and no labels for unknown cells. This flag is
-            /// the difference between "how good can it be" and "how good would it be if we shipped it".
+            /// For QScore, score the first cross-validation pass once more with channel weights learned in each fold from its
+            /// labelled training cells, and report it as a line of its own. The program itself always uses equal weights:
+            /// the user's cells carry no labels to learn from.
             /// </summary>
-            public bool CalibrateQuantWeights { get; set; } = true;
+            public bool AlsoWithLearnedWeights { get; set; }
+
+            // ---- The user's classification settings, for the confidence map. The benchmark judges the unaided classifier. ----
+            public Dictionary<string, HashSet<string>> KeyMarkers { get; set; }
+            public HashSet<string> ExcludedCellTypes { get; set; }
+            public Dictionary<string, double> PriorWeights { get; set; }
+            public IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> MarkerOptions { get; set; }
 
             /// <summary>Protein-subset resampling (reviewer-requested uncertainty quantification).</summary>
             public bool RunSubsetStability { get; set; } = true;
@@ -251,7 +249,7 @@ namespace SCPBrowser.Services
             public Dictionary<string, double> ClassScores { get; set; } = new Dictionary<string, double>();
             /// <summary>class -> [spearman, specificity, -log10 of the hypergeometric p, markerCoverage] as returned by the engine.</summary>
             public Dictionary<string, double[]> RawMetrics { get; set; } = new Dictionary<string, double[]>();
-            /// <summary>False when the cell's class was left out of the reference (leave-one-class-out).</summary>
+            /// <summary>False when the reference the cell was scored against did not hold its class, so that no call could be right: the class was left out (leave-one-class-out), or this is its only cell.</summary>
             public bool TrueClassInReference { get; set; } = true;
             /// <summary>The class left out of the reference this prediction was made with, or null.</summary>
             public string LeftOutClass { get; set; }
@@ -287,12 +285,56 @@ namespace SCPBrowser.Services
             public string ScorerName { get; set; } = "shipped 4-metric";
             /// <summary>Channel names matching CellPrediction.RawMetrics, in order.</summary>
             public string[] ChannelNames { get; set; } = { "Spearman", "Specificity", "Enrichment", "Coverage" };
-            /// <summary>True when RawMetrics came from the redesign (z-standardised fusion, not engine temperatures).</summary>
+            /// <summary>True when RawMetrics came from QScore (channels scaled by their spread, not the Standard temperatures).</summary>
             public bool IsQuantitativeScorer { get; set; }
             /// <summary>What <see cref="CellPrediction.Confidence"/> is for this scorer.</summary>
             public ConfidenceMeasure Measure { get; set; }
 
             public List<string> Labels { get; set; } = new List<string>();
+
+            /// <summary>The number of folds; null when no k-fold split was made (a stress test).</summary>
+            public int? Folds { get; set; }
+            public int Repeats { get; set; }
+            public int Seed { get; set; }
+            /// <summary>The weights of the scorer's channels ("equal"); empty for a method with one channel.</summary>
+            public string ChannelWeights { get; set; } = "";
+            public int LearningCurveRepeats { get; set; }
+            public int SubsetRepeats { get; set; }
+            public double SubsetFraction { get; set; }
+
+            /// <summary>How the cells were split, for the reports; null for a stress test, which <see cref="StressDescription"/> describes.</summary>
+            public string DescribeSplit() => Folds is int folds
+                ? string.Create(CultureInfo.InvariantCulture, $"{folds} folds x {Repeats} repeat{(Repeats == 1 ? "" : "s")}, stratified by condition, seed {Seed}")
+                : null;
+
+            /// <summary>
+            /// The cells whose class was in no reference they were scored against, by name: each is the only cell of its
+            /// condition. They are in none of the accuracies.
+            /// </summary>
+            public List<string> CellsWithoutTheirClass { get; set; } = new List<string>();
+            /// <summary>The conditions of those cells.</summary>
+            public List<string> ConditionsOfOneCell { get; set; } = new List<string>();
+
+            /// <summary>What the reports say about <see cref="CellsWithoutTheirClass"/>; null when there are none.</summary>
+            public string DescribeCellsWithoutTheirClass()
+            {
+                int n = CellsWithoutTheirClass.Count;
+                if (n == 0) return null;
+                string names = string.Join(", ", ConditionsOfOneCell);
+                return n == 1
+                    ? $"1 cell is the only one of its condition ({names}): with that cell held out the reference has no such condition, so no call could be right. It is in none of the accuracies."
+                    : $"{n} cells are each the only one of their condition ({names}): with that cell held out the reference has no such condition, so no call could be right. They are in none of the accuracies.";
+            }
+
+            // The first cross-validation pass with channel weights learned from labels (Options.AlsoWithLearnedWeights).
+            public int LearnedWeightsCorrect { get; set; }
+            /// <summary>0 when it was not run.</summary>
+            public int LearnedWeightsTotal { get; set; }
+
+            /// <summary>The learned-weights figure as the reports give it; null when it was not run.</summary>
+            public string DescribeLearnedWeights() => LearnedWeightsTotal == 0 ? null
+                : $"{Pct((double)LearnedWeightsCorrect / LearnedWeightsTotal, 2)}  ({LearnedWeightsCorrect}/{LearnedWeightsTotal})  [the first pass again, " +
+                  "weights learned in each fold from its labelled training cells; your own cells have no labels to learn from, so it is not used for your cells]";
 
             /// <summary>Cells with an in-scope label (the intended denominator).</summary>
             public int TotalCells { get; set; }
@@ -324,10 +366,10 @@ namespace SCPBrowser.Services
             public double SinglePassAccuracyOverEligible { get; set; }
 
             // --- Honest uncertainty -------------------------------------------------------------------------
-            // A CI must be built on INDEPENDENT units. The 90 cells are independent; the 10 repeats are NOT —
+            // A CI must be built on INDEPENDENT units. The 90 cells are independent; the 10 repeats are NOT:
             // they re-score the same 90 cells under different fold shuffles. Taking sd across repeats and
             // dividing by sqrt(repeats) yields an interval that measures fold-shuffle jitter and that narrows
-            // without bound as Repeats is raised — a fabricated precision. So the CI below is a Wilson score
+            // without bound as Repeats is raised, a fabricated precision. So the CI below is a Wilson score
             // interval on a SINGLE pass (one vote per cell, n = independent cells), and the across-repeat
             // spread is reported separately as what it actually is: partition variability, not a CI.
             public int SinglePassCorrect { get; set; }
@@ -398,7 +440,7 @@ namespace SCPBrowser.Services
 
             var labelMap = BuildLabelMap(data, options.IncludeConditions);
             if (labelMap.Count == 0)
-                throw new InvalidOperationException("No cells with a biological condition — nothing to evaluate.");
+                throw new InvalidOperationException("No cells with a biological condition, so there is nothing to evaluate.");
 
             var labels = labelMap.Values.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(l => l, StringComparer.Ordinal).ToList();
             if (labels.Count < 2)
@@ -408,7 +450,13 @@ namespace SCPBrowser.Services
             {
                 Labels = labels,
                 TotalCells = labelMap.Count,
-                IsQuantitativeScorer = options.UseQuantitativeScorer && !options.UseProfileMethod && options.Candidate == CandidateScorer.None,
+                IsQuantitativeScorer = options.Method == ClassifierMethods.QScore && options.Candidate == CandidateScorer.None,
+                Seed = options.Seed,
+                Repeats = Math.Max(1, options.Repeats),
+                ChannelWeights = options.Method == ClassifierMethods.Profile || options.Candidate != CandidateScorer.None ? "" : "equal",
+                LearningCurveRepeats = Math.Max(1, options.LearningCurveRepeats),
+                SubsetRepeats = options.SubsetRepeats,
+                SubsetFraction = options.SubsetFraction,
                 Measure = options.Candidate != CandidateScorer.None ? ConfidenceMeasure.AssignmentScore
                     : options.UseProfileMethod ? ConfidenceMeasure.DecisionMargin
                     : ConfidenceMeasure.Probability,
@@ -430,14 +478,13 @@ namespace SCPBrowser.Services
                     : new[] { "Spearman", "Specificity", "Enrichment", "Coverage" }
             };
 
-            var byClass = labelMap.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
-                                  .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList(), StringComparer.OrdinalIgnoreCase);
+            var byClass = CellsByClass(labelMap);
             foreach (var c in byClass.OrderBy(c => c.Key))
                 progress?.Report($"  {c.Key}: {c.Value.Count} cells");
 
             int minClass = byClass.Values.Min(v => v.Count);
             if (minClass < options.Folds && !options.ReferenceCellsPerClass.HasValue && !options.LeaveOneClassOut)
-                report.Warnings.Add($"Smallest class has {minClass} cells but {options.Folds} folds requested — some folds will have no test cell for it.");
+                report.Warnings.Add($"Smallest class has {minClass} cell{(minClass == 1 ? "" : "s")} but {options.Folds} folds requested: some folds will have no test cell for it.");
             if (options.LeaveOneClassOut && labels.Count < 3)
                 throw new InvalidOperationException($"Leaving one class out needs at least 3 conditions; found {labels.Count}.");
             if (options.IsStressed)
@@ -464,32 +511,31 @@ namespace SCPBrowser.Services
                 for (int rep = 0; rep < Math.Max(1, options.Repeats); rep++)
                     draws.Add(DrawReference(byClass, perClass, new Random(options.Seed * 31 + perClass * 7 + rep)));
                 progress?.Report($"{draws.Count} reference draws ({perClass} cells per class)...");
-                allPredictions = Merge(report, InParallel(draws.Count, cancel, rep =>
-                    ScoreCells(cache, draws[rep].train, draws[rep].test, labelMap, rep, 0, options.MinPercentExpressing, options)),
-                    report.Unclassified);
+                allPredictions = Merge(report, ScoreAll(cache, cancel, labelMap,
+                    draws.Select((d, rep) => new Job(rep, 0, d.train, d.test)).ToList(), options), report.Unclassified);
             }
             else
             {
                 // ---- Primary: stratified repeated k-fold CV ---------------------------------------------------
                 // The folds are drawn in order (each repeat from its own seed), then scored in parallel and merged in
                 // repeat and fold order.
-                var jobs = new List<(int rep, int fold, Dictionary<string, string> train, HashSet<string> test)>();
-                for (int rep = 0; rep < Math.Max(1, options.Repeats); rep++)
-                {
-                    var folds = StratifiedFolds(byClass, options.Folds, new Random(options.Seed + rep));
-                    for (int f = 0; f < options.Folds; f++)
-                    {
-                        var testRuns = folds[f];
-                        if (testRuns.Count == 0) continue;
-                        var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key))
-                                               .ToDictionary(kv => kv.Key, kv => kv.Value);
-                        jobs.Add((rep, f, trainMap, testRuns));
-                    }
-                }
+                report.Folds = options.Folds;
                 progress?.Report($"Cross-validation: {options.Repeats} repeats x {options.Folds} folds...");
-                allPredictions = Merge(report, InParallel(jobs.Count, cancel, i =>
-                    ScoreCells(cache, jobs[i].train, jobs[i].test, labelMap, jobs[i].rep, jobs[i].fold, options.MinPercentExpressing, options)),
-                    report.Unclassified);
+                allPredictions = Merge(report, ScoreAll(cache, cancel, labelMap, FoldJobs(labelMap, byClass, options, report.Repeats), options), report.Unclassified);
+
+                var judged = allPredictions.Concat(report.Unclassified).ToList();
+                var alone = judged.Where(p => !p.TrueClassInReference).ToList();
+                report.CellsWithoutTheirClass = alone.Select(p => p.RunName).Distinct(RunIdentity.Comparer).OrderBy(r => r, StringComparer.Ordinal).ToList();
+                report.ConditionsOfOneCell = alone.Select(p => p.TrueLabel).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c, StringComparer.Ordinal).ToList();
+
+                if (options.AlsoWithLearnedWeights && report.IsQuantitativeScorer)
+                {
+                    progress?.Report("The first pass again, with channel weights learned from the labels...");
+                    var learned = ScoreAll(cache, cancel, labelMap, FoldJobs(labelMap, byClass, options, repeats: 1), options, learnedWeights: true)
+                        .SelectMany(r => r.Predictions).Where(p => p.TrueClassInReference).ToList();
+                    report.LearnedWeightsTotal = learned.Count;
+                    report.LearnedWeightsCorrect = learned.Count(p => p.Correct);
+                }
             }
 
             report.PerCell = allPredictions;
@@ -503,17 +549,9 @@ namespace SCPBrowser.Services
             if (options.RunLoocv && !options.LeaveOneClassOut && !options.ReferenceCellsPerClass.HasValue)
             {
                 progress?.Report("Leave-one-out cross-validation...");
-                var cells = labelMap.Keys.OrderBy(r => r, StringComparer.Ordinal).ToList();
-                var results = InParallel(cells.Count, cancel, i =>
-                {
-                    string run = cells[i];
-                    var testRuns = new HashSet<string>(RunIdentity.Comparer) { run };
-                    var trainMap = labelMap.Where(kv => !string.Equals(kv.Key, run, RunIdentity.Comparison))
-                                           .ToDictionary(kv => kv.Key, kv => kv.Value);
-                    return ScoreCells(cache, trainMap, testRuns, labelMap, -1, -1, options.MinPercentExpressing, options);
-                });
-                report.LoocvPerCell.AddRange(Merge(report, results, report.LoocvUnclassified));
-                int correct = report.LoocvPerCell.Count(p => p.Correct), n = report.LoocvPerCell.Count;
+                report.LoocvPerCell.AddRange(Merge(report, ScoreAll(cache, cancel, labelMap, LeaveOneOutJobs(labelMap), options), report.LoocvUnclassified));
+                report.LoocvUnclassified.RemoveAll(p => !p.TrueClassInReference);
+                int correct = report.LoocvPerCell.Count(p => p.Correct), n = report.LoocvPerCell.Count(p => p.TrueClassInReference);
                 report.LoocvCorrect = correct;
                 report.LoocvTotal = n;
                 report.LoocvAccuracy = n > 0 ? (double)correct / n : (double?)null;
@@ -525,7 +563,7 @@ namespace SCPBrowser.Services
                     report.LoocvCiLow = lo;
                     report.LoocvCiHigh = hi;
                 }
-                progress?.Report($"  LOOCV accuracy: {report.LoocvAccuracy:P1} ({correct}/{n})");
+                progress?.Report($"  LOOCV accuracy: {Pct(report.LoocvAccuracy ?? 0, 1)} ({correct}/{n})");
             }
 
             // ---- Leave one plate out ------------------------------------------------------------------------
@@ -535,17 +573,16 @@ namespace SCPBrowser.Services
             // ---- Learning curve ------------------------------------------------------------------------------
             // Every draw of every size is scored in parallel; the sizes are then reported in order.
             var sizes = (options.LearningCurveSizes ?? new List<int>()).OrderBy(x => x).ToList();
-            var curveJobs = new List<(int k, Dictionary<string, string> train, HashSet<string> test)>();
+            var curveJobs = new List<Job>();   // the fold is the size
             foreach (int k in sizes.Where(k => k >= 1 && k < minClass))
                 for (int r = 0; r < Math.Max(1, options.LearningCurveRepeats); r++)
                 {
                     var (train, test) = DrawReference(byClass, k, new Random(options.Seed * 31 + k * 7 + r));
-                    curveJobs.Add((k, train, test));
+                    curveJobs.Add(new Job(-2, k, train, test));
                 }
             if (curveJobs.Count > 0)
                 progress?.Report($"Learning curve: {curveJobs.Count} reference draws...");
-            var curveResults = InParallel(curveJobs.Count, cancel, i =>
-                ScoreCells(cache, curveJobs[i].train, curveJobs[i].test, labelMap, -2, curveJobs[i].k, options.MinPercentExpressing, options));
+            var curveResults = ScoreAll(cache, cancel, labelMap, curveJobs, options);
             foreach (int k in sizes)
             {
                 if (k < 1) continue;
@@ -554,7 +591,7 @@ namespace SCPBrowser.Services
                     report.Warnings.Add($"Learning-curve k={k} skipped: smallest class has only {minClass} cells (no test cells left).");
                     continue;
                 }
-                var ofSize = Enumerable.Range(0, curveJobs.Count).Where(i => curveJobs[i].k == k).Select(i => curveResults[i]).ToList();
+                var ofSize = Enumerable.Range(0, curveJobs.Count).Where(i => curveJobs[i].Fold == k).Select(i => curveResults[i]).ToList();
                 var noCall = new List<CellPrediction>();
                 var preds = Merge(report, ofSize, noCall);
                 int correct = preds.Count(p => p.Correct), total = preds.Count;
@@ -571,14 +608,58 @@ namespace SCPBrowser.Services
             // ---- Protein-subset stability (uncertainty quantification) ----------------------------------------
             if (options.RunSubsetStability)
             {
-                progress?.Report($"Protein-subset resampling ({options.SubsetRepeats} x {options.SubsetFraction:P0})...");
+                progress?.Report($"Protein-subset resampling ({options.SubsetRepeats} x {Pct(options.SubsetFraction, 0)})...");
                 RunSubsetStability(cache, labelMap, byClass, options, report, progress, cancel);
             }
 
             return report;
         }
 
+        /// <summary>The number of cells up to which <see cref="HeldOutCalls"/> holds out one cell at a time.</summary>
+        public const int LeaveOneOutCells = 150;
+
+        /// <summary>
+        /// One held-out call per labelled cell, for the confidence map: this benchmark's leave-one-out up to
+        /// <see cref="LeaveOneOutCells"/> cells, and above that its first cross-validation pass, with the user's
+        /// classification settings when the options carry them. A cell that got no call is marked
+        /// <see cref="CellPrediction.Unclassified"/>; one in a fold that had to be skipped is absent.
+        /// </summary>
+        public static List<CellPrediction> HeldOutCalls(ProteomicsData data, Options options)
+        {
+            var labelMap = BuildLabelMap(data, options.IncludeConditions);
+            var jobs = labelMap.Count <= LeaveOneOutCells ? LeaveOneOutJobs(labelMap) : FoldJobs(labelMap, CellsByClass(labelMap), options, repeats: 1);
+            return ScoreAll(new RunCache(data, labelMap.Keys), CancellationToken.None, labelMap, jobs, options)
+                .SelectMany(r => r.Predictions.Concat(r.Unclassified ?? new List<CellPrediction>())).ToList();
+        }
+
         // ---------------------------------------------------------------------------------------------------------
+
+        /// <summary>One reference to build and the cells to score against it.</summary>
+        private sealed record Job(int Repeat, int Fold, Dictionary<string, string> Train, HashSet<string> Test);
+
+        private static List<Job> FoldJobs(Dictionary<string, string> labelMap, Dictionary<string, List<string>> byClass, Options options, int repeats)
+        {
+            var jobs = new List<Job>();
+            for (int rep = 0; rep < repeats; rep++)
+            {
+                var folds = StratifiedFolds(byClass, options.Folds, new Random(options.Seed + rep));
+                for (int f = 0; f < options.Folds; f++)
+                    if (folds[f].Count > 0)
+                        jobs.Add(new Job(rep, f, Without(labelMap, folds[f]), folds[f]));
+            }
+            return jobs;
+        }
+
+        private static List<Job> LeaveOneOutJobs(Dictionary<string, string> labelMap) =>
+            labelMap.Keys.Select(run => new HashSet<string>(RunIdentity.Comparer) { run })
+                    .Select(test => new Job(-1, -1, Without(labelMap, test), test)).ToList();
+
+        private static Dictionary<string, string> Without(Dictionary<string, string> labelMap, HashSet<string> test) =>
+            labelMap.Where(kv => !test.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, RunIdentity.Comparer);
+
+        private static Dictionary<string, List<string>> CellsByClass(Dictionary<string, string> labelMap) =>
+            labelMap.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList(), StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// A reference of <paramref name="perClass"/> cells per class drawn with <paramref name="rng"/> (each class's
@@ -598,10 +679,14 @@ namespace SCPBrowser.Services
             return (trainMap, testRuns);
         }
 
-        private static Dictionary<string, string> BuildLabelMap(ProteomicsData data, HashSet<string> include)
+        /// <summary>
+        /// The condition of each cell in scope, by run name: every split below shuffles from this order, so the same cells
+        /// and seed give the same folds in whatever order the runs were imported.
+        /// </summary>
+        internal static Dictionary<string, string> BuildLabelMap(ProteomicsData data, HashSet<string> include)
         {
             var map = new Dictionary<string, string>(RunIdentity.Comparer);
-            foreach (var kv in data.BiologicalConditionPerFile)
+            foreach (var kv in data.BiologicalConditionPerFile.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
                 if (string.IsNullOrWhiteSpace(kv.Value)) continue;
                 if (include != null && include.Count > 0 && !include.Contains(kv.Value)) continue;
@@ -616,7 +701,7 @@ namespace SCPBrowser.Services
             var result = new List<HashSet<string>>();
             for (int i = 0; i < folds; i++) result.Add(new HashSet<string>(RunIdentity.Comparer));
 
-            // Round-robin each class's shuffled cells across folds → near-equal class balance in every fold.
+            // Round-robin each class's shuffled cells across folds: near-equal class balance in every fold.
             foreach (var c in byClass.OrderBy(c => c.Key, StringComparer.Ordinal))
             {
                 var shuffled = c.Value.OrderBy(_ => rng.Next()).ToList();
@@ -661,7 +746,6 @@ namespace SCPBrowser.Services
         /// <summary>What scoring one fold gave: its predictions, its warning, if any, and the attempted cells that got no call.</summary>
         private sealed record FoldResult(List<CellPrediction> Predictions, string Warning, List<CellPrediction> Unclassified = null);
 
-        /// <summary>Runs <paramref name="count"/> independent jobs on all processors; the results keep the job order.</summary>
         /// <summary>
         /// Scores the cells of each plate against a reference built from the cells of the other plates, when every class
         /// has cells on two or more plates (otherwise leaving a plate out would take a class out of the reference); else
@@ -695,12 +779,11 @@ namespace SCPBrowser.Services
             }
 
             progress?.Report($"Leave one plate out: {plates.Count} plates...");
-            var results = InParallel(plates.Count, cancel, i =>
+            var results = ScoreAll(cache, cancel, labelMap, plates.Select((plate, i) =>
             {
-                var test = new HashSet<string>(labelMap.Keys.Where(r => PlateOf(r) == plates[i]), RunIdentity.Comparer);
-                var train = labelMap.Where(kv => !test.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
-                return ScoreCells(cache, train, test, labelMap, -3, i, options.MinPercentExpressing, options);
-            });
+                var test = new HashSet<string>(labelMap.Keys.Where(r => PlateOf(r) == plate), RunIdentity.Comparer);
+                return new Job(-3, i, Without(labelMap, test), test);
+            }).ToList(), options);
             report.LeaveOnePlateOutPerCell.AddRange(Merge(report, results, report.LeaveOnePlateOutUnclassified));
             int correct = report.LeaveOnePlateOutPerCell.Count(p => p.Correct), n = report.LeaveOnePlateOutPerCell.Count;
             report.LeaveOnePlateOutCorrect = correct;
@@ -708,16 +791,26 @@ namespace SCPBrowser.Services
             report.LeaveOnePlateOutAccuracy = n > 0 ? (double)correct / n : (double?)null;
             if (n > 0)
                 (report.LeaveOnePlateOutCiLow, report.LeaveOnePlateOutCiHigh) = WilsonInterval(correct, n);
-            progress?.Report($"  Leave-one-plate-out accuracy: {report.LeaveOnePlateOutAccuracy:P1} ({correct}/{n})");
+            progress?.Report($"  Leave-one-plate-out accuracy: {Pct(report.LeaveOnePlateOutAccuracy ?? 0, 1)} ({correct}/{n})");
         }
 
-        private static FoldResult[] InParallel(int count, CancellationToken cancel, Func<int, FoldResult> job)
+        /// <summary>Scores independent jobs on all processors; the results keep the job order.</summary>
+        private static FoldResult[] ScoreAll(RunCache cache, CancellationToken cancel, Dictionary<string, string> labelMap, IReadOnlyList<Job> jobs, Options options,
+            bool learnedWeights = false)
         {
-            var results = new FoldResult[count];
-            Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount), CancellationToken = cancel },
-                i => results[i] = job(i));
+            var results = new FoldResult[jobs.Count];
+            Parallel.For(0, jobs.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount), CancellationToken = cancel },
+                i => results[i] = ScoreCells(cache, jobs[i], labelMap, options, learnedWeights));
             return results;
         }
+
+        /// <summary>
+        /// The classifier the app itself builds for the method over a reference, with the user's marker options when given;
+        /// null when the reference holds fewer than two classes, against which there is nothing to tell apart.
+        /// </summary>
+        private static IClassifier AppClassifier(TranscriptomicDatabase reference, Options options) =>
+            reference == null || reference.CellTypeProfiles.Count < 2 ? null
+                : ClassifierMethods.WithMarkerOptions(ClassifierMethods.Create(options.Method, reference), options.MarkerOptions);
 
         /// <summary>
         /// Adds the folds' warnings to the report in job order and returns their predictions; their cells that got no
@@ -757,166 +850,94 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Builds the reference from <paramref name="trainMap"/> and scores <paramref name="testRuns"/> against it. Touches
-        /// nothing shared, so folds can run in parallel; the caller merges the results in order.
+        /// Builds the reference from a job's training cells and scores its held-out cells against it. Touches nothing shared,
+        /// so jobs can run in parallel; the caller merges the results in order.
         /// </summary>
-        private static FoldResult ScoreCells(
-            RunCache cache,
-            Dictionary<string, string> trainMap,
-            HashSet<string> testRuns,
-            Dictionary<string, string> labelMap,
-            int repeat,
-            int fold,
-            double minPercentExpressing = 0.2,
-            Options optionsForCalibration = null)
+        /// <param name="learnedWeights">For QScore, weigh the channels as learned from the training cells' labels, in place of the program's equal weights.</param>
+        private static FoldResult ScoreCells(RunCache cache, Job job, Dictionary<string, string> labelMap, Options options, bool learnedWeights)
         {
-            var candidate = optionsForCalibration?.Candidate ?? CandidateScorer.None;
-            bool useProfile = optionsForCalibration?.UseProfileMethod == true && candidate == CandidateScorer.None;
-            bool useQuant = optionsForCalibration?.UseQuantitativeScorer == true && candidate == CandidateScorer.None && !useProfile;
             var results = new List<CellPrediction>();
             var noCall = new List<CellPrediction>();
-            // An attempted cell that gets no call is recorded, not dropped.
-            CellPrediction NoCall(string run, int detectedGenes) => new CellPrediction
-            {
-                RunName = run,
-                TrueLabel = labelMap.TryGetValue(run, out var truth) ? truth : "",
-                Repeat = repeat,
-                Fold = fold,
-                Confidence = double.NaN,
-                TopScore = double.NaN,
-                DetectedGenes = detectedGenes,
-                Unclassified = true,
-            };
-            var db = BuildReference(cache, trainMap);
+            var db = BuildReference(cache, job.Train);
             if (db == null)
-                return new FoldResult(results, $"Fold {fold} (repeat {repeat}) produced an empty reference and was skipped.");
+                return new FoldResult(results, $"Fold {job.Fold} (repeat {job.Repeat}) produced an empty reference and was skipped.");
+            var classifier = options.Candidate == CandidateScorer.None ? AppClassifier(db, options) : null;
+            if (classifier == null && options.Candidate == CandidateScorer.None)
+                return new FoldResult(results, $"Fold {job.Fold} (repeat {job.Repeat}) has fewer than two conditions in its reference and was skipped.");
+            if (learnedWeights && classifier is QuantitativeClassifier qscore)
+                qscore.SetChannelWeights(LearnChannelWeights(cache, job.Train, options, job.Fold));
 
-            var predictor = !useQuant && !useProfile && candidate == CandidateScorer.None ? new CellTypePredictor(db, -1, minPercentExpressing) : null;
-            var profile = useProfile && db.CellTypeProfiles.Count >= 2 ? new ProfileMethodClassifier(db) : null;
-            if (useProfile && profile == null)
-                return new FoldResult(results, $"Fold {fold} (repeat {repeat}) has fewer than two classes in its reference and was skipped.");
-
-            // The redesign's channel weights are learned by an INNER CV over this fold's TRAINING cells only, so the
-            // held-out cells never influence them. Without labels this calibration is impossible — which is exactly
-            // why the redesign is offered here and not in the live classification path.
-            QuantitativeCellTypeScorer quant = null;
-            if (useQuant)
-            {
-                quant = new QuantitativeCellTypeScorer(db);
-                // Equal weights (CalibrateQuantWeights == false) == the live-production configuration: no labels to
-                // learn from. Only calibrate when explicitly asked (the benchmark condition).
-                if (optionsForCalibration?.CalibrateQuantWeights == true)
-                    quant.SetChannelWeights(CalibrateQuantViaInnerCv(cache, trainMap, optionsForCalibration, fold));
-            }
-
-            foreach (var run in testRuns)
+            var classes = new HashSet<string>(db.CellTypeProfiles.Keys, StringComparer.OrdinalIgnoreCase);
+            foreach (var run in job.Test)
             {
                 var abundances = cache.Of(run);
-                if (optionsForCalibration != null && optionsForCalibration.QueryCut != QueryCutMode.None)
-                    abundances = CutQuery(abundances, optionsForCalibration.QueryCut, optionsForCalibration.QueryFraction,
-                                          CutRandom(optionsForCalibration.Seed, repeat, run));
+                if (options.QueryCut != QueryCutMode.None)
+                    abundances = CutQuery(abundances, options.QueryCut, options.QueryFraction, CutRandom(options.Seed, job.Repeat, run));
+
+                string truth = labelMap.TryGetValue(run, out var label) ? label : "";
+                var cp = new CellPrediction
+                {
+                    RunName = run,
+                    TrueLabel = truth,
+                    Repeat = job.Repeat,
+                    Fold = job.Fold,
+                    DetectedGenes = abundances.Count,
+                    TrueClassInReference = classes.Contains(truth),
+                };
                 // A cell with more detected genes than the reference holds is scored like any other: the Standard
                 // scorer counts only the detected genes the reference holds in its hypergeometric test.
-                if (abundances.Count == 0) { noCall.Add(NoCall(run, 0)); continue; }
-
-                CellPrediction cp;
-
-                if (candidate != CandidateScorer.None)
-                {
-                    // Highest score wins; equal scores go to the first class name.
-                    var scores = candidate switch
-                    {
-                        CandidateScorer.PerProteinLog => ProfileScores.PerProteinLog(db, abundances),
-                        CandidateScorer.ProfileCorrelation => ProfileCorrelation(db, abundances),
-                        _ => ProfileCorrelationAndPerProteinLog(db, abundances)
-                    };
-                    var top = scores.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).First();
-                    cp = new CellPrediction
-                    {
-                        RunName = run,
-                        TrueLabel = labelMap.TryGetValue(run, out var tc) ? tc : "",
-                        PredictedLabel = top.Key,
-                        Repeat = repeat,
-                        Fold = fold,
-                        Confidence = top.Value,
-                        DetectedGenes = abundances.Count
-                    };
-                    foreach (var kv in scores)
-                    {
-                        cp.ClassScores[kv.Key] = kv.Value;
-                        cp.RawMetrics[kv.Key] = new[] { kv.Value };
-                    }
-                }
-                else if (useProfile)
-                {
-                    // Exactly what the app's Profile method calls, with no key markers, exclusions or priors.
-                    var pr = profile.PredictCellType(abundances, null, null, null);
-                    if (pr?.TopCellType == null) { noCall.Add(NoCall(run, abundances.Count)); continue; }
-                    cp = new CellPrediction
-                    {
-                        RunName = run,
-                        TrueLabel = labelMap.TryGetValue(run, out var tp) ? tp : "",
-                        PredictedLabel = pr.TopCellType,
-                        Repeat = repeat,
-                        Fold = fold,
-                        Confidence = pr.Scores.Count >= 2 ? pr.DecisionMargin : double.NaN,
-                        TopScore = pr.TopScore?.CompositeScore ?? double.NaN,
-                        DetectedGenes = abundances.Count
-                    };
-                    foreach (var kv in pr.Scores)
-                    {
-                        cp.ClassScores[kv.Key] = kv.Value.CompositeScore;
-                        cp.RawMetrics[kv.Key] = new[] { kv.Value.SpearmanCorrelation };
-                    }
-                }
-                else if (useQuant)
-                {
-                    var qr = quant.Score(abundances);
-                    if (qr?.TopClass == null) { noCall.Add(NoCall(run, abundances.Count)); continue; }
-                    cp = new CellPrediction
-                    {
-                        RunName = run,
-                        TrueLabel = labelMap.TryGetValue(run, out var tq) ? tq : "",
-                        PredictedLabel = qr.TopClass,
-                        Repeat = repeat,
-                        Fold = fold,
-                        Confidence = qr.Confidence,
-                        DetectedGenes = abundances.Count
-                    };
-                    foreach (var kv in qr.Probabilities) cp.ClassScores[kv.Key] = kv.Value;
-                    foreach (var kv in qr.Channels) cp.RawMetrics[kv.Key] = kv.Value;
-                }
+                bool called = abundances.Count > 0
+                    && (classifier != null ? FillFromApp(cp, classifier, abundances, options) : FillFromCandidate(cp, db, abundances, options.Candidate));
+                if (called)
+                    results.Add(cp);
                 else
                 {
-                    var prediction = predictor.PredictCellType(abundances);
-                    if (prediction?.TopCellType == null) { noCall.Add(NoCall(run, abundances.Count)); continue; }
-
-                    cp = new CellPrediction
-                    {
-                        RunName = run,
-                        TrueLabel = labelMap.TryGetValue(run, out var t) ? t : "",
-                        PredictedLabel = prediction.TopCellType,
-                        Repeat = repeat,
-                        Fold = fold,
-                        Confidence = prediction.Confidence,
-                        DetectedGenes = abundances.Count
-                    };
-                    foreach (var kv in prediction.Scores)
-                    {
-                        cp.ClassScores[kv.Key] = kv.Value.CompositeScore;
-                        cp.RawMetrics[kv.Key] = new[]
-                        {
-                            kv.Value.SpearmanCorrelation,
-                            kv.Value.SpecificityScore,
-                            kv.Value.MinusLog10PValue,
-                            kv.Value.MarkerCoverage
-                        };
-                    }
+                    // An attempted cell that gets no call is recorded, not dropped.
+                    cp.Confidence = double.NaN;
+                    cp.Unclassified = true;
+                    noCall.Add(cp);
                 }
-                results.Add(cp);
             }
-
             return new FoldResult(results, null, noCall);
+        }
+
+        /// <summary>The app's own call of a cell, with its confidence and raw metrics; false when it makes none.</summary>
+        private static bool FillFromApp(CellPrediction cp, IClassifier classifier, Dictionary<string, double> abundances, Options options)
+        {
+            var result = classifier.PredictCellType(abundances, options.KeyMarkers, options.ExcludedCellTypes, options.PriorWeights);
+            if (string.IsNullOrEmpty(result?.TopCellType)) return false;
+
+            cp.PredictedLabel = result.TopCellType;
+            bool profile = classifier.MethodName == ClassifierMethods.Profile;
+            cp.Confidence = !profile ? result.Confidence : result.Scores.Count >= 2 ? result.DecisionMargin : double.NaN;
+            if (profile) cp.TopScore = result.TopScore?.CompositeScore ?? double.NaN;
+            foreach (var (cls, score) in result.Scores)
+            {
+                cp.ClassScores[cls] = score.CompositeScore;
+                cp.RawMetrics[cls] = profile ? new[] { score.SpearmanCorrelation }
+                    : score.Channels ?? new[] { score.SpearmanCorrelation, score.SpecificityScore, score.MinusLog10PValue, score.MarkerCoverage };
+            }
+            return true;
+        }
+
+        /// <summary>A candidate score's call: the highest score wins, equal scores go to the first class name.</summary>
+        private static bool FillFromCandidate(CellPrediction cp, TranscriptomicDatabase db, Dictionary<string, double> abundances, CandidateScorer candidate)
+        {
+            var scores = candidate switch
+            {
+                CandidateScorer.PerProteinLog => ProfileScores.PerProteinLog(db, abundances),
+                CandidateScorer.ProfileCorrelation => ProfileCorrelation(db, abundances),
+                _ => ProfileCorrelationAndPerProteinLog(db, abundances)
+            };
+            var top = scores.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).First();
+            cp.PredictedLabel = top.Key;
+            cp.Confidence = top.Value;
+            foreach (var kv in scores)
+            {
+                cp.ClassScores[kv.Key] = kv.Value;
+                cp.RawMetrics[kv.Key] = new[] { kv.Value };
+            }
+            return true;
         }
 
         /// <summary>
@@ -928,31 +949,21 @@ namespace SCPBrowser.Services
             Dictionary<string, List<string>> byClass, Report report, IProgress<string> progress, Options options, CancellationToken cancel)
         {
             // One job for each class's own cells and one per kept cell, all run in parallel and merged in this order.
-            var jobs = new List<(int ci, string left, Dictionary<string, string> train, HashSet<string> test, bool known)>();
+            var jobs = new List<Job>();
             var classes = byClass.Keys.OrderBy(c => c, StringComparer.Ordinal).ToList();
             for (int ci = 0; ci < classes.Count; ci++)
             {
                 string left = classes[ci];
                 var kept = labelMap.Where(kv => !string.Equals(kv.Value, left, StringComparison.OrdinalIgnoreCase))
                                    .ToDictionary(kv => kv.Key, kv => kv.Value, RunIdentity.Comparer);
-                jobs.Add((ci, left, kept, new HashSet<string>(byClass[left], RunIdentity.Comparer), false));
-                foreach (var run in kept.Keys.OrderBy(r => r, StringComparer.Ordinal))
-                {
-                    var train = kept.Where(kv => !string.Equals(kv.Key, run, RunIdentity.Comparison))
-                                    .ToDictionary(kv => kv.Key, kv => kv.Value, RunIdentity.Comparer);
-                    jobs.Add((ci, left, train, new HashSet<string>(RunIdentity.Comparer) { run }, true));
-                }
+                jobs.Add(new Job(ci, -1, kept, new HashSet<string>(byClass[left], RunIdentity.Comparer)));
+                jobs.AddRange(LeaveOneOutJobs(kept).Select(j => j with { Repeat = ci }));
             }
 
             progress?.Report($"Leaving out each of {classes.Count} classes ({jobs.Count} references)...");
-            var results = InParallel(jobs.Count, cancel, i =>
-                ScoreCells(cache, jobs[i].train, jobs[i].test, labelMap, jobs[i].ci, -1, options.MinPercentExpressing, options));
-            for (int i = 0; i < jobs.Count; i++)
-                foreach (var p in results[i].Predictions.Concat(results[i].Unclassified ?? new List<CellPrediction>()))
-                {
-                    p.TrueClassInReference = jobs[i].known;
-                    p.LeftOutClass = jobs[i].left;
-                }
+            var results = ScoreAll(cache, cancel, labelMap, jobs, options);
+            foreach (var p in results.SelectMany(r => r.Predictions.Concat(r.Unclassified ?? new List<CellPrediction>())))
+                p.LeftOutClass = classes[p.Repeat];
             return Merge(report, results, report.Unclassified);
         }
 
@@ -964,7 +975,8 @@ namespace SCPBrowser.Services
             var result = new List<OpenSetClass>();
             foreach (var left in labels)
             {
-                var unknown = all.Where(p => !p.TrueClassInReference && string.Equals(p.LeftOutClass, left, StringComparison.OrdinalIgnoreCase)).ToList();
+                var unknown = all.Where(p => string.Equals(p.TrueLabel, left, StringComparison.OrdinalIgnoreCase)
+                                          && string.Equals(p.LeftOutClass, left, StringComparison.OrdinalIgnoreCase)).ToList();
                 var known = all.Where(p => p.TrueClassInReference && string.Equals(p.LeftOutClass, left, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (unknown.Count == 0) continue;
                 var unknownConfidence = unknown.Select(p => p.Confidence);
@@ -982,7 +994,7 @@ namespace SCPBrowser.Services
                                       .OrderBy(g => g.Key, StringComparer.Ordinal)
                                       .ToDictionary(g => g.Key, g => g.Count()),
                     Measure = measure,
-                    MedianConfidence = Median(unknownConfidence),
+                    MedianConfidence = RobustStats.Median(unknownConfidence),
                     // 0.9 is a probability; a margin or a score above it means nothing.
                     ShareAbove09 = measure == ConfidenceMeasure.Probability
                         ? (double)unknown.Count(p => p.Confidence > 0.9) / unknown.Count
@@ -1014,13 +1026,6 @@ namespace SCPBrowser.Services
             measure == ConfidenceMeasure.DecisionMargin && double.IsNaN(value)
                 ? "unavailable"
                 : value.ToString("F2", CultureInfo.InvariantCulture);
-
-        private static double Median(IEnumerable<double> values)
-        {
-            var s = values.OrderBy(v => v).ToList();
-            if (s.Count == 0) return double.NaN;
-            return s.Count % 2 == 1 ? s[s.Count / 2] : (s[s.Count / 2 - 1] + s[s.Count / 2]) / 2.0;
-        }
 
         private static void ComputePrimaryMetrics(Report report, List<CellPrediction> all, List<string> labels, int repeats)
         {
@@ -1077,7 +1082,9 @@ namespace SCPBrowser.Services
                 perClass.Add(new ClassMetrics { Label = labels[i], Support = support, Precision = precision, Recall = recall, F1 = f1 });
             }
             report.PerClass = perClass;
-            report.BalancedAccuracy = labels.Count > 0 ? recallSum / labels.Count : 0;
+            // Over the classes that have a judged cell: the others have no recall.
+            int judged = perClass.Count(c => c.Support > 0);
+            report.BalancedAccuracy = judged > 0 ? recallSum / judged : 0;
 
             // Across-repeat spread = how much the score moves when the fold partition is reshuffled. This is NOT
             // sampling uncertainty and must never be divided by sqrt(repeats) and called a CI.
@@ -1096,7 +1103,7 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Wilson score interval for a binomial proportion — the honest 95% CI for k successes in n independent
+        /// Wilson score interval for a binomial proportion: the honest 95% CI for k successes in n independent
         /// trials. Preferred over the normal approximation, which misbehaves badly near p=1 (as here).
         /// </summary>
         private static (double lo, double hi) WilsonInterval(int successes, int n, double z = 1.96)
@@ -1134,49 +1141,33 @@ namespace SCPBrowser.Services
             {
                 var testRuns = folds[f];
                 if (testRuns.Count == 0) continue;
-                var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
-
                 // Subset stability must use the SAME scorer the report is branded with, or the "uncertainty" figure
                 // silently measures a different classifier than everything else in the report.
-                bool useProfile = options.UseProfileMethod;
-                bool useQuant = options.UseQuantitativeScorer && !useProfile;
-                var db = BuildReference(cache, trainMap);
-                if (db == null || db.CellTypeProfiles.Count < 2) continue;
-
-                var profileClassifier = useProfile ? new ProfileMethodClassifier(db) : null;
-                var stdPredictor = useQuant || useProfile ? null : new CellTypePredictor(db, -1, options.MinPercentExpressing);
-                var quantScorer = useQuant ? new QuantitativeCellTypeScorer(db) : null;
-
-                // Calibrate exactly as ScoreCells does, from this fold's TRAINING cells only. Without this the
-                // stability pass ran the scorer at equal channel weights while every other number in the report was
-                // calibrated - so the figure presented as the report's uncertainty measured a different classifier.
-                // The gap is not academic: equal-weight log-pooling lets a weak channel veto a strong one (see the
-                // note in QuantitativeCellTypeScorer), which is precisely this configuration.
-                if (useQuant && options.CalibrateQuantWeights)
-                    quantScorer.SetChannelWeights(CalibrateQuantViaInnerCv(cache, trainMap, options, f));
-
-                Func<Dictionary<string, double>, string> topClass = subset =>
-                    useProfile ? profileClassifier.PredictCellType(subset, null, null, null)?.TopCellType
-                    : useQuant ? quantScorer.Score(subset)?.TopClass : stdPredictor.PredictCellType(subset)?.TopCellType;
+                var db = BuildReference(cache, Without(labelMap, testRuns));
+                var classifier = AppClassifier(db, options);
+                if (classifier == null) continue;
+                var classes = new HashSet<string>(db.CellTypeProfiles.Keys, StringComparer.OrdinalIgnoreCase);
 
                 foreach (var run in testRuns)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    var full = cache.Of(run);
+                    if (!classes.Contains(labelMap[run])) continue;   // the only cell of its condition: no call can be right
+                    // By gene name, so that the subsets do not depend on the order in which the runs were imported.
+                    var full = cache.Of(run).OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
                     if (full.Count == 0) continue;
                     var calls = new List<string>();
 
                     for (int s = 0; s < options.SubsetRepeats; s++)
                     {
-                        // Random subset of the measured proteins — simulates "what if we'd measured only these?"
+                        // Random subset of the measured proteins: "what if we'd measured only these?"
                         var subset = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
                         foreach (var kv in full)
                             if (rng.NextDouble() < options.SubsetFraction) subset[kv.Key] = kv.Value;
 
                         if (subset.Count < 10) continue;
 
-                        var top = topClass(subset);
-                        if (top != null) calls.Add(top);
+                        var top = classifier.PredictCellType(subset, null, null, null)?.TopCellType;
+                        if (!string.IsNullOrEmpty(top)) calls.Add(top);
                     }
 
                     if (calls.Count > 0) perRunCalls[run] = calls;
@@ -1198,7 +1189,7 @@ namespace SCPBrowser.Services
 
         // ---------------------------------------------------------------------------------------------------------
 
-        /// <summary>Per-cell CSV — the durable artefact every figure derives from (confusion, curve, ROC, calibration).</summary>
+        /// <summary>Per-cell CSV: the durable artefact every figure derives from (confusion, curve, ROC, calibration).</summary>
         public static void WritePerCellCsv(Report report, string path)
         {
             var sb = new StringBuilder();
@@ -1211,7 +1202,9 @@ namespace SCPBrowser.Services
               .Append(margin ? ",top_assignment_score" : "")
               .Append(",detected_genes,subset_stability,subset_accuracy");
             foreach (var l in labels) sb.Append(",score_").Append(Sanitize(l));
-            sb.AppendLine();
+            // How the calls were made, the same in every row but for whether the reference held the cell's own condition.
+            sb.AppendLine(",true_class_in_reference,folds,repeats,seed,channel_weights");
+            string made = string.Create(CultureInfo.InvariantCulture, $",{report.Folds},{report.Repeats},{report.Seed},") + TextEscape.CsvField(report.ChannelWeights);
 
             // Every attempted cell has a row: one that got no call has a blank predicted label and blank scores.
             foreach (var p in report.PerCell.Concat(report.Unclassified))
@@ -1232,11 +1225,14 @@ namespace SCPBrowser.Services
 
                 foreach (var l in labels)
                     sb.Append(',').Append(p.ClassScores.TryGetValue(l, out var v) ? v.ToString("R", CultureInfo.InvariantCulture) : "");
-                sb.AppendLine();
+                sb.Append(',').Append(p.TrueClassInReference ? "1" : "0").AppendLine(made);
             }
 
             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
         }
+
+        /// <summary>A share as a percentage with a decimal point on every machine, for the texts, the HTML and the CSV alike.</summary>
+        internal static string Pct(double v, int decimals) => (v * 100).ToString("F" + decimals, CultureInfo.InvariantCulture) + "%";
 
         /// <summary>Human-readable summary: confusion matrix, per-class metrics, learning curve, stability.</summary>
         public static string FormatSummary(Report r)
@@ -1247,12 +1243,19 @@ namespace SCPBrowser.Services
                 sb.AppendLine("Decision margin is the gap between the two highest correlations. Cells with no runner-up do not enter the margin summaries.");
             if (!string.IsNullOrEmpty(r.StressDescription))
                 sb.AppendLine($"Stress test     : {r.StressDescription}");
-            sb.AppendLine("                  (scored WITHOUT key markers, priors or cell-type exclusions — the live app");
+            sb.AppendLine("                  (scored WITHOUT key markers, priors or cell-type exclusions: the live app");
             sb.AppendLine("                   applies those if configured, so this measures the unaided classifier)");
+            if (r.ChannelWeights.Length > 0)
+                sb.AppendLine($"Channel weights : {r.ChannelWeights}, as the program uses for your cells");
+            if (r.DescribeSplit() is string split)
+                sb.AppendLine($"Cross-validation: {split}");
             sb.AppendLine($"Cells in scope  : {r.TotalCells}   evaluated: {r.EvaluatedCells}   predictions: {r.PredictionsTotal}");
             sb.AppendLine($"Classes         : {r.Labels.Count} ({string.Join(", ", r.Labels)})");
-            if (r.EvaluatedCells < r.TotalCells)
-                sb.AppendLine($"  !! {r.TotalCells - r.EvaluatedCells} cell(s) produced no prediction; the accuracies among classified predictions leave them out, coverage and the accuracies over eligible predictions count them.");
+            int silent = r.TotalCells - r.EvaluatedCells - r.CellsWithoutTheirClass.Count;
+            if (silent > 0)
+                sb.AppendLine($"  !! {silent} cell(s) produced no prediction; the accuracies among classified predictions leave them out, coverage and the accuracies over eligible predictions count them.");
+            if (r.DescribeCellsWithoutTheirClass() is string alone)
+                sb.AppendLine($"  !! {alone}");
             sb.AppendLine();
 
             if (r.UnclassifiedTotal > 0)
@@ -1260,36 +1263,38 @@ namespace SCPBrowser.Services
                 // Some attempted predictions got no call: coverage, accuracy among classified and accuracy over every
                 // eligible prediction are three different numbers, so each is printed.
                 int attempted = r.PredictionsTotal + r.UnclassifiedTotal;
-                sb.AppendLine($"Coverage                             : {r.Coverage:P2}   [{r.PredictionsTotal} of {attempted} attempted predictions got a call; {r.UnclassifiedTotal} got none]");
-                sb.AppendLine($"Accuracy over every eligible prediction : {r.AccuracyOverEligible:P2}");
-                sb.AppendLine($"Accuracy among classified (pooled over {r.RepeatAccuracies.Count} repeats) : {r.Accuracy:P2}   [{r.PredictionsTotal} predictions]");
+                sb.AppendLine($"Coverage                             : {Pct(r.Coverage, 2)}   [{r.PredictionsTotal} of {attempted} attempted predictions got a call; {r.UnclassifiedTotal} got none]");
+                sb.AppendLine($"Accuracy over every eligible prediction : {Pct(r.AccuracyOverEligible, 2)}");
+                sb.AppendLine($"Accuracy among classified (pooled over {r.RepeatAccuracies.Count} repeats) : {Pct(r.Accuracy, 2)}   [{r.PredictionsTotal} predictions]");
             }
             else
-                sb.AppendLine($"Accuracy (pooled over {r.RepeatAccuracies.Count} repeats) : {r.Accuracy:P2}   [{r.PredictionsTotal} predictions]");
-            sb.AppendLine($"Balanced accuracy                    : {r.BalancedAccuracy:P2}");
+                sb.AppendLine($"Accuracy (pooled over {r.RepeatAccuracies.Count} repeats) : {Pct(r.Accuracy, 2)}   [{r.PredictionsTotal} predictions]");
+            sb.AppendLine($"Balanced accuracy                    : {Pct(r.BalancedAccuracy, 2)}");
             sb.AppendLine();
-            sb.AppendLine("Uncertainty (binomial on independent cells — NOT on repeats):");
-            sb.AppendLine($"  single CV pass : {r.SinglePassAccuracy:P2}  ({r.SinglePassCorrect}/{r.SinglePassTotal})  Wilson 95% CI [{r.SinglePassCiLow:P1}, {r.SinglePassCiHigh:P1}]");
+            sb.AppendLine("Uncertainty (binomial on independent cells, NOT on repeats):");
+            sb.AppendLine($"  single CV pass : {Pct(r.SinglePassAccuracy, 2)}  ({r.SinglePassCorrect}/{r.SinglePassTotal})  Wilson 95% CI [{Pct(r.SinglePassCiLow, 1)}, {Pct(r.SinglePassCiHigh, 1)}]");
             if (r.SinglePassUnclassified > 0)
-                sb.AppendLine($"                   over every eligible cell: {r.SinglePassAccuracyOverEligible:P2}  ({r.SinglePassCorrect}/{r.SinglePassTotal + r.SinglePassUnclassified}; {r.SinglePassUnclassified} got no call)");
+                sb.AppendLine($"                   over every eligible cell: {Pct(r.SinglePassAccuracyOverEligible, 2)}  ({r.SinglePassCorrect}/{r.SinglePassTotal + r.SinglePassUnclassified}; {r.SinglePassUnclassified} got no call)");
             if (r.LoocvAccuracy.HasValue)
-                sb.AppendLine($"  LOOCV          : {r.LoocvAccuracy.Value:P2}  ({r.LoocvCorrect}/{r.LoocvTotal})  Wilson 95% CI [{r.LoocvCiLow:P1}, {r.LoocvCiHigh:P1}]");
+                sb.AppendLine($"  LOOCV          : {Pct(r.LoocvAccuracy.Value, 2)}  ({r.LoocvCorrect}/{r.LoocvTotal})  Wilson 95% CI [{Pct(r.LoocvCiLow, 1)}, {Pct(r.LoocvCiHigh, 1)}]");
             if (r.LoocvUnclassified.Count > 0)
-                sb.AppendLine($"                   over every eligible cell: {r.LoocvAccuracyOverEligible:P2}  ({r.LoocvCorrect}/{r.LoocvTotal + r.LoocvUnclassified.Count}; {r.LoocvUnclassified.Count} got no call)");
+                sb.AppendLine($"                   over every eligible cell: {Pct(r.LoocvAccuracyOverEligible ?? 0, 2)}  ({r.LoocvCorrect}/{r.LoocvTotal + r.LoocvUnclassified.Count}; {r.LoocvUnclassified.Count} got no call)");
             if (r.LeaveOnePlateOutAccuracy.HasValue)
             {
-                sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutAccuracy.Value:P2}  ({r.LeaveOnePlateOutCorrect}/{r.LeaveOnePlateOutTotal})  Wilson 95% CI [{r.LeaveOnePlateOutCiLow:P1}, {r.LeaveOnePlateOutCiHigh:P1}]");
+                sb.AppendLine($"  leave plate out: {Pct(r.LeaveOnePlateOutAccuracy.Value, 2)}  ({r.LeaveOnePlateOutCorrect}/{r.LeaveOnePlateOutTotal})  Wilson 95% CI [{Pct(r.LeaveOnePlateOutCiLow, 1)}, {Pct(r.LeaveOnePlateOutCiHigh, 1)}]");
                 sb.AppendLine($"                   (reference from the other {r.PlateCount - 1} of {r.PlateCount} plates only; the lines above draw it from every plate, the scored cell's own included)");
                 if (r.LeaveOnePlateOutUnclassified.Count > 0)
                 {
                     int eligible = r.LeaveOnePlateOutTotal + r.LeaveOnePlateOutUnclassified.Count;
-                    sb.AppendLine($"                   over every eligible cell: {(double)r.LeaveOnePlateOutCorrect / eligible:P2}  ({r.LeaveOnePlateOutCorrect}/{eligible}; {r.LeaveOnePlateOutUnclassified.Count} got no call)");
+                    sb.AppendLine($"                   over every eligible cell: {Pct((double)r.LeaveOnePlateOutCorrect / eligible, 2)}  ({r.LeaveOnePlateOutCorrect}/{eligible}; {r.LeaveOnePlateOutUnclassified.Count} got no call)");
                 }
             }
             else if (r.LeaveOnePlateOutNote != null)
                 sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutNote}");
             if (r.RepeatAccuracies.Count > 1)
-                sb.AppendLine($"  fold-partition SD across {r.RepeatAccuracies.Count} repeats: {r.FoldPartitionSd:P2}  (reshuffle stability — NOT a CI on accuracy)");
+                sb.AppendLine($"  fold-partition SD across {r.RepeatAccuracies.Count} repeats: {Pct(r.FoldPartitionSd, 2)}  (reshuffle stability, NOT a CI on accuracy)");
+            if (r.DescribeLearnedWeights() is string learned)
+                sb.AppendLine($"  with learned channel weights : {learned}");
             sb.AppendLine();
 
             sb.AppendLine("Confusion matrix (rows = true, cols = predicted; counts PREDICTIONS pooled over repeats):");
@@ -1308,15 +1313,16 @@ namespace SCPBrowser.Services
             sb.AppendLine("Per-class metrics:");
             sb.AppendLine($"  {"class".PadRight(w)}{"support",9}{"precision",11}{"recall",9}{"F1",9}");
             foreach (var c in r.PerClass)
-                sb.AppendLine($"  {c.Label.PadRight(w)}{c.Support,9}{c.Precision,11:P1}{c.Recall,9:P1}{c.F1,9:P1}");
+                sb.AppendLine(c.Support == 0 ? $"  {c.Label.PadRight(w)}{0,9}{"n/a",11}{"n/a",9}{"n/a",9}"
+                    : $"  {c.Label.PadRight(w)}{c.Support,9}{Pct(c.Precision, 1),11}{Pct(c.Recall, 1),9}{Pct(c.F1, 1),9}");
             sb.AppendLine();
 
             if (r.LearningCurve.Count > 0)
             {
-                sb.AppendLine("Learning curve (reference cells/class -> accuracy):");
+                sb.AppendLine($"Learning curve (reference cells/class -> accuracy; {r.LearningCurveRepeats} random draws of each size):");
                 foreach (var p in r.LearningCurve)
-                    sb.AppendLine($"  k={p.ReferenceCellsPerClass,-3} {p.Accuracy,7:P1}   ({p.Evaluated} predictions" +
-                                  (p.Unclassified > 0 ? $"; {p.Unclassified} got no call, {p.AccuracyOverEligible:P1} over every cell)" : ")"));
+                    sb.AppendLine($"  k={p.ReferenceCellsPerClass,-3} {Pct(p.Accuracy, 1),7}   ({p.Evaluated} predictions" +
+                                  (p.Unclassified > 0 ? $"; {p.Unclassified} got no call, {Pct(p.AccuracyOverEligible, 1)} over every cell)" : ")"));
                 sb.AppendLine();
             }
 
@@ -1347,10 +1353,10 @@ namespace SCPBrowser.Services
             {
                 var vals = r.SubsetStability.Values.ToList();
                 var accs = r.SubsetAccuracy.Values.ToList();
-                sb.AppendLine("Protein-subset resampling (uncertainty quantification):");
+                sb.AppendLine($"Protein-subset resampling (uncertainty quantification; {r.SubsetRepeats} random subsets of {Pct(r.SubsetFraction, 0)} of each cell's proteins):");
                 sb.AppendLine($"  cells assessed        : {vals.Count}");
-                sb.AppendLine($"  mean modal agreement  : {vals.Average():P1}   (min {vals.Min():P1})");
-                sb.AppendLine($"  mean subset accuracy  : {accs.Average():P1}");
+                sb.AppendLine($"  mean modal agreement  : {Pct(vals.Average(), 1)}   (min {Pct(vals.Min(), 1)})");
+                sb.AppendLine($"  mean subset accuracy  : {Pct(accs.Average(), 1)}");
                 sb.AppendLine($"  fully stable cells    : {vals.Count(v => v >= 0.999)}/{vals.Count}");
                 sb.AppendLine();
             }
@@ -1363,11 +1369,10 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Diagnostic: how much does each of the four metrics ACTUALLY contribute to the decision?
         ///
-        /// The engine converts each raw metric to a softmax probability across classes and then averages the four
-        /// equally. A channel whose softmax is (near-)uniform contributes a constant ~1/N to every class — it cannot
-        /// discriminate at all, yet it still absorbs 25% of the composite and dilutes the channels that do work.
-        /// This replicates the engine's exact temperatures (CellTypePredictor.cs:205-217) over the raw metrics the
-        /// engine already exposes on CellTypeScore — no engine change, no re-scoring.
+        /// Standard turns each raw metric into a softmax probability across classes and averages the four. A channel whose
+        /// softmax is (near-)uniform contributes a constant ~1/N to every class: it cannot discriminate at all, yet it
+        /// still absorbs 25% of the composite and dilutes the channels that do work. QScore first divides each channel by
+        /// its own spread over the classes, so there the spread says nothing about a channel's voice.
         /// </summary>
         public sealed class ChannelStat
         {
@@ -1377,14 +1382,12 @@ namespace SCPBrowser.Services
             public int FlatCells { get; set; }
             public int TotalCells { get; set; }
             public double StandaloneAccuracy { get; set; }
-            /// <summary>Uniform in essentially every cell → contributes a constant and cannot move the argmax.</summary>
+            /// <summary>Uniform in essentially every cell: contributes a constant and cannot move the argmax.</summary>
             public bool IsInert => MeanSpread < 0.01;
         }
 
         /// <summary>
-        /// Structured per-channel contribution — the data behind the "feature strength" figure. A channel whose
-        /// softmax is uniform emits ~1/N to every class: it cannot discriminate, yet still takes a full share of
-        /// the composite (under an arithmetic mean it actively dilutes the channels that do work).
+        /// Structured per-channel contribution: the data behind the "feature strength" figure, from the first pass.
         /// </summary>
         public static List<ChannelStat> ChannelStats(Report report)
         {
@@ -1429,11 +1432,22 @@ namespace SCPBrowser.Services
 
             double uniform = 1.0 / report.Labels.Count;
             var sb = new StringBuilder();
-            sb.AppendLine($"Per-channel contribution ({stats[0].TotalCells} cells, {report.Labels.Count} classes, uniform = {uniform:F3}):");
+            string F(double v, string format) => v.ToString(format, CultureInfo.InvariantCulture);
+            sb.AppendLine($"Per-channel contribution ({stats[0].TotalCells} cells, {report.Labels.Count} classes, uniform = {F(uniform, "F3")}):");
+            if (report.IsQuantitativeScorer)
+            {
+                sb.AppendLine($"  {"channel",-14}{"standalone acc",16}{"tied cells",12}");
+                foreach (var s in stats)
+                    sb.AppendLine($"  {s.Name,-14}{Pct(s.StandaloneAccuracy, 1),16}{$"{s.FlatCells}/{s.TotalCells}",12}");
+                sb.AppendLine();
+                sb.AppendLine("  Each channel is scaled to the same spread over the classes and all four are added with equal weight.");
+                sb.AppendLine("  tied = the channel had the same value for every class in that cell: it is left out there.");
+                return sb.ToString();
+            }
             sb.AppendLine($"  {"channel",-14}{"mean spread",13}{"max spread",12}{"flat cells",12}{"standalone acc",16}");
             foreach (var s in stats)
-                sb.AppendLine($"  {s.Name,-14}{s.MeanSpread,13:F4}{s.MaxSpread,12:F4}" +
-                              $"{$"{s.FlatCells}/{s.TotalCells}",12}{s.StandaloneAccuracy,16:P1}");
+                sb.AppendLine($"  {s.Name,-14}{F(s.MeanSpread, "F4"),13}{F(s.MaxSpread, "F4"),12}" +
+                              $"{$"{s.FlatCells}/{s.TotalCells}",12}{Pct(s.StandaloneAccuracy, 1),16}");
             sb.AppendLine();
             sb.AppendLine("  spread = max(prob) - min(prob) across classes. ~0 means the channel is uniform:");
             sb.AppendLine("  it adds a constant to every class and cannot discriminate, while still taking a full share.");
@@ -1443,7 +1457,7 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Sweeps every non-empty subset of the four channels over ALL predictions, re-deriving the engine's
         /// composite from the raw metrics it already exposed. Answers "which channels actually carry the decision?"
-        /// NOTE: picking the best subset post-hoc on the same cells is a selection effect — treat as DIAGNOSTIC,
+        /// NOTE: picking the best subset post-hoc on the same cells is a selection effect: treat as DIAGNOSTIC,
         /// not as a validated accuracy for that subset.
         /// </summary>
         public static string AnalyzeChannelCombinations(Report report)
@@ -1454,16 +1468,12 @@ namespace SCPBrowser.Services
             var cache = report.PerCell.Where(HasFourChannels).ToList();   // the predictions the sweep counts
 
             var sb = new StringBuilder();
-            sb.AppendLine($"Channel-combination sweep over ALL {cache.Count} predictions (DIAGNOSTIC — post-hoc selection):");
+            sb.AppendLine($"Channel-combination sweep over ALL {cache.Count} predictions (DIAGNOSTIC: post-hoc selection):");
             sb.AppendLine($"  {"channels",-46}{"accuracy",10}{"correct",10}");
             foreach (var r in rows.OrderByDescending(r => r.Accuracy))
-                sb.AppendLine($"  {string.Join("+", r.ChannelList),-46}{r.Accuracy,10:P2}{r.Correct,10}");
+                sb.AppendLine($"  {string.Join("+", r.ChannelList),-46}{Pct(r.Accuracy, 2),10}{r.Correct,10}");
             sb.AppendLine();
-            sb.AppendLine(report.IsQuantitativeScorer
-                ? $"  (full set = all four channels fused as {report.ScorerName} does — log-pooled — at EQUAL channel"
-                  + " weights. The headline accuracy above may use per-fold calibrated weights, so the two need not"
-                  + " match exactly.)"
-                : $"  (full set = the scorer being evaluated: {report.ScorerName})");
+            sb.AppendLine($"  (full set = the scorer being evaluated: {report.ScorerName})");
             return sb.ToString();
         }
 
@@ -1479,8 +1489,11 @@ namespace SCPBrowser.Services
             public bool IsFullSet { get; set; }
         }
 
-        /// <summary>True when the prediction carries the four channel values of Standard or QScore (a candidate score has one).</summary>
-        private static bool HasFourChannels(CellPrediction p) => p.RawMetrics.Count > 0 && p.RawMetrics.Values.All(v => v.Length >= 4);
+        /// <summary>
+        /// True for a prediction the channel figures count: one with the four channel values of Standard or QScore (a candidate
+        /// score has one), scored against a reference that held its class.
+        /// </summary>
+        private static bool HasFourChannels(CellPrediction p) => p.TrueClassInReference && p.RawMetrics.Count > 0 && p.RawMetrics.Values.All(v => v.Length >= 4);
 
         /// <summary>Structured channel-combination sweep: the data behind the ablation figure and the text above. Diagnostic
         /// only: the best subset is chosen post-hoc, so it is not a validated accuracy for that subset.</summary>
@@ -1521,19 +1534,18 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Learns the redesign's channel weights by an INNER CV inside the training set.
+        /// Learns QScore's channel weights by an INNER CV inside the training set.
         ///
-        /// Calibrating on the training cells directly is optimistically biased: those cells BUILT the reference, so
+        /// Learning them on the training cells directly is optimistically biased: those cells BUILT the reference, so
         /// a channel that memorises them looks perfect (measured: the shipped Specificity channel scores 100% on
         /// train vs 93.3% on held-out cells, earning an undeserved full-strength veto). An inner CV scores each
         /// training cell against a reference built WITHOUT it, so the weights reflect generalisation.
         /// Leak-free: the outer test fold plays no part.
         /// </summary>
-        private static double[] CalibrateQuantViaInnerCv(RunCache cache, Dictionary<string, string> trainMap,
+        private static double[] LearnChannelWeights(RunCache cache, Dictionary<string, string> trainMap,
             Options options, int seedSalt)
         {
-            var innerByClass = trainMap.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList(), StringComparer.OrdinalIgnoreCase);
+            var innerByClass = CellsByClass(trainMap);
             var innerFolds = StratifiedFolds(innerByClass, options.Folds, new Random(options.Seed * 101 + seedSalt));
 
             var correct = new int[4];
@@ -1542,10 +1554,7 @@ namespace SCPBrowser.Services
             foreach (var innerTest in innerFolds)
             {
                 if (innerTest.Count == 0) continue;
-                var innerTrain = trainMap.Where(kv => !innerTest.Contains(kv.Key))
-                                         .ToDictionary(kv => kv.Key, kv => kv.Value);
-
-                var db = BuildReference(cache, innerTrain);
+                var db = BuildReference(cache, Without(trainMap, innerTest));
                 if (db == null || db.CellTypeProfiles.Count < 2) continue;
                 var scorer = new QuantitativeCellTypeScorer(db);   // equal voice while measuring
 
@@ -1573,24 +1582,10 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Per-channel probability vectors for one prediction, matching how the SELECTED scorer actually fuses.
-        /// The shipped engine softmaxes each raw metric with fixed temperatures (CellTypePredictor.cs:205-217) and
-        /// uses -log10(p) for enrichment; the redesign standardises each channel by its SPREAD and softmaxes at T=1.
-        /// Diagnosing one with the other's algebra would misreport every channel.
-        /// </summary>
-        /// <summary>
         /// Fuses the selected channels the way the SCORER BEING EVALUATED fuses them, and returns the winning class
-        /// index. The shipped engine averages the per-channel softmaxes (an arithmetic mean, so a uniform channel
-        /// dilutes the decision toward 1/N); the quantitative engine LOG-POOLS them (a product of experts, so a
-        /// uniform channel contributes a constant that cancels on renormalisation).
-        ///
-        /// Aggregating both with an arithmetic sum made the "full set" bar of the ablation figure a different
-        /// classifier from the one the report is branded with - and the caption invited the reader to conclude a
-        /// channel was "diluting rather than helping" from that mismatch.
-        ///
-        /// Note on weights: the quantitative scorer can additionally weight each channel by a per-fold calibration.
-        /// Those weights are not carried on the report, so this reproduces the EQUAL-WEIGHT fusion. That is stated
-        /// in the caption rather than papered over.
+        /// index. Standard averages the per-channel softmaxes (an arithmetic mean, so a uniform channel dilutes the
+        /// decision toward 1/N); QScore LOG-POOLS them at equal weights (a product of experts, so a uniform channel
+        /// contributes a constant that cancels on renormalisation). The full set is therefore the scorer itself.
         /// </summary>
         private static int FuseArgmax(double[][] probs, int mask, int classCount, bool quant)
         {

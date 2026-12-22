@@ -47,11 +47,11 @@ namespace SCPBrowser
                 get
                 {
                     if (!DataKnown) return PlateName;
-                    if (!HasRun) return $"{PlateName}  —  no cellenONE data";
+                    if (!HasRun) return $"{PlateName} (no cellenONE data)";
                     string source = ExistingRunCount > 1
                         ? $"{ExistingRunCount} runs"
-                        : ExistingRunUid ?? "run";
-                    return $"{PlateName}  —  already has {ExistingCellCount} cells ({source})";
+                        : ExistingRunUid ?? "one run";
+                    return $"{PlateName} (already has {ExistingCellCount} {(ExistingCellCount == 1 ? "cell" : "cells")} from {source})";
                 }
             }
         }
@@ -326,7 +326,7 @@ namespace SCPBrowser
                 WarningTitleText.Text = "This plate already has cellenONE data";
                 WarningDetailText.Text =
                     $"'{plate.PlateName}' already carries {existingDesc}. Importing this different run will ADD its " +
-                    "cells alongside them, and there is no undo — check the target plate before continuing.";
+                    "cells alongside them, and there is no undo. Check the target plate before continuing.";
             }
             WarningBorder.Visibility = Visibility.Visible;
         }

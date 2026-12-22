@@ -32,6 +32,7 @@ namespace TransmutationLearning
                 ClassificationSource = source.ClassificationFile,
                 DeltaThreshold = source.DeltaThreshold,
                 TotalCellsRetained = source.CellCount,
+                CellsUnassigned = source.CellsUnassigned,
                 FeatureCount = featureResult.TotalMarkersSelected,
                 CellTypes = cellTypes,
                 SelectionCriteria = FormatCriteria(featureResult.Criteria),
@@ -52,16 +53,11 @@ namespace TransmutationLearning
 
                 foreach (var cellType in cellTypes)
                 {
-                    if (marker.CellTypeMetrics.TryGetValue(cellType, out var metrics))
-                    {
+                    // A type that never detects the marker has a detection of 0 and no expression, which is not one of 0.
+                    var metrics = marker.CellTypeMetrics[cellType];
+                    detRow[cellType] = metrics.DetectionRate;
+                    if (metrics.DetectedCount > 0)
                         exprRow[cellType] = metrics.MedianExpression;
-                        detRow[cellType] = metrics.DetectionRate;
-                    }
-                    else
-                    {
-                        exprRow[cellType] = 0;
-                        detRow[cellType] = 0;
-                    }
                 }
 
                 reference.ExpressionMatrix[marker.ProteinName] = exprRow;
@@ -84,6 +80,7 @@ namespace TransmutationLearning
 
             // Write header/metadata
             sb.AppendLine("##PROTEOMICS_REFERENCE_FORMAT");
+            sb.AppendLine("##MarkerPanel:TRUE"); // SCPBrowser then judges a cell by its share of the panel, not of its own genes
             Line($"##Version:{reference.Metadata.Version}");
             Line($"##GeneratedBy:{reference.Metadata.GeneratedBy}");
             Line($"##GeneratedDate:{reference.Metadata.GeneratedDate:yyyy-MM-dd HH:mm:ss}");
@@ -92,13 +89,14 @@ namespace TransmutationLearning
             Line($"##DeltaThreshold:{reference.Metadata.DeltaThreshold:F4}");
             Line($"##TotalCellsRetained:{reference.Metadata.TotalCellsRetained}");
             Line($"##FeatureCount:{reference.Metadata.FeatureCount}");
-            Line($"##CellTypes:{string.Join(",", reference.Metadata.CellTypes)}");
+            Line($"##CellTypes:{string.Join("\t", reference.Metadata.CellTypes)}"); // a name may hold a comma, but no tab
             Line($"##SelectionCriteria:{reference.Metadata.SelectionCriteria}");
             Line($"##DistillationApplied:{reference.Metadata.DistillationApplied}");
             if (reference.Metadata.DistillationApplied)
             {
                 Line($"##DistillationSensitivity:{reference.Metadata.DistillationSensitivity:F2}");
                 Line($"##CellsReclassified:{reference.Metadata.CellsReclassified}");
+                Line($"##CellsUnassigned:{reference.Metadata.CellsUnassigned}");
             }
             sb.AppendLine();
 
@@ -114,7 +112,7 @@ namespace TransmutationLearning
                 var values = cellTypes.Select(ct =>
                     reference.ExpressionMatrix[protein].TryGetValue(ct, out var v)
                         ? v.ToString("F4", CultureInfo.InvariantCulture)
-                        : "0.0000");
+                        : "");
                 sb.AppendLine($"{protein}\t{string.Join("\t", values)}");
             }
 
@@ -137,7 +135,7 @@ namespace TransmutationLearning
 
             // Write marker statistics section
             sb.AppendLine("##SECTION:MARKER_STATS");
-            sb.AppendLine("Protein\tBestCellType\tSpecificityDelta\tWeightedScore\tKW_H\tKW_pValue\tBestDetection\tIsRobust");
+            sb.AppendLine("Protein\tProteinGroups\tBestCellType\tSpecificityDelta\tWeightedScore\tKW_H\tKW_pValue\tDetection_pValue\tqValue\tBestDetection\tBestTypeCells");
 
             foreach (var protein in proteins)
             {
@@ -146,13 +144,16 @@ namespace TransmutationLearning
                 {
                     sb.AppendLine(string.Join("\t",
                         stat.ProteinName,
+                        stat.ProteinGroups,
                         stat.BestCellType,
                         stat.SpecificityDelta.ToString("F4", CultureInfo.InvariantCulture),
                         stat.WeightedSpecificityScore.ToString("F4", CultureInfo.InvariantCulture),
                         stat.KruskalWallisH.ToString("F4", CultureInfo.InvariantCulture),
                         stat.KruskalWallisPValue.ToString("E4", CultureInfo.InvariantCulture),
+                        stat.DetectionPValue.ToString("E4", CultureInfo.InvariantCulture),
+                        stat.QValue.ToString("E4", CultureInfo.InvariantCulture),
                         stat.BestCellTypeDetection.ToString("F4", CultureInfo.InvariantCulture),
-                        stat.IsRobust ? "TRUE" : "FALSE"));
+                        stat.BestTypeCells.ToString(CultureInfo.InvariantCulture)));
                 }
             }
 
@@ -169,8 +170,8 @@ namespace TransmutationLearning
 
             var parts = new List<string>();
 
-            if (criteria.MaxPValue < 1)
-                parts.Add(FormattableString.Invariant($"p<{criteria.MaxPValue}"));
+            if (criteria.MaxQValue < 1)
+                parts.Add(FormattableString.Invariant($"q<={criteria.MaxQValue}"));
 
             if (criteria.MinDetectionRate > 0)
                 parts.Add(FormattableString.Invariant($"det>={criteria.MinDetectionRate * 100:0}%"));
@@ -178,8 +179,8 @@ namespace TransmutationLearning
             if (criteria.MinSpecificityDelta > 0)
                 parts.Add(FormattableString.Invariant($"delta>={criteria.MinSpecificityDelta:F2}"));
 
-            if (criteria.RequireRobustness)
-                parts.Add("robust");
+            if (criteria.RequireEnoughCells)
+                parts.Add($"cells>={FeatureSelectionCriteria.EnoughCells}");
 
             return parts.Count > 0 ? string.Join(";", parts) : "none";
         }

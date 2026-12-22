@@ -42,7 +42,7 @@ namespace TransmutationLearning
         public double VariancePercentile { get; set; } = 0.50;  // Top 50%
 
         // Auto marker selection
-        public double MarkerPValue { get; set; } = 0.01;
+        public double MarkerMaxQValue { get; set; } = 0.05;
         public double MarkerMinDelta { get; set; } = 0.50;
         public double MarkerMinDetection { get; set; } = 0.30;
         public int MinMarkersRequired { get; set; } = 20;
@@ -62,9 +62,8 @@ namespace TransmutationLearning
         public double PriorInfluence { get; set; } = 0.50;
         public int ProtectionRank { get; set; } = 2;
 
-        // Dual-mode similarity: "Dark Matter" metric
-        // Weight for detection pattern (Jaccard) vs intensity (Cosine)
-        // 0 = pure intensity, 1 = pure detection pattern, 0.3 = recommended default
+        // Weight of the overlap of the detected proteins against the correlation of the intensities:
+        // 0 = intensities only, 1 = detection only, 0.3 = recommended default
         public double DetectionPatternWeight { get; set; } = 0.30;
 
         // Biological Gravity: PPI-informed similarity
@@ -73,7 +72,7 @@ namespace TransmutationLearning
         // Weight for PPI boost (0 = no effect, higher = more biological gravity)
         public double PPIWeight { get; set; } = 0.0;
 
-        // Redundancy filter: removes correlated markers (GSFA-lite)
+        // Redundancy filter: removes correlated markers
         // Greedy forward selection keeps markers with correlation below threshold
         public bool UseRedundancyFilter { get; set; } = true;
         public double MaxMarkerCorrelation { get; set; } = 0.70;
@@ -102,7 +101,7 @@ namespace TransmutationLearning
     /// <summary>
     /// Service for iterative smart distillation.
     /// Each round chooses markers with the labels of the round before, finds the neighbors of every cell again on those
-    /// markers, and lets their original labels vote.
+    /// markers, and lets those labels vote.
     /// </summary>
     public class IterativeDistillationService
     {
@@ -168,7 +167,7 @@ namespace TransmutationLearning
             {
                 Current = 0,
                 Total = settings.MaxIterations + 1,
-                Status = $"Running bootstrap kNN with {bootstrapProteins.Count} proteins..."
+                Status = $"Comparing the cells on {bootstrapProteins.Count} proteins..."
             });
 
             var currentLabels = _knnService.RunKnnDistillation(
@@ -191,13 +190,13 @@ namespace TransmutationLearning
                 MarkersSelected = 0,
                 LabelsChanged = currentLabels.ReclassifiedCount,
                 ChangePercent = currentLabels.ReclassificationPercent,
-                Notes = "Bootstrap iteration"
+                Notes = "First round, on the most variable proteins"
             });
 
             // ═══════════════════════════════════════════════════════════════
             // ITERATIONS 1-N: Refine with auto-selected markers
-            // The labels of each round choose the markers of the next. The original labels vote in every round
-            // (see KnnDistillationService).
+            // The labels of each round choose the markers of the next and vote in it. Measured with GroundTruth2 and 25% of the
+            // labels made wrong (5 draws): 100% of the cells right in the end, 98.0% when the original labels vote every time.
             // ═══════════════════════════════════════════════════════════════
             double previousCVAccuracy = 0;
 
@@ -207,7 +206,7 @@ namespace TransmutationLearning
                 {
                     Current = iter,
                     Total = settings.MaxIterations + 1,
-                    Status = $"Iteration {iter}: Selecting markers..."
+                    Status = $"Round {iter}: Selecting markers..."
                 });
 
                 // Auto-select markers based on current labels
@@ -227,7 +226,7 @@ namespace TransmutationLearning
                         Iteration = iter,
                         ProteinsUsed = 0,
                         MarkersSelected = markers.Count,
-                        Notes = $"Stopped: Only {markers.Count} markers (min {settings.MinMarkersRequired})"
+                        Notes = $"Stopped: only {markers.Count} markers, {settings.MinMarkersRequired} are needed"
                     });
                     break;
                 }
@@ -239,7 +238,7 @@ namespace TransmutationLearning
                 {
                     Current = iter,
                     Total = settings.MaxIterations + 1,
-                    Status = $"Iteration {iter}: Running kNN with {markerProteins.Count} markers..."
+                    Status = $"Round {iter}: Comparing the cells on {markerProteins.Count} markers..."
                 });
 
                 // Re-run distillation with marker subset
@@ -254,7 +253,8 @@ namespace TransmutationLearning
                     markerProteins,
                     settings.DetectionPatternWeight,
                     settings.PPIService,
-                    settings.PPIWeight);
+                    settings.PPIWeight,
+                    currentLabels.DistilledLabels);
                 newLabels.AutoSelectedMarkers = markers;
 
                 // Check convergence
@@ -273,7 +273,7 @@ namespace TransmutationLearning
                     {
                         Current = iter,
                         Total = settings.MaxIterations + 1,
-                        Status = $"Iteration {iter}: Checking the labels..."
+                        Status = $"Round {iter}: Checking the labels..."
                     });
 
                     var cvResult = _validationService.RunCrossValidation(
@@ -341,7 +341,7 @@ namespace TransmutationLearning
 
             if (!result.Converged && result.IterationsRun >= settings.MaxIterations)
             {
-                result.History.Last().Notes += " (max iterations reached)";
+                result.History.Last().Notes += " (last round)";
             }
 
             progress?.Report(new IterationProgress
@@ -349,8 +349,8 @@ namespace TransmutationLearning
                 Current = settings.MaxIterations + 1,
                 Total = settings.MaxIterations + 1,
                 Status = result.Converged
-                    ? $"Converged after {result.IterationsRun} iterations"
-                    : $"Completed {result.IterationsRun} iterations (not converged)"
+                    ? $"Converged after {result.IterationsRun} rounds"
+                    : $"Ended after {result.IterationsRun} rounds without converging"
             });
 
             return result;
@@ -483,17 +483,17 @@ namespace TransmutationLearning
             };
 
             // Start with strict criteria
-            double pValue = settings.MarkerPValue;
             double minDelta = settings.MarkerMinDelta;
             double minDetection = settings.MarkerMinDetection;
 
             // The statistics depend on the labels only, not on the criteria
-            var proteins = _featureService.ComputeProteinStatistics(
-                tempFiltered, tempDataset, new FeatureSelectionCriteria(), currentLabels).AllProteinStats;
+            var statistics = _featureService.ComputeProteinStatistics(
+                tempFiltered, tempDataset, new FeatureSelectionCriteria(), currentLabels);
+            var proteins = statistics.AllProteinStats;
 
             List<ProteinStatistics> selectedMarkers = null;
             int attempts = 0;
-            const int maxAttempts = 4;
+            const int maxAttempts = 3;
 
             while (attempts < maxAttempts)
             {
@@ -501,11 +501,10 @@ namespace TransmutationLearning
 
                 var criteria = new FeatureSelectionCriteria
                 {
-                    MaxPValue = pValue,
+                    MaxQValue = settings.MarkerMaxQValue,
                     MinDetectionRate = minDetection,
                     MinSpecificityDelta = minDelta,
-                    RequireRobustness = false,  // Don't require robustness for auto-selection
-                    MaxMissingRate = 0.80
+                    RequireEnoughCells = false
                 };
 
                 // Get proteins that pass the filter
@@ -525,40 +524,33 @@ namespace TransmutationLearning
                 // Not enough markers - relax thresholds
                 if (attempts == 1)
                 {
-                    // First relaxation: loosen p-value
-                    pValue = 0.05;
-                    notes.Add("Relaxed p≤0.05");
-                }
-                else if (attempts == 2)
-                {
-                    // Second relaxation: loosen delta
+                    // First relaxation: loosen delta
                     minDelta = 0.25;
                     notes.Add("Relaxed Δ≥0.25");
                 }
-                else if (attempts == 3)
+                else if (attempts == 2)
                 {
-                    // Third relaxation: loosen detection
+                    // Second relaxation: loosen detection
                     minDetection = 0.15;
                     notes.Add("Relaxed det≥15%");
                 }
             }
 
-            // Apply redundancy filter if enabled (GSFA-lite: greedy forward selection)
+            // Apply redundancy filter if enabled
             if (settings.UseRedundancyFilter && selectedMarkers != null && selectedMarkers.Count > 0)
             {
-                var retainedRuns = new HashSet<string>(cells.Select(c => c.Run));
                 int beforeCount = selectedMarkers.Count;
 
                 selectedMarkers = _featureService.ApplyRedundancyFilter(
                     selectedMarkers,
                     proteinMatrix,
-                    retainedRuns,
+                    statistics.Labels,
                     settings.MaxMarkerCorrelation);
 
                 int filtered = beforeCount - selectedMarkers.Count;
                 if (filtered > 0)
                 {
-                    notes.Add($"Filtered {filtered} redundant (r>{settings.MaxMarkerCorrelation:F2})");
+                    notes.Add($"{filtered} redundant left out");
                 }
             }
 

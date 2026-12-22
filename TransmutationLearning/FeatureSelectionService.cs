@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using MathNet.Numerics.Statistics;
 
 namespace TransmutationLearning
 {
@@ -12,6 +13,12 @@ namespace TransmutationLearning
     {
         /// <summary>Values to compare (markers times cells) below which one thread is quicker than several.</summary>
         private const int WorthSharing = 50_000;
+
+        /// <summary>
+        /// Cells that two proteins must share before their correlation counts. With 10 cells, chance alone gives 0.70 for one
+        /// pair in 40, and a marker of a rare type is compared with many others.
+        /// </summary>
+        private const int SharedCellsToJudge = 20;
 
         /// <summary>
         /// Compute statistics for all proteins based on retained cells
@@ -28,31 +35,19 @@ namespace TransmutationLearning
             DistilledDataset distilledData = null,
             bool onlyDistillationMarkers = false)
         {
-            // Get retained runs for lookup
-            var retainedRuns = new HashSet<string>(filteredData.RetainedCells.Select(c => c.Run));
-
-            // Build run -> cell type mapping
-            // Use distilled labels if distillation was applied, otherwise use original labels
-            Dictionary<string, string> runToCellType;
-            if (distilledData != null && distilledData.DistillationApplied)
+            // The type of each cell: the distilled one where a distillation was applied. A cell it left unassigned has none.
+            var labels = new Dictionary<string, string>();
+            foreach (var cell in filteredData.RetainedCells)
             {
-                runToCellType = new Dictionary<string, string>();
-                foreach (var cell in filteredData.RetainedCells)
-                {
-                    // Use distilled label if available, fall back to original
-                    if (distilledData.DistilledLabels.TryGetValue(cell.Run, out var distilledLabel))
-                        runToCellType[cell.Run] = distilledLabel;
-                    else
-                        runToCellType[cell.Run] = cell.Labels;
-                }
-            }
-            else
-            {
-                runToCellType = filteredData.RetainedCells.ToDictionary(c => c.Run, c => c.Labels);
+                string label = distilledData?.DistillationApplied == true && distilledData.DistilledLabels.TryGetValue(cell.Run, out var distilledLabel)
+                    ? distilledLabel
+                    : cell.Labels;
+                if (label != KnnDistillationService.Unassigned)
+                    labels[cell.Run] = label;
             }
 
             // Get cell types present in data (using the effective labels)
-            var cellTypes = runToCellType.Values
+            var cellTypes = labels.Values
                 .Distinct()
                 .OrderBy(c => c)
                 .ToList();
@@ -61,12 +56,14 @@ namespace TransmutationLearning
             var result = new FeatureSelectionResult
             {
                 Criteria = criteria,
+                Labels = labels,
                 Source = new FeatureSource
                 {
                     DataFile = dataset.DataFile,
                     ClassificationFile = dataset.ClassificationFile,
                     DeltaThreshold = filteredData.DeltaThreshold,
-                    CellCount = filteredData.TotalRetained,
+                    CellCount = labels.Count,
+                    CellsUnassigned = filteredData.TotalRetained - labels.Count,
                     CellTypes = cellTypes,
                     DistillationApplied = distilled,
                     DistillationSensitivity = distilled ? distilledData.Sensitivity : 0,
@@ -86,20 +83,25 @@ namespace TransmutationLearning
                 : dataset.AllProteins;
 
             // Process each protein (compute stats only, no filtering yet)
+            var cells = labels.Select(c => (Run: c.Key, Type: cellTypes.IndexOf(c.Value))).ToArray();
+            var cellsPerType = cellTypes.Select((_, type) => cells.Count(c => c.Type == type)).ToArray();
+            double detectionLimit = DetectionLimit(dataset.ProteinMatrix, labels);
             var computed = new ProteinStatistics[proteinsToProcess.Count];
             Parallel.For(0, computed.Length, i =>
-                computed[i] = ComputeSingleProteinStats(proteinsToProcess[i], dataset, retainedRuns, runToCellType, cellTypes));
+                computed[i] = ComputeSingleProteinStats(proteinsToProcess[i], dataset.ProteinMatrix, cells, cellTypes, cellsPerType, detectionLimit));
+            foreach (var stats in computed)
+                if (dataset.ProteinGroups.TryGetValue(stats.ProteinName, out var groups))
+                    stats.ProteinGroups = string.Join("|", groups);
             result.AllProteinStats.AddRange(computed);
 
             // Compute FDR-corrected q-values using Benjamini-Hochberg
-            var pValues = result.AllProteinStats.Select(p => p.KruskalWallisPValue).ToList();
+            var pValues = result.AllProteinStats.Select(p => p.PValue).ToList();
             var qValues = StatisticsHelper.BenjaminiHochberg(pValues);
             for (int i = 0; i < result.AllProteinStats.Count; i++)
             {
                 result.AllProteinStats[i].QValue = qValues[i];
             }
 
-            // Now evaluate criteria (using q-values if UseFDR is enabled)
             ApplyCriteria(result.AllProteinStats, criteria);
 
             // Sort by weighted specificity score descending (detection-weighted)
@@ -134,323 +136,145 @@ namespace TransmutationLearning
                 RetainedCells = training
             };
             var trained = ComputeProteinStatistics(cells, dataset, criteria, labels, onlyDistillationMarkers);
-            SelectAllPassing(trained);
+            SelectPassing(trained, dataset.ProteinMatrix);
             return new TrainedPanel(labels?.DistilledLabels ?? training.ToDictionary(c => c.Run, c => c.Labels),
                 trained.SelectedMarkers.Select(m => m.ProteinName).ToList());
         }
 
         /// <summary>
+        /// The log2 intensity below which this data set hardly measures anything: the 5th percentile of all its values.
+        /// </summary>
+        private static double DetectionLimit(Dictionary<string, Dictionary<string, double>> proteinMatrix, Dictionary<string, string> labels)
+        {
+            var values = new List<double>();
+            foreach (var row in proteinMatrix.Values)
+                foreach (var (run, intensity) in row)
+                    if (intensity > 0 && labels.ContainsKey(run))
+                        values.Add(intensity);
+            return values.Count == 0 ? 0 : Math.Log2(ArrayStatistics.QuantileInplace(values.ToArray(), 0.05));
+        }
+
+        /// <summary>
         /// Compute statistics for a single protein
         /// </summary>
-        private ProteinStatistics ComputeSingleProteinStats(
+        private static ProteinStatistics ComputeSingleProteinStats(
             string protein,
-            TransmutationDataset dataset,
-            HashSet<string> retainedRuns,
-            Dictionary<string, string> runToCellType,
-            List<string> cellTypes)
+            Dictionary<string, Dictionary<string, double>> proteinMatrix,
+            (string Run, int Type)[] cells,
+            List<string> cellTypes,
+            int[] cellsPerType,
+            double detectionLimit)
         {
-            var stats = new ProteinStatistics { ProteinName = protein };
-
-            // Get expression values for this protein across retained runs
-            if (!dataset.ProteinMatrix.TryGetValue(protein, out var proteinData))
-            {
-                // Protein not in matrix: force non-significant and non-selectable defaults
-                // Without this, KruskalWallisPValue defaults to 0 = maximally significant (BUG)
-                stats.KruskalWallisH = 0;
-                stats.KruskalWallisPValue = 1;
-                stats.QValue = 1;
-                stats.SpecificityDelta = 0;
-                stats.WeightedSpecificityScore = 0;
-                stats.OverallDetectionRate = 0;
-                stats.BestCellType = "-";
-                stats.SecondBestCellType = "-";
+            var stats = new ProteinStatistics { ProteinName = protein, BestCellType = "-", SecondBestCellType = "-" };
+            if (!proteinMatrix.TryGetValue(protein, out var intensities))
                 return stats;
-            }
 
-            // Group expression values by cell type
-            var expressionByType = new Dictionary<string, List<double>>();
-            foreach (var cellType in cellTypes)
+            // The detected values of each type
+            var valuesByType = cellTypes.Select(_ => new List<double>()).ToList();
+            foreach (var (run, type) in cells)
+                if (intensities.TryGetValue(run, out double intensity) && intensity > 0)
+                    valuesByType[type].Add(Math.Log2(intensity));
+
+            for (int type = 0; type < cellTypes.Count; type++)
             {
-                expressionByType[cellType] = new List<double>();
-            }
-
-            int totalCells = 0;
-            int detectedCells = 0;
-
-            foreach (var run in retainedRuns)
-            {
-                if (!runToCellType.TryGetValue(run, out var cellType))
-                    continue;
-
-                if (!expressionByType.ContainsKey(cellType))
-                    continue;
-
-                totalCells++;
-
-                // Check if protein was detected in this run
-                if (proteinData.TryGetValue(run, out var intensity) && intensity > 0)
+                var values = valuesByType[type];
+                stats.CellTypeMetrics[cellTypes[type]] = new ProteinCellTypeMetrics
                 {
-                    expressionByType[cellType].Add(Math.Log2(intensity));
-                    detectedCells++;
-                }
-            }
-
-            // Compute per-cell-type metrics
-            foreach (var cellType in cellTypes)
-            {
-                var values = expressionByType[cellType];
-                var cellCount = retainedRuns.Count(r => runToCellType.TryGetValue(r, out var ct) && ct == cellType);
-
-                var metrics = new ProteinCellTypeMetrics
-                {
-                    CellType = cellType,
-                    CellCount = cellCount,
+                    CellType = cellTypes[type],
+                    CellCount = cellsPerType[type],
                     DetectedCount = values.Count,
-                    DetectionRate = cellCount > 0 ? (double)values.Count / cellCount : 0,
+                    DetectionRate = (double)values.Count / cellsPerType[type],
                     MedianExpression = values.Count > 0 ? StatisticsHelper.Median(values) : 0
                 };
-
-                stats.CellTypeMetrics[cellType] = metrics;
             }
 
-            // Overall detection rate
-            stats.OverallDetectionRate = totalCells > 0 ? (double)detectedCells / totalCells : 0;
+            int detected = valuesByType.Sum(v => v.Count);
+            if (detected == 0)
+                return stats;
+            stats.OverallDetectionRate = (double)detected / cells.Length;
 
-            // Find best and second-best cell types by median expression
-            var rankedTypes = stats.CellTypeMetrics.Values
-                .Where(m => m.DetectionRate > 0)
-                .OrderByDescending(m => m.MedianExpression)
-                .ToList();
+            RankTypes(stats, detectionLimit);
 
-            if (rankedTypes.Count >= 1)
+            // Is the protein more abundant in one type, where it is detected, or more often detected?
+            (stats.KruskalWallisH, stats.KruskalWallisPValue) = StatisticsHelper.KruskalWallisTest(valuesByType);
+            if (detected == cells.Length)
             {
-                var best = rankedTypes[0];
-                stats.BestCellType = best.CellType;
-                stats.BestCellTypeExpression = best.MedianExpression;
-                stats.BestCellTypeDetection = best.DetectionRate;
-
-                if (rankedTypes.Count >= 2)
-                {
-                    var second = rankedTypes[1];
-                    stats.SecondBestCellType = second.CellType;
-                    stats.SecondBestCellTypeExpression = second.MedianExpression;
-                    stats.SecondBestCellTypeDetection = second.DetectionRate;
-                    stats.SpecificityDelta = best.MedianExpression - second.MedianExpression;
-                    stats.DetectionDelta = best.DetectionRate - second.DetectionRate;
-                }
-                else
-                {
-                    stats.SecondBestCellType = "-";
-                    stats.SecondBestCellTypeDetection = 0;
-                    stats.SpecificityDelta = best.MedianExpression; // No second type means very specific
-                    stats.DetectionDelta = best.DetectionRate;      // Full detection difference
-                }
-
-                // Composite score combining intensity separation and detection separation
-                // 
-                // Old formula: SpecificityDelta × BestCellTypeDetection
-                //   - Only rewards intensity difference, weighted by how often detected
-                //   - Problem: Proteins detected in few cells can have inflated delta
-                //
-                // New formula: (SpecificityDelta × BestCellTypeDetection) + w × DetectionDelta
-                //   - First term: intensity separation weighted by detection (as before)
-                //   - Second term: bonus for proteins detected MORE in target vs others
-                //   - This deprioritizes "specific only because rarely detected" proteins
-                //   - Helps filter out dropout-driven cytoskeletal markers
-                //
-                // w = 0.5 is a moderate weight; increase to favor detection-specific markers
-                const double detectionWeight = 0.5;
-                stats.WeightedSpecificityScore = 
-                    (stats.SpecificityDelta * stats.BestCellTypeDetection) + 
-                    (detectionWeight * stats.DetectionDelta);
-            }
-
-            // Kruskal-Wallis test for differential expression across cell types
-            var groups = expressionByType.Values
-                .Where(v => v.Count > 0)
-                .ToList();
-
-            if (groups.Count >= 2)
-            {
-                var (H, pValue) = StatisticsHelper.KruskalWallisTest(groups);
-                stats.KruskalWallisH = H;
-                stats.KruskalWallisPValue = pValue;
+                stats.PValue = stats.KruskalWallisPValue;
             }
             else
             {
-                stats.KruskalWallisH = 0;
-                stats.KruskalWallisPValue = 1;
+                double smallest = Enumerable.Range(0, cellTypes.Count)
+                    .Min(type => StatisticsHelper.FisherMoreOften(valuesByType[type].Count, cellsPerType[type], detected, cells.Length));
+                stats.DetectionPValue = Math.Min(1.0, smallest * cellTypes.Count);
+                stats.PValue = Math.Min(1.0, 2 * Math.Min(stats.KruskalWallisPValue, stats.DetectionPValue));
             }
-
-            // Robustness check - minimum cells per type
-            stats.MinCellCount = stats.CellTypeMetrics.Values
-                .Where(m => m.DetectionRate > 0)
-                .Select(m => m.DetectedCount)
-                .DefaultIfEmpty(0)
-                .Min();
-            stats.IsRobust = stats.MinCellCount >= 3; // At least 3 cells in smallest group
-
             return stats;
+        }
+
+        /// <summary>
+        /// Finds the best and the next type by their medians, and how far they are apart. A median says little about a type
+        /// that seldom detects the protein, so only the types take part that detect it at least half as often as the type
+        /// that detects it most.
+        /// </summary>
+        private static void RankTypes(ProteinStatistics stats, double detectionLimit)
+        {
+            double mostOften = stats.CellTypeMetrics.Values.Max(m => m.DetectionRate);
+            var ranked = stats.CellTypeMetrics.Values
+                .Where(m => m.DetectionRate >= mostOften / 2)
+                .OrderByDescending(m => m.MedianExpression)
+                .ToList();
+
+            var best = ranked[0];
+            stats.BestCellType = best.CellType;
+            stats.BestCellTypeExpression = best.MedianExpression;
+            stats.BestCellTypeDetection = best.DetectionRate;
+            stats.BestTypeCells = best.DetectedCount;
+
+            if (ranked.Count >= 2)
+            {
+                var second = ranked[1];
+                stats.SecondBestCellType = second.CellType;
+                stats.SecondBestCellTypeExpression = second.MedianExpression;
+                stats.SecondBestCellTypeDetection = second.DetectionRate;
+                stats.SpecificityDelta = best.MedianExpression - second.MedianExpression;
+            }
+            else
+            {
+                stats.SecondBestCellTypeDetection = stats.CellTypeMetrics.Values.Where(m => m != best).Select(m => m.DetectionRate).DefaultIfEmpty(0).Max();
+                stats.SpecificityDelta = best.MedianExpression - detectionLimit;
+            }
+            stats.DetectionDelta = best.DetectionRate - stats.SecondBestCellTypeDetection;
+
+            // Score to sort by: the gap in intensity, weighted by how often the best type detects the protein, and half of
+            // the gap in detection, so that a gap in intensity seen in few cells does not come first.
+            const double detectionWeight = 0.5;
+            stats.WeightedSpecificityScore = stats.SpecificityDelta * stats.BestCellTypeDetection + detectionWeight * stats.DetectionDelta;
         }
 
         /// <summary>
         /// Check if protein passes selection criteria
         /// </summary>
-        private bool EvaluateCriteria(ProteinStatistics stats, FeatureSelectionCriteria criteria)
-        {
-            // Statistical significance threshold (FDR-corrected or raw p-value)
-            if (criteria.UseFDR)
-            {
-                if (stats.QValue > criteria.MaxQValue)
-                    return false;
-            }
-            else
-            {
-                if (stats.KruskalWallisPValue > criteria.MaxPValue)
-                    return false;
-            }
-
-            // Detection rate in best cell type
-            if (stats.BestCellTypeDetection < criteria.MinDetectionRate)
-                return false;
-
-            // Specificity delta
-            if (stats.SpecificityDelta < criteria.MinSpecificityDelta)
-                return false;
-
-            // Robustness requirement
-            if (criteria.RequireRobustness && !stats.IsRobust)
-                return false;
-
-            // Overall detection (not too many missing)
-            if (stats.OverallDetectionRate < (1 - criteria.MaxMissingRate))
-                return false;
-
-            // Minimum cell fraction - protein must be detected in at least this fraction of all cells
-            // (This is similar to MaxMissingRate but more intuitive from UI perspective)
-            if (stats.OverallDetectionRate < criteria.MinCellFraction)
-                return false;
-
-            return true;
-        }
+        private static bool EvaluateCriteria(ProteinStatistics stats, FeatureSelectionCriteria criteria) =>
+            stats.QValue <= criteria.MaxQValue
+            && stats.BestCellTypeDetection >= criteria.MinDetectionRate
+            && stats.SpecificityDelta >= criteria.MinSpecificityDelta
+            && (!criteria.RequireEnoughCells || stats.BestTypeCells >= FeatureSelectionCriteria.EnoughCells);
 
         /// <summary>
-        /// Select all proteins that pass the filter, then apply redundancy filtering
+        /// Selects the proteins that pass the criteria, best score first, leaving out each one that is redundant with a better one.
         /// </summary>
-        public void SelectAllPassing(FeatureSelectionResult result, 
-            Dictionary<string, Dictionary<string, double>> proteinMatrix = null,
-            HashSet<string> retainedRuns = null)
+        public void SelectPassing(FeatureSelectionResult result, Dictionary<string, Dictionary<string, double>> proteinMatrix)
         {
-            // First, mark all passing proteins
+            var passing = result.AllProteinStats
+                .Where(p => p.PassesFilter)
+                .OrderByDescending(p => p.WeightedSpecificityScore)
+                .ToList();
+            var chosen = ApplyRedundancyFilter(passing, proteinMatrix, result.Labels, result.Criteria.MaxCorrelation).ToHashSet();
             foreach (var protein in result.AllProteinStats)
-            {
-                protein.IsSelected = protein.PassesFilter;
-            }
-
-            // Apply redundancy filtering if we have the data
-            if (proteinMatrix != null && retainedRuns != null && result.Criteria != null)
-            {
-                var passingProteins = result.AllProteinStats
-                    .Where(p => p.PassesFilter)
-                    .OrderByDescending(p => p.WeightedSpecificityScore)
-                    .ToList();
-
-                var nonRedundant = SelectNonRedundantMarkers(
-                    passingProteins, 
-                    proteinMatrix, 
-                    retainedRuns, 
-                    result.Criteria.MaxCorrelation);
-
-                // Update selection: only non-redundant proteins stay selected
-                var nonRedundantNames = new HashSet<string>(nonRedundant.Select(p => p.ProteinName));
-                foreach (var protein in result.AllProteinStats)
-                {
-                    protein.IsSelected = nonRedundantNames.Contains(protein.ProteinName);
-                }
-            }
+                protein.IsSelected = chosen.Contains(protein);
 
             result.SelectionFromDistillation = false;
             UpdateSelectedMarkers(result);
-        }
-
-        /// <summary>
-        /// Greedy forward selection to remove redundant markers.
-        /// Iterates through ranked proteins, only keeps those with max correlation 
-        /// below threshold to already-selected markers.
-        /// </summary>
-        /// <param name="rankedProteins">Proteins sorted by WeightedSpecificityScore descending</param>
-        /// <param name="proteinMatrix">Protein -> Run -> Intensity</param>
-        /// <param name="retainedRuns">Set of runs to use for correlation</param>
-        /// <param name="maxCorrelation">Maximum allowed Spearman correlation (default 0.7)</param>
-        /// <returns>Non-redundant subset of proteins</returns>
-        private List<ProteinStatistics> SelectNonRedundantMarkers(
-            List<ProteinStatistics> rankedProteins,
-            Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            HashSet<string> retainedRuns,
-            double maxCorrelation = 0.70)
-        {
-            if (rankedProteins.Count == 0)
-                return new List<ProteinStatistics>();
-
-            var runList = retainedRuns.ToList();
-            var selected = new List<ProteinStatistics>();
-            var selectedVectors = new List<double[]>();
-
-            foreach (var candidate in rankedProteins)
-            {
-                // Build expression vector for candidate
-                var candidateVector = BuildExpressionVector(candidate.ProteinName, proteinMatrix, runList);
-
-                // Check correlation with all already-selected proteins
-                bool isRedundant = false;
-                foreach (var selectedVector in selectedVectors)
-                {
-                    double corr = Math.Abs(StatisticsHelper.SpearmanCorrelation(candidateVector, selectedVector));
-                    if (corr > maxCorrelation)
-                    {
-                        isRedundant = true;
-                        break;
-                    }
-                }
-
-                if (!isRedundant)
-                {
-                    selected.Add(candidate);
-                    selectedVectors.Add(candidateVector);
-                }
-            }
-
-            return selected;
-        }
-
-        /// <summary>
-        /// Build log2 expression vector for a protein across retained runs.
-        /// Missing values are NaN.
-        /// </summary>
-        private double[] BuildExpressionVector(
-            string protein,
-            Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            List<string> runs)
-        {
-            var vector = new double[runs.Count];
-
-            if (!proteinMatrix.TryGetValue(protein, out var proteinData))
-            {
-                // Protein not found - return all NaN
-                for (int i = 0; i < runs.Count; i++)
-                    vector[i] = double.NaN;
-                return vector;
-            }
-
-            for (int i = 0; i < runs.Count; i++)
-            {
-                if (proteinData.TryGetValue(runs[i], out var intensity) && intensity > 0)
-                    vector[i] = Math.Log2(intensity);
-                else
-                    vector[i] = double.NaN;
-            }
-
-            return vector;
         }
 
         /// <summary>
@@ -484,43 +308,34 @@ namespace TransmutationLearning
         }
 
         /// <summary>
-        /// Apply greedy forward selection to remove redundant markers.
-        /// Iterates through ranked proteins and only keeps those with correlation below threshold
-        /// to all previously selected markers.
-        /// 
-        /// This achieves ~80% of GSFA's "joint optimization" benefit:
-        /// - Sequential Kruskal-Wallis might select CD3E, CD3D, CD3G (all redundant, same signal)
-        /// - Greedy forward selection keeps CD3E, skips CD3D/CD3G, adds CD14 (different signal)
+        /// Goes through the proteins in their order and keeps each one that does not vary together with a protein already kept.
+        /// Every value is taken relative to the median of its cell type: two markers of one type always rise together from
+        /// type to type, which is what makes them markers; they are redundant when they also rise together from cell to cell.
         /// </summary>
-        /// <param name="rankedProteins">Proteins sorted by WeightedSpecificityScore descending</param>
+        /// <param name="rankedProteins">Proteins, best first</param>
         /// <param name="proteinMatrix">Expression matrix</param>
-        /// <param name="retainedRuns">Cells to use for correlation</param>
-        /// <param name="maxCorrelation">Maximum allowed correlation with existing markers (e.g., 0.7)</param>
-        /// <param name="maxMarkers">Optional cap on number of markers (0 = no cap)</param>
-        /// <returns>Non-redundant marker list preserving rank order</returns>
+        /// <param name="labels">The type of each cell that takes part</param>
+        /// <param name="maxCorrelation">Two proteins are redundant when the size of their Spearman correlation reaches this</param>
         public List<ProteinStatistics> ApplyRedundancyFilter(
             List<ProteinStatistics> rankedProteins,
             Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            HashSet<string> retainedRuns,
-            double maxCorrelation = 0.7,
-            int maxMarkers = 0)
+            IReadOnlyDictionary<string, string> labels,
+            double maxCorrelation = 0.7)
         {
-            if (rankedProteins == null || rankedProteins.Count == 0)
-                return new List<ProteinStatistics>();
-
-            var runs = retainedRuns.ToList();
+            var cells = labels.ToList();
             var selected = new List<ProteinStatistics>();
             var selectedValues = new List<RankedValues>();
 
             foreach (var candidate in rankedProteins)
             {
                 proteinMatrix.TryGetValue(candidate.ProteinName, out var intensities);
-                var values = new RankedValues(runs.Select(run =>
-                    intensities != null && intensities.TryGetValue(run, out double intensity) && intensity > 0 ? Math.Log2(intensity) : double.NaN));
+                var values = new RankedValues(cells.Select(cell =>
+                    intensities != null && intensities.TryGetValue(cell.Key, out double intensity) && intensity > 0
+                        ? Math.Log2(intensity) - candidate.CellTypeMetrics[cell.Value].MedianExpression
+                        : double.NaN));
 
-                // Use absolute correlation (negative correlation is also redundant), over at least 5 shared cells
-                bool Redundant(RankedValues other) => Math.Abs(StatisticsHelper.Spearman(values, other, minShared: 5)) >= maxCorrelation;
-                bool anyRedundant = (long)selectedValues.Count * runs.Count < WorthSharing
+                bool Redundant(RankedValues other) => Math.Abs(StatisticsHelper.Spearman(values, other, minShared: SharedCellsToJudge)) >= maxCorrelation;
+                bool anyRedundant = (long)selectedValues.Count * cells.Count < WorthSharing
                     ? selectedValues.Exists(Redundant)
                     : !Parallel.For(0, selectedValues.Count, (i, loop) => { if (Redundant(selectedValues[i])) loop.Stop(); }).IsCompleted;
                 if (anyRedundant)
@@ -528,14 +343,9 @@ namespace TransmutationLearning
 
                 selected.Add(candidate);
                 selectedValues.Add(values);
-
-                // Check cap
-                if (maxMarkers > 0 && selected.Count >= maxMarkers)
-                    break;
             }
 
             return selected;
         }
-
     }
 }

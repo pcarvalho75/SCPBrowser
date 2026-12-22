@@ -27,7 +27,7 @@ namespace SCPBrowser
         private TextBox _searchBox;
         private StackPanel _markersListPanel;
         private StackPanel _markerCheckPanel;
-        private Dictionary<string, double> _geneSpecificity;
+        private Dictionary<string, int> _typesExpressing;   // in how many cell types of the reference each gene is expressed
         
         // Excluded cell types (not considered in classification)
         private HashSet<string> _excludedCellTypes = new HashSet<string>();
@@ -78,7 +78,6 @@ namespace SCPBrowser
         /// <summary>
         /// Gets the set of excluded cell types
         /// </summary>
-        public HashSet<string> GetExcludedCellTypes() => new HashSet<string>(_excludedCellTypes);
 
         /// <summary>Whether the key markers adjust the scores of the next classification.</summary>
         public bool ApplyKeyMarkers => _applyKeyMarkers;
@@ -120,6 +119,13 @@ namespace SCPBrowser
         /// <summary>Completes when every change of the excluded cell types or of the apply flag made so far is stored.</summary>
         public Task SettingsSaved => _settingsSaves;
 
+        /// <summary>Raised with a sentence for the user when a change made here could not be stored in the project.</summary>
+        public event EventHandler<string> ProblemFound;
+
+        /// <summary>The sentence for a change that is on screen but not in the project.</summary>
+        internal static string NotStored(string change, Exception error) =>
+            $"{change} could not be stored in the project ({error.Message.TrimEnd('.')}). It is used until the project is closed; make it again to store it.";
+
         /// <summary>Stores a settings change after the ones before it, so the project ends with the last one.</summary>
         private void SaveSetting(Func<string, Task> save)
         {
@@ -128,7 +134,10 @@ namespace SCPBrowser
             _settingsSaves = _settingsSaves.ContinueWith(async _ =>
             {
                 try { await save(path); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[OmicBrowser] settings not stored: {ex.Message}"); }
+                catch (Exception ex)
+                {
+                    await Dispatcher.InvokeAsync(() => ProblemFound?.Invoke(this, NotStored("This change of the classification settings", ex)));
+                }
             }, TaskScheduler.Default).Unwrap();
         }
 
@@ -180,6 +189,16 @@ namespace SCPBrowser
 
         private const string PriorWeightToolTip = "Prior weight for this cell type (auto-normalized when reclassifying)";
 
+        /// <summary>The weight of a cell type: as set, or 1.</summary>
+        private double PriorWeightOf(string cellType) => _priorWeights.TryGetValue(cellType, out double weight) ? weight : 1.0;
+
+        /// <summary>A weight as its box shows it: every digit that counts, since what the box holds is what is stored.</summary>
+        private static string PriorWeightText(double weight) => weight.ToString("0.##########", System.Globalization.CultureInfo.CurrentCulture);
+
+        // The box of the cell type shown and the text it was given: leaving it with that text is a look, not an edit.
+        private TextBox _priorWeightBox;
+        private string _priorWeightShown;
+
         /// <summary>
         /// Event handler for prior weight TextBox losing focus
         /// </summary>
@@ -187,6 +206,12 @@ namespace SCPBrowser
         {
             if (sender is TextBox textBox && textBox.Tag is string cellType)
             {
+                if (ReferenceEquals(textBox, _priorWeightBox) && textBox.Text == _priorWeightShown)
+                {
+                    textBox.ClearValue(Control.BorderBrushProperty);
+                    textBox.ToolTip = PriorWeightToolTip;
+                    return;
+                }
                 bool read = TypedNumber.TryRead(textBox.Text, System.Globalization.CultureInfo.CurrentCulture, out double weight, out string problem);
                 if (!read && problem != null)
                 {
@@ -199,8 +224,16 @@ namespace SCPBrowser
                 {
                     textBox.ClearValue(Control.BorderBrushProperty);
                     textBox.ToolTip = PriorWeightToolTip;
+                    if (weight == PriorWeightOf(cellType))
+                    {
+                        // The weight it has, written another way.
+                        if (ReferenceEquals(textBox, _priorWeightBox))
+                            textBox.Text = _priorWeightShown = PriorWeightText(weight);
+                        return;
+                    }
                     _priorWeights[cellType] = weight;
-
+                    if (ReferenceEquals(textBox, _priorWeightBox))
+                        _priorWeightShown = textBox.Text;
 
                     // Update the card's displayed weight and re-sort
                     if (CellTypeListBox.ItemsSource is System.Collections.Generic.List<CellTypeMetadata> metaList)
@@ -227,8 +260,11 @@ namespace SCPBrowser
                 else
                 {
                     // Revert to previous value or default
-                    double current = _priorWeights.ContainsKey(cellType) ? _priorWeights[cellType] : 1.0;
-                    textBox.Text = current.ToString("F2");
+                    textBox.ClearValue(Control.BorderBrushProperty);
+                    textBox.ToolTip = PriorWeightToolTip;
+                    textBox.Text = PriorWeightText(PriorWeightOf(cellType));
+                    if (ReferenceEquals(textBox, _priorWeightBox))
+                        _priorWeightShown = textBox.Text;
                 }
             }
         }
@@ -248,7 +284,9 @@ namespace SCPBrowser
                 // back instead of the value it replaced.
                 await _settingsSaves;
                 _databasePath = databasePath;
-                var stored = await ClassificationSettingsStore.LoadAsync(databasePath);
+                var stored = await ClassificationSettingsStore.LoadAsync(databasePath, unreadable =>
+                    MessageBox.Show($"{unreadable.Message}\n\nEvery cell type is ticked here. Untick the ones to leave out to store the list again.",
+                        "Excluded Cell Types", MessageBoxButton.OK, MessageBoxImage.Warning));
                 _excludedCellTypes = stored.ExcludedCellTypes;
                 _applyKeyMarkers = stored.ApplyKeyMarkers;
                 _markerOptions = stored.MarkerOptions;
@@ -256,6 +294,8 @@ namespace SCPBrowser
 
                 // Load reference data (returns null if no profiles imported yet)
                 _transcriptomicData = await _referenceService.LoadTranscriptomicDataAsync(databasePath);
+                _profiles = null;
+                _pairsOfClass.Clear();
 
                 if (_transcriptomicData == null)
                 {
@@ -264,8 +304,7 @@ namespace SCPBrowser
                     return;
                 }
 
-                // Calculate gene specificity for all genes
-                CalculateGeneSpecificity();
+                CountTypesExpressing();
 
                 // Populate the UI
                 PopulateTranscriptomicUI();
@@ -279,36 +318,17 @@ namespace SCPBrowser
             }
         }
 
-        private void CalculateGeneSpecificity()
+        /// <summary>
+        /// Counts, for each gene, the cell types of the reference that express it. The gene rows show that count itself: a
+        /// score cut into high, medium and low meant another thing in a reference of three types than in one of thirty.
+        /// </summary>
+        private void CountTypesExpressing()
         {
-            _geneSpecificity = new Dictionary<string, double>(GeneNameUtility.Comparer);
-            
-            if (_transcriptomicData == null || _transcriptomicData.CellTypeProfiles.Count == 0)
-                return;
-
-            int totalCellTypes = _transcriptomicData.CellTypeProfiles.Count;
-
-            // Collect all genes
-            var allGenes = new HashSet<string>(GeneNameUtility.Comparer);
-            foreach (var profile in _transcriptomicData.CellTypeProfiles.Values)
-            {
-                foreach (var gene in profile.MedianExpression.Keys)
-                    allGenes.Add(gene);
-            }
-
-            // Calculate IDF-style specificity
-            foreach (var gene in allGenes)
-            {
-                int cellTypesExpressing = 0;
-                foreach (var profile in _transcriptomicData.CellTypeProfiles.Values)
-                {
-                    if (profile.MedianExpression.TryGetValue(gene, out double expr) && expr > 0)
-                        cellTypesExpressing++;
-                }
-
-                if (cellTypesExpressing > 0)
-                    _geneSpecificity[gene] = Math.Log((double)totalCellTypes / cellTypesExpressing);
-            }
+            _typesExpressing = new Dictionary<string, int>(GeneNameUtility.Comparer);
+            foreach (var profile in _transcriptomicData?.CellTypeProfiles.Values ?? Enumerable.Empty<CellTypeProfile>())
+                foreach (var (gene, level) in profile.MedianExpression)
+                    if (level > 0)
+                        _typesExpressing[gene] = _typesExpressing.GetValueOrDefault(gene) + 1;
         }
 
         private void PopulateTranscriptomicUI()
@@ -318,6 +338,7 @@ namespace SCPBrowser
                 TotalCellTypesText.Text = "0";
                 TotalCellsText.Text = "0";
                 TotalGenesText.Text = "0";
+                CellTypeListBox.ItemsSource = null;   // the cell types of the data shown before are not this project's
                 return;
             }
 
@@ -352,6 +373,26 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Forgets the open project: its cell types, markers, weights, exclusions and classifier method, and what is on
+        /// screen of them, so nothing of it is shown, edited or carried into the next project.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            ClearCellTypeDetails();
+            _databasePath = null;
+            _transcriptomicData = null;
+            _typesExpressing = null;
+            // New sets, never the old ones emptied: a classification under way may still read them.
+            _keyMarkers = new Dictionary<string, HashSet<string>>();
+            _priorWeights = new Dictionary<string, double>();
+            _excludedCellTypes = new HashSet<string>();
+            _markerOptions = new Dictionary<string, Dictionary<string, MarkerDeclaration>>();
+            _applyKeyMarkers = true;
+            _classificationMethod = ProjectClassificationMethod.Default;
+            PopulateTranscriptomicUI();
+        }
+
+        /// <summary>
         /// Forgets the cell type shown in the details panel and puts the prompt back, so that after a reload no gene
         /// row, search box or marker list on screen refers to the previous data or marker store.
         /// </summary>
@@ -360,7 +401,13 @@ namespace SCPBrowser
             _currentCellType = null;
             _currentProfile = null;
             _markersListPanel = null;
+            _markerCheckPanel = null;
             _searchBox = null;
+            _priorWeightBox = null;
+            _priorWeightNote = null;
+            _keyMarkersInfo = null;
+            _markersCountText = null;
+            _methodSelector = null;
             CellTypeDetailsPanel.Children.Clear();
             CellTypeDetailsPanel.Children.Add(new TextBlock
             {
@@ -445,11 +492,10 @@ namespace SCPBrowser
                 Margin = new Thickness(0, 0, 8, 0)
             });
 
-            double currentWeight = _priorWeights.ContainsKey(_currentCellType) ? _priorWeights[_currentCellType] : 1.0;
             var priorTextBox = new TextBox
             {
-                Text = currentWeight.ToString("F2"),
-                Width = 60,
+                Text = PriorWeightText(PriorWeightOf(_currentCellType)),
+                MinWidth = 60,
                 Height = 28,
                 FontSize = 13,
                 Padding = new Thickness(2, 1, 2, 1),
@@ -460,18 +506,20 @@ namespace SCPBrowser
                 Tag = _currentCellType,
                 ToolTip = PriorWeightToolTip
             };
+            (_priorWeightBox, _priorWeightShown) = (priorTextBox, priorTextBox.Text);
             priorTextBox.LostFocus += PriorWeight_LostFocus;
             priorPanel.Children.Add(priorTextBox);
 
-            priorPanel.Children.Add(new TextBlock
+            _priorWeightNote = new TextBlock
             {
-                Text = "(auto-normalized)",
-                FontSize = 10,
-                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0)
-            });
+            };
+            priorPanel.Children.Add(_priorWeightNote);
             CellTypeDetailsPanel.Children.Add(priorPanel);
+            DescribeUseByMethod();
 
             // Get profile and show key markers section + top expressed genes
             if (_transcriptomicData.CellTypeProfiles.TryGetValue(metadata.CellType, out var profile))
@@ -480,6 +528,49 @@ namespace SCPBrowser
                 ShowKeyMarkersSection(profile);
                 ShowTopExpressedGenes(profile);
             }
+        }
+
+        // Texts of the details panel that depend on the classifier method chosen (DescribeUseByMethod).
+        private TextBlock _priorWeightNote;
+        private TextBlock _keyMarkersInfo;
+
+        private TextBlock _markersCountText;
+
+        /// <summary>The box under a hint shown while it is empty. The hint is no text of the box, so no reader of it has to tell the two apart.</summary>
+        private static Grid WithHint(TextBox box, string hint)
+        {
+            var text = new TextBlock
+            {
+                Text = hint,
+                FontSize = box.FontSize,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)), // slate-500
+                Margin = new Thickness(box.Padding.Left + box.BorderThickness.Left + 2, box.Padding.Top + box.BorderThickness.Top, 4, 0),
+                VerticalAlignment = box.VerticalAlignment == VerticalAlignment.Center ? VerticalAlignment.Center : VerticalAlignment.Top,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsHitTestVisible = false
+            };
+            if (text.VerticalAlignment == VerticalAlignment.Center)
+                text.Margin = new Thickness(text.Margin.Left, 0, 4, 0);
+            text.SetBinding(TextBlock.FontFamilyProperty, new System.Windows.Data.Binding(nameof(box.FontFamily)) { Source = box });
+            void ShowWhenEmpty() => text.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            box.TextChanged += (_, _) => ShowWhenEmpty();
+            ShowWhenEmpty();
+            var both = new Grid();
+            both.Children.Add(box);
+            both.Children.Add(text);
+            return both;
+        }
+
+        /// <summary>Says beside the prior weight and the key markers what the chosen method does with them.</summary>
+        private void DescribeUseByMethod()
+        {
+            bool priors = ClassifierMethods.AppliesPriors(SelectedClassificationMethod);
+            if (_priorWeightNote != null)
+                _priorWeightNote.Text = priors ? "(auto-normalized)" : "not used by Profile correlation, the method chosen below";
+            if (_keyMarkersInfo != null)
+                _keyMarkersInfo.ToolTip = "Click on genes below to mark them as key markers.\n" + (priors
+                    ? "Key markers boost classification when present with high abundance,\nand penalize classification when absent or low."
+                    : "Profile correlation first finds the two closest cell types of a cell,\nthen counts their key markers again, which can change the call between the two.");
         }
 
         private void ShowKeyMarkersSection(CellTypeProfile profile)
@@ -530,26 +621,22 @@ namespace SCPBrowser
                 FontSize = 12,
                 Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)), // amber-700
                 VerticalAlignment = VerticalAlignment.Center,
-                Cursor = Cursors.Help,
-                ToolTip = "Click on genes below to mark them as key markers.\nKey markers boost classification when present with high abundance,\nand penalize classification when absent or low."
+                Cursor = Cursors.Help
             };
+            _keyMarkersInfo = infoText;
             headerStack.Children.Add(infoText);
 
             mainStack.Children.Add(headerStack);
 
             // Selected markers count
-            var selectedMarkers = CurrentMarkers();
-            var countText = new TextBlock
+            _markersCountText = new TextBlock
             {
-                Text = selectedMarkers.Count == 0 
-                    ? "No markers selected - click genes below to add"
-                    : $"{selectedMarkers.Count} marker(s) selected",
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)),
-                Margin = new Thickness(0, 0, 0, 10),
-                FontStyle = selectedMarkers.Count == 0 ? FontStyles.Italic : FontStyles.Normal
+                Margin = new Thickness(0, 0, 0, 10)
             };
-            mainStack.Children.Add(countText);
+            RefreshMarkersCountText();
+            mainStack.Children.Add(_markersCountText);
 
             // Each key marker held against the loaded reference: its level and detection per class, flagged when the
             // reference does not place it highest in this type or does not hold it.
@@ -592,29 +679,9 @@ namespace SCPBrowser
             };
             _searchBox.TextChanged += SearchBox_TextChanged;
             
-            // Placeholder text behavior
-            var placeholderText = "Search genes (e.g., GFAP, MAP2, IBA1...)";
-            _searchBox.Text = placeholderText;
-            _searchBox.Foreground = Brushes.Gray;
-            _searchBox.GotFocus += (s, e) =>
-            {
-                if (_searchBox.Text == placeholderText)
-                {
-                    _searchBox.Text = "";
-                    _searchBox.Foreground = Brushes.Black;
-                }
-            };
-            _searchBox.LostFocus += (s, e) =>
-            {
-                if (string.IsNullOrWhiteSpace(_searchBox.Text))
-                {
-                    _searchBox.Text = placeholderText;
-                    _searchBox.Foreground = Brushes.Gray;
-                }
-            };
-
-            Grid.SetColumn(_searchBox, 1);
-            searchGrid.Children.Add(_searchBox);
+            var searchField = WithHint(_searchBox, "Search genes (e.g., GFAP, MAP2, IBA1...)");
+            Grid.SetColumn(searchField, 1);
+            searchGrid.Children.Add(searchField);
 
             searchBorder.Child = searchGrid;
             mainStack.Children.Add(searchBorder);
@@ -683,13 +750,27 @@ namespace SCPBrowser
             _methodSelector.SelectionChanged += (s, e) =>
             {
                 if (s is ComboBox combo && combo.SelectedItem is ComboBoxItem selected && selected.Tag is string tag)
+                {
                     _classificationMethod = tag;
+                    DescribeUseByMethod();
+                    RefreshMarkerCheck();   // each method has its own rule for a marker
+                }
             };
+            DescribeUseByMethod();
             _methodSelector.ToolTip = "Profile: the Spearman correlation of each cell with each class profile, then, for the two closest classes, your key markers counted again. Priors do not apply to it yet. It has a confidence threshold of its own, on the margin percentile (the Explorer's Min margin percentile slider), saved with the project and off (0) by default.\n" +
                                       "QScore: a quantitative classifier using margin-based specificity, rank enrichment (AUROC) and detection likelihood, fused as a product of experts.\n" +
                                       "Standard: Spearman + specificity + marker enrichment + coverage, averaged (what SCPBrowser has always shipped).\n" +
                                       "Key markers and exclusions apply to all three; priors to QScore and Standard. Click Reclassify to apply a change.";
             mainStack.Children.Add(_methodSelector);
+            if (_transcriptomicData?.IsMarkerPanel == true)
+                mainStack.Children.Add(new TextBlock
+                {
+                    Text = MarkerPanel.Recommendation,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 11,
+                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
 
             // Reclassify button (always visible, prominent green)
             var reclassifyButton = new Border
@@ -765,7 +846,7 @@ namespace SCPBrowser
 
             var toggleText = new TextBlock
             {
-                Text = "Paste gene list (comma-separated)",
+                Text = "Paste gene list (separated by commas, spaces or lines)",
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(146, 64, 14)), // amber-800
                 VerticalAlignment = VerticalAlignment.Center
@@ -809,28 +890,7 @@ namespace SCPBrowser
                 Padding = new Thickness(5)
             };
 
-            // Placeholder behavior
-            var pastePlaceholder = "Paste genes here: GFAP, S100B, AQP4, ALDH1L1, SLC1A3";
-            _pasteTextBox.Text = pastePlaceholder;
-            _pasteTextBox.Foreground = Brushes.Gray;
-            _pasteTextBox.GotFocus += (s, e) =>
-            {
-                if (_pasteTextBox.Text == pastePlaceholder)
-                {
-                    _pasteTextBox.Text = "";
-                    _pasteTextBox.Foreground = Brushes.Black;
-                }
-            };
-            _pasteTextBox.LostFocus += (s, e) =>
-            {
-                if (string.IsNullOrWhiteSpace(_pasteTextBox.Text))
-                {
-                    _pasteTextBox.Text = pastePlaceholder;
-                    _pasteTextBox.Foreground = Brushes.Gray;
-                }
-            };
-
-            expanderStack.Children.Add(_pasteTextBox);
+            expanderStack.Children.Add(WithHint(_pasteTextBox, "Paste genes here: GFAP, S100B, AQP4, ALDH1L1, SLC1A3"));
 
             // Button row
             var buttonRow = new StackPanel
@@ -870,13 +930,13 @@ namespace SCPBrowser
             };
             var clearButtonText = new TextBlock
             {
-                Text = "Clear All Markers",
+                Text = "Clear the markers of this cell type",
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)),
                 TextDecorations = TextDecorations.Underline
             };
             clearButton.Child = clearButtonText;
-            clearButton.MouseLeftButtonUp += ClearAllMarkers_Click;
+            clearButton.MouseLeftButtonUp += ClearMarkersOfType_Click;
 
             buttonRow.Children.Add(clearButton);
             expanderStack.Children.Add(buttonRow);
@@ -918,10 +978,8 @@ namespace SCPBrowser
 
         private void PasteAddButton_Click(object sender, MouseButtonEventArgs e)
         {
-            var placeholder = "Paste genes here: GFAP, S100B, AQP4, ALDH1L1, SLC1A3";
             var text = _pasteTextBox.Text;
-            
-            if (string.IsNullOrWhiteSpace(text) || text == placeholder)
+            if (string.IsNullOrWhiteSpace(text))
             {
                 _pasteResultText.Text = "Please paste a list of genes first.";
                 _pasteResultText.Foreground = new SolidColorBrush(Color.FromRgb(220, 38, 38)); // red
@@ -929,12 +987,10 @@ namespace SCPBrowser
                 return;
             }
 
-            // Parse genes (comma, semicolon, newline, space separated)
+            // A gene name holds no space, so commas, semicolons, spaces, tabs and lines all part two genes
             var inputGenes = text
-                .Split(new[] { ',', ';', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(g => g.Trim().ToUpperInvariant())
-                .Where(g => !string.IsNullOrEmpty(g))
-                .Distinct()
+                .Split(new[] { ',', ';', '\n', '\r', '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .Distinct(GeneNameUtility.Comparer)
                 .ToList();
 
             if (inputGenes.Count == 0)
@@ -945,29 +1001,27 @@ namespace SCPBrowser
                 return;
             }
 
-            // Check which genes exist in the current cell type's profile
-            var availableGenes = _currentProfile.MedianExpression.Keys
-                .Select(g => g.ToUpperInvariant())
-                .ToHashSet();
+            // A gene is looked for in the whole reference, in this cell type first: a gene only other types express can be
+            // a marker too, one expected low here. It is written as the reference writes it.
+            string InReference(string gene) => new[] { _currentProfile }.Concat(_transcriptomicData.CellTypeProfiles.Values)
+                .Select(profile => profile.MedianExpression.ContainsKey(gene)
+                    ? profile.MedianExpression.Keys.First(name => GeneNameUtility.Comparer.Equals(name, gene)) : null)
+                .FirstOrDefault(name => name != null);
 
             var foundGenes = new List<string>();
+            var notExpressedHere = new List<string>();
             var notFoundGenes = new List<string>();
-
             foreach (var gene in inputGenes)
             {
-                // Find the actual case-sensitive gene name from the profile
-                var actualGeneName = _currentProfile.MedianExpression.Keys
-                    .FirstOrDefault(g => g.Equals(gene, StringComparison.OrdinalIgnoreCase));
-
-                if (actualGeneName != null)
-                {
-                    foundGenes.Add(actualGeneName);
-                    CurrentMarkers().Add(actualGeneName);
-                }
-                else
+                if (InReference(gene) is not string name)
                 {
                     notFoundGenes.Add(gene);
+                    continue;
                 }
+                foundGenes.Add(name);
+                CurrentMarkers().Add(name);
+                if (!(_currentProfile.MedianExpression.TryGetValue(name, out double level) && level > 0))
+                    notExpressedHere.Add(name);
             }
 
             // Build result message
@@ -976,22 +1030,23 @@ namespace SCPBrowser
             {
                 resultParts.Add($"✓ Added {foundGenes.Count}: {string.Join(", ", foundGenes)}");
             }
+            if (notExpressedHere.Count > 0)
+            {
+                resultParts.Add($"Not expressed in {_currentCellType}: {string.Join(", ", notExpressedHere)}. Tick \"expected low\" for a gene that is a marker by its absence.");
+            }
             if (notFoundGenes.Count > 0)
             {
-                resultParts.Add($"✗ Not found in DB: {string.Join(", ", notFoundGenes)}");
+                resultParts.Add($"✗ Not in the reference: {string.Join(", ", notFoundGenes)}");
             }
 
             _pasteResultText.Text = string.Join("\n", resultParts);
-            _pasteResultText.Foreground = notFoundGenes.Count > 0 
+            _pasteResultText.Foreground = notFoundGenes.Count + notExpressedHere.Count > 0 
                 ? new SolidColorBrush(Color.FromRgb(180, 83, 9)) // amber warning
                 : new SolidColorBrush(Color.FromRgb(22, 163, 74)); // green success
             _pasteResultText.Visibility = Visibility.Visible;
 
             // Refresh the markers list
-            var searchText = _searchBox?.Text ?? "";
-            if (searchText == "Search genes (e.g., GFAP, MAP2, IBA1...)")
-                searchText = "";
-            PopulateMarkersList(searchText);
+            PopulateMarkersList(_searchBox.Text);
 
             // Update count text and fire event
             RefreshMarkersCountText();
@@ -1003,31 +1058,35 @@ namespace SCPBrowser
             }
 
             // Clear the textbox
-            _pasteTextBox.Text = placeholder;
-            _pasteTextBox.Foreground = Brushes.Gray;
+            _pasteTextBox.Text = "";
         }
 
-        private void ClearAllMarkers_Click(object sender, MouseButtonEventArgs e)
+        private void ClearMarkersOfType_Click(object sender, MouseButtonEventArgs e)
         {
-            if (_currentCellType != null && _keyMarkers.TryGetValue(_currentCellType, out var markers))
-            {
-                int count = markers.Count;
-                markers.Clear();
+            int count = CurrentMarkers().Count;
+            if (count == 0)
+                SayUnderPaste($"{_currentCellType} has no key markers.");
+            else if (MessageBox.Show($"Clear the {CountText.Of(count, "key marker")} of {_currentCellType}?\n\nThe markers of the other cell types stay.",
+                         "Clear Key Markers", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                ClearMarkersOfType();
+        }
 
-                _pasteResultText.Text = $"Cleared {count} marker(s).";
-                _pasteResultText.Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)); // slate
-                _pasteResultText.Visibility = Visibility.Visible;
+        /// <summary>Clears the key markers of the cell type shown; those of the other types stay.</summary>
+        private void ClearMarkersOfType()
+        {
+            var markers = CurrentMarkers();
+            SayUnderPaste($"Cleared {CountText.Of(markers.Count, "marker")} of {_currentCellType}.");
+            markers.Clear();
+            PopulateMarkersList(_searchBox.Text);
+            RefreshMarkersCountText();
+            OnKeyMarkersChanged(new HashSet<string>());
+        }
 
-                // Refresh UI
-                var searchText = _searchBox?.Text ?? "";
-                if (searchText == "Search genes (e.g., GFAP, MAP2, IBA1...)")
-                    searchText = "";
-                PopulateMarkersList(searchText);
-                RefreshMarkersCountText();
-
-                // Fire event
-                OnKeyMarkersChanged(new HashSet<string>());
-            }
+        private void SayUnderPaste(string text)
+        {
+            _pasteResultText.Text = text;
+            _pasteResultText.Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)); // slate
+            _pasteResultText.Visibility = Visibility.Visible;
         }
 
         private void ApplyKeyMarkers_Changed(object sender, RoutedEventArgs e)
@@ -1052,7 +1111,7 @@ namespace SCPBrowser
 
             if (applyMarkers)
             {
-                _reclassifyStatusText.Text = $"Reclassifying with {totalMarkers} key marker(s)...";
+                _reclassifyStatusText.Text = $"Reclassifying with {CountText.Of(totalMarkers, "key marker")}...";
             }
             else
             {
@@ -1065,7 +1124,6 @@ namespace SCPBrowser
             ReclassifyRequested?.Invoke(this, new ReclassifyRequestedEventArgs
             {
                 ApplyKeyMarkers = applyMarkers,
-                PriorWeights = GetPriorWeights(),
                 ClassificationMethod = SelectedClassificationMethod
             });
         }
@@ -1101,6 +1159,31 @@ namespace SCPBrowser
                                   .Select(g => MarkerCheck.Check(_transcriptomicData, _currentCellType, g,
                                                                  MarkerOption(_currentCellType, g).Direction)).ToList();
 
+        // The profiles of the loaded reference as the Profile method uses them, and the class shown beside each other one;
+        // made when a check first needs them and dropped with the reference.
+        private ProfileClassifier? _profiles;
+        private readonly Dictionary<string, List<(string Other, MarkerEvidence.ProfilePair Pair)>> _pairsOfClass = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The classes against which the Profile method does not count this marker, by the method's own rule: it compares the
+        /// place of the gene among the genes of each profile, while the levels listed here are compared as they are, so a
+        /// marker that is highest in its class can still be refused. Empty when it always counts.
+        /// </summary>
+        private List<string> NotCountedAgainst(MarkerCheckResult check)
+        {
+            if (_transcriptomicData.CellTypeProfiles.Count < 2)
+                return new List<string>();
+            if (!_pairsOfClass.TryGetValue(check.DeclaredClass, out var pairs))
+            {
+                _profiles ??= new ProfileClassifier(_transcriptomicData);
+                var own = _profiles.ProfileOf(check.DeclaredClass);
+                pairs = own == null ? new() : _profiles.Classes.Where(c => !string.Equals(c, check.DeclaredClass, StringComparison.OrdinalIgnoreCase))
+                    .Select(c => (c, new MarkerEvidence.ProfilePair(own, _profiles.ProfileOf(c)))).ToList();
+                _pairsOfClass[check.DeclaredClass] = pairs;
+            }
+            return pairs.Where(p => !p.Pair.Counts(check.Gene, check.Direction)).Select(p => p.Other).ToList();
+        }
+
         /// <summary>Lists the check of each key marker of the cell type shown, under the marker count.</summary>
         private void RefreshMarkerCheck()
         {
@@ -1127,6 +1210,16 @@ namespace SCPBrowser
                     Margin = new Thickness(12, 0, 0, 0),
                     Text = string.Join("  ·  ", check.Classes.Select(c => $"{c.Class} {c.Level:0.##} ({c.Detection:P0} of cells)")),
                 });
+                if (_classificationMethod == ClassifierMethods.Profile && MarkerOption(_currentCellType, check.Gene).Strength != MarkerStrength.Off
+                    && NotCountedAgainst(check) is { Count: > 0 } refusing)
+                    _markerCheckPanel.Children.Add(new TextBlock
+                    {
+                        FontSize = 10,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = flagged,
+                        Margin = new Thickness(12, 0, 0, 0),
+                        Text = $"The Profile method does not count it against {string.Join(", ", refusing)}: among the genes of each class it does not rank {(check.Direction == MarkerDirection.Low ? "lower" : "higher")} here.",
+                    });
             }
         }
 
@@ -1174,31 +1267,14 @@ namespace SCPBrowser
 
         private void RefreshMarkersCountText()
         {
-            // Find and update the count text in the panel
-            foreach (var child in CellTypeDetailsPanel.Children)
-            {
-                if (child is Border b && b.Background is LinearGradientBrush)
-                {
-                    if (b.Child is StackPanel sp && sp.Children.Count > 1 && sp.Children[1] is TextBlock countText)
-                    {
-                        var selectedMarkers = CurrentMarkers();
-                        countText.Text = selectedMarkers.Count == 0
-                            ? "No markers selected - click genes below to add"
-                            : $"{selectedMarkers.Count} marker(s) selected";
-                        countText.FontStyle = selectedMarkers.Count == 0 ? FontStyles.Italic : FontStyles.Normal;
-                    }
-                    break;
-                }
-            }
+            int count = CurrentMarkers().Count;
+            _markersCountText.Text = count == 0 ? "No markers selected - click genes below to add" : $"{CountText.Of(count, "marker")} selected";
+            _markersCountText.FontStyle = count == 0 ? FontStyles.Italic : FontStyles.Normal;
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            var searchText = _searchBox.Text;
-            if (searchText == "Search genes (e.g., GFAP, MAP2, IBA1...)")
-                searchText = "";
-            
-            PopulateMarkersList(searchText);
+            PopulateMarkersList(_searchBox.Text);
         }
 
         private void PopulateMarkersList(string searchFilter)
@@ -1209,8 +1285,11 @@ namespace SCPBrowser
             _markersListPanel.Children.Clear();
 
             var selectedMarkers = CurrentMarkers();
+            // The genes this type expresses, and its markers it does not express, which can only be taken back from here
             var allGenes = _currentProfile.MedianExpression
                 .Where(g => g.Value > 0)
+                .Concat(selectedMarkers.Where(m => !(_currentProfile.MedianExpression.TryGetValue(m, out double level) && level > 0))
+                    .Select(m => new KeyValuePair<string, double>(m, 0)))
                 .OrderByDescending(g => g.Value)
                 .ToList();
 
@@ -1317,13 +1396,13 @@ namespace SCPBrowser
             grid.Children.Add(nameText);
 
             // Specificity indicator
-            double specificity = _geneSpecificity.TryGetValue(geneName, out double spec) ? spec : 0;
-            string specLabel = specificity > 1.5 ? "High" : (specificity > 0.5 ? "Med" : "Low");
-            Color specColor = specificity > 1.5 
-                ? Color.FromRgb(34, 197, 94)   // green-500
-                : (specificity > 0.5 
-                    ? Color.FromRgb(234, 179, 8)   // yellow-500
-                    : Color.FromRgb(156, 163, 175)); // gray-400
+            int expressing = _typesExpressing?.GetValueOrDefault(geneName) ?? 0, types = _transcriptomicData?.CellTypeProfiles.Count ?? 0;
+            string specLabel = $"{expressing} of {types} types";
+            Color specColor = expressing == 1 && medianExpression > 0
+                ? Color.FromRgb(22, 163, 74)   // green-600: this type alone
+                : expressing * 2 <= types
+                    ? Color.FromRgb(161, 98, 7)   // yellow-700: at most half of the types
+                    : Color.FromRgb(100, 116, 139); // slate-500
 
             var specBorder = new Border
             {
@@ -1334,7 +1413,8 @@ namespace SCPBrowser
                 Padding = new Thickness(4, 1, 4, 1),
                 Margin = new Thickness(0, 0, 10, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = $"Specificity: {specificity:F2}\nHigher = more unique to fewer cell types"
+                ToolTip = expressing == 0 ? "No cell type of the reference expresses this gene"
+                    : $"Expressed in {expressing} of the {types} cell types of the reference (median above zero).\nThe fewer, the better it tells a cell type apart."
             };
             var specText = new TextBlock
             {
@@ -1377,32 +1457,8 @@ namespace SCPBrowser
                 else
                     selectedMarkers.Add(geneName);
 
-                // Refresh the list
-                var searchText = _searchBox?.Text ?? "";
-                if (searchText == "Search genes (e.g., GFAP, MAP2, IBA1...)")
-                    searchText = "";
-                PopulateMarkersList(searchText);
-
-                // Refresh the details panel to update the count
-                if (_transcriptomicData.CellTypeMetadata.TryGetValue(_currentCellType, out var metadata))
-                {
-                    // Find and update the count text
-                    foreach (var child in CellTypeDetailsPanel.Children)
-                    {
-                        if (child is Border b && b.Background is LinearGradientBrush)
-                        {
-                            // Found the markers section, update count text
-                            if (b.Child is StackPanel sp && sp.Children.Count > 1 && sp.Children[1] is TextBlock countText)
-                            {
-                                countText.Text = selectedMarkers.Count == 0
-                                    ? "No markers selected - click genes below to add"
-                                    : $"{selectedMarkers.Count} marker(s) selected";
-                                countText.FontStyle = selectedMarkers.Count == 0 ? FontStyles.Italic : FontStyles.Normal;
-                            }
-                            break;
-                        }
-                    }
-                }
+                PopulateMarkersList(_searchBox.Text);
+                RefreshMarkersCountText();
 
                 // Raise event to notify listeners
                 OnKeyMarkersChanged(new HashSet<string>(selectedMarkers, GeneNameUtility.Comparer));
@@ -1517,7 +1573,6 @@ namespace SCPBrowser
     public class ReclassifyRequestedEventArgs : EventArgs
     {
         public bool ApplyKeyMarkers { get; set; }
-        public Dictionary<string, double> PriorWeights { get; set; }
         /// <summary>
         /// Selected classifier method to persist and apply ("Profile", "Quantitative" or "Standard"); null keeps the
         /// project's own method (ProjectClassificationMethod).

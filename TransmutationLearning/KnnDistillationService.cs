@@ -12,9 +12,10 @@ namespace TransmutationLearning
     /// to refine cell type assignments in a data-driven way.
     ///
     /// Features:
-    /// 1. Dual-Mode Similarity ("Dark Matter"): combines intensity-based cosine similarity
-    ///    with detection pattern (Jaccard) similarity to leverage the "shared silence"
-    ///    of missing values in single-cell proteomics.
+    /// 1. Two similarities in one: how the intensities of two cells go up and down together from protein to protein
+    ///    (correlation), and how far they detect the same proteins (Jaccard), because in single-cell proteomics a missing
+    ///    value is often a protein below the detection limit. The result is put on the scale of the data at hand: 0 is as
+    ///    alike as two cells taken at random, 1 is identical.
     ///
     /// 2. Biological Gravity (PPI): warps the similarity space using protein-protein
     ///    interaction data from STRING database. Cells expressing interacting proteins
@@ -32,13 +33,14 @@ namespace TransmutationLearning
         /// <param name="proteinMatrix">Protein expression matrix: protein -> run -> intensity</param>
         /// <param name="expectedDistribution">User-defined expected cell type distribution (biological prior)</param>
         /// <param name="k">Number of nearest neighbors to consider</param>
-        /// <param name="sensitivity">0-1, controls prior influence (0=pure kNN, 1=strong prior)</param>
+        /// <param name="sensitivity">0-1, controls prior influence (0=neighbors only, 1=the prior counts fully where the neighbors are no more alike than any two cells)</param>
         /// <param name="minConfidence">Minimum vote confidence to reclassify (e.g., 0.6 = 60%)</param>
         /// <param name="protectionRank">Protect cell types ranked this high or better from removal</param>
         /// <param name="proteinSubset">Optional subset of proteins to use for similarity computation</param>
         /// <param name="detectionPatternWeight">0-1, weight for detection pattern similarity (0=intensity only, 1=detection only)</param>
         /// <param name="ppiService">Optional PPI service for biological gravity</param>
         /// <param name="ppiWeight">0-1, weight for PPI boost (0=no PPI, higher=more biological gravity)</param>
+        /// <param name="currentLabels">The labels of the round before, which vote in this one; without them the original labels vote</param>
         /// <returns>DistilledDataset with potentially updated labels</returns>
         public DistilledDataset RunKnnDistillation(
             List<CellClassification> retainedCells,
@@ -51,7 +53,8 @@ namespace TransmutationLearning
             HashSet<string> proteinSubset = null,
             double detectionPatternWeight = 0.3,
             PPIService ppiService = null,
-            double ppiWeight = 0.0)
+            double ppiWeight = 0.0,
+            IReadOnlyDictionary<string, string> currentLabels = null)
         {
             var result = new DistilledDataset
             {
@@ -63,24 +66,23 @@ namespace TransmutationLearning
             // Step 1: Build feature matrix (cells x proteins)
             var (featureMatrix, runOrder, proteinOrder) = BuildFeatureMatrix(retainedCells, proteinMatrix, proteinSubset);
 
-            // Step 2: Compute dual-mode similarity (Cosine + Jaccard + optional PPI)
+            // Step 2: Compute the similarity of every two cells (correlation + Jaccard + optional PPI)
             var similarityMatrix = ComputeDualModeSimilarity(featureMatrix, detectionPatternWeight, proteinOrder, ppiService, ppiWeight);
 
             // Step 3: Find k nearest neighbors for each cell
             var neighbors = FindKNearestNeighbors(similarityMatrix, k);
 
-            // Step 4: Build run -> current label mapping
-            var runToLabel = retainedCells.ToDictionary(c => c.Run, c => c.Labels);
+            // Step 4: The label each cell has now and votes with: the one of the round before, or its original label at the
+            // start and where that round left none
+            var runToLabel = retainedCells.ToDictionary(c => c.Run, c =>
+                currentLabels != null && currentLabels[c.Run] != Unassigned ? currentLabels[c.Run] : c.Labels);
 
             // Step 5: Compute prior weights from expected distribution
             var priorWeights = ComputePriorWeights(expectedDistribution);
 
             // Step 6: Process each cell with weighted voting
-            // Note: every cell is judged by the ORIGINAL labels of its neighbors, so the order of the cells does not
-            // matter. The rounds of the iterative distillation do the same: they differ in the proteins that decide who
-            // is a neighbor, not in the labels that vote. Voting with the labels of the round before was measured on
-            // GroundTruth2 with 10% and 25% of the labels made wrong (5 draws each): it left 89% and 80% of the cells
-            // right, the original labels 98% and 85%, because the first errors confirm each other.
+            // All cells are judged by the labels at the start of the round, so the order of the cells does not matter.
+            // From round to round the labels are passed on (see IterativeDistillationService).
             for (int i = 0; i < retainedCells.Count; i++)
             {
                 var cell = retainedCells[i];
@@ -108,7 +110,8 @@ namespace TransmutationLearning
 
         /// <summary>
         /// Build feature matrix: rows = cells, columns = proteins
-        /// Values are log2 intensities, NaN for missing
+        /// Values are log2 intensities relative to the protein's own mean over these cells, NaN for missing. Raw log2
+        /// intensities differ far more from protein to protein than from cell to cell, so on them any two cells look alike.
         /// </summary>
         private (double[,] matrix, List<string> runOrder, List<string> proteinOrder) BuildFeatureMatrix(
             List<CellClassification> cells,
@@ -146,27 +149,29 @@ namespace TransmutationLearning
                 }
             }
 
+            for (int j = 0; j < nProteins; j++)
+            {
+                double sum = 0;
+                int detected = 0;
+                for (int i = 0; i < nCells; i++)
+                {
+                    if (double.IsNaN(matrix[i, j])) continue;
+                    sum += matrix[i, j];
+                    detected++;
+                }
+                for (int i = 0; i < nCells; i++)
+                    matrix[i, j] -= sum / Math.Max(1, detected);
+            }
+
             return (matrix, runOrder, proteinOrder);
         }
 
         /// <summary>
-        /// Compute dual-mode similarity combining intensity-based cosine similarity
-        /// with detection pattern (Jaccard) similarity, plus optional PPI boost.
-        ///
-        /// Formula: Similarity = α × Cosine(intensities) + (1-α) × Jaccard(detection)
-        ///          Final = Similarity × (1 + β × PPIBoost)
-        ///
-        /// The "Dark Matter" insight: In SCP, missing values are rarely random - they indicate
-        /// abundance below detection limit. Two cells sharing the same pattern of detected vs
-        /// missing proteins ("shared silence") are likely the same cell type, even if they
-        /// have few proteins in common for intensity comparison.
-        ///
-        /// The "Biological Gravity" insight: Proteins form physical complexes. Cells expressing
-        /// interacting proteins should be considered more similar, warping the mathematical
-        /// space to respect the physical interactome.
+        /// Compute the similarity of every two cells: the correlation of their intensities and the overlap of their detected
+        /// proteins (Jaccard), weighted, plus the optional PPI boost, on the scale of these cells (see <see cref="RelateToAverage"/>).
         /// </summary>
         /// <param name="featureMatrix">Cells x Proteins matrix (NaN = missing)</param>
-        /// <param name="detectionWeight">Weight for detection pattern (1-α), 0 = pure cosine, 1 = pure Jaccard</param>
+        /// <param name="detectionWeight">Weight of the detected proteins, 0 = intensities only, 1 = detection only</param>
         /// <param name="proteinOrder">Ordered list of protein names (for PPI lookup)</param>
         /// <param name="ppiService">Optional PPI service for biological gravity</param>
         /// <param name="ppiWeight">Weight for PPI boost (0 = no PPI effect)</param>
@@ -212,16 +217,14 @@ namespace TransmutationLearning
 
                 for (int j = i + 1; j < nCells; j++)
                 {
-                    // Mode A: Cosine similarity on shared intensities
-                    double cosineSim = ComputeCosineSimilarity(featureMatrix, i, j, nProteins);
+                    // Correlation over the proteins both cells detect
+                    double correlation = ComputeCorrelation(featureMatrix, i, j, nProteins);
 
-                    // Mode B: Jaccard similarity on detection patterns
+                    // Jaccard similarity on detection patterns
                     double jaccardSim = ComputeJaccardSimilarity(detectionVectors, detectionCounts, i, j, nProteins);
 
-                    // Dual-mode combination
-                    // If cosine is unreliable (few shared proteins), lean more on Jaccard
                     double intensityWeight = 1.0 - detectionWeight;
-                    double baseSim = intensityWeight * cosineSim + detectionWeight * jaccardSim;
+                    double baseSim = intensityWeight * correlation + detectionWeight * jaccardSim;
 
                     // Apply PPI boost ("Biological Gravity")
                     // Formula: finalSim = baseSim × (1 + β × PPIBoost)
@@ -229,7 +232,7 @@ namespace TransmutationLearning
                     double finalSim = baseSim;
                     if (ppiService != null && ppiWeight > 0 && detectedProteinSets != null)
                     {
-                        double ppiBoost = ppiService.ComputePPIBoost(detectedProteinSets[i], detectedProteinSets[j]);
+                        double ppiBoost = ppiService.CalculatePPIBoost(detectedProteinSets[i], detectedProteinSets[j]);
                         finalSim = baseSim * (1.0 + ppiWeight * ppiBoost);
                         // Clamp to [0, 1]
                         finalSim = Math.Min(1.0, finalSim);
@@ -240,44 +243,54 @@ namespace TransmutationLearning
                 }
             });
 
+            RelateToAverage(similarity);
             return similarity;
         }
 
         /// <summary>
-        /// Compute cosine similarity between two cells using pairwise complete observations.
-        /// Only uses proteins detected in BOTH cells.
+        /// Puts the similarities on the scale of these cells: 0 is the average of all pairs, 1 is identical. What counts as a
+        /// close neighbor then does not depend on how many proteins the data have or how alike all their cells are.
         /// </summary>
-        private double ComputeCosineSimilarity(double[,] featureMatrix, int i, int j, int nProteins)
+        private static void RelateToAverage(double[,] similarity)
         {
-            double dotProduct = 0;
-            double normI = 0;
-            double normJ = 0;
-            int sharedCount = 0;
+            int cells = similarity.GetLength(0);
+            double sum = 0;
+            for (int i = 0; i < cells; i++)
+                for (int j = i + 1; j < cells; j++)
+                    sum += similarity[i, j];
+            double average = sum / Math.Max(1, cells * (cells - 1.0) / 2);
+            if (average >= 1)
+                return;
+            for (int i = 0; i < cells; i++)
+                for (int j = 0; j < cells; j++)
+                    similarity[i, j] = (similarity[i, j] - average) / (1 - average);
+        }
 
+        /// <summary>
+        /// Pearson correlation of two cells over the proteins that both detect, so a cell with more material than another is
+        /// not less like it for that. 0, which is neutral, when they share fewer than 15.
+        /// </summary>
+        private static double ComputeCorrelation(double[,] values, int i, int j, int nProteins)
+        {
+            double sumI = 0, sumJ = 0, squaresI = 0, squaresJ = 0, products = 0;
+            int shared = 0;
             for (int p = 0; p < nProteins; p++)
             {
-                double vi = featureMatrix[i, p];
-                double vj = featureMatrix[j, p];
-
-                // Only use proteins detected in BOTH cells (pairwise complete)
-                if (!double.IsNaN(vi) && !double.IsNaN(vj))
-                {
-                    dotProduct += vi * vj;
-                    normI += vi * vi;
-                    normJ += vj * vj;
-                    sharedCount++;
-                }
+                double vi = values[i, p], vj = values[j, p];
+                if (double.IsNaN(vi) || double.IsNaN(vj))
+                    continue;
+                shared++;
+                sumI += vi;
+                sumJ += vj;
+                squaresI += vi * vi;
+                squaresJ += vj * vj;
+                products += vi * vj;
             }
-
-            if (sharedCount < 15 || normI == 0 || normJ == 0)
-            {
-                // Too few shared proteins or zero vector
-                // Return 0 but this will be compensated by Jaccard in dual-mode
+            if (shared < 15)
                 return 0;
-            }
 
-            double sim = dotProduct / (Math.Sqrt(normI) * Math.Sqrt(normJ));
-            return Math.Max(0, sim); // Clamp to [0, 1]
+            double varianceI = squaresI - sumI * sumI / shared, varianceJ = squaresJ - sumJ * sumJ / shared;
+            return varianceI <= 0 || varianceJ <= 0 ? 0 : (products - sumI * sumJ / shared) / Math.Sqrt(varianceI * varianceJ);
         }
 
         /// <summary>
@@ -312,7 +325,7 @@ namespace TransmutationLearning
             double jaccardDetected = (double)intersection / unionDetected;
 
             // Bonus: "Shared silence" - both cells missing the same proteins
-            // This is the "Dark Matter" signal
+            // Both below the detection limit: a hint, not a proof, that they are alike
             int bothMissing = 0;
             int eitherMissing = 0;
 
@@ -361,9 +374,8 @@ namespace TransmutationLearning
             var neighbors = new List<(int index, double similarity)>[nCells];
 
             // Minimum similarity threshold to be considered a valid neighbor
-            // Problem: Taking k neighbors regardless of similarity can manufacture votes from noise
-            // when cosine is gated out (few shared proteins) and Jaccard doesn't separate well.
-            // Solution: Only include neighbors with meaningful similarity (> 0.1)
+            // Taking k neighbors however far they are would make votes out of noise, so a neighbor must be at least a
+            // tenth of the way from the average pair of cells to identical ones.
             // If fewer than minNeighbors pass, return empty list → cell keeps original label
             const double minSimilarity = 0.10;
             const int minNeighbors = 3;
@@ -436,15 +448,16 @@ namespace TransmutationLearning
             double minConfidence,
             int protectionRank)
         {
+            string current = runToLabel[cell.Run];
             var record = new ReclassificationRecord
             {
                 Run = cell.Run,
                 OriginalLabel = cell.Labels,
-                DistilledLabel = cell.Labels, // Default: keep original
+                DistilledLabel = current, // Default: keep the label it has
                 OriginalScore = cell.MaxScore,
                 DistilledScore = cell.MaxScore,
                 OriginalDelta = cell.DeltaNext,
-                Reason = "Kept original"
+                Reason = "Label kept"
             };
 
             // Protection check: if original label is in top-N expected, don't remove it
@@ -459,8 +472,8 @@ namespace TransmutationLearning
             }
 
             // Compute neighborhood quality (mean similarity)
-            // High quality (0.7+) → neighbors are reliable → trust the data
-            // Low quality (0.2-0.4) → neighbors are weak → apply more prior regularization
+            // 0 means no closer than any two cells, 1 identical. Close neighbors speak for themselves; the weaker they
+            // are, the more the prior counts.
             double neighborhoodQuality = neighborData.Average(n => n.similarity);
 
             // Count neighbor votes weighted by similarity
@@ -484,18 +497,8 @@ namespace TransmutationLearning
                 return record;
             }
 
-            // Apply prior weighting with virtual votes, SCALED BY NEIGHBORHOOD QUALITY
-            // 
-            // Old behavior: priors applied uniformly regardless of neighborhood strength
-            //   → could force distribution even when data was clear
-            // 
-            // New behavior: priors scale inversely with neighborhood quality
-            //   → strong neighborhoods (high similarity) → trust data, reduce prior
-            //   → weak neighborhoods (low similarity) → apply more prior regularization
-            // 
-            // Formula: effectiveSensitivity = sensitivity * (1 - neighborhoodQuality)
-            //   At quality=0.8, sensitivity=1.0 → effectiveSensitivity = 0.2 (prior mostly ignored)
-            //   At quality=0.2, sensitivity=1.0 → effectiveSensitivity = 0.8 (prior dominates)
+            // The prior adds virtual votes to every expected type, fewer the closer the neighbors are:
+            //   at quality 0.6 and influence 1.0 they are 0.4 of the neighbors' own weight, at quality 0.2 they are 0.8
             double effectiveSensitivity = sensitivity * (1.0 - neighborhoodQuality);
 
             var weightedVotes = new Dictionary<string, double>();
@@ -543,9 +546,9 @@ namespace TransmutationLearning
             record.ScoreGap = confidence;
 
             // Decision logic
-            if (winnerLabel == cell.Labels)
+            if (winnerLabel == current)
             {
-                // Neighbors agree with original - keep it
+                // Neighbors agree with the label - keep it
                 record.Reason = $"Neighbors confirm (sim={rawWinnerVotes:F2}, qual={neighborhoodQuality:F2}, conf={confidence:F2})";
                 return record;
             }
@@ -561,9 +564,9 @@ namespace TransmutationLearning
             if (confidence < minConfidence)
             {
                 // Not confident enough to reclassify
-                // But check if neighbors also don't support the original label
+                // But check if neighbors also don't support the label it has
                 double totalVotes = votes.Values.Sum();
-                double originalSupport = votes.TryGetValue(cell.Labels, out var origVotes)
+                double originalSupport = votes.TryGetValue(current, out var origVotes)
                     ? origVotes / totalVotes
                     : 0;
 
@@ -571,12 +574,12 @@ namespace TransmutationLearning
                 {
                     // Neighbors don't support original label either - mark as Unassigned
                     record.DistilledLabel = Unassigned;
-                    record.Reason = $"Ambiguous: Low confidence in both kNN suggestion ({winnerLabel}, conf={confidence:F2}) and original (support={originalSupport:P0})";
+                    record.Reason = $"Ambiguous: Low confidence in both kNN suggestion ({winnerLabel}, conf={confidence:F2}) and its label (support={originalSupport:P0})";
                     return record;
                 }
 
-                // Keep original - neighbors are ambivalent but not hostile to it
-                record.Reason = $"Low confidence ({confidence:F2} < {minConfidence:F2}), neighbors suggest {winnerLabel}, keeping original (support={originalSupport:P0})";
+                // Keep the label - neighbors are ambivalent but not hostile to it
+                record.Reason = $"Low confidence ({confidence:F2} < {minConfidence:F2}), neighbors suggest {winnerLabel}, keeping {current} (support={originalSupport:P0})";
                 return record;
             }
 
@@ -586,38 +589,6 @@ namespace TransmutationLearning
             record.Reason = $"kNN vote: {winnerLabel} (sim={rawWinnerVotes:F2}, qual={neighborhoodQuality:F2}, conf={confidence:F2})";
 
             return record;
-        }
-
-        /// <summary>
-        /// Preview kNN distillation without applying (for UI feedback)
-        /// </summary>
-        public (int wouldReclassify, Dictionary<string, int> newDistribution) PreviewKnnDistillation(
-            List<CellClassification> retainedCells,
-            Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            ExpectedDistribution expectedDistribution,
-            int k = 10,
-            double sensitivity = 0.5,
-            double minConfidence = 0.6,
-            int protectionRank = 2,
-            HashSet<string> proteinSubset = null,
-            double detectionPatternWeight = 0.3,
-            PPIService ppiService = null,
-            double ppiWeight = 0.0)
-        {
-            var result = RunKnnDistillation(
-                retainedCells,
-                proteinMatrix,
-                expectedDistribution,
-                k,
-                sensitivity,
-                minConfidence,
-                protectionRank,
-                proteinSubset,
-                detectionPatternWeight,
-                ppiService,
-                ppiWeight);
-
-            return (result.ReclassifiedCount, result.GetDistilledDistribution());
         }
     }
 }

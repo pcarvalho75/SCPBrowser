@@ -170,7 +170,6 @@ namespace SCPBrowser.Services
             LearningCurveSizes = new List<int>(),
             RunSubsetStability = false,
             UseQuantitativeScorer = scorer == Scorer.QScore,
-            CalibrateQuantWeights = false,
             Candidate = scorer switch
             {
                 Scorer.PerProteinLog => CandidateScorer.PerProteinLog,
@@ -196,7 +195,7 @@ namespace SCPBrowser.Services
                 options.ReferenceCellsPerClass = regime.ReferenceCellsPerClass;
 
                 var report = ClassifierEvaluationService.Run(data, options);
-                var pass = regime.ReferenceCellsPerClass.HasValue ? report.PerCell : report.LoocvPerCell;
+                var pass = (regime.ReferenceCellsPerClass.HasValue ? report.PerCell : report.LoocvPerCell).Where(p => p.TrueClassInReference).ToList();
                 predictions.AddRange(pass);
                 passes.Add(pass);
                 unclassified += (regime.ReferenceCellsPerClass.HasValue ? report.Unclassified : report.LoocvUnclassified).Count;

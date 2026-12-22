@@ -42,7 +42,7 @@ namespace SCPBrowser
     }
 
     /// <summary>
-    /// Dialog for loading a parquet file and assigning cell type labels to runs
+    /// Dialog for loading search results (Orion or DIA-NN) and assigning cell type labels to runs
     /// to build a proteomic reference for cell type classification.
     /// </summary>
     public partial class ParquetReferenceLabelDialog : Window, INotifyPropertyChanged
@@ -73,12 +73,12 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// The loaded proteomics data (protein quant matrix, etc.) — available after successful build.
+        /// The loaded proteomics data (protein quant matrix, etc.), available after successful build.
         /// </summary>
         public ProteomicsData LoadedData { get; private set; }
 
         /// <summary>
-        /// Run name → cell type label mapping — available after successful build.
+        /// Run name → cell type label mapping, available after successful build.
         /// </summary>
         public Dictionary<string, string> RunCellTypeMap { get; private set; }
 
@@ -134,9 +134,11 @@ namespace SCPBrowser
                     return;
                 LoadedData = data;
 
-                FileInfoText.Text = $"{System.IO.Path.GetFileName(filePath)}: " +
-                                    $"{LoadedData.RawFileNames.Count} runs, " +
-                                    $"{LoadedData.TotalProteinGroups:N0} proteins" +
+                int runs = data.RawFileNames.Count;
+                int groups = data.TotalProteinGroups;
+                FileInfoText.Text = $"{System.IO.Path.GetFileName(filePath)}  |  " +
+                                    $"{runs} {(runs == 1 ? "run" : "runs")}, " +
+                                    $"{groups:N0} {(groups == 1 ? "protein group" : "protein groups")}" +
                                     (readAsImport == null ? "" : $", read with the filters of this project's import {readAsImport}");
 
                 AllRuns.Clear();
@@ -157,7 +159,7 @@ namespace SCPBrowser
                 if (_closed)
                     return;
                 MessageBox.Show(
-                    $"Error loading parquet file:\n\n{ex.Message}",
+                    $"The search results could not be read:\n\n{ex.Message}",
                     "Load Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
@@ -174,8 +176,7 @@ namespace SCPBrowser
 
         private void NewCellType_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new NewConditionDialog { Owner = this };
-            dialog.Title = "New Cell Type Label";
+            var dialog = new NewConditionDialog(cellType: true) { Owner = this };
 
             if (dialog.ShowDialog() == true)
             {
@@ -300,6 +301,18 @@ namespace SCPBrowser
 
         private void RunsDataGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
         {
+            // The grid writes the box onto the row as this returns, so the box has to say the words without the spaces
+            // before that, or "T cell" and "T cell " become two types.
+            if (e.EditAction == DataGridEditAction.Commit
+                && e.Column.Header.ToString() == "Cell Type"
+                && e.EditingElement is TextBox box
+                && e.Row.Item is RunLabelInfo edited)
+            {
+                string words = box.Text?.Trim() ?? "";
+                box.Text = words;
+                edited.CellTypeLabel = words;
+            }
+
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 // If user typed a new cell type label inline, add it to the ComboBox list
@@ -378,7 +391,7 @@ namespace SCPBrowser
             ValidateBuildButton();
             if (!BuildButton.IsEnabled)
                 return;
-            RunCellTypeMap = AllRuns.ToDictionary(r => r.RunName, r => r.CellTypeLabel);
+            RunCellTypeMap = AllRuns.ToDictionary(r => r.RunName, r => (r.CellTypeLabel ?? "").Trim());
             BuildSuccessful = true;
             DialogResult = true;
         }

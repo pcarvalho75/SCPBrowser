@@ -67,7 +67,7 @@ public sealed class SelectedCountTests : IDisposable
             finally { window.Close(); }
         });
 
-        const string hint = " Click a row to view details. Uncheck to leave the run out of the analyses.";
+        const string hint = " Click a row to find its point in the plot. Uncheck to leave the run out of the analyses.";
         Assert.Equal(new Counts(24, 24, "📋 All runs → 24 runs", "24 selected runs." + hint, 24), all);
         Assert.Equal(new Counts(22, 22, "📋 All runs → 22 runs", "22 of 24 selected runs, 2 left out." + hint, 22), unticked);
         Assert.Equal(all, restored);

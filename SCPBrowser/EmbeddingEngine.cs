@@ -515,23 +515,26 @@ namespace SCPBrowser
             /// <summary>Set when a guided layout was asked for and the last UMAP had nothing to guide it by.</summary>
             public string GuidanceWarning => _guidanceWarning;
 
-            /// <summary>Maps each run's biological condition to an integer covariate for ComBat to preserve, or null if
-            /// conditions are unavailable, incomplete, or single-valued (nothing to protect → fall back to plate-only).</summary>
-            private List<int> BuildConditionCovariate(List<string> rawFiles)
+            /// <summary>
+            /// Maps each run's biological condition to an integer covariate for ComBat to preserve. Null, with the warning to
+            /// show once the plates are corrected without it in <paramref name="notProtected"/>, when no run has a condition,
+            /// when some lack one (a partial covariate is not risked) and when all have the same (nothing to protect).
+            /// </summary>
+            private List<int> BuildConditionCovariate(List<string> rawFiles, out string notProtected)
             {
                 var perFile = _currentOptions?.BioConditionPerFile;
-                if (perFile == null) return null;
-
-                var conds = new List<string>(rawFiles.Count);
-                foreach (var rf in rawFiles)
-                {
-                    if (!perFile.TryGetValue(rf, out var c) || string.IsNullOrEmpty(c))
-                        return null; // incomplete labels → don't risk a partial covariate
-                    conds.Add(c);
-                }
-
+                var conds = rawFiles.Select(rf => perFile != null && perFile.TryGetValue(rf, out var c) ? c : null).ToList();
+                int without = conds.Count(string.IsNullOrEmpty);
                 var distinct = conds.Distinct().ToList();
-                if (distinct.Count < 2) return null; // only one condition → nothing to protect
+                notProtected = without == conds.Count
+                    ? "Batch correction: no biological condition set, corrected for plate only (biology not protected)."
+                    : without > 0
+                    ? $"Batch correction: {without} of {conds.Count} cells {(without == 1 ? "has" : "have")} no biological condition, so none is protected: corrected for plate only. Give every cell a condition to protect them."
+                    : distinct.Count < 2
+                    ? "Batch correction: every cell has the same biological condition, so there was none to protect: corrected for plate only."
+                    : null;
+                if (notProtected != null)
+                    return null;
 
                 var idx = new Dictionary<string, int>();
                 for (int i = 0; i < distinct.Count; i++) idx[distinct[i]] = i;
@@ -823,12 +826,12 @@ namespace SCPBrowser
                     if (batchLabels.Distinct().Count() >= 2 && settings?.CombatOnObservedValues == true)
                     {
                         // Estimated and applied on the measured values; the missing ones are filled afterwards.
-                        CorrectMeasuredBatches(matrix, observed, batchLabels, BuildConditionCovariate(rawFiles), settings.MissingValues, allOnMeasured);
+                        CorrectMeasuredBatches(matrix, observed, batchLabels, BuildConditionCovariate(rawFiles, out string notProtected), notProtected, settings.MissingValues, allOnMeasured);
                     }
                     else if (batchLabels.Distinct().Count() >= 2)
                     {
                         var combat = new ComBatService();
-                        var covariate = BuildConditionCovariate(rawFiles); // biological condition, or null if unusable
+                        var covariate = BuildConditionCovariate(rawFiles, out string notProtected); // biological condition, or null if unusable
 
                         var result = covariate != null
                             ? combat.Apply(matrix, batchLabels, covariate)
@@ -839,7 +842,7 @@ namespace SCPBrowser
                             matrix = result.CorrectedData;
                             _batchesCorrected = batchLabels.Distinct().Count();
                             if (covariate == null)
-                                _batchCorrectionWarning = "Batch correction: no biological condition set, corrected for plate only (biology not protected).";
+                                _batchCorrectionWarning = notProtected;
                         }
                         else if (covariate != null)
                         {
@@ -936,10 +939,11 @@ namespace SCPBrowser
             /// condition protected when it can be, then the missing values filled from the corrected ones: each protein's
             /// mean over the cells where it was measured, or 0 with <see cref="Models.MissingValueMode.Zero"/>. Corrects
             /// <paramref name="matrix"/> in place (a failed attempt writes nothing, so the fallback starts from the same
-            /// values) and writes any fallback or skipped protein into the warning.
+            /// values) and writes any fallback or skipped protein into the warning, and <paramref name="notProtected"/> when there
+            /// is no condition to protect.
             /// </summary>
             private void CorrectMeasuredBatches(double[,] matrix, bool[,] observed, List<int> batchLabels, List<int> covariate,
-                Models.MissingValueMode missingValues, bool referencePerProtein)
+                string notProtected, Models.MissingValueMode missingValues, bool referencePerProtein)
             {
                 var combat = new ComBatService();
                 var result = covariate != null
@@ -948,7 +952,7 @@ namespace SCPBrowser
                 if (result.Success)
                 {
                     if (covariate == null)
-                        _batchCorrectionWarning = "Batch correction: no biological condition set, corrected for plate only (biology not protected).";
+                        _batchCorrectionWarning = notProtected;
                 }
                 else if (covariate != null)
                 {

@@ -29,7 +29,7 @@ public class ResultOwnershipTests
     private static async Task SelectMarkersAsync(TransmutationControl window)
     {
         await window.RunFeatureSelectionAsync();
-        LogicalButtons.Press(window, "Select All Passing");
+        LogicalButtons.Press(window, "Select Passing");
         Assert.True(Named<Button>(window, "ExportPrefButton").IsEnabled, "no marker was selected");
     }
 
@@ -175,7 +175,7 @@ public class ResultOwnershipTests
         var dataset = PlantedCells.TwoTypes();
         var service = new FeatureSelectionService();
         var result = service.ComputeProteinStatistics(dataset.Filter(0.0512, dataset.CellTypes), dataset, new FeatureSelectionCriteria());
-        service.SelectAllPassing(result);
+        service.SelectPassing(result, dataset.ProteinMatrix);
         var reference = new ProteomicsReferenceExporter().BuildReference(result);
         reference.Metadata.DistillationApplied = true;
         reference.Metadata.DistillationSensitivity = 0.35;
@@ -204,7 +204,7 @@ public class ResultOwnershipTests
         try
         {
             var window = new TransmutationControl();
-            foreach (string combo in new[] { "MaxPValueCombo", "MinDetectionCombo", "MinSpecificityCombo", "MinCellFractionCombo", "KNeighborsCombo", "MinConfidenceCombo" })
+            foreach (string combo in new[] { "MaxQValueCombo", "MinDetectionCombo", "MinSpecificityCombo", "KNeighborsCombo", "MinConfidenceCombo" })
                 foreach (var item in Named<ComboBox>(window, combo).Items.Cast<ComboBoxItem>())
                 {
                     string shown = (string)item.Content;
@@ -213,7 +213,7 @@ public class ResultOwnershipTests
                 }
 
             var criteria = window.ReadCriteria();
-            Assert.Equal((0.10, 0.30, 0.50, 0.30), (criteria.MaxPValue, criteria.MinDetectionRate, criteria.MinSpecificityDelta, criteria.MinCellFraction));
+            Assert.Equal((0.05, 0.30, 0.50), (criteria.MaxQValue, criteria.MinDetectionRate, criteria.MinSpecificityDelta));
         }
         finally { CultureInfo.CurrentCulture = saved; }
     });

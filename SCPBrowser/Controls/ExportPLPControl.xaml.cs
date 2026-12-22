@@ -25,7 +25,7 @@ namespace SCPBrowser
     {
         public string Label { get; set; }
         public int Count { get; set; }
-        public string CountText => $"{Count} runs";
+        public string CountText => $"{Count} {Services.CountText.Noun(Count, "run")}";
         public double BarWidth { get; set; }
     }
 
@@ -48,7 +48,15 @@ namespace SCPBrowser
         BackgroundRemovalResult BackgroundRemoval,
         Models.AnalysisCohort? Cohort,
         ConfidenceThresholds? Thresholds = null,
-        AnalysisOutcome? Outcome = null);
+        AnalysisOutcome? Outcome = null,
+        ProteinCutoffs? Cutoffs = null);
+
+    /// <summary>The protein-count cutoffs the filter pass used: the fewest and the most protein groups a run may have.</summary>
+    public sealed record ProteinCutoffs(int Minimum, int Maximum)
+    {
+        /// <summary>The upper cutoff as the report writes it: the number, or that there is none.</summary>
+        public string MaximumText => Maximum >= DataFilterService.NoUpperProteinCutoff ? "none" : Maximum.ToString(CultureInfo.InvariantCulture);
+    }
 
     /// <summary>
     /// What actually ran, beside what is set: the imports the project records that the last load did not find (none of
@@ -77,6 +85,9 @@ namespace SCPBrowser
         /// acted on them. Null when the caller gave none: the report then prints the saved share threshold, as before.
         /// </summary>
         internal ConfidenceThresholds? Thresholds { get; set; }
+
+        /// <summary>The protein cutoffs that made the panel's data. Null when the caller gave none: the report then prints the saved ones.</summary>
+        internal ProteinCutoffs? Cutoffs { get; set; }
 
         /// <summary>What the last load and the last UMAP layout actually did; the report states it. Null: not known.</summary>
         internal AnalysisOutcome? Outcome { get; set; }
@@ -111,6 +122,7 @@ namespace SCPBrowser
         private readonly SessionViewSync _sessionSync;
         private Func<Task<ExportPanelContent>> _content;
         private Task<bool> _rebuild = Task.FromResult(false);
+        private string? _contentError;   // why the content could not be read at the last build; null when it was read
         private bool _rebuildAgain;
         private int _generation;
 
@@ -129,6 +141,11 @@ namespace SCPBrowser
 
         /// <summary>True when the session followed changed since the panel was last built.</summary>
         public bool IsBehindSession => _sessionSync.IsBehind || IsRebuilding;
+
+        /// <summary>Why the panel has no data to export, for a message: none is loaded, or it could not be read.</summary>
+        public string NoDataReason => _contentError == null
+            ? "No data loaded. Import omic data first."
+            : $"The project's data for the export could not be read:\n\n{_contentError}\n\nNothing is missing from the project; try again.";
 
         /// <summary>True while the panel is being built again.</summary>
         public bool IsRebuilding => !_rebuild.IsCompleted;
@@ -180,6 +197,7 @@ namespace SCPBrowser
         private void StartBinding()
         {
             _generation++;
+            _contentError = null;
             _rebuild = Task.FromResult(false);
             _rebuildAgain = false;
         }
@@ -221,6 +239,7 @@ namespace SCPBrowser
                 ExportButton.IsEnabled = false;
                 StatusText.Text = "Updating to the project's current data...";
                 ExportPanelContent content;
+                string? error = null;
                 try
                 {
                     content = await _content();
@@ -229,9 +248,11 @@ namespace SCPBrowser
                 {
                     Debug.WriteLine($"[ExportPLPControl] rebuild: {ex}");
                     content = null;
+                    error = ex.Message;
                 }
                 if (generation != _generation)
                     return false;   // the project went while its content was read
+                _contentError = error;
                 hasData = content != null;
                 if (hasData)
                     Initialize(content);
@@ -247,7 +268,7 @@ namespace SCPBrowser
                     ClassBreakdownList.ItemsSource = null;
                     NoClassesText.Visibility = Visibility.Visible;
                     ExportButton.IsEnabled = false;
-                    StatusText.Text = "No data loaded. Import omic data first.";
+                    StatusText.Text = NoDataReason;
                 }
             }
             while (_rebuildAgain && generation == _generation);
@@ -261,6 +282,7 @@ namespace SCPBrowser
                 content.PlateIdToName, content.FastaAnnotations, content.CheckedBioConditions, content.CheckedCellTypes,
                 content.CheckedPlates, content.SelectedRunNames, content.KMeansLabels, content.BackgroundRemoval);
             Cohort = content.Cohort;
+            Cutoffs = content.Cutoffs;
             Thresholds = content.Thresholds;
             Outcome = content.Outcome;
         }
@@ -309,6 +331,7 @@ namespace SCPBrowser
 
             _isInitialized = true;
 
+            DropMergesIntoMissingTypes();
             UpdateLabelModeAvailability();
             UpdateMergePanelVisibility();
             UpdateSummary();
@@ -366,10 +389,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// What the export panel holds, as last initialised (it is a snapshot, filled when opened): the runs it would
-        /// export, the runs excluded by hand, the Explorer selection it was given, its data and each run's plate. Reads only.
-        /// </summary>
-        /// <summary>
         /// Forgets the open project: hides the panel and drops the snapshot it was given (data, exclusions, predictions,
         /// plate maps, annotations, the Explorer's selection and legend sets, k-means labels, the background removal)
         /// and the cell-type merge map, so an export after a switch can only start from the new project. The legend sets
@@ -395,13 +414,17 @@ namespace SCPBrowser
             _kmeansLabels = null;
             _backgroundRemoval = null;
             _cellTypeMergeMap.Clear();
+            _droppedMerges = "";
             MergeCellTypesPanel.Children.Clear();
             MergeCellTypesExpander.Visibility = Visibility.Collapsed;
             UpdateProteinValuesText(null);
-            if (DescriptionTextBox.Text == _autoDescription)
-                DescriptionTextBox.Text = _autoDescription = "SCPBrowser Export";
+            DescriptionTextBox.Text = _autoDescription = "SCPBrowser Export";   // one typed for this project describes no other
         }
 
+        /// <summary>
+        /// What the export panel holds, as last initialised (it is a snapshot, filled when opened): the runs it would
+        /// export, the runs excluded by hand, the Explorer selection it was given, its data and each run's plate. Reads only.
+        /// </summary>
         public Models.ViewState DescribeState()
         {
             var inv = CultureInfo.InvariantCulture;
@@ -440,9 +463,10 @@ namespace SCPBrowser
             if (SecondaryLabelComboBox.SelectedItem is ComboBoxItem secondaryItem)
                 options.SecondaryLabelMode = ParseLabelMode(secondaryItem.Tag?.ToString());
 
-            // Only include actual merges (where source != target)
+            // Only include actual merges (where source != target) of cell types the cells have now
+            var types = CurrentCellTypes();
             var activeMerges = _cellTypeMergeMap
-                .Where(kvp => kvp.Key != kvp.Value)
+                .Where(kvp => kvp.Key != kvp.Value && types.Contains(kvp.Key))
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
 
             if (activeMerges.Count > 0)
@@ -595,6 +619,8 @@ namespace SCPBrowser
                 StatusText.Text = $"⚠ {summary.SkipReason}";
             else
                 StatusText.Text = $"Ready to export {summary.TotalRuns} runs across {summary.ClassBreakdown.Count} classes.";
+            if (_droppedMerges.Length > 0)
+                StatusText.Text += "\n⚠ " + _droppedMerges;
         }
 
         private void LabelMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -628,21 +654,42 @@ namespace SCPBrowser
             }
         }
 
-        private void PopulateMergeCellTypes()
-        {
-            MergeCellTypesPanel.Children.Clear();
-
-            if (_cellTypePredictions == null || _cellTypePredictions.Count == 0)
-                return;
-
-            // Get distinct cell types from predictions
-            var cellTypes = _cellTypePredictions.Values
-                .Where(p => !string.IsNullOrEmpty(p.TopCellType))
+        /// <summary>The cell types the labels hold, in the order the merge rows list them; empty without labels.</summary>
+        private List<string> CurrentCellTypes() =>
+            (_cellTypePredictions?.Values ?? Enumerable.Empty<CellTypePredictionResult>())
+                .Where(p => !string.IsNullOrEmpty(p?.TopCellType))
                 .Select(p => p.TopCellType)
                 .Distinct()
                 .OrderBy(ct => ct, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+        // Said in the status line until the user changes a merge: merges undone because their target has no cell left.
+        private string _droppedMerges = "";
+
+        /// <summary>
+        /// Undoes a merge whose target is no cell type any more (after another classification): it would name classes after
+        /// a type no cell has, while its row shows an empty box. Labels cleared for a while change nothing: the merges are
+        /// checked when there are labels again.
+        /// </summary>
+        private void DropMergesIntoMissingTypes()
+        {
+            var types = CurrentCellTypes();
+            if (types.Count == 0)
+                return;
+            var gone = _cellTypeMergeMap.Where(merge => merge.Key != merge.Value && !types.Contains(merge.Value)).ToList();
+            if (gone.Count == 0)
+                return;
+            foreach (var merge in gone)
+                _cellTypeMergeMap[merge.Key] = merge.Key;
+            _droppedMerges = string.Join(" ", gone.OrderBy(merge => merge.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(merge => $"The merge of {merge.Key} into {merge.Value} was undone: no cell is {merge.Value} any more."));
+        }
+
+        private void PopulateMergeCellTypes()
+        {
+            MergeCellTypesPanel.Children.Clear();
+
+            var cellTypes = CurrentCellTypes();
             if (cellTypes.Count == 0)
                 return;
 
@@ -707,6 +754,7 @@ namespace SCPBrowser
             if (sender is ComboBox combo && combo.Tag is string sourceCellType && combo.SelectedItem is string targetCellType)
             {
                 _cellTypeMergeMap[sourceCellType] = targetCellType;
+                _droppedMerges = "";
                 UpdateSummary();
             }
         }
@@ -739,7 +787,7 @@ namespace SCPBrowser
                 // Reload items such as saved cluster labels that do not advance a session version.
                 if (!await RebuildNowAsync() || !await WhenUpToDateAsync())
                 {
-                    MessageBox.Show("The export panel has no data to export. Import omic data first.", "Export",
+                    MessageBox.Show(NoDataReason, "Export",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return false;
                 }
@@ -842,7 +890,7 @@ namespace SCPBrowser
         {
             try
             {
-                AppShell.Open("http://patternlabforproteomics.org");
+                AppShell.Open("https://patternlabforproteomics.org");
             }
             catch { }
         }
@@ -858,9 +906,9 @@ namespace SCPBrowser
         /// reachable from the Utils menu, not only from this panel - reproducibility documentation that a reviewer
         /// may ask for should not be hidden inside the PLP export tab.
         /// </summary>
-        public void ExportAnalysisReport() => ExportReportButton_Click(this, new RoutedEventArgs());
+        public Task<bool> ExportAnalysisReportAsync() => ExportReportAsync(ChooseReportPath);
 
-        private async void ExportReportButton_Click(object sender, RoutedEventArgs e) => await ExportReportAsync(ChooseReportPath);
+        private async void ExportReportButton_Click(object sender, RoutedEventArgs e) => await ExportAnalysisReportAsync();
 
         /// <summary>The report file the user names in the Save dialog; null when the dialog is cancelled.</summary>
         private static Task<string> ChooseReportPath()
@@ -885,7 +933,7 @@ namespace SCPBrowser
         {
             if (!await RebuildNowAsync() || !await WhenUpToDateAsync() || !_isInitialized || _data == null)
             {
-                MessageBox.Show("Load a project with omic data before writing an analysis report.",
+                MessageBox.Show(_contentError != null ? NoDataReason : "Load a project with omic data before writing an analysis report.",
                     "Analysis Report", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
@@ -940,7 +988,7 @@ namespace SCPBrowser
         /// The blanks, the rules and their effect, as applied to the data this report describes (the settings saved and
         /// applied on the last load; changes previewed in the Conditions tab but not applied are not in effect).
         /// </summary>
-        private static void AppendNegativeControls(StringBuilder sb, BackgroundRemovalResult? applied, CultureInfo inv)
+        private static void AppendNegativeControls(StringBuilder sb, BackgroundRemovalResult? applied, ProteomicsData data, CultureInfo inv)
         {
             if (applied == null)
             {
@@ -974,7 +1022,7 @@ namespace SCPBrowser
                 ? $"their own plate (a plate with fewer than {s.MinBlanksPerScope.ToString(inv)} selected blanks uses all of them)"
                 : "the whole project"));
             foreach (var scope in plan.Scopes)
-                sb.AppendLine($"    {scope.Name}: {scope.SelectedBlanks.Count.ToString(inv)} blank(s), " +
+                sb.AppendLine($"    {scope.Name}: {scope.SelectedBlanks.Count.ToString(inv)} {Services.CountText.Noun(scope.SelectedBlanks.Count, "blank")}, " +
                               $"{scope.BlankProteins.Count.ToString(inv)} proteins in them, {scope.FrequentProteins.Count.ToString(inv)} frequent");
             if (plan.PlatesUsingProjectBlanks.Count > 0)
                 sb.AppendLine("    using all selected blanks: " + string.Join(", ", plan.PlatesUsingProjectBlanks));
@@ -985,8 +1033,9 @@ namespace SCPBrowser
             sb.AppendLine(ReportLine("Measurements removed", $"{removed.ToString(inv)} of {applied.MeasurementsTotal.ToString(inv)} protein measurements{byRule}"));
             sb.AppendLine(ReportLine("Proteins with no measurement left", applied.ProteinsRemovedEverywhere.ToString(inv)));
             sb.AppendLine();
-            sb.AppendLine("    Applied after loading and the 1% FDR filter and before every filter and analysis; the peptides");
-            sb.AppendLine("    seen only under a removed protein are removed with it. The imported data are not changed.");
+            sb.AppendLine($"    Applied to {IdentificationFilterText.AsLoaded(data)},");
+            sb.AppendLine("    before every filter and analysis" + (data?.IsGeneMatrix == true ? "."
+                : "; the peptides seen only under a removed protein are removed with it.") + " The imported data are not changed.");
         }
 
         /// <summary>
@@ -1145,7 +1194,12 @@ namespace SCPBrowser
                     sb.AppendLine(ReportLine("Protein filters", method));
             }
 
-            if (db != null)
+            if (Cutoffs is { } cutoffs)
+            {
+                sb.AppendLine(ReportLine("Min. proteins per cell", cutoffs.Minimum.ToString(inv)));
+                sb.AppendLine(ReportLine("Max. proteins per cell", cutoffs.MaximumText));
+            }
+            else if (db != null)
             {
                 sb.AppendLine(ReportLine("Min. proteins per cell", await ReadSettingAsync(db, "ProteinCutoff")));
                 sb.AppendLine(ReportLine("Max. proteins per cell", await ReadSettingAsync(db, "UpperProteinCutoff")));
@@ -1170,7 +1224,7 @@ namespace SCPBrowser
             sb.AppendLine();
             sb.AppendLine("Negative controls (background removal)");
             sb.AppendLine("--------------------------------------");
-            AppendNegativeControls(sb, _backgroundRemoval, inv);
+            AppendNegativeControls(sb, _backgroundRemoval, _data, inv);
 
             // --- Dimensionality reduction ---
             sb.AppendLine();
@@ -1202,7 +1256,7 @@ namespace SCPBrowser
                     ? dimRed.MinDetectionRate.ToString("P0", inv) + " of cells" : "none"));
                 sb.AppendLine(ReportLine("Depth regression", dimRed.RegressDepth.ToString()));
                 sb.AppendLine(ReportLine("kNN smoothing", dimRed.SmoothingNeighbors > 0
-                    ? $"k = {dimRed.SmoothingNeighbors.ToString(inv)}, {dimRed.SmoothingSteps.ToString(inv)} step(s)" : "none"));
+                    ? $"k = {dimRed.SmoothingNeighbors.ToString(inv)}, {dimRed.SmoothingSteps.ToString(inv)} {Services.CountText.Noun(dimRed.SmoothingSteps, "step")}" : "none"));
                 sb.AppendLine(ReportLine("UMAP engine", dimRed.UmapEngine == Models.UmapEngineKind.Uwot
                     ? $"uwot (min_dist {dimRed.UmapMinDist.ToString("0.###", inv)}, spread {dimRed.UmapSpread.ToString("0.###", inv)})"
                     : "legacy managed UMAP"));
@@ -1256,6 +1310,9 @@ namespace SCPBrowser
             string earlier = ClassifierMethods.EarlierCalculationNote(selectedRuns.Select(run => _cellTypePredictions?.GetValueOrDefault(run)));
             if (earlier.Length > 0)
                 sb.AppendLine(ReportLine("Classifier calculation", earlier));
+            string panel = MarkerPanel.Note(selectedRuns.Select(run => _cellTypePredictions?.GetValueOrDefault(run)));
+            if (panel.Length > 0)
+                sb.AppendLine(ReportLine("Marker panel", panel));
 
             if (Thresholds is ConfidenceThresholds thresholds)
             {
@@ -1303,7 +1360,7 @@ namespace SCPBrowser
             foreach (var cls in summary.ClassBreakdown.OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase))
             {
                 var labels = summary.ClassLabels[cls.Key];
-                sb.AppendLine($"    [{cls.Key}]    {cls.Value.ToString(inv)} run(s)    primary: {labels.Primary}    secondary: {labels.Secondary}");
+                sb.AppendLine($"    [{cls.Key}]    {cls.Value.ToString(inv)} {Services.CountText.Noun(cls.Value, "run")}    primary: {labels.Primary}    secondary: {labels.Secondary}");
             }
 
             // --- Run list ---

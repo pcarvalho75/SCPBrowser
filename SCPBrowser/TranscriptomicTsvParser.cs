@@ -3,14 +3,46 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace SCPBrowser
 {
+    /// <summary>
+    /// Builds a reference from a count table (one row per gene, one column per cell) and its cell metadata. The table is
+    /// read row by row, twice, from one open file: once for its names, and once for its values, each gene going into the
+    /// profiles as its row is read. Only the profiles are held in memory, so a table of any number of cells can be read.
+    /// </summary>
     public class TranscriptomicTsvParser
     {
         /// <summary>The columns a cell metadata file must have, in this order, separated by tabs.</summary>
         public const string MetadataColumns = "CellID, Age, Sex, Batch, CellType";
+
+        /// <summary>How many names or values to quote in a message; the count beside them covers all.</summary>
+        private const int MaxExamples = 3;
+
+        /// <summary>The names of a count table: its cells, one per column, and its genes with more than one row.</summary>
+        private sealed class TableNames
+        {
+            /// <summary>The number of each cell name, from 0 in the order of the columns; a name over two columns has one.</summary>
+            public Dictionary<string, int> Cells { get; } = new();
+
+            /// <summary>The cell of each column after the gene names.</summary>
+            public string[] ColumnNames { get; set; }
+            public int[] ColumnCells { get; set; }
+
+            /// <summary>Cell names that head more than one column.</summary>
+            public List<string> RepeatedCells { get; } = new();
+
+            /// <summary>
+            /// The rows of each gene that has more than one, under the name first met. Names are compared with
+            /// <see cref="GeneNameUtility.Comparer"/>, as in every reference profile.
+            /// </summary>
+            public Dictionary<string, int> RowsOfRepeatedGenes { get; } = new(GeneNameUtility.Comparer);
+
+            /// <summary>Rows after the header.</summary>
+            public int Rows { get; set; }
+        }
 
         /// <summary>
         /// Parses the gene expression matrix and builds cell type profiles. Files that give no usable profile (no cell of
@@ -29,29 +61,39 @@ namespace SCPBrowser
                 DetectionScale = SCPBrowser.DetectionScale.Fraction
             };
 
-            progress?.ReportMessage("Parsing gene expression matrix...");
-            await ParseGeneExpressionMatrixAsync(expressionMatrixPath, result, progress);
-            progress?.ReportProgress($"Loaded {result.ExpressionRecords.Count:N0} non-zero expression values");
-            progress?.ReportProgress($"Unique genes: {result.GeneLookup.Count:N0}, Unique cells: {result.CellLookup.Count:N0}");
+            if (!File.Exists(expressionMatrixPath))
+                throw new FileNotFoundException("Gene expression matrix file not found", expressionMatrixPath);
+
+            // One open file for both reads. A writer cannot replace the table between its names and its values, which
+            // would bind the new numbers to the old columns.
+            await using var matrix = new FileStream(expressionMatrixPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            progress?.ReportMessage("Reading the names of the count table...");
+            var table = await ReadNamesAsync(matrix);
+            NoteRepeats(result, table);
+            progress?.ReportProgress($"Found {table.Cells.Count:N0} cells and {table.Rows:N0} rows in matrix");
 
             progress?.ReportMessage("Parsing cell metadata...");
-            result.Metadata = await ParseCellMetadataAsync(metadataPath, result, progress);
+            result.Metadata = await ParseCellMetadataAsync(metadataPath, table, result, progress);
             progress?.ReportProgress($"Loaded metadata for {result.Metadata.Count:N0} cells");
 
-            // NEW: Aggregate into cell type profiles
-            progress?.ReportMessage("Aggregating data into cell type profiles...");
-            AggregateToCellTypeProfiles(result, progress);
+            progress?.ReportMessage("Aggregating the count table into cell type profiles...");
+            await BuildProfilesAsync(matrix, table, result, progress);
             progress?.ReportProgress($"Created {result.CellTypeProfiles.Count} cell type profiles");
 
+            foreach (var note in result.Notes)
+                progress?.ReportProgress(note);
+            if (DescribeSkippedValues(result.SkippedValues, result.SkippedValueExamples) is string skipped)
+                progress?.ReportProgress(skipped);
+
             if (result.CellTypeProfiles.Count == 0)
-                throw new InvalidDataException(WhyNoProfile(result) +
+                throw new InvalidDataException(WhyNoProfile(result, table) +
                     "\n\nNothing was imported: the project's reference and its cell-type labels are unchanged.");
 
             return result;
         }
 
         /// <summary>Why the two files gave no cell type profile, with the names each writes when they do not match.</summary>
-        private static string WhyNoProfile(ParsedTranscriptomicData parsedData)
+        private static string WhyNoProfile(ParsedTranscriptomicData parsedData, TableNames table)
         {
             string layout = $"Its columns must be {MetadataColumns}, in this order and separated by tabs.";
             if (parsedData.Metadata.Count == 0)
@@ -59,10 +101,10 @@ namespace SCPBrowser
             var typed = parsedData.Metadata.Where(m => !string.IsNullOrEmpty(m.CellType)).ToList();
             if (typed.Count == 0)
                 return $"No cell of the cell metadata has a cell type. {layout}";
-            if (typed.All(m => parsedData.CellLookup.GetCellId(m.CellID) == 0))
+            if (typed.All(m => !table.Cells.ContainsKey(m.CellID)))
                 return $"None of the {typed.Select(m => m.CellID).Distinct().Count()} cells of the cell metadata is a column of the count table. " +
                        $"The metadata names {Examples(typed.Select(m => m.CellID))}; the count table names " +
-                       $"{Examples(parsedData.CellLookup.Names)}. Both files must write each name the same way.";
+                       $"{Examples(table.Cells.Keys)}. Both files must write each name the same way.";
             string skipped = DescribeSkippedValues(parsedData.SkippedValues, parsedData.SkippedValueExamples);
             return "The count table has no value above zero for the cells of the cell metadata." + (skipped == null ? "" : " " + skipped);
         }
@@ -73,140 +115,259 @@ namespace SCPBrowser
         private static string FirstOf(IReadOnlyList<string> items) =>
             string.Join(", ", items.Take(MaxExamples)) + (items.Count > MaxExamples ? $" and {items.Count - MaxExamples} more" : "");
 
-        /// <summary>How many names or values to quote in a message; the count beside them covers all.</summary>
-        private const int MaxExamples = 3;
+        /// <summary>Reads the header and the first field of every row. The stream stays open.</summary>
+        private static async Task<TableNames> ReadNamesAsync(Stream stream)
+        {
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, 1024, leaveOpen: true);
+            var headerParts = (await reader.ReadLineAsync() ?? "").Split('\t');
+            var table = new TableNames();
+            var genes = new HashSet<string>(GeneNameUtility.Comparer);
+            bool columnsRead = false;
+
+            while (await reader.ReadLineAsync() is string line)
+            {
+                table.Rows++;
+                if (!columnsRead && !string.IsNullOrWhiteSpace(line))
+                {
+                    ReadColumns(table, headerParts, line.Count(c => c == '\t') + 1);
+                    columnsRead = true;
+                }
+                if (GeneOf(line) is not string gene || genes.Add(gene))
+                    continue;
+                genes.TryGetValue(gene, out string first);
+                table.RowsOfRepeatedGenes[first] = table.RowsOfRepeatedGenes.GetValueOrDefault(first, 1) + 1;
+            }
+
+            if (!columnsRead)
+                throw new InvalidDataException("File must have at least a header row and one data row");
+            return table;
+        }
+
+        /// <summary>The gene a row names in its first field, or null for a row without a second field.</summary>
+        private static string GeneOf(string line)
+        {
+            int tab = line.IndexOf('\t');
+            return tab < 0 ? null : line.Substring(0, tab).Trim('"');
+        }
+
+        private static void ReadColumns(TableNames table, string[] headerParts, int firstRowFields)
+        {
+            // The header may or may not carry a leading label cell for the gene-name column. R's
+            // write.table() omits it by default, so the first header field is already a cell name.
+            // Without this check that header is read one column short, every expression value is bound
+            // to the NEXT cell and the last column is dropped - silently, with a plausible cell count.
+            // The first data row is what settles it.
+            int headerOffset;
+            if (firstRowFields == headerParts.Length)
+            {
+                headerOffset = 1; // Header leads with a label cell for the gene-name column
+            }
+            else if (firstRowFields == headerParts.Length + 1)
+            {
+                headerOffset = 0; // R-style header: one name per data column, no label cell
+            }
+            else
+            {
+                throw new InvalidDataException(
+                    $"Expression matrix is malformed: the header has {headerParts.Length:N0} fields but the first " +
+                    $"data row has {firstRowFields:N0}. Expected the data row to have the same number of " +
+                    "fields (header with a leading label cell) or exactly one more (R-style header without one).");
+            }
+
+            table.ColumnNames = headerParts.Skip(headerOffset).Select(name => name.Trim('"')).ToArray();
+            table.ColumnCells = new int[table.ColumnNames.Length];
+            for (int i = 0; i < table.ColumnNames.Length; i++)
+            {
+                string name = table.ColumnNames[i];
+                if (!table.Cells.TryGetValue(name, out int cell))
+                    table.Cells[name] = cell = table.Cells.Count;
+                else
+                    table.RepeatedCells.Add(name);
+                table.ColumnCells[i] = cell;
+            }
+        }
 
         /// <summary>
-        /// Aggregates the cells of each type into its profile: per gene, the median and mean of the cells that detect it and
-        /// the share of the type's cells that do. Only cells the count table holds count, each once per type. A type with
+        /// Notes the genes with several rows (two genes that share a symbol, or names that differ only in case, which are one
+        /// gene in every reference) and the cell names over several columns. Each cell keeps one value per gene, the larger,
+        /// as when two protein groups of a run give the same gene.
+        /// </summary>
+        private static void NoteRepeats(ParsedTranscriptomicData result, TableNames table)
+        {
+            int genes = table.RowsOfRepeatedGenes.Count;
+            if (genes > 0)
+                result.Notes.Add($"{genes} {(genes == 1 ? "gene has" : "genes have")} more than one row in the count table " +
+                                 $"(names that differ only in case are one gene): {Examples(table.RowsOfRepeatedGenes.Keys)}. " +
+                                 $"Each cell counts once per gene, with its larger value.");
+            int cells = table.RepeatedCells.Distinct().Count();
+            if (cells > 0)
+                result.Notes.Add($"{cells} cell {(cells == 1 ? "name heads" : "names head")} more than one column of the count table: " +
+                                 $"{Examples(table.RepeatedCells)}. The larger value of each gene was kept.");
+        }
+
+        /// <summary>
+        /// Reads the values of the table into one profile per cell type: per gene, the median and mean of the cells that
+        /// detect it and the share of the type's cells that do. Only cells the count table holds count, each once per type (a
+        /// cell may be listed under two). Each type keeps its genes in the order the rows first give it a value. A type with
         /// no such cell, or with no value in them, gets no profile and is named in the notes.
         /// </summary>
-        private void AggregateToCellTypeProfiles(ParsedTranscriptomicData parsedData, IProgressReporter progress = null)
+        private static async Task BuildProfilesAsync(Stream stream, TableNames table, ParsedTranscriptomicData result, IProgressReporter progress)
         {
             // Group the cells the count table holds by cell type. A cell it does not hold was not measured, so counting it
             // would lower every detection share of its type.
-            var typedCells = parsedData.Metadata.Where(m => !string.IsNullOrEmpty(m.CellType)).ToList();
+            var typedCells = result.Metadata.Where(m => !string.IsNullOrEmpty(m.CellType)).ToList();
             var cellsByType = typedCells
-                .Where(m => parsedData.CellLookup.GetCellId(m.CellID) != 0)
+                .Where(m => table.Cells.ContainsKey(m.CellID))
                 .DistinctBy(m => (m.CellType, m.CellID))
                 .GroupBy(m => m.CellType)
+                .Select(g => (Type: g.Key, Cells: g.ToList()))
                 .ToList();
-            NoteCellsNotFound(parsedData, typedCells);
-
+            NoteCellsNotFound(result, typedCells, table);
             progress?.ReportProgress($"Found {cellsByType.Count} unique cell types");
 
-            // One pass over the records for all cell types. A cell's records go to every type that lists it (a cell
-            // may be listed under two types), each type keeps its genes in the order the records first meet them, and
-            // each gene's values stay in record order - exactly what a separate pass per type would collect.
-            var typesOfCell = new Dictionary<int, List<int>>();
+            var profiles = cellsByType.Select(t => new CellTypeProfile { CellType = t.Type, CellCount = t.Cells.Count }).ToList();
+            var typesOfCell = new List<int>[table.Cells.Count];
             for (int t = 0; t < cellsByType.Count; t++)
+                foreach (var cell in cellsByType[t].Cells)
+                    (typesOfCell[table.Cells[cell.CellID]] ??= new List<int>()).Add(t);
+
+            // The values of the gene at hand, one list per type, and the cells of genes and columns that are repeated.
+            var valuesByType = cellsByType.Select(_ => new List<double>()).ToArray();
+            var rowsLeft = new Dictionary<string, int>(table.RowsOfRepeatedGenes, GeneNameUtility.Comparer);
+            var cellsOfRepeated = new Dictionary<string, Dictionary<int, double>>(GeneNameUtility.Comparer);
+
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, 1024, leaveOpen: true);
+            await reader.ReadLineAsync();
+            for (int row = 2; await reader.ReadLineAsync() is string line; row++)
             {
-                foreach (var cell in cellsByType[t])
-                {
-                    int cellId = parsedData.CellLookup.GetCellId(cell.CellID);
-                    if (!typesOfCell.TryGetValue(cellId, out var types))
-                        typesOfCell[cellId] = types = new List<int>();
-                    types.Add(t);
-                }
+                AddRow(line, row);
+                if ((row - 1) % 500 == 0)
+                    progress?.ReportProgress($"Processed {row - 1:N0} / {table.Rows:N0} rows ({(row - 1) * 100.0 / table.Rows:F1}%)");
             }
 
-            // gene name -> list of expression values from all cells of the type, one dictionary per type
-            var valuesByType = cellsByType.Select(_ => new Dictionary<string, List<double>>()).ToList();
-            foreach (var record in parsedData.ExpressionRecords)
+            for (int t = 0; t < profiles.Count; t++)
             {
-                if (!typesOfCell.TryGetValue(record.CellId, out var types))
+                if (profiles[t].MedianExpression.Count == 0)
                     continue;
-                var geneName = parsedData.GeneLookup.GetGeneName(record.GeneId);
-                if (geneName == null)
-                    continue;
-                foreach (int t in types)
+                result.CellTypeProfiles.Add(profiles[t]);
+                result.CellTypeMetadata.Add(new CellTypeMetadata
                 {
-                    var geneValues = valuesByType[t];
-                    if (!geneValues.TryGetValue(geneName, out var values))
-                        geneValues[geneName] = values = new List<double>();
-                    values.Add(record.Count);
-                }
+                    CellType = profiles[t].CellType,
+                    CellCount = profiles[t].CellCount,
+                    GenesExpressed = profiles[t].MedianExpression.Count,
+                    AgeRange = GetAgeRange(cellsByType[t].Cells),
+                    BatchInfo = GetBatchInfo(cellsByType[t].Cells)
+                });
+                progress?.ReportProgress($"  {profiles[t].CellType}: {profiles[t].CellCount} cells, {profiles[t].TotalGenesExpressed} genes expressed");
             }
 
-            for (int typeIndex = 0; typeIndex < cellsByType.Count; typeIndex++)
-            {
-                var cellType = cellsByType[typeIndex].Key;
-                var cellsInType = cellsByType[typeIndex].ToList();
-                var geneExpressionData = valuesByType[typeIndex];
-
-                progress?.ReportProgress($"Aggregating {cellType}: {cellsInType.Count} cells...");
-
-                // Calculate aggregated statistics for each gene
-                var profile = new CellTypeProfile
-                {
-                    CellType = cellType,
-                    CellCount = cellsInType.Count
-                };
-
-                foreach (var (geneName, expressionValues) in geneExpressionData)
-                {
-                    if (expressionValues.Count > 0)
-                    {
-                        // Calculate median (more robust than mean for expression data)
-                        var sorted = expressionValues.OrderBy(x => x).ToList();
-                        double median = sorted.Count % 2 == 0
-                            ? (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2.0
-                            : sorted[sorted.Count / 2];
-
-                        // Calculate mean
-                        double mean = expressionValues.Average();
-
-                        // Calculate percent expressing (percentage of cells in this type that express this gene)
-                        double percentExpressing = (double)expressionValues.Count / cellsInType.Count;
-
-                        profile.MedianExpression[geneName] = median;
-                        profile.MeanExpression[geneName] = mean;
-                        profile.PercentExpressing[geneName] = percentExpressing;
-                    }
-                }
-
-                if (profile.MedianExpression.Count == 0)
-                    continue;
-                parsedData.CellTypeProfiles.Add(profile);
-
-                // Create metadata
-                var metadata = new CellTypeMetadata
-                {
-                    CellType = cellType,
-                    CellCount = cellsInType.Count,
-                    GenesExpressed = profile.MedianExpression.Count,
-                    AgeRange = GetAgeRange(cellsInType),
-                    BatchInfo = GetBatchInfo(cellsInType)
-                };
-
-                parsedData.CellTypeMetadata.Add(metadata);
-
-                progress?.ReportProgress($"  {cellType}: {profile.TotalGenesExpressed} genes expressed");
-            }
-
-            var leftOut = typedCells.Select(m => m.CellType).Distinct()
-                .Except(parsedData.CellTypeProfiles.Select(p => p.CellType)).ToList();
+            var leftOut = typedCells.Select(m => m.CellType).Distinct().Except(result.CellTypeProfiles.Select(p => p.CellType)).ToList();
             if (leftOut.Count > 0)
-                parsedData.Notes.Add($"{leftOut.Count} {(leftOut.Count == 1 ? "cell type has" : "cell types have")} no value in the count table " +
-                                     $"and {(leftOut.Count == 1 ? "was" : "were")} left out: {Examples(leftOut)}.");
-            foreach (var note in parsedData.Notes)
-                progress?.ReportProgress(note);
+                result.Notes.Add($"{leftOut.Count} {(leftOut.Count == 1 ? "cell type has" : "cell types have")} no value in the count table " +
+                                 $"and {(leftOut.Count == 1 ? "was" : "were")} left out: {Examples(leftOut)}.");
+
+            void AddRow(string line, int row)
+            {
+                string gene = GeneOf(line);
+                if (gene == null)
+                    return;
+
+                bool repeatedGene = rowsLeft.ContainsKey(gene);
+                Dictionary<int, double> cells = null;
+                if (repeatedGene || table.RepeatedCells.Count > 0)
+                {
+                    if (!cellsOfRepeated.TryGetValue(gene, out cells))
+                        cellsOfRepeated[gene] = cells = new Dictionary<int, double>();
+                }
+
+                var rest = line.AsSpan(line.IndexOf('\t') + 1);
+                for (int column = 0; column < table.ColumnCells.Length; column++)
+                {
+                    int tab = rest.IndexOf('\t');
+                    var field = (tab < 0 ? rest : rest.Slice(0, tab)).Trim().Trim('"');
+                    // Read with the invariant culture whatever the user's settings: a decimal point, an optional
+                    // exponent, no thousands separator. An empty field means "not measured"; zero means "not
+                    // detected"; anything else that is not a number of zero or more is counted and reported.
+                    if (field.Length > 0)
+                    {
+                        if (!double.TryParse(field, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                            || !double.IsFinite(value) || value < 0)
+                        {
+                            result.SkippedValues++;
+                            if (result.SkippedValueExamples.Count < MaxExamples)
+                                result.SkippedValueExamples.Add($"row {row} ({gene}), cell {table.ColumnNames[column]}: '{field}'");
+                        }
+                        else if (value > 0)
+                        {
+                            int cell = table.ColumnCells[column];
+                            if (cells != null)
+                                cells[cell] = cells.TryGetValue(cell, out double other) ? Math.Max(other, value) : value;
+                            else
+                                Give(cell, value);
+                        }
+                    }
+                    if (tab < 0)
+                        break;
+                    rest = rest.Slice(tab + 1);
+                }
+
+                if (cells != null)
+                {
+                    foreach (var (cell, value) in cells)
+                        Give(cell, value);
+                    if (!repeatedGene || --rowsLeft[gene] == 0)
+                        cellsOfRepeated.Remove(gene);
+                }
+                // A gene with rows still to come is entered now, which gives it its place among the genes, and again then.
+                EnterGene(gene);
+            }
+
+            void Give(int cell, double value)
+            {
+                if (typesOfCell[cell] is { } types)
+                    foreach (int t in types)
+                        valuesByType[t].Add(value);
+            }
+
+            void EnterGene(string gene)
+            {
+                for (int t = 0; t < valuesByType.Length; t++)
+                {
+                    var values = valuesByType[t];
+                    if (values.Count == 0)
+                        continue;
+                    double mean = values.Average();
+                    values.Sort();
+                    // Median (more robust than mean for expression data)
+                    double median = values.Count % 2 == 0
+                        ? (values[values.Count / 2 - 1] + values[values.Count / 2]) / 2.0
+                        : values[values.Count / 2];
+                    profiles[t].MedianExpression[gene] = median;
+                    profiles[t].MeanExpression[gene] = mean;
+                    // The share of the type's cells that express the gene
+                    profiles[t].PercentExpressing[gene] = (double)values.Count / profiles[t].CellCount;
+                    values.Clear();
+                }
+            }
         }
 
         /// <summary>Notes the cells of the metadata that the count table does not hold: how many, and the first of them.</summary>
-        private static void NoteCellsNotFound(ParsedTranscriptomicData parsedData, List<CellMetadata> typedCells)
+        private static void NoteCellsNotFound(ParsedTranscriptomicData parsedData, List<CellMetadata> typedCells, TableNames table)
         {
             var listed = typedCells.Select(m => m.CellID).Distinct().ToList();
-            var missing = listed.Where(name => parsedData.CellLookup.GetCellId(name) == 0).ToList();
+            var missing = listed.Where(name => !table.Cells.ContainsKey(name)).ToList();
             if (missing.Count == 0)
                 return;
             parsedData.Notes.Add(
                 $"{missing.Count} of the {listed.Count} cells of the cell metadata {(missing.Count == 1 ? "is" : "are")} not in the count table and " +
                 $"{(missing.Count == 1 ? "was" : "were")} left out: {Examples(missing)}. The count table names " +
-                $"{Examples(parsedData.CellLookup.Names)}. If these are the same cells, write their names the same way in both files and import again.");
+                $"{Examples(table.Cells.Keys)}. If these are the same cells, write their names the same way in both files and import again.");
         }
 
-        private string GetAgeRange(List<CellMetadata> cells)
+        /// <summary>The youngest and the oldest age of the cells: "2-10" for numbers, whatever their digits; other ages in the order of their text.</summary>
+        private static string GetAgeRange(List<CellMetadata> cells)
         {
             var ages = cells.Where(c => !string.IsNullOrEmpty(c.Age) && c.Age != "NA")
                            .Select(c => c.Age)
@@ -219,10 +380,15 @@ namespace SCPBrowser
             if (ages.Count == 1)
                 return ages[0];
 
-            return $"{ages.Min()}-{ages.Max()}";
+            var numbers = ages.ToDictionary(age => age,
+                age => double.TryParse(age, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) ? number : double.NaN);
+            var ordered = (numbers.Values.All(double.IsFinite)
+                ? ages.OrderBy(age => numbers[age])
+                : ages.OrderBy(age => age, StringComparer.Ordinal)).ToList();
+            return $"{ordered[0]}-{ordered[^1]}";
         }
 
-        private string GetBatchInfo(List<CellMetadata> cells)
+        private static string GetBatchInfo(List<CellMetadata> cells)
         {
             var batches = cells.Where(c => !string.IsNullOrEmpty(c.Batch) && c.Batch != "NA")
                               .Select(c => c.Batch)
@@ -236,171 +402,6 @@ namespace SCPBrowser
                 return string.Join(", ", batches);
 
             return $"{batches.Count} batches";
-        }
-
-        private async Task ParseGeneExpressionMatrixAsync(
-            string filePath,
-            ParsedTranscriptomicData result,
-            IProgressReporter progress = null)
-        {
-            if (!File.Exists(filePath))
-                throw new FileNotFoundException("Gene expression matrix file not found", filePath);
-
-            var lines = await File.ReadAllLinesAsync(filePath);
-
-            if (lines.Length < 2)
-                throw new InvalidDataException("File must have at least a header row and one data row");
-
-            progress?.ReportProgress($"Reading matrix with {lines.Length:N0} rows...");
-
-            // Parse header to get cell names
-            var headerParts = lines[0].Split('\t');
-
-            // The header may or may not carry a leading label cell for the gene-name column. R's
-            // write.table() omits it by default, so the first header field is already a cell name.
-            // Without this check that header is read one column short, every expression value is bound
-            // to the NEXT cell and the last column is dropped - silently, with a plausible cell count.
-            // The first data row is what settles it.
-            int firstDataRow = -1;
-            for (int i = 1; i < lines.Length; i++)
-            {
-                if (!string.IsNullOrWhiteSpace(lines[i]))
-                {
-                    firstDataRow = i;
-                    break;
-                }
-            }
-
-            if (firstDataRow < 0)
-                throw new InvalidDataException("File must have at least a header row and one data row");
-
-            var firstDataParts = lines[firstDataRow].Split('\t');
-
-            int headerOffset;
-            if (firstDataParts.Length == headerParts.Length)
-            {
-                headerOffset = 1; // Header leads with a label cell for the gene-name column
-            }
-            else if (firstDataParts.Length == headerParts.Length + 1)
-            {
-                headerOffset = 0; // R-style header: one name per data column, no label cell
-            }
-            else
-            {
-                throw new InvalidDataException(
-                    $"Expression matrix is malformed: the header has {headerParts.Length:N0} fields but the first " +
-                    $"data row has {firstDataParts.Length:N0}. Expected the data row to have the same number of " +
-                    "fields (header with a leading label cell) or exactly one more (R-style header without one).");
-            }
-
-            var cellIds = new int[headerParts.Length - headerOffset];
-            var cellNames = new string[headerParts.Length - headerOffset];
-
-            var repeatedCells = new List<string>();
-            for (int i = headerOffset; i < headerParts.Length; i++)
-            {
-                var cellName = headerParts[i].Trim('"');
-                cellNames[i - headerOffset] = cellName;
-                if (result.CellLookup.GetCellId(cellName) != 0)
-                    repeatedCells.Add(cellName);
-                cellIds[i - headerOffset] = result.CellLookup.GetOrAddCellId(cellName);
-            }
-
-            progress?.ReportProgress($"Found {cellIds.Length:N0} cells in matrix");
-
-            // Parse data rows
-            int totalNonZeroValues = 0;
-            var repeatedGenes = new HashSet<int>();
-            for (int rowIndex = 1; rowIndex < lines.Length; rowIndex++)
-            {
-                var parts = lines[rowIndex].Split('\t');
-
-                if (parts.Length < 2)
-                    continue;
-
-                var geneName = parts[0].Trim('"');
-                int genesBefore = result.GeneLookup.Count;
-                var geneId = result.GeneLookup.GetOrAddGeneId(geneName);
-                if (result.GeneLookup.Count == genesBefore)
-                    repeatedGenes.Add(geneId);
-
-                for (int colIndex = 1; colIndex < parts.Length && colIndex - 1 < cellIds.Length; colIndex++)
-                {
-                    // Read with the invariant culture whatever the user's settings: a decimal point, an optional
-                    // exponent, no thousands separator. An empty field means "not measured"; zero means "not
-                    // detected"; anything else that is not a number of zero or more is counted and reported.
-                    var field = parts[colIndex].Trim().Trim('"');
-                    if (field.Length == 0)
-                        continue;
-
-                    if (double.TryParse(field, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
-                        && double.IsFinite(value) && value >= 0)
-                    {
-                        if (value > 0)
-                        {
-                            result.ExpressionRecords.Add(new GeneExpressionRecord
-                            {
-                                GeneId = geneId,
-                                CellId = cellIds[colIndex - 1],
-                                Count = value
-                            });
-                            totalNonZeroValues++;
-                        }
-                    }
-                    else
-                    {
-                        result.SkippedValues++;
-                        if (result.SkippedValueExamples.Count < MaxExamples)
-                            result.SkippedValueExamples.Add($"row {rowIndex + 1} ({geneName}), cell {cellNames[colIndex - 1]}: '{field}'");
-                    }
-                }
-
-                // Progress reporting for large files
-                if (rowIndex % 500 == 0)
-                {
-                    var percentage = (rowIndex * 100.0 / (lines.Length - 1));
-                    progress?.ReportProgress($"Processed {rowIndex:N0} / {lines.Length - 1:N0} genes ({percentage:F1}%) - {totalNonZeroValues:N0} non-zero values");
-                }
-            }
-
-            KeepLargerOfRepeats(result, repeatedGenes, repeatedCells);
-            progress?.ReportProgress($"Matrix parsing complete: {totalNonZeroValues:N0} non-zero values from {result.GeneLookup.Count:N0} genes");
-
-            string skipped = DescribeSkippedValues(result.SkippedValues, result.SkippedValueExamples);
-            if (skipped != null)
-                progress?.ReportProgress(skipped);
-        }
-
-        /// <summary>
-        /// Leaves one value per gene and cell. A gene may have several rows (two genes that share a symbol, or names that
-        /// differ only in case, which are one gene in every reference) and a cell name several columns: the larger value is
-        /// kept, as when two protein groups of a run give the same gene. Both cases are noted.
-        /// </summary>
-        private static void KeepLargerOfRepeats(ParsedTranscriptomicData result, HashSet<int> repeatedGenes, List<string> repeatedCells)
-        {
-            if (repeatedGenes.Count == 0 && repeatedCells.Count == 0)
-                return;
-
-            var kept = new Dictionary<(int Gene, int Cell), GeneExpressionRecord>();
-            result.ExpressionRecords.RemoveAll(record =>
-            {
-                if (repeatedCells.Count == 0 && !repeatedGenes.Contains(record.GeneId))
-                    return false;
-                if (kept.TryAdd((record.GeneId, record.CellId), record))
-                    return false;
-                var first = kept[(record.GeneId, record.CellId)];
-                first.Count = Math.Max(first.Count, record.Count);
-                return true;
-            });
-
-            if (repeatedGenes.Count > 0)
-                result.Notes.Add($"{repeatedGenes.Count} {(repeatedGenes.Count == 1 ? "gene has" : "genes have")} more than one row in the count table " +
-                                 $"(names that differ only in case are one gene): {Examples(repeatedGenes.Select(result.GeneLookup.GetGeneName))}. " +
-                                 $"Each cell counts once per gene, with its larger value.");
-            var cells = repeatedCells.Distinct().ToList();
-            if (cells.Count > 0)
-                result.Notes.Add($"{cells.Count} cell {(cells.Count == 1 ? "name heads" : "names head")} more than one column of the count table: " +
-                                 $"{Examples(cells)}. The larger value of each gene was kept.");
         }
 
         /// <summary>
@@ -423,24 +424,24 @@ namespace SCPBrowser
 
         /// <summary>
         /// True when the first row of the metadata is its header: its first field is no cell of the count table, and either
-        /// it says "CellID" or the other fields have recognizable column names. A missing cell with a unique type is data,
-        /// not a header.
+        /// it says "CellID" or the four columns after it have the names such columns have. A cell the table does not hold is
+        /// data, also when no other row has its type.
         /// </summary>
-        private static bool StartsWithHeader(string[] lines, CellLookup cellLookup)
+        private static bool StartsWithHeader(string[] lines, TableNames table)
         {
             if (lines.Length == 0)
                 return false;
             var first = lines[0].Split('\t').Select(field => field.Trim('"')).ToArray();
-            if (cellLookup.GetCellId(first[0]) != 0)
+            if (table.Cells.ContainsKey(first[0]))
                 return false;
-            if (lines[0].Contains("CellID", StringComparison.OrdinalIgnoreCase))
-                return true;
-            return first.Length >= 5 && first.Skip(1).All(label => label.ToLowerInvariant() is "age" or "sex" or "batch"
-                or "celltype" or "cell_type" or "cluster");
+            return lines[0].Contains("CellID", StringComparison.OrdinalIgnoreCase)
+                || (first.Length >= 5 && first.Skip(1).Take(4).All(name => name.ToLowerInvariant() is "age" or "sex" or "batch"
+                    or "celltype" or "cell_type" or "cluster"));
         }
 
-        private async Task<List<CellMetadata>> ParseCellMetadataAsync(
+        private static async Task<List<CellMetadata>> ParseCellMetadataAsync(
             string filePath,
+            TableNames table,
             ParsedTranscriptomicData result,
             IProgressReporter progress = null)
         {
@@ -450,7 +451,7 @@ namespace SCPBrowser
             var metadata = new List<CellMetadata>();
             var lines = await File.ReadAllLinesAsync(filePath);
 
-            int startIndex = StartsWithHeader(lines, result.CellLookup) ? 1 : 0;
+            int startIndex = StartsWithHeader(lines, table) ? 1 : 0;
             var shortRows = new List<string>();
 
             progress?.ReportProgress($"Reading metadata for {lines.Length - startIndex:N0} cells...");
@@ -466,49 +467,17 @@ namespace SCPBrowser
                     continue;
                 }
 
-                var cellName = parts[0].Trim('"');
-
                 var cell = new CellMetadata
                 {
-                    CellID = cellName,
-                    Age = parts.Length > 1 ? parts[1].Trim('"') : null,
-                    Sex = parts.Length > 2 ? parts[2].Trim('"') : null,
-                    Batch = parts.Length > 3 ? parts[3].Trim('"') : null,
-                    CellType = parts.Length > 4 ? parts[4].Trim('"') : null
+                    CellID = parts[0].Trim('"'),
+                    Age = parts[1].Trim('"'),
+                    Batch = parts[3].Trim('"'),
+                    CellType = parts[4].Trim('"')
                 };
 
                 if (cell.CellType == "NA") cell.CellType = null;
 
-                if (parts.Length > 5 && parts[5] != "NA")
-                {
-                    if (int.TryParse(parts[5], out int genesDetected))
-                        cell.GenesDetected = genesDetected;
-                }
-
-                if (parts.Length > 6 && parts[6] != "NA")
-                {
-                    if (long.TryParse(parts[6], out long totalReads))
-                        cell.TotalReads = totalReads;
-                }
-
-                if (parts.Length > 7 && parts[7] != "NA")
-                {
-                    if (long.TryParse(parts[7], out long mappedReads))
-                        cell.MappedReads = mappedReads;
-                }
-
-                if (parts.Length > 8 && parts[8] != "NA")
-                {
-                    if (double.TryParse(parts[8], NumberStyles.Float, CultureInfo.InvariantCulture, out double mappingRate))
-                        cell.MappingRate = mappingRate;
-                }
-
                 metadata.Add(cell);
-
-                if ((i - startIndex) % 1000 == 0)
-                {
-                    progress?.ReportProgress($"Processed {i - startIndex:N0} cell metadata records...");
-                }
             }
 
             if (shortRows.Count > 0)

@@ -195,13 +195,11 @@ namespace SCPBrowser.Controls
         private void ApplyTextBoxValue()
         {
             if (int.TryParse(ValueTextBox.Text, out int parsed))
-            {
                 Value = parsed;
-            }
-            else
-            {
-                UpdateDisplay(); // Reset to current value
-            }
+
+            // The box always ends on the value in force: also when the text was no number, or was out of range and the
+            // value it was limited to is the one already in force, which raises no change.
+            UpdateDisplay();
         }
     }
 }

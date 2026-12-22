@@ -37,8 +37,8 @@ namespace SCPBrowser
     }
 
     /// <summary>
-    /// Inputs for one plot render. Every collection here is genuinely OPTIONAL — a caller supplies only the maps
-    /// for the colouring mode it wants, and the render path null-checks each one — so they are annotated nullable.
+    /// Inputs for one plot render. Every collection here is optional. A caller supplies only the maps
+    /// for the colouring mode it wants, and the render path checks each one for null.
     /// That is the accurate contract, not a suppression: declaring them non-nullable while every call site passes
     /// null for most of them is what produced the warnings.
     /// </summary>
@@ -218,13 +218,11 @@ namespace SCPBrowser
         private int _updateGeneration;
 
         public event EventHandler<PlotSelectionChangedEventArgs> SelectionChanged;
-        public event EventHandler<PointInteractionEventArgs> PointHovered;
         public event EventHandler<PointInteractionEventArgs> PointClicked;
         /// <summary>The label purity of the layout on screen for the labels on screen (see EmbeddingEngine.LabelPurityFor).</summary>
         public double? LabelPurity => _embedding?.LabelPurityFor(_currentOptions?.CellTypePredictions);
         public IReadOnlyList<DataPoint> DataPoints => _dataPoints;
         public bool NeedsPcaCompute => StoredPca == null;
-        public bool NeedsUmapCompute => StoredUmap == null;
 
         /// <summary>
         /// The data-to-screen transform of the view drawn last (its own ranges, margins and inset); null when nothing
@@ -457,8 +455,6 @@ namespace SCPBrowser
         public static string PcaConvergenceNote(bool[] componentConverged, int maxIterations) =>
             EmbeddingEngine.PcaConvergenceNote(componentConverged, maxIterations);
 
-        private Dictionary<string, int> _plateMappingPerFile;
-
         // Selection styling constants
         private static readonly Color UnselectedGray = Color.FromRgb(210, 210, 210);
         private const double UnselectedOpacity = 0.5;
@@ -472,14 +468,6 @@ namespace SCPBrowser
             _selectionManager = new SelectionManager();
 
             PlotCanvas.SizeChanged += PlotCanvas_SizeChanged;
-        }
-
-        /// <summary>
-        /// Sets the plate mapping for batch effect correction (plate = batch)
-        /// </summary>
-        public void SetPlateMapping(Dictionary<string, int> plateMapping)
-        {
-            _plateMappingPerFile = plateMapping ?? new Dictionary<string, int>();
         }
 
         /// <summary>
@@ -1540,7 +1528,7 @@ namespace SCPBrowser
                 .Select(transform.ScreenToAxis)
                 .ToList();
 
-            _selectionManager.StoreDataCoordinates(dataCoordinates);
+            _selectionManager.SetPolygonPointsData(dataCoordinates);
             _lassoRunNames = new HashSet<string>(
                 _dataPoints.Where(p => !p.IsHidden && _selectionManager.IsPointInSelection(new Point(p.XScreen, p.YScreen)))
                            .Select(p => p.RunName),
@@ -1577,7 +1565,6 @@ namespace SCPBrowser
                 if (!ReferenceEquals(closest, _describedPoint) || TooltipBorder.Visibility != Visibility.Visible)
                     ShowHoverEffectAndTooltip(closest, mousePos);
                 _describedPoint = closest;
-                PointHovered?.Invoke(this, new PointInteractionEventArgs { DataPoint = closest });
             }
             else
             {
@@ -1633,11 +1620,11 @@ namespace SCPBrowser
             string tooltipText = (_currentData?.IsGeneMatrix == true)
                 ? $"{point.RunName}\n" +
                   $"Proteins: {point.ProteinCount:N0}\n" +
-                  $"Total Intensity: {point.TicValue:E2}\n" +
+                  $"{SummedSignal.GeneMatrixName}: {point.TicValue:E2}\n" +
                   $"Contaminant Ratio: {point.ContaminantRatio * 100:F2}%"
                 : $"{point.RunName}\n" +
                   $"Peptides: {point.PeptideCount:N0}\n" +
-                  $"TIC: {point.TicValue:E2}\n" +
+                  $"{SummedSignal.PrecursorName}: {point.TicValue:E2}\n" +
                   $"Protein Groups: {point.ProteinCount:N0}\n" +
                   $"Contaminant Ratio: {point.ContaminantRatio * 100:F2}%";
 
@@ -1654,6 +1641,7 @@ namespace SCPBrowser
                 tooltipText += $"\nCell Type: {point.PredictedCellType}{confidenceStr}";
                 tooltipText += EvidenceLedger.Describe(point.FullPrediction);
                 tooltipText += EvidenceLedger.DescribeNotInReference(point.FullPrediction);
+                tooltipText += MarkerPanel.Describe(point.FullPrediction);
                 
                 // Show scores and marker details for all cell types if available
                 if (point.FullPrediction?.Scores != null)
@@ -1664,11 +1652,12 @@ namespace SCPBrowser
                         var score = kvp.Value;
                         string indicator = kvp.Key == point.PredictedCellType ? "★" : "○";
                         
-                        // Show composite score with marker and prior adjustments
-                        string markerAdj = score.KeyMarkerAdjustment != 0
+                        // Show composite score with marker and prior adjustments. NaN is a value the method does not
+                        // compute, as it is read back from the project, and is not shown.
+                        string markerAdj = score.KeyMarkerAdjustment is not (0 or double.NaN)
                             ? ClassifierMethods.DescribeMarkerAdjustment(point.FullPrediction.ScorerMethod, score.KeyMarkerAdjustment)
                             : "";
-                        string priorAdj = score.PriorAdjustment != 0
+                        string priorAdj = score.PriorAdjustment is not (0 or double.NaN)
                             ? $" (prior: {score.PriorAdjustment:+0.0;-0.0})"
                             : "";
                         tooltipText += $"\n{indicator} {kvp.Key}: {score.CompositeScore:F2}{markerAdj}{priorAdj}";
@@ -1677,7 +1666,11 @@ namespace SCPBrowser
                         // redesign has no specificity/hypergeometric/coverage analogue, so show only its Spearman
                         // rather than fake 0.00 / -0.0 for the others.
                         if (!ClassifierMethods.HasStandardMetrics(point.FullPrediction.ScorerMethod))
-                            tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
+                        {
+                            if (!double.IsNaN(score.SpearmanCorrelation)
+                                && CellTypeClassificationService.ComputedBy(point.FullPrediction.ScorerMethod).HasFlag(CellTypeClassificationService.StoredValues.Spearman))
+                                tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
+                        }
                         else
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {score.MinusLog10PValue:F1}, Cov: {score.MarkerCoverage:F3}";
                         

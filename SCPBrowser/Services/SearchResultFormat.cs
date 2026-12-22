@@ -36,14 +36,10 @@ namespace SCPBrowser.Services
         /// <summary>Why the file cannot be imported, naming it and what was found; null when it is a result of either engine.</summary>
         public string? Refusal { get; }
 
-        public bool IsOrion => Engine == SearchEngines.Orion;
-
-        public bool IsDiaNn => Engine == SearchEngines.DiaNn;
-
         /// <summary>
         /// Reads what <paramref name="path"/> is. An .orn file the package refuses is refused with the package's own message
-        /// after the path; any other file that is neither engine's result is refused with what it is (not a Parquet file, or
-        /// a Parquet file without DIA-NN's columns). A file that cannot be read at all (missing, locked) throws, as reading
+        /// after the path; any other file that is neither engine's result is refused with what it is (not a Parquet file, a
+        /// Parquet file that cannot be read, or one without DIA-NN's columns). A file that cannot be read at all (missing, locked) throws, as reading
         /// it would.
         /// </summary>
         public static SearchResultFormat Detect(string path)
@@ -59,13 +55,16 @@ namespace SCPBrowser.Services
                 orionRefusal = ex.Message;
             }
 
-            var columns = ParquetColumns(path);
+            var columns = ParquetColumns(path, out string? damage);
             if (columns != null && DiannColumns.All(columns.Contains))
                 return new SearchResultFormat(path, SearchEngines.DiaNn, null);
 
             string refusal;
             if (string.Equals(System.IO.Path.GetExtension(path), OrionExtension, StringComparison.OrdinalIgnoreCase))
                 refusal = $"{path}: {orionRefusal}";
+            else if (damage != null)
+                refusal = $"{path} is a Parquet file that cannot be read, so it may be damaged or only part of it may have been copied. " +
+                          $"Copy it again, or write it again with the search engine. The reader says: {damage}";
             else if (columns == null)
                 refusal = $"{path} is neither an Orion result nor a DIA-NN report: it is not a Parquet file.";
             else
@@ -96,10 +95,19 @@ namespace SCPBrowser.Services
             return candidate;
         }
 
-        /// <summary>The column names of a Parquet file, in file order, or null when the file is not a Parquet file.</summary>
-        private static List<string>? ParquetColumns(string path)
+        /// <summary>
+        /// The column names of a Parquet file, in file order; null when the file is not a Parquet file (it does not begin with
+        /// the format's mark, PAR1), or, with the reader's message in <paramref name="damage"/>, when it is one that cannot be
+        /// read.
+        /// </summary>
+        private static List<string>? ParquetColumns(string path, out string? damage)
         {
+            damage = null;
             using var stream = File.OpenRead(path);   // a file that cannot be opened throws here, not as "not Parquet"
+            Span<byte> mark = stackalloc byte[4];
+            if (stream.ReadAtLeast(mark, mark.Length, throwOnEndOfStream: false) < mark.Length || !mark.SequenceEqual("PAR1"u8))
+                return null;
+            stream.Position = 0;
             try
             {
                 // Parquet.Net reads asynchronously; on the thread pool, so no caller's context is waited on.
@@ -111,6 +119,7 @@ namespace SCPBrowser.Services
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                damage = ex.Message;
                 return null;
             }
         }

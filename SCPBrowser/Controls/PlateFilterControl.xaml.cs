@@ -22,14 +22,10 @@ namespace SCPBrowser
     public class PlateSelectionChangedEventArgs : EventArgs
     {
         public List<int> SelectedPlateIds { get; set; }
-        public List<PlateFilterItem> AllPlates { get; set; }
     }
 
     public class PlateColorChangedEventArgs : EventArgs
     {
-        public int PlateId { get; set; }
-        public string PlateName { get; set; }
-        public Color NewColor { get; set; }
         public Dictionary<string, Color> FullColorMap { get; set; }
     }
 
@@ -100,9 +96,6 @@ namespace SCPBrowser
 
             PlateColorChanged?.Invoke(this, new PlateColorChangedEventArgs
             {
-                PlateId = plateId,
-                PlateName = item.PlateName,
-                NewColor = newColor,
                 FullColorMap = GetPlateColorMap()
             });
         }
@@ -234,50 +227,6 @@ namespace SCPBrowser
             RaisePlateSelectionChanged();
         }
 
-        // Expanded color swatch palette for the color picker (6 columns x 5 rows)
-        private static readonly Color[] ColorSwatchPalette = new[]
-        {
-            // Row 1: Reds / Pinks
-            Color.FromRgb(239, 68, 68),    // Red
-            Color.FromRgb(252, 165, 165),   // Light red
-            Color.FromRgb(236, 72, 153),    // Pink
-            Color.FromRgb(249, 168, 212),   // Light pink
-            Color.FromRgb(192, 38, 211),    // Fuchsia
-            Color.FromRgb(232, 170, 247),   // Light fuchsia
-
-            // Row 2: Purples / Blues
-            Color.FromRgb(139, 92, 246),    // Violet
-            Color.FromRgb(196, 181, 253),   // Light violet
-            Color.FromRgb(59, 130, 246),    // Blue
-            Color.FromRgb(147, 197, 253),   // Light blue
-            Color.FromRgb(6, 182, 212),     // Cyan
-            Color.FromRgb(153, 246, 228),   // Light cyan
-
-            // Row 3: Greens
-            Color.FromRgb(34, 197, 94),     // Green
-            Color.FromRgb(134, 239, 172),   // Light green
-            Color.FromRgb(16, 185, 129),    // Emerald
-            Color.FromRgb(167, 243, 208),   // Light emerald
-            Color.FromRgb(132, 204, 22),    // Lime
-            Color.FromRgb(190, 242, 100),   // Light lime
-
-            // Row 4: Yellows / Oranges
-            Color.FromRgb(234, 179, 8),     // Yellow
-            Color.FromRgb(253, 224, 71),    // Light yellow
-            Color.FromRgb(249, 115, 22),    // Orange
-            Color.FromRgb(253, 186, 116),   // Light orange
-            Color.FromRgb(245, 158, 11),    // Amber
-            Color.FromRgb(252, 211, 77),    // Light amber
-
-            // Row 5: Neutrals
-            Color.FromRgb(107, 114, 128),   // Gray
-            Color.FromRgb(209, 213, 219),   // Light gray
-            Color.FromRgb(120, 113, 108),   // Stone
-            Color.FromRgb(214, 211, 209),   // Light stone
-            Color.FromRgb(82, 82, 91),      // Zinc
-            Color.FromRgb(30, 41, 59),      // Dark slate
-        };
-
         /// <summary>
         /// Right-click on a plate button to open a color swatch picker
         /// </summary>
@@ -288,76 +237,7 @@ namespace SCPBrowser
 
             e.Handled = true;
 
-            var contextMenu = new ContextMenu
-            {
-                Background = new SolidColorBrush(Color.FromRgb(255, 255, 255)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(6),
-                HasDropShadow = true
-            };
-
-            // Header
-            var header = new MenuItem
-            {
-                Header = $"Color for: {SCPBrowser.Controls.LiteralText.Escape(item.PlateName)}",
-                IsEnabled = false,
-                FontWeight = FontWeights.SemiBold,
-                FontSize = 12
-            };
-            contextMenu.Items.Add(header);
-            contextMenu.Items.Add(new Separator());
-
-            // Color swatch grid inside a single MenuItem
-            var swatchItem = new MenuItem { StaysOpenOnClick = true };
-            var wrapPanel = new WrapPanel { Width = 6 * 28 };
-
-            foreach (var color in ColorSwatchPalette)
-            {
-                var border = new Border
-                {
-                    Width = 24,
-                    Height = 24,
-                    Margin = new Thickness(2),
-                    CornerRadius = new CornerRadius(4),
-                    Background = new SolidColorBrush(color),
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(180, 180, 180)),
-                    BorderThickness = new Thickness(1),
-                    Cursor = Cursors.Hand,
-                    ToolTip = $"#{color.R:X2}{color.G:X2}{color.B:X2}"
-                };
-
-                // Highlight if this is the current color
-                var currentColor = ((SolidColorBrush)item.PlateColor).Color;
-                if (color == currentColor)
-                {
-                    border.BorderBrush = new SolidColorBrush(Colors.Black);
-                    border.BorderThickness = new Thickness(2);
-                }
-
-                var capturedColor = color;
-                border.MouseLeftButtonUp += (s, args) =>
-                {
-                    contextMenu.IsOpen = false;
-                    UpdatePlateColor(item.PlateId, capturedColor);
-                };
-
-                // Hover effect
-                border.MouseEnter += (s, args) =>
-                {
-                    if (s is Border b) b.Opacity = 0.7;
-                };
-                border.MouseLeave += (s, args) =>
-                {
-                    if (s is Border b) b.Opacity = 1.0;
-                };
-
-                wrapPanel.Children.Add(border);
-            }
-
-            swatchItem.Header = wrapPanel;
-            contextMenu.Items.Add(swatchItem);
-
+            var contextMenu = SCPBrowser.Controls.ColourSwatches.Menu(item.PlateName, item.PlateColor?.Color, color => UpdatePlateColor(item.PlateId, color));
             button.ContextMenu = contextMenu;
             contextMenu.IsOpen = true;
         }
@@ -370,22 +250,11 @@ namespace SCPBrowser
             int selectedCount = _plateItems.Count(p => p.IsSelected);
             int totalCount = _plateItems.Count;
 
-            if (selectedCount == totalCount)
-            {
-                SummaryText.Text = "All plates selected";
-            }
-            else if (selectedCount == 0)
-            {
-                SummaryText.Text = "No plates selected";
-                SummaryText.Foreground = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(220, 38, 38)); // Red warning
-            }
-            else
-            {
-                SummaryText.Text = $"{selectedCount} of {totalCount} plates selected";
-                SummaryText.Foreground = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(100, 116, 139)); // Normal gray
-            }
+            bool none = selectedCount == 0 && totalCount > 0;
+            SummaryText.Text = none ? "No plates selected"
+                : selectedCount == totalCount ? "All plates selected"
+                : $"{selectedCount} of {totalCount} plates selected";
+            SummaryText.Foreground = new SolidColorBrush(none ? Color.FromRgb(220, 38, 38) : Color.FromRgb(100, 116, 139)); // red as a warning, else gray
         }
 
         /// <summary>
@@ -402,8 +271,7 @@ namespace SCPBrowser
 
             PlateSelectionChanged?.Invoke(this, new PlateSelectionChangedEventArgs
             {
-                SelectedPlateIds = selectedIds,
-                AllPlates = _plateItems.ToList()
+                SelectedPlateIds = selectedIds
             });
         }
 
@@ -433,25 +301,6 @@ namespace SCPBrowser
             return true;
         }
 
-        /// <summary>
-        /// Selects all plates
-        /// </summary>
-        public void SelectAll()
-        {
-            SetAll(true);
-        }
-
-        private void SetAll(bool selected)
-        {
-            _isInitializing = true;
-            foreach (var item in _plateItems)
-            {
-                item.IsSelected = selected;
-            }
-            _isInitializing = false;
-            UpdateSummaryText();
-            RaisePlateSelectionChanged();
-        }
     }
 
     /// <summary>
@@ -480,13 +329,13 @@ namespace SCPBrowser
             }
         }
 
-        public string FileCountText => $"({FileCount} files)";
+        public string FileCountText => FileCount == 1 ? "(1 file)" : $"({FileCount} files)";
 
         public string ToolTip
         {
             get
             {
-                var lines = new List<string> { PlateName, $"{FileCount} raw files: every run imported into this plate, from any report" };
+                var lines = new List<string> { PlateName, $"{FileCount} raw {(FileCount == 1 ? "file" : "files")}: every run imported into this plate, from any report" };
 
                 if (PlateInfo != null)
                 {

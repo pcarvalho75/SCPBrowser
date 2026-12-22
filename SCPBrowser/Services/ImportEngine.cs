@@ -58,10 +58,7 @@ namespace SCPBrowser.Services
         /// <summary>The protein rule: the engine's own per-run protein-group quantity fills the protein matrix.</summary>
         public const string ProteinGroupQuantity = "protein_group_quantity";
 
-        /// <summary>The protein rule: the sum of a group's precursor quantities in a run fills the protein matrix.</summary>
-        public const string PrecursorSum = "precursor_sum";
-
-        /// <summary>Which value fills the protein matrix: <see cref="ProteinGroupQuantity"/> or <see cref="PrecursorSum"/>.</summary>
+        /// <summary>Which value fills the protein matrix: <see cref="ProteinGroupQuantity"/> for an Orion result; not recorded for a DIA-NN report, whose value is the sum of the group's precursor quantities.</summary>
         public string? ProteinQuantity { get; init; }
 
         /// <summary>Whether the identifications Parallax added to a run were left out.</summary>

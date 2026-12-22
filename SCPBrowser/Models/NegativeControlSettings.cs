@@ -126,16 +126,20 @@ namespace SCPBrowser.Models
             && MinBlanksPerScope == other.MinBlanksPerScope
             && ExcludeBlankRunsFromAnalysis == other.ExcludeBlankRunsFromAnalysis;
 
-        /// <summary>The saved settings, or the defaults (no blanks, removal off) when none are saved or they cannot be read.</summary>
+        /// <summary>
+        /// The saved settings, or the defaults (no blanks, removal off) when none are saved. Saved settings that cannot be
+        /// read throw <see cref="UnreadableSettingException"/>, and a database that cannot be read its own error: neither
+        /// ever passes for "no blanks", which would count the blanks as cells.
+        /// </summary>
         public static async Task<NegativeControlSettings> LoadAsync(ProjectDatabaseService db)
         {
             if (db == null)
                 return new NegativeControlSettings();
+            string json = await db.GetSettingAsync(SettingKey);
+            if (string.IsNullOrWhiteSpace(json))
+                return new NegativeControlSettings();
             try
             {
-                string json = await db.GetSettingAsync(SettingKey);
-                if (string.IsNullOrWhiteSpace(json))
-                    return new NegativeControlSettings();
                 var settings = JsonSerializer.Deserialize<NegativeControlSettings>(json) ?? new NegativeControlSettings();
                 settings.Conditions ??= new List<string>();
                 settings.LeftOutRuns ??= new List<string>();
@@ -145,10 +149,9 @@ namespace SCPBrowser.Models
                 settings.MinBlanksPerScope = Math.Max(1, settings.MinBlanksPerScope);
                 return settings;
             }
-            catch (Exception ex)
+            catch (JsonException ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[NegativeControlSettings.LoadAsync] {ex.Message}");
-                return new NegativeControlSettings();
+                throw new UnreadableSettingException("The negative-control settings stored in this project (which conditions are blanks, and the background removal)", ex);
             }
         }
 

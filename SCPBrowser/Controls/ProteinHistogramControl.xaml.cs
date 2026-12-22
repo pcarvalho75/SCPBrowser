@@ -12,7 +12,7 @@ namespace SCPBrowser.Controls
     public partial class ProteinHistogramControl : UserControl
     {
         private int _currentCutoff = 800;
-        private int _currentUpperCutoff = 99999;
+        private int _currentUpperCutoff = DataFilterService.NoUpperProteinCutoff;
 
         // Tooltip and bar tracking data
         private double[] _barPositions;
@@ -97,7 +97,7 @@ namespace SCPBrowser.Controls
             var counts = _cachedData.ProteinCountPerFile;
             state.RunsShown = Models.ViewState.Sorted(counts.Keys);
             var outside = counts
-                .Where(kv => kv.Value < _currentCutoff || (_currentUpperCutoff < 99999 && kv.Value > _currentUpperCutoff))
+                .Where(kv => kv.Value < _currentCutoff || (_currentUpperCutoff < DataFilterService.NoUpperProteinCutoff && kv.Value > _currentUpperCutoff))
                 .Select(kv => kv.Key);
             state.RunSets["outsideProteinRange"] = Models.ViewState.Sorted(outside);
             state.RunSets["excludedByHand"] = Models.ViewState.Sorted(_excludedRuns);
@@ -233,19 +233,12 @@ namespace SCPBrowser.Controls
         {
             // Excluding bad cells one at a time from this histogram is the QC step, so a mis-click here can cost an
             // hour of work. Nothing restores the individual exclusions afterwards.
-            var confirm = MessageBox.Show(
-                $"Restore all {_excludedRuns.Count} manually excluded run(s)?\n\n" +
-                "This cannot be undone - each run would have to be excluded again by hand.",
-                "Clear Exclusions",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
-
-            if (confirm != MessageBoxResult.Yes)
-                return;
-
-            ClearExclusionsRequested?.Invoke(this, EventArgs.Empty);
+            if (ClearExclusionsEventArgs.Ask(ExclusionReasons?.Invoke(), _excludedRuns.Count) is { } answer)
+                ClearExclusionsRequested?.Invoke(this, answer);
         }
+
+        /// <summary>The project's excluded runs with the reason recorded for each. Set by the host.</summary>
+        public Func<IReadOnlyDictionary<string, string>?>? ExclusionReasons { get; set; }
 
         /// <summary>
         /// Bars up to this many get their run name as a tick label. Past it the rotated names overlap into a band no one
@@ -289,7 +282,7 @@ namespace SCPBrowser.Controls
                 return;
             }
 
-            ProteinChart.Plot.Clear();
+            EmptyPlot();
             _barPlot = null;
             _lowerOverlay = _upperOverlay = null;
             _lowerLine = _upperLine = null;
@@ -299,7 +292,6 @@ namespace SCPBrowser.Controls
                 _barPositions = null;
                 _barLabels = null;
                 _barValues = null;
-                ProteinChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(Array.Empty<Tick>());
                 ProteinChart.Plot.Axes.Left.Label.Text = "Number of Protein Groups";
                 ProteinChart.Plot.Axes.Bottom.Label.Text = "Raw File";
                 ProteinChart.Refresh();
@@ -324,7 +316,7 @@ namespace SCPBrowser.Controls
             _lowerOverlay.LineWidth = 0;
 
             // Draw red overlay rectangle (above upper cutoff region)
-            if (upperCutoff < 99999)
+            if (upperCutoff < DataFilterService.NoUpperProteinCutoff)
             {
                 double maxValue = _barValues.Max();
                 _upperOverlay = ProteinChart.Plot.Add.Rectangle(xMin, xMax, upperCutoff, maxValue * 1.1);
@@ -343,7 +335,7 @@ namespace SCPBrowser.Controls
             _lowerLine.LinePattern = LinePattern.Dashed;
 
             // Draw upper cutoff line (dashed, red)
-            if (upperCutoff < 99999)
+            if (upperCutoff < DataFilterService.NoUpperProteinCutoff)
             {
                 _upperLine = ProteinChart.Plot.Add.HorizontalLine(upperCutoff);
                 _upperLine.Color = ScottPlot.Color.FromHex("#dc2626");
@@ -382,7 +374,7 @@ namespace SCPBrowser.Controls
             if (_barPlot == null || data == null || _barLabels == null
                 || !ReferenceEquals(rawFileToPlateId, _cachedRawFileToPlateId)
                 || !ReferenceEquals(plateIdToName, _cachedPlateIdToName)
-                || (upperCutoff < 99999) != (_upperLine != null)
+                || (upperCutoff < DataFilterService.NoUpperProteinCutoff) != (_upperLine != null)
                 || data.ProteinCountPerFile.Count != _barLabels.Length)
                 return false;
             for (int i = 0; i < _barLabels.Length; i++)
@@ -482,8 +474,21 @@ namespace SCPBrowser.Controls
             _contaminantExcludedRuns = new HashSet<string>();
             _contaminantCutoff = 1.0;
             ClearExclusionsButton.Visibility = Visibility.Collapsed;
-            ProteinChart.Plot.Clear();
+            EmptyPlot();
             ProteinChart.Refresh();
         }
+
+        /// <summary>Takes everything drawn from the data off the plot: the bars and lines, and the plate and run names Plot.Clear leaves.</summary>
+        private void EmptyPlot()
+        {
+            ProteinChart.Plot.Clear();
+            ProteinChart.Plot.Legend.ManualItems.Clear();
+            ProteinChart.Plot.Legend.IsVisible = false;
+            ProteinChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(Array.Empty<Tick>());
+        }
+
+        /// <summary>Whether the analyses leave this run out, as its bar shows: excluded, outside the protein cutoffs, or over the contaminant-ratio cutoff.</summary>
+        public bool IsLeftOut(string run, int proteinGroups) =>
+            _excludedRuns.Contains(run) || proteinGroups < _currentCutoff || proteinGroups > _currentUpperCutoff || _contaminantExcludedRuns.Contains(run);
     }
 }

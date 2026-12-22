@@ -92,7 +92,7 @@ namespace SCPBrowser.Services
 
                     conditionRunAbundances[condition.Key] = perRun;
                     if (values.Count > 0)
-                        conditionAbundances[condition.Key] = Median(values);
+                        conditionAbundances[condition.Key] = RobustStats.Median(values);
                 }
 
                 // Skip proteins with no valid abundances
@@ -153,21 +153,6 @@ namespace SCPBrowser.Services
             }
 
             return conditionToRuns;
-        }     /// <summary>
-              /// Calculates the median of a list of values.
-              /// </summary>
-        private static double Median(List<double> values)
-        {
-            if (values.Count == 0)
-                return 0;
-
-            var sorted = values.OrderBy(v => v).ToList();
-            int count = sorted.Count;
-
-            if (count % 2 == 0)
-                return (sorted[count / 2 - 1] + sorted[count / 2]) / 2.0;
-
-            return sorted[count / 2];
         }
     }
 }

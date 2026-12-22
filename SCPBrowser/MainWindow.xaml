@@ -10,7 +10,6 @@
         mc:Ignorable="d"
         Title="SCP Browser" Height="900" Width="1400" MinHeight="640" MinWidth="900">
     <Window.Resources>
-        <converters:FileNameConverter x:Key="FileNameConverter"/>
         <converters:DirectoryConverter x:Key="DirectoryConverter"/>
     </Window.Resources>
     <Window.InputBindings>
@@ -170,7 +169,7 @@
                     <TextBlock x:Name="PipelineStatusText"
                                FontSize="11"
                                Foreground="#475569"
-                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="Wrap"
                                ToolTip="What this project contains. These are project totals: they are not affected by the plate filter or the protein-count cutoff."/>
                 </Border>
             </StackPanel>
@@ -260,14 +259,16 @@
         Visibility="Collapsed">
                                     <StackPanel>
                                         <TextBlock x:Name="GoStatusTitle"
-                   Text="⚠️ Gene Ontology database required"
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
                    FontSize="14"
                    FontWeight="SemiBold"
                    Foreground="#DC2626"
                    HorizontalAlignment="Center"
                    Margin="0,0,0,4"/>
                                         <TextBlock x:Name="GoStatusMessage"
-                   Text="Set up GO database to enable analysis"
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
                    FontSize="12"
                    Foreground="#B91C1C"
                    HorizontalAlignment="Center"
@@ -350,6 +351,15 @@
                                 Padding="12,12,28,12"
                                 Cursor="Hand"
                                 ToolTip="{Binding Description}">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                                                        <Setter Property="Opacity" Value="0.5"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
                                                         <Button.ContextMenu>
                                                             <ContextMenu>
                                                                 <MenuItem Header="Edit Project..." Click="EditRecentProject_Click" Tag="{Binding}"/>
@@ -368,11 +378,21 @@
                                                                             <RowDefinition Height="Auto"/>
                                                                         </Grid.RowDefinitions>
                                                                         <TextBlock Grid.Row="0"
-                                                       Text="{Binding Name}"
                                                        FontWeight="SemiBold"
                                                        FontSize="12"
                                                        Foreground="#0f172a"
-                                                       TextTrimming="CharacterEllipsis"/>
+                                                       TextTrimming="CharacterEllipsis">
+                                                                            <TextBlock.Style>
+                                                                                <Style TargetType="TextBlock">
+                                                                                    <Setter Property="Text" Value="{Binding Name}"/>
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding IsMissing}" Value="True">
+                                                                                            <Setter Property="Text" Value="{Binding Name, StringFormat={}{0} (not found)}"/>
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </TextBlock.Style>
+                                                                        </TextBlock>
                                                                         <TextBlock Grid.Row="1"
                                                        Text="{Binding Path, Converter={StaticResource DirectoryConverter}}"
                                                        FontSize="10"

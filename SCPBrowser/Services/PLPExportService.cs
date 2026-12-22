@@ -127,6 +127,24 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// The protein groups a file of <paramref name="exportedRuns"/> holds: those with a value above zero in one of them,
+        /// which are the values written. The preview counts these and the file lists them.
+        /// </summary>
+        private static IEnumerable<string> ExportedProteins(ProteomicsData data, IReadOnlyCollection<string> exportedRuns) =>
+            data.ProteinQuantMatrix.Where(row => exportedRuns.Any(run => row.Value.TryGetValue(run, out double value) && value > 0)).Select(row => row.Key);
+
+        /// <summary>The name of the first protein of a group ("P1;P2") the search database describes; empty when it describes none.</summary>
+        private static string DescriptionOf(string proteinGroup, Dictionary<string, FastaParserService.ProteinAnnotation> annotations)
+        {
+            if (annotations == null)
+                return "";
+            foreach (string accession in proteinGroup.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Prepend(proteinGroup))
+                if (annotations.TryGetValue(accession, out var annotation) && !string.IsNullOrEmpty(annotation.ProteinName))
+                    return annotation.ProteinName;
+            return "";
+        }
+
+        /// <summary>
         /// Generates a preview summary of what the export will contain.
         /// </summary>
         public static PLPExportSummary GetExportSummary(
@@ -139,6 +157,7 @@ namespace SCPBrowser.Services
             Dictionary<string, string> kmeansLabels = null)
         {
             var summary = new PLPExportSummary();
+            var exportedRuns = new List<string>();
             var runsPerClass = new Dictionary<PLPClassKey, int>();
             int skipped = 0;
             int missingPrimary = 0;
@@ -158,6 +177,7 @@ namespace SCPBrowser.Services
                     continue;
                 }
 
+                exportedRuns.Add(run);
                 var key = new PLPClassKey(primary, secondary);
                 runsPerClass[key] = runsPerClass.TryGetValue(key, out int count) ? count + 1 : 1;
             }
@@ -174,25 +194,8 @@ namespace SCPBrowser.Services
                 }
             }
 
-            // Count proteins across selected runs
-            var proteinIds = new HashSet<string>();
-            if (data.ProteinQuantMatrix != null)
-            {
-                foreach (var kvp in data.ProteinQuantMatrix)
-                {
-                    foreach (var run in selectedRuns)
-                    {
-                        if (kvp.Value.ContainsKey(run))
-                        {
-                            proteinIds.Add(kvp.Key);
-                            break;
-                        }
-                    }
-                }
-            }
-
             summary.TotalRuns = selectedRuns.Count - skipped;
-            summary.TotalProteins = proteinIds.Count;
+            summary.TotalProteins = data.ProteinQuantMatrix == null ? 0 : ExportedProteins(data, exportedRuns).Count();
             summary.ClassBreakdown = classBreakdown;
             summary.ClassLabels = classLabels;
             summary.ClassNameConflict = conflict;
@@ -401,42 +404,7 @@ namespace SCPBrowser.Services
             if (data?.ProteinQuantMatrix == null || selectedRuns == null || selectedRuns.Count == 0)
                 throw new ArgumentException("No data or selected runs to export.");
 
-            // --- Step 1: Build protein Index ---
-            var selectedRunSet = new HashSet<string>(selectedRuns);
-            var proteinList = new List<string>();
-
-            foreach (var kvp in data.ProteinQuantMatrix)
-            {
-                bool hasQuantInSelection = kvp.Value.Keys.Any(r => selectedRunSet.Contains(r));
-                if (hasQuantInSelection)
-                    proteinList.Add(kvp.Key);
-            }
-
-            proteinList.Sort(StringComparer.OrdinalIgnoreCase);
-
-            var index = new SparseMatrixIndexParserV2();
-            var proteinToId = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-            for (int i = 0; i < proteinList.Count; i++)
-            {
-                int id = i + 1;
-                string proteinAccession = proteinList[i];
-                string description = "";
-
-                if (fastaAnnotations != null && fastaAnnotations.TryGetValue(proteinAccession, out var annotation))
-                    description = annotation.ProteinName ?? "";
-
-                index.Add(new SparseMatrixIndexParserV2.Index
-                {
-                    ID = id,
-                    Name = proteinAccession,
-                    Description = description
-                });
-
-                proteinToId[proteinAccession] = id;
-            }
-
-            // --- Step 2: Build label mappings ---
+            // --- Step 1: Build label mappings ---
             // A class is the pair of labels, never their joined text: joining (A_B, C) and (A, B_C) gives one text.
             var runLabels = new Dictionary<string, PLPClassKey>();
             foreach (var run in selectedRuns)
@@ -446,6 +414,25 @@ namespace SCPBrowser.Services
 
                 if (primary != null && secondary != null)
                     runLabels[run] = new PLPClassKey(primary, secondary);
+            }
+
+            // --- Step 2: Build protein Index, of the runs that have a label and so are written ---
+            var proteinList = ExportedProteins(data, runLabels.Keys).ToList();
+            proteinList.Sort(StringComparer.OrdinalIgnoreCase);
+
+            var index = new SparseMatrixIndexParserV2();
+            var proteinToId = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < proteinList.Count; i++)
+            {
+                int id = i + 1;
+                index.Add(new SparseMatrixIndexParserV2.Index
+                {
+                    ID = id,
+                    Name = proteinList[i],
+                    Description = DescriptionOf(proteinList[i], fastaAnnotations)
+                });
+                proteinToId[proteinList[i]] = id;
             }
 
             var classNames = NameClasses(runLabels.Values, out string conflict)

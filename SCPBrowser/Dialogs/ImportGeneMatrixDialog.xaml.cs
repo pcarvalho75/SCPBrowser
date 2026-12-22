@@ -53,7 +53,7 @@ namespace SCPBrowser
                 foreach (var p in plates) _plates.Add(p);
                 if (_plates.Count > 0) PlateComboBox.SelectedIndex = 0;
             }
-            catch { /* plate list is optional — a plate is auto-created on import if none is chosen */ }
+            catch { /* plate list is optional. A plate is auto-created on import if none is chosen */ }
         }
 
         private void BrowseFile_Click(object sender, RoutedEventArgs e)
@@ -82,15 +82,18 @@ namespace SCPBrowser
                 var notes = new GeneMatrixNotes();
                 _parsedData = XlsxGeneMatrixParser.Parse(_selectedFilePath, notes);
                 PopulateGrid(_parsedData);
-                UpdateSummary();
-                ImportButton.IsEnabled = _rawFiles.Count > 0;
+                SummaryText.Text = GeneMatrixImport.Summary(_parsedData, notes, _rawFiles.Select(r => r.BiologicalCondition)
+                    .Where(c => !string.IsNullOrEmpty(c)).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+                DetectedColumn.Header = $"Detected {_parsedData.MatrixRowsName}";
+                bool anyDetected = _rawFiles.Any(r => r.ProteinCount > 0);
+                ImportButton.IsEnabled = anyDetected;
 
                 if (notes.Unread.Count > 0)
                     MessageBox.Show(GeneMatrixImport.UnreadCellsMessage(notes.Unread), "Cells Not Read", MessageBoxButton.OK, MessageBoxImage.Warning);
                 if (notes.RepeatedGenes.Count > 0)
                     MessageBox.Show(MergedGenesMessage(notes.RepeatedGenes), "Import", MessageBoxButton.OK, MessageBoxImage.Warning);
 
-                if (_rawFiles.Count == 0)
+                if (!anyDetected)
                     MessageBox.Show(
                         "No samples with detected genes were found. Make sure this is a DIA-NN gene matrix " +
                         "(gene symbols as rows, samples as columns, intensities in the cells).",
@@ -138,16 +141,6 @@ namespace SCPBrowser
             }
         }
 
-        private void UpdateSummary()
-        {
-            int conds = _rawFiles.Select(r => r.BiologicalCondition)
-                                 .Where(c => !string.IsNullOrEmpty(c))
-                                 .Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            long detected = _rawFiles.Sum(r => (long)r.ProteinCount);
-            SummaryText.Text = $"{_rawFiles.Count} samples · {_parsedData.TotalProteinGroups:N0} genes · " +
-                               $"{conds} condition(s) auto-detected from file paths · {detected:N0} detected values.";
-        }
-
         private async void Import_Click(object sender, RoutedEventArgs e) =>
             await ImportAsync(() => DialogResult = true);
 
@@ -174,11 +167,6 @@ namespace SCPBrowser
                 CancelButton.IsEnabled = false;
                 SummaryText.Text = "Importing the gene matrix. This window stays open until the import finishes.";
                 Mouse.OverrideCursor = Cursors.Wait;
-
-                // Reflect any edited conditions back into the parsed data (keeps the DB overlay consistent on reopen).
-                foreach (var rf in _rawFiles)
-                    if (!string.IsNullOrWhiteSpace(rf.BiologicalCondition))
-                        _parsedData.BiologicalConditionPerFile[rf.RawFileName] = rf.BiologicalCondition.Trim();
 
                 // The chosen plate, or a new one named after the file, made in the import's own transaction: a failed
                 // import leaves neither a plate nor any row of its own, and no other import is touched.

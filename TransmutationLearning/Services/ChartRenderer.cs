@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using SCPBrowser.Controls;
 
 namespace TransmutationLearning.Services
 {
@@ -43,7 +44,7 @@ namespace TransmutationLearning.Services
             // Draw bars
             for (int i = 0; i < counts.Length; i++)
             {
-                double barHeight = maxCount > 0 ? (counts[i] * (height - 20) / maxCount) : 0;
+                double barHeight = maxCount > 0 ? (counts[i] * Math.Max(0, height - 20) / maxCount) : 0;
                 double binCenter = (binEdges[i] + binEdges[i + 1]) / 2;
 
                 // Color based on threshold
@@ -115,71 +116,60 @@ namespace TransmutationLearning.Services
 
         #region Pie Charts
 
-        public void DrawPieChart(Canvas canvas, List<CellTypeStatistics> stats)
+        public void DrawPieChart(Canvas canvas, List<CellTypeStatistics> stats) =>
+            DrawPie(canvas, stats?.Select(s => (s.CellType, s.RetainedCount)), pieCentre: 0.35, box: 10, fontSize: 9, longest: 12);
+
+        public void DrawDistributionPieChart(Canvas canvas, Dictionary<string, int> distribution) =>
+            DrawPie(canvas, distribution?.OrderByDescending(x => x.Value).Select(x => (x.Key, x.Value)), pieCentre: 0.4, box: 8, fontSize: 8, longest: 10);
+
+        /// <summary>
+        /// A pie with its legend to the right. Every type with a cell has a slice; one too small to be seen is drawn as wide as
+        /// SCPBrowser draws it, so the slices always close the circle.
+        /// </summary>
+        private void DrawPie(Canvas canvas, IEnumerable<(string Type, int Cells)> counts, double pieCentre, double box, double fontSize, int longest)
         {
             canvas.Children.Clear();
 
-            if (stats == null || canvas.ActualWidth <= 0 || canvas.ActualHeight <= 0)
-                return;
-
-            var filteredStats = stats.Where(s => s.RetainedCount > 0).ToList();
-            if (filteredStats.Count == 0) return;
-
             double width = canvas.ActualWidth;
             double height = canvas.ActualHeight;
-            double centerX = width * 0.35;
+            var types = counts?.Where(c => c.Cells > 0).ToList();
+            if (types == null || types.Count == 0 || width <= 0 || height <= 0)
+                return;
+
+            double centerX = width * pieCentre;
             double centerY = height / 2;
             double radius = Math.Min(centerX, centerY) - 10;
-
-            int total = filteredStats.Sum(s => s.RetainedCount);
-            double startAngle = -90; // Start from top
-
-            for (int i = 0; i < filteredStats.Count; i++)
+            if (radius > 0)
             {
-                var stat = filteredStats[i];
-                double sweepAngle = (stat.RetainedCount * 360.0) / total;
-
-                if (sweepAngle < 0.5) continue; // Skip tiny slices
-
-                var color = _colorService.GetColor(stat.CellType);
-                DrawPieSlice(canvas, centerX, centerY, radius, startAngle, sweepAngle, color);
-
-                startAngle += sweepAngle;
+                const double smallestRimWidth = 2.5;
+                var sweeps = PieChartControl.SweepAngles(types.Select(t => t.Cells).ToList(), smallestRimWidth / radius * 180 / Math.PI, out var widened);
+                double startAngle = -90; // Start from top
+                for (int i = 0; i < types.Count; i++)
+                {
+                    DrawPieSlice(canvas, centerX, centerY, radius, startAngle, sweeps[i], _colorService.GetColor(types[i].Type), outline: !widened[i]);
+                    startAngle += sweeps[i];
+                }
             }
 
             // Draw legend
             double legendX = width * 0.55;
             double legendY = 5;
-            double legendItemHeight = Math.Min(14, (height - 10) / filteredStats.Count);
-
-            for (int i = 0; i < filteredStats.Count && legendY < height - 10; i++)
+            double legendItemHeight = Math.Clamp((height - 10) / types.Count, 0, box + 4);
+            for (int i = 0; i < types.Count && legendY < height - 10; i++)
             {
-                var stat = filteredStats[i];
-                var color = _colorService.GetColor(stat.CellType);
-
-                // Color box
-                var rect = new Rectangle
-                {
-                    Width = 10,
-                    Height = 10,
-                    Fill = new SolidColorBrush(color)
-                };
+                var (type, cells) = types[i];
+                var rect = new Rectangle { Width = box, Height = box, Fill = new SolidColorBrush(_colorService.GetColor(type)) };
                 Canvas.SetLeft(rect, legendX);
                 Canvas.SetTop(rect, legendY);
                 canvas.Children.Add(rect);
 
-                // Label (truncate if needed)
-                string label = stat.CellType.Length > 12
-                    ? stat.CellType.Substring(0, 10) + "..."
-                    : stat.CellType;
-
                 var text = new TextBlock
                 {
-                    Text = $"{label} ({stat.RetainedCount})",
-                    FontSize = 9,
+                    Text = $"{Shortened(type, longest)} ({cells})",
+                    FontSize = fontSize,
                     Foreground = Brushes.Black
                 };
-                Canvas.SetLeft(text, legendX + 14);
+                Canvas.SetLeft(text, legendX + box + 4);
                 Canvas.SetTop(text, legendY - 1);
                 canvas.Children.Add(text);
 
@@ -187,75 +177,12 @@ namespace TransmutationLearning.Services
             }
         }
 
-        public void DrawDistributionPieChart(Canvas canvas, Dictionary<string, int> distribution)
+        private static string Shortened(string name, int longest) =>
+            name.Length > longest ? name.Substring(0, longest - 2) + ".." : name;
+
+        private void DrawPieSlice(Canvas canvas, double cx, double cy, double r, double startAngle, double sweepAngle, Color color, bool outline)
         {
-            canvas.Children.Clear();
-
-            if (distribution == null || distribution.Count == 0 || canvas.ActualWidth <= 0 || canvas.ActualHeight <= 0)
-                return;
-
-            double width = canvas.ActualWidth;
-            double height = canvas.ActualHeight;
-            double centerX = width * 0.4;
-            double centerY = height / 2;
-            double radius = Math.Min(centerX, centerY) - 10;
-
-            int total = distribution.Values.Sum();
-            double startAngle = -90;
-
-            var orderedItems = distribution.OrderByDescending(x => x.Value).ToList();
-
-            for (int i = 0; i < orderedItems.Count; i++)
-            {
-                var kvp = orderedItems[i];
-                double sweepAngle = (kvp.Value * 360.0) / total;
-
-                if (sweepAngle < 0.5) continue;
-
-                var color = _colorService.GetColor(kvp.Key);
-                DrawPieSlice(canvas, centerX, centerY, radius, startAngle, sweepAngle, color);
-
-                startAngle += sweepAngle;
-            }
-
-            // Draw legend
-            double legendX = width * 0.55;
-            double legendY = 5;
-            double legendItemHeight = Math.Min(12, (height - 10) / orderedItems.Count);
-
-            for (int i = 0; i < orderedItems.Count && legendY < height - 10; i++)
-            {
-                var kvp = orderedItems[i];
-                var color = _colorService.GetColor(kvp.Key);
-
-                var rect = new Rectangle
-                {
-                    Width = 8,
-                    Height = 8,
-                    Fill = new SolidColorBrush(color)
-                };
-                Canvas.SetLeft(rect, legendX);
-                Canvas.SetTop(rect, legendY);
-                canvas.Children.Add(rect);
-
-                string label = kvp.Key.Length > 10 ? kvp.Key.Substring(0, 8) + ".." : kvp.Key;
-                var text = new TextBlock
-                {
-                    Text = $"{label} ({kvp.Value})",
-                    FontSize = 8,
-                    Foreground = Brushes.Black
-                };
-                Canvas.SetLeft(text, legendX + 12);
-                Canvas.SetTop(text, legendY - 1);
-                canvas.Children.Add(text);
-
-                legendY += legendItemHeight;
-            }
-        }
-
-        private void DrawPieSlice(Canvas canvas, double cx, double cy, double r, double startAngle, double sweepAngle, Color color)
-        {
-            if (sweepAngle >= 360)
+            if (sweepAngle >= 359.999)
             {
                 // Full circle
                 var ellipse = new Ellipse
@@ -283,7 +210,7 @@ namespace TransmutationLearning.Services
             var path = new System.Windows.Shapes.Path
             {
                 Fill = new SolidColorBrush(color),
-                Stroke = Brushes.White,
+                Stroke = outline ? Brushes.White : null, // it would cover most of a very narrow slice
                 StrokeThickness = 1
             };
 
@@ -325,15 +252,15 @@ namespace TransmutationLearning.Services
             // Layout parameters
             double labelWidth = 80;  // Space for protein names on left
             double labelHeight = 60; // Space for cell type labels on bottom
-            double plotWidth = width - labelWidth - 10;
-            double plotHeight = height - labelHeight - 10;
+            double plotWidth = Math.Max(0, width - labelWidth - 10);
+            double plotHeight = Math.Max(0, height - labelHeight - 10);
 
             // Limit to top 30 markers for readability
             var displayMarkers = markers.Take(30).ToList();
 
             double cellWidth = plotWidth / cellTypes.Count;
             double rowHeight = Math.Min(plotHeight / displayMarkers.Count, 18);
-            double maxRadius = Math.Min(cellWidth, rowHeight) / 2 - 2;
+            double maxRadius = Math.Max(0, Math.Min(cellWidth, rowHeight) / 2 - 2);
 
             // Find expression range for color scaling
             double minExpr = double.MaxValue;
@@ -363,9 +290,7 @@ namespace TransmutationLearning.Services
                 // Protein label
                 var proteinLabel = new TextBlock
                 {
-                    Text = marker.ProteinName.Length > 10
-                        ? marker.ProteinName.Substring(0, 8) + ".."
-                        : marker.ProteinName,
+                    Text = Shortened(marker.ProteinName, 10),
                     FontSize = 9,
                     Foreground = Brushes.Black,
                     TextAlignment = TextAlignment.Right,
@@ -381,10 +306,11 @@ namespace TransmutationLearning.Services
                     var cellType = cellTypes[col];
                     double x = labelWidth + col * cellWidth + cellWidth / 2;
 
-                    if (marker.CellTypeMetrics.TryGetValue(cellType, out var metrics))
+                    // A type that never detects the protein gets no dot.
+                    if (marker.CellTypeMetrics.TryGetValue(cellType, out var metrics) && metrics.DetectionRate > 0)
                     {
                         // Size based on detection rate (0-1)
-                        double radius = Math.Max(2, metrics.DetectionRate * maxRadius);
+                        double radius = Math.Max(1, metrics.DetectionRate * maxRadius);
 
                         // Color based on expression (blue gradient)
                         double normExpr = exprRange > 0
@@ -420,7 +346,7 @@ namespace TransmutationLearning.Services
 
                 var label = new TextBlock
                 {
-                    Text = cellType.Length > 12 ? cellType.Substring(0, 10) + ".." : cellType,
+                    Text = Shortened(cellType, 12),
                     FontSize = 9,
                     Foreground = Brushes.Black,
                     RenderTransform = new RotateTransform(45)
@@ -512,9 +438,9 @@ namespace TransmutationLearning.Services
             double height = canvas.ActualHeight;
 
             int maxCount = markerCounts.Max(x => x.Count);
-            double barHeight = Math.Min((height - 10) / markerCounts.Count, 20);
+            double barHeight = Math.Clamp((height - 10) / markerCounts.Count, 0, 20);
             double labelWidth = 100;
-            double barAreaWidth = width - labelWidth - 40;
+            double barAreaWidth = Math.Max(0, width - labelWidth - 40);
 
             for (int i = 0; i < markerCounts.Count; i++)
             {
@@ -524,7 +450,7 @@ namespace TransmutationLearning.Services
                 // Cell type label
                 var label = new TextBlock
                 {
-                    Text = item.CellType.Length > 15 ? item.CellType.Substring(0, 13) + ".." : item.CellType,
+                    Text = Shortened(item.CellType, 15),
                     FontSize = 9,
                     Foreground = Brushes.Black,
                     TextAlignment = TextAlignment.Right,
@@ -541,7 +467,7 @@ namespace TransmutationLearning.Services
                 var bar = new Rectangle
                 {
                     Width = Math.Max(barWidth, 2),
-                    Height = barHeight - 4,
+                    Height = Math.Max(1, barHeight - 4),
                     Fill = new SolidColorBrush(color),
                     RadiusX = 2,
                     RadiusY = 2

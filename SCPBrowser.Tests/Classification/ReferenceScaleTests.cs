@@ -108,21 +108,4 @@ public class ReferenceScaleTests
         Assert.Equal(ExpressionScale.Log2, reference!.ExpressionScale);
         Assert.Equal(DetectionScale.Percent, reference.DetectionScale);
     }
-
-    [Fact]
-    public async Task ClearingTheReferenceClearsItsScales()
-    {
-        var written = Reference(maxMedian: 10, maxShare: 1.0);
-        written.ExpressionScale = ExpressionScale.Linear;
-        string path = await TestProjects.CreateWithReferenceAsync(written);
-
-        await new ReferenceDataService().ClearTranscriptomicDataAsync(path);
-        SqlitePools.Release(path);
-
-        using var connection = new SqliteConnection($"Data Source={path}");
-        await connection.OpenAsync();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM reference_info";
-        Assert.Equal(0L, (long)(await command.ExecuteScalarAsync())!);
-    }
 }

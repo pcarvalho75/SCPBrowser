@@ -109,12 +109,6 @@ namespace SCPBrowser
         /// </summary>
         public ProteomicsData? AnalysisData => Filters.OriginalData;
 
-        /// <summary>The project's name as its database records it; null until read at open.</summary>
-        public string? ProjectName { get; set; }
-
-        /// <summary>True once the open has read the project's information; the window counts the project as open from then on.</summary>
-        public bool IsOpen { get; set; }
-
         /// <summary>
         /// The cell-type labels of this project's runs that every view shows and exports, from the profile classifier or
         /// the marker classifier, keyed by run; null until the project's cells are classified.

@@ -47,8 +47,19 @@ namespace SCPBrowser.Services
             var m = XlsxGeneMatrixReader.Read(filePath, reading);
             int n = m.SampleHeaders.Count;
 
-            // Annotation columns are left out before anything counts them as samples.
+            if (notes != null)
+                (notes.Sheet, notes.FirstTab, notes.Tabs, notes.ProteinGroups) = (m.Sheet, m.FirstTab, m.Tabs, m.RowsAreProteinGroups);
+            bool proteinGroups = m.RowsAreProteinGroups && reading.KnowsProteinGroups;
+
+            // Annotation columns are left out before anything counts them as samples: those with DIA-NN's headers, any other
+            // column of text (named to the user), and one with neither a header nor a value.
             var isAnnotation = m.SampleHeaders.Select(IsAnnotation).ToArray();
+            var textColumns = Enumerable.Range(0, n).Where(i => !isAnnotation[i] && m.TextColumns.Contains(i)).ToHashSet();
+            notes?.TextColumns.AddRange(textColumns.Order().Select(i => m.SampleHeaders[i].Trim()));
+            if (reading.KeepsEmptySamples)   // the first reading left them out further down, as it did every column without a value
+                for (int i = 0; i < n; i++)
+                    isAnnotation[i] |= textColumns.Contains(i)
+                        || (string.IsNullOrWhiteSpace(m.SampleHeaders[i]) && !m.Rows.Any(row => row.ContainsKey(i)));
 
             // Derive a canonical run name + biological condition (cell type) per sample column, guaranteeing unique runs.
             var runNames = new string[n];
@@ -72,7 +83,7 @@ namespace SCPBrowser.Services
                 conditions[i] = cond;
             }
 
-            var data = new ProteomicsData { IsGeneMatrix = true };
+            var data = new ProteomicsData { IsGeneMatrix = true, RowsAreProteinGroups = proteinGroups };
 
             // Initialize per-run aggregates for EVERY sample (even empty columns) so no run is missing downstream —
             // PeptideCountPerFile in particular must contain every run or the Explorer X-axis throws.
@@ -119,20 +130,27 @@ namespace SCPBrowser.Services
 
                 if (perRun != null)
                 {
-                    data.ProteinToGeneMap[gene] = gene; // identity map keeps classification / converters happy
+                    // A row of a gene matrix is its own gene; a protein group's genes are in the matrix's Genes column.
+                    if (!proteinGroups)
+                        data.ProteinToGeneMap[gene] = gene;
+                    else if (m.GeneNames[g] is { } names)
+                        data.ProteinToGeneMap[gene] = names;
                     if (!genesWithRows.Add(gene) && genesMerged.Add(gene))
                         notes?.RepeatedGenes.Add(gene);
                 }
             }
 
             foreach (var (sample, cells) in m.Unread.OrderBy(cell => cell.Key))
-                notes?.Unread.Add(new UnreadCells(runNames[sample], cells.Count, cells.Gene, cells.Text));
+                if (runNames[sample] != null && !textColumns.Contains(sample))
+                    notes?.Unread.Add(new UnreadCells(runNames[sample], cells.Count, cells.Gene, cells.Text));
 
-            // Drop sample columns with zero detected genes — either leading annotation columns of a pg-style matrix
-            // (their cells are text, not intensities) or genuinely empty samples; neither is a real run.
+            // A sample with no detected gene is a run: an empty well or a failed injection must stay visible in QC and count
+            // among the blanks, as it does in a search result. The first reading left it out.
+            var textRuns = textColumns.Select(i => runNames[i]).ToHashSet();
             runNames = runNames.Where(r => r != null).ToArray(); // the annotation columns have none
             var emptyRuns = runNames.Where(r => data.ProteinCountPerFile[r] == 0).ToHashSet();
-            if (emptyRuns.Count > 0)
+            notes?.EmptySamples.AddRange(runNames.Where(run => emptyRuns.Contains(run) && !textRuns.Contains(run)));
+            if (!reading.KeepsEmptySamples && emptyRuns.Count > 0)
             {
                 foreach (var r in emptyRuns)
                 {

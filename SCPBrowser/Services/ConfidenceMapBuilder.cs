@@ -9,7 +9,7 @@ namespace SCPBrowser.Services
     /// <summary>
     /// Builds the "Classification confidence" figure (Mode B, full-reference display): every cell is scored against
     /// per-class reference profiles built from ALL cells of each class (including itself), using the app's SELECTED
-    /// classifier. This visualises the confidence STRUCTURE of the loaded dataset — a strong diagonal block per class,
+    /// classifier. This visualises the confidence STRUCTURE of the loaded dataset: a strong diagonal block per class,
     /// with secondary shading where classes are proteomically similar (e.g. an isogenic pair).
     ///
     /// HONESTY: this is a DISPLAY of the classification on its own reference, NOT a held-out performance estimate.
@@ -28,11 +28,11 @@ namespace SCPBrowser.Services
             public double Margin { get; set; }             // Mode B: top minus runner-up
 
             /// <summary>Held-out (cross-validated) call, computed against a reference built WITHOUT this cell's fold.
-            /// This is what the correct/wrong colour reflects — Mode B alone classifies almost every cell correctly.</summary>
+            /// This is what the correct/wrong colour reflects: Mode B alone classifies almost every cell correctly.</summary>
             public string HeldOutPredicted { get; set; }
             public bool HeldOutCorrect { get; set; } = true;
             /// <summary>False if the held-out pass never actually classified this cell (so it must not be shown as
-            /// "correct" — a silent held-out failure would otherwise render an all-blue, zero-error figure).</summary>
+            /// "correct": a silent held-out failure would otherwise render an all-blue, zero-error figure).</summary>
             public bool HeldOutEvaluated { get; set; }
 
             public bool Correct => string.Equals(Predicted, TrueLabel, StringComparison.OrdinalIgnoreCase);
@@ -57,6 +57,24 @@ namespace SCPBrowser.Services
             /// <summary>The top of the margin axis (1 for probabilities; for the Profile method, the largest margin
             /// rounded up).</summary>
             public double MarginHigh { get; set; } = 1.0;
+
+            /// <summary>Why the held-out pass could not run at all; null when it ran.</summary>
+            public string HeldOutError { get; set; }
+
+            /// <summary>
+            /// What the red ticks and the point colours rest on, with the number of cells they say nothing about, so that a
+            /// cell without a tick is never taken for a correct one it is not.
+            /// </summary>
+            public string DescribeHeldOut()
+            {
+                int evaluated = Rows.Count(x => x.HeldOutEvaluated), missing = Rows.Count - evaluated;
+                string why = HeldOutError == null ? "" : $" The reason given: {HeldOutError.TrimEnd('.')}.";
+                if (evaluated == 0)
+                    return $"Held-out validation could not be computed for this dataset, so no correct/wrong marks are shown: the colours reflect on-reference confidence only.{why}";
+                string note = $"The held-out calls are those of Evaluate Classifier ({(Rows.Count <= ClassifierEvaluationService.LeaveOneOutCells ? "leave-one-out" : "its first pass of 5 folds")}), here with the project's key markers, exclusions and priors.";
+                return missing == 0 ? note
+                    : note + $" {missing} of {Rows.Count} cells have no held-out call (the only cell of its condition, or no call was made) and carry no mark; that does not mean they are correct.";
+            }
         }
 
         public static Result Compute(ProteomicsData data, string method,
@@ -66,13 +84,7 @@ namespace SCPBrowser.Services
             Dictionary<string, double> priorWeights = null,
             IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
         {
-            var labelMap = new Dictionary<string, string>(RunIdentity.Comparer);
-            foreach (var kv in data.BiologicalConditionPerFile)
-            {
-                if (string.IsNullOrWhiteSpace(kv.Value)) continue;
-                if (includeConditions != null && includeConditions.Count > 0 && !includeConditions.Contains(kv.Value)) continue;
-                labelMap[kv.Key] = kv.Value.Trim();
-            }
+            var labelMap = ClassifierEvaluationService.BuildLabelMap(data, includeConditions);
             if (labelMap.Count == 0) throw new InvalidOperationException("No labelled cells to display.");
 
             var parsed = new ReferenceDataService().BuildProteomicReference(data, labelMap);
@@ -119,13 +131,29 @@ namespace SCPBrowser.Services
 
             // Held-out (cross-validated) correctness: Mode B classifies every cell correctly by construction (each
             // cell helped build its own reference), so the correct/wrong marks would be meaningless. A stratified
-            // 5-fold pass classifies each cell against a reference built WITHOUT its fold — the honest error signal.
+            // or leave-one-out pass classifies each cell against a reference built WITHOUT it: the honest error signal.
+            string heldOutError = null;
             try
             {
-                ComputeHeldOut(data, labelMap, method, keyMarkers, excludedCellTypes, priorWeights, markerOptions,
-                    rows.ToDictionary(r => r.Run, r => r, RunIdentity.Comparer));
+                var rowByRun = rows.ToDictionary(r => r.Run, r => r, RunIdentity.Comparer);
+                foreach (var call in ClassifierEvaluationService.HeldOutCalls(data, new ClassifierEvaluationService.Options
+                {
+                    IncludeConditions = includeConditions,
+                    UseProfileMethod = profile,
+                    UseQuantitativeScorer = clf.MethodName == ClassifierMethods.QScore,
+                    KeyMarkers = keyMarkers,
+                    ExcludedCellTypes = excludedCellTypes,
+                    PriorWeights = priorWeights,
+                    MarkerOptions = markerOptions,
+                }))
+                {
+                    if (call.Unclassified || !call.TrueClassInReference || !rowByRun.TryGetValue(call.RunName, out var row)) continue;
+                    row.HeldOutPredicted = call.PredictedLabel;
+                    row.HeldOutCorrect = call.Correct;
+                    row.HeldOutEvaluated = true;
+                }
             }
-            catch { /* leave HeldOutCorrect at the Mode-B value */ }
+            catch (Exception ex) { heldOutError = ex.GetBaseException().Message; }   // the figure is still worth showing; it says why
 
             var finite = rows.SelectMany(x => x.Scores).Where(v => !double.IsNaN(v)).ToList();
             double low = profile && finite.Count > 0 ? finite.Min() : 0.0;
@@ -141,6 +169,7 @@ namespace SCPBrowser.Services
                 ScoreLow = low,
                 ScoreHigh = high,
                 MarginHigh = marginTop,
+                HeldOutError = heldOutError,
                 Classes = classes,
                 Rows = rows,
                 Method = clf.MethodName,
@@ -150,65 +179,6 @@ namespace SCPBrowser.Services
                     ? "QScore classifier (margin specificity + rank enrichment + detection likelihood)"
                     : "Standard four-metric scorer"
             };
-        }
-
-        /// <summary>
-        /// Held-out classification filling HeldOutCorrect/HeldOutPredicted per cell. Uses leave-one-out for modest
-        /// cell counts (deterministic, matches the cross-validated benchmark) and stratified 5-fold above a size
-        /// cutoff so the compute stays bounded on large datasets.
-        /// </summary>
-        private static void ComputeHeldOut(ProteomicsData data, Dictionary<string, string> labelMap, string method,
-            Dictionary<string, HashSet<string>> keyMarkers, HashSet<string> excluded, Dictionary<string, double> priors,
-            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions,
-            Dictionary<string, CellRow> rowByRun)
-        {
-            // Build the fold assignment: LOOCV (each cell its own fold) when small; stratified 5-fold otherwise.
-            const int loocvMax = 150, kFolds = 5;
-            var byClass = labelMap.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
-                                  .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList(), StringComparer.OrdinalIgnoreCase);
-
-            var foldOf = new Dictionary<string, int>(RunIdentity.Comparer);
-            int folds;
-            if (labelMap.Count <= loocvMax)
-            {
-                folds = labelMap.Count;
-                int idx = 0;
-                foreach (var run in labelMap.Keys.OrderBy(r => r, StringComparer.Ordinal)) foldOf[run] = idx++;
-            }
-            else
-            {
-                folds = kFolds;
-                var rng = new Random(1);   // app code (not a workflow script): a fixed seed is deterministic
-                foreach (var c in byClass.OrderBy(c => c.Key, StringComparer.Ordinal))
-                {
-                    var shuffled = c.Value.OrderBy(_ => rng.Next()).ToList();
-                    for (int i = 0; i < shuffled.Count; i++) foldOf[shuffled[i]] = i % kFolds;
-                }
-            }
-
-            for (int f = 0; f < folds; f++)
-            {
-                var testRuns = new HashSet<string>(foldOf.Where(kv => kv.Value == f).Select(kv => kv.Key), RunIdentity.Comparer);
-                if (testRuns.Count == 0) continue;
-                var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
-
-                var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
-                if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                var db = TranscriptomicDatabase.FromParsed(parsed);
-                IClassifier clf = ClassifierMethods.WithMarkerOptions(ClassifierMethods.Create(method, db), markerOptions);
-
-                foreach (var run in testRuns)
-                {
-                    if (!rowByRun.TryGetValue(run, out var row)) continue;
-                    var ab = CellTypeClassificationManager.ExtractProteinAbundances(data, run);
-                    if (ab.Count == 0) continue;
-                    var pred = clf.PredictCellType(ab, keyMarkers, excluded, priors);
-                    if (pred?.TopCellType == null) continue;
-                    row.HeldOutPredicted = pred.TopCellType;
-                    row.HeldOutCorrect = string.Equals(pred.TopCellType, row.TrueLabel, StringComparison.OrdinalIgnoreCase);
-                    row.HeldOutEvaluated = true;
-                }
-            }
         }
 
         // ---- Rendering (self-contained HTML with inline SVG; the heatmap is also extractable as a standalone SVG) --
@@ -224,17 +194,15 @@ namespace SCPBrowser.Services
         {
             string svg = HeatmapSvg(r, out int svgW, out int svgH);
             string margin = MarginSvg(r);
-            bool heldOutRan = r.Rows.Any(x => x.HeldOutEvaluated);
-            string heldOutNote = heldOutRan
-                ? "The held-out marks use the classifier's live (un-calibrated) configuration, so they may differ slightly from the calibrated cross-validated benchmark."
-                : "<strong>Held-out validation could not be computed for this dataset</strong>, so no correct/wrong marks are shown — the colours reflect on-reference confidence only.";
+            string heldOutNote = TextEscape.Markup(r.DescribeHeldOut());
+            if (r.Rows.Any(x => !x.HeldOutEvaluated)) heldOutNote = $"<strong>{heldOutNote}</strong>";
 
             var sb = new StringBuilder();
             sb.Append($@"<!doctype html><html lang=""en""><head><meta charset=""utf-8"">
 <meta name=""viewport"" content=""width=device-width, initial-scale=1"">
-<title>Classification confidence — {TextEscape.Markup(datasetName ?? "SCPBrowser")}</title>
+<title>Classification confidence: {TextEscape.Markup(datasetName ?? "SCPBrowser")}</title>
 <style>
- /* Fixed white-background light theme — these figures are exported for white-page manuscripts. */
+ /* Fixed white-background light theme: these figures are exported for white-page manuscripts. */
  :root {{ color-scheme: light; --surface:#ffffff; --plane:#ffffff; --ink:#111111; --ink2:#444444; --muted:#6b6b6b; --rule:#dcdcdc; }}
  body {{ margin:0; background:var(--plane); color:var(--ink); font:14px/1.55 -apple-system,'Segoe UI',Roboto,Arial,sans-serif; }}
  .wrap {{ max-width:1000px; margin:0 auto; padding:28px 22px 60px; }}
@@ -255,7 +223,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
 <div style=""height:14px""></div>
 
 <div class=""fig""><h2 style=""font-size:15px;margin:0 0 2px"">Per-cell confidence across candidate classes</h2>
-<p class=""cap"" style=""margin:0 0 10px"">Rows = cells grouped by assigned condition; columns = candidate classes. Colour intensity = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation, from the lowest to the highest shown")} against the full-dataset reference (Mode B display). A red tick on the right of a row flags a cell the classifier <strong>misclassifies out-of-sample</strong> (held-out cross-validation: leave-one-out for ≤150 cells, otherwise 5-fold): the honest error signal, since Mode B scores almost every cell confidently on its own reference. {heldOutNote}</p>
+<p class=""cap"" style=""margin:0 0 10px"">Rows = cells grouped by assigned condition; columns = candidate classes. Colour intensity = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation, from the lowest to the highest shown")} against the full-dataset reference (Mode B display). A red tick on the right of a row flags a cell the classifier <strong>misclassifies out-of-sample</strong> (held-out cross-validation): the honest error signal, since Mode B scores almost every cell confidently on its own reference. {heldOutNote}</p>
 <div class=""scroll"">{svg}</div></div>
 
 <div class=""fig""><h2 style=""font-size:15px;margin:0 0 2px"">Assignment margin by condition</h2>
@@ -266,20 +234,50 @@ Because each cell contributes to its own class's reference, confidence reads cle
             return sb.ToString();
         }
 
+        /// <summary>
+        /// The text in lines no wider than <paramref name="width"/> pixels in the figure's fonts, broken between words. The
+        /// width of a character is a little above the average of Segoe UI and Arial, so that a line never leaves the picture.
+        /// </summary>
+        private static List<string> Wrap(string text, int width, int fontSize, bool bold = false)
+        {
+            int columns = Math.Max(20, (int)(width / (fontSize * (bold ? 0.60 : 0.54))));
+            var lines = new List<string>();
+            var line = new StringBuilder();
+            foreach (string word in text.Split(' '))
+            {
+                if (line.Length > 0 && line.Length + 1 + word.Length > columns)
+                {
+                    lines.Add(line.ToString());
+                    line.Clear();
+                }
+                if (line.Length > 0) line.Append(' ');
+                line.Append(word);
+            }
+            if (line.Length > 0) lines.Add(line.ToString());
+            return lines;
+        }
+
         /// <summary>The heatmap alone, as a standalone SVG document (publication-ready vector export).</summary>
         public static string HeatmapStandaloneSvg(Result r)
         {
             string inner = HeatmapSvg(r, out int w, out int h);
 
-            // The honesty context must travel WITH the vector file (it leaves the HTML behind), so embed a title,
-            // the scorer label, and the caveat + a legend as <text>/<rect> above and below the heatmap.
-            int extraTop = 46, extraBottom = 30;
-            string title =
-                $@"<text x=""14"" y=""20"" font-size=""14"" font-weight=""700"" fill=""#111111"">Classification confidence — {TextEscape.Markup(r.ScorerLabel)}</text>" +
-                $@"<text x=""14"" y=""37"" font-size=""11"" fill=""#444444"">Colour = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation (hatched: not scored)")} on the full-dataset reference (a display, NOT held-out accuracy). Red ticks = cells misclassified out-of-sample (held-out cross-validation).</text>";
-            string legend =
-                $@"<rect x=""14"" y=""{h + extraTop + 6}"" width=""9"" height=""9"" fill=""#d03b3b""/>" +
-                $@"<text x=""28"" y=""{h + extraTop + 14}"" font-size=""11"" fill=""#444444"">misclassified out-of-sample (held-out cross-validation)</text>";
+            // The honesty context must travel WITH the vector file (it leaves the HTML behind), so embed a title, the
+            // scorer label, the caveat and a legend as <text>/<rect> above and below the heatmap, wrapped to its width.
+            const int margin = 14;
+            bool ticks = r.Rows.Any(x => x.HeldOutEvaluated);
+            var heading = Wrap("Classification confidence: " + r.ScorerLabel, w - 2 * margin, 14, bold: true);
+            var caption = Wrap($"Colour = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation (hatched: not scored)")} on the full-dataset reference (a display, NOT held-out accuracy).", w - 2 * margin, 11);
+            var notes = Wrap((ticks ? "Red ticks = cells misclassified out-of-sample. " : "") + r.DescribeHeldOut(), w - 2 * margin, 11);
+
+            int y = 4;
+            string Lines(IEnumerable<string> lines, int size, string weight, string fill, int x = margin) => string.Concat(lines.Select(line =>
+                $@"<text x=""{x}"" y=""{y += size + 3}"" font-size=""{size}"" font-weight=""{weight}"" fill=""{fill}"">{TextEscape.Markup(line)}</text>"));
+            string title = Lines(heading, 14, "700", "#111111") + Lines(caption, 11, "400", "#444444");
+            int extraTop = y + 9;
+            y = h + extraTop;
+            string legend = (ticks ? $@"<rect x=""{margin - 9}"" y=""{y + 5}"" width=""5"" height=""9"" fill=""#d03b3b""/>" : "") + Lines(notes, 11, "400", "#444444");
+            int extraBottom = y + 10 - h - extraTop;
 
             // White figure surface + matching inks (manuscript pages are white), then shift down for the title band.
             inner = inner
@@ -288,7 +286,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
             // Give the whole vector an explicit white background rect so it isn't transparent when placed on a slide.
             // Replace the opening <svg ...> so the viewBox/height include the extra bands, then wrap the body in a <g>.
             inner = System.Text.RegularExpressions.Regex.Replace(inner, @"^<svg viewBox=""0 0 (\d+) (\d+)"" width=""\d+"" height=""\d+""",
-                m => $@"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 {m.Groups[1].Value} {int.Parse(m.Groups[2].Value) + extraTop + extraBottom}"" width=""{m.Groups[1].Value}"" height=""{int.Parse(m.Groups[2].Value) + extraTop + extraBottom}""");
+                m => $@"<svg xmlns=""http://www.w3.org/2000/svg"" font-family=""Segoe UI, Arial, sans-serif"" viewBox=""0 0 {m.Groups[1].Value} {int.Parse(m.Groups[2].Value) + extraTop + extraBottom}"" width=""{m.Groups[1].Value}"" height=""{int.Parse(m.Groups[2].Value) + extraTop + extraBottom}""");
             int tagEnd = inner.IndexOf('>');   // end of the opening <svg ...> tag
             string bg = @"<rect x=""0"" y=""0"" width=""100%"" height=""100%"" fill=""#ffffff""/>";
             inner = inner.Substring(0, tagEnd + 1) + bg + title + $@"<g transform=""translate(0,{extraTop})"">" + inner.Substring(tagEnd + 1);
@@ -352,7 +350,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
                     }
                     sb.Append($@"<rect x=""{padL + j * colW}"" y=""{padT + i * rowH}"" width=""{colW}"" height=""{rowH}"" fill=""{fill}""/>");
                 }
-                // Flag cells misclassified OUT-OF-SAMPLE (held-out) with a red tick — the honest error signal, since
+                // Flag cells misclassified OUT-OF-SAMPLE (held-out) with a red tick: the honest error signal, since
                 // Mode B classifies almost every cell correctly by construction. Only cells actually evaluated
                 // out-of-sample can be flagged; an un-evaluated cell gets no tick (never shown as "correct").
                 if (row.HeldOutEvaluated && !row.HeldOutCorrect)
@@ -404,7 +402,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
             var sb = new StringBuilder();
             sb.Append($@"<svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
 
-            // Legend — a dedicated band above the plot (left-aligned), so it never sits on top of the points.
+            // Legend: a dedicated band above the plot (left-aligned), so it never sits on top of the points.
             int ly = 15, lgx = padL;
             void LegendItem(string colour, string label)
             {

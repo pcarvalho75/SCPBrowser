@@ -34,7 +34,7 @@ public sealed class ProteinCutoffHelpTests : IDisposable
         foreach (string text in new[] { page, row })
         {
             Assert.Contains("refilters the open session at once", text);
-            Assert.Contains("Protein Groups tab", text);   // where "Min. Proteins G." is
+            Assert.Contains("Protein Groups tab", text);   // where "Min protein groups" is
             Assert.DoesNotContain("next time the project is opened", text);
             Assert.DoesNotContain("next opening", text);
             Assert.DoesNotContain("on the Explorer", text);
@@ -42,7 +42,7 @@ public sealed class ProteinCutoffHelpTests : IDisposable
 
         string filters = Regex.Match(guide, "<h3>Protein-count filters</h3> <p>.*?</p>").Value;
         Assert.Contains("On the Protein Groups tab", filters);
-        Assert.Contains("Min. Proteins G.", filters);
+        Assert.Contains("Min protein groups", filters);
         Assert.DoesNotContain("Explorer", filters);
     }
 

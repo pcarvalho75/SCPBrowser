@@ -73,7 +73,8 @@ namespace SCPBrowser.Services
                 }
             }
 
-            byte[]? background = ReadRunImageOrNull(run, run.BackgroundImagePath);
+            var missing = new List<string>();   // images the sheet names and the folder does not have
+            byte[]? background = ReadRunImageOrNull(run, run.BackgroundImagePath, missing);
 
             int newRunId = await WithConnectionAsync(async connection =>
             {
@@ -89,8 +90,8 @@ namespace SCPBrowser.Services
                         var cell = run.Cells[i];
 
                         int cellId = await InsertCellAsync(connection, transaction, runId, plateId, cell);
-                        await InsertImageAsync(connection, transaction, cellId, "Trans", ReadRunImageOrNull(run, cell.TransImagePath), cell.ImageX, cell.ImageY, cell.Diameter);
-                        await InsertImageAsync(connection, transaction, cellId, "Blue", ReadRunImageOrNull(run, cell.BlueImagePath), cell.ImageX, cell.ImageY, cell.Diameter);
+                        await InsertImageAsync(connection, transaction, cellId, "Trans", ReadRunImageOrNull(run, cell.TransImagePath, missing), cell.ImageX, cell.ImageY, cell.Diameter);
+                        await InsertImageAsync(connection, transaction, cellId, "Blue", ReadRunImageOrNull(run, cell.BlueImagePath, missing), cell.ImageX, cell.ImageY, cell.Diameter);
 
                         if (i % 20 == 0 || i == n - 1)
                             progress?.Report($"Importing cells... {i + 1}/{n}");
@@ -107,6 +108,10 @@ namespace SCPBrowser.Services
                     throw;
                 }
             });
+
+            if (missing.Count > 0)
+                run.Warnings.Add($"{missing.Count} {(missing.Count == 1 ? "image that the isolation sheet names is" : "images that the isolation sheet names are")} " +
+                    $"not in the run folder (a folder copied in part, for example): {string.Join(", ", missing.Take(3))}{(missing.Count > 3 ? ", ..." : "")}.");
 
             // The doublet check and the phenotype features. They never fail the import, which is written; what they could
             // not do is among the import's warnings, so no cell passes for checked that is not.
@@ -276,13 +281,19 @@ namespace SCPBrowser.Services
         /// <summary>
         /// The bytes of an image of <paramref name="run"/>, or null when there is none to read. A file is read only when it
         /// lies inside the run folder, is no larger than <see cref="MaxImageBytes"/> and starts as a PNG image does (the
-        /// format the images are stored as); otherwise a warning naming it is added to the run and nothing is read.
+        /// format the images are stored as); otherwise a warning naming it is added to the run and nothing is read. The name
+        /// of a file the folder does not have goes to <paramref name="missing"/>.
         /// </summary>
-        private static byte[]? ReadRunImageOrNull(CellenOneRun run, string? path)
+        private static byte[]? ReadRunImageOrNull(CellenOneRun run, string? path, List<string> missing)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            if (string.IsNullOrEmpty(path))
                 return null;
             string name = Path.GetFileName(path);
+            if (!File.Exists(path))
+            {
+                missing.Add(name);
+                return null;
+            }
             if (run.SourceDir == null || !CellenOneParser.IsInside(run.SourceDir, path))
             {
                 run.Warnings.Add($"The image '{path}' is not inside the run folder; it was not read.");
@@ -319,20 +330,17 @@ namespace SCPBrowser.Services
 
         private static string? FindCanonicalFile(string runDir)
         {
-            foreach (var f in Directory.GetFiles(runDir, "*_isolated.xls", SearchOption.TopDirectoryOnly))
-                if (!Path.GetFileName(f).StartsWith("Reordered", StringComparison.OrdinalIgnoreCase))
-                    return f;
-            var any = Directory.GetFiles(runDir, "*_isolated.xls", SearchOption.TopDirectoryOnly);
-            if (any.Length > 0) return any[0];
+            if (CellenOneParser.FindIsolatedXls(runDir) is { } sheet)
+                return sheet;   // the file the parser reads the cells from
             var log = Directory.GetFiles(runDir, "*_Logfile.log", SearchOption.TopDirectoryOnly);
             return log.Length > 0 ? log[0] : null;
         }
 
-        /// <summary>Decodes a PNG and returns a downscaled PNG thumbnail (or the original bytes if already small) plus original dimensions. Safe to call off the UI thread (result is frozen).</summary>
         /// <summary>
-        /// Builds a thumbnail. If the detected cell position (cx, cy) is known, crops a square centered on the cell
-        /// (~6x its diameter) so the grid frames the cell rather than the whole nozzle frame; otherwise thumbnails
-        /// the full frame. Safe off the UI thread (operates on frozen bitmaps).
+        /// A PNG thumbnail, and the size of the image itself. If the detected cell position (cx, cy) is known, crops a square
+        /// centered on the cell (8x its diameter, at least 80 pixels) so the grid frames the cell rather than the whole nozzle
+        /// frame; otherwise thumbnails the full frame, or gives the image's own bytes when it is small already. Safe off the
+        /// UI thread (operates on frozen bitmaps).
         /// </summary>
         private static (byte[] thumb, int width, int height) MakeThumbnail(byte[] src, int maxDim, double? cx = null, double? cy = null, double? diameter = null)
         {
@@ -343,7 +351,8 @@ namespace SCPBrowser.Services
             bmp.EndInit();
             bmp.Freeze();
 
-            int w = bmp.PixelWidth, h = bmp.PixelHeight;
+            int fullWidth = bmp.PixelWidth, fullHeight = bmp.PixelHeight;
+            int w = fullWidth, h = fullHeight;   // of what the thumbnail shows
             BitmapSource source = bmp;
             bool cropped = false;
 
@@ -365,7 +374,7 @@ namespace SCPBrowser.Services
 
             double scale = (double)maxDim / Math.Max(w, h);
             if (!cropped && scale >= 1.0)
-                return (src, w, h); // uncropped and already small enough - keep original bytes
+                return (src, fullWidth, fullHeight); // uncropped and already small enough - keep original bytes
 
             BitmapSource output = source;
             if (scale < 1.0)
@@ -379,7 +388,7 @@ namespace SCPBrowser.Services
             encoder.Frames.Add(BitmapFrame.Create(output));
             using var ms = new MemoryStream();
             encoder.Save(ms);
-            return (ms.ToArray(), w, h);
+            return (ms.ToArray(), fullWidth, fullHeight);
         }
     }
 }

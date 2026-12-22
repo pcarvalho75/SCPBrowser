@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using SCPBrowser.Services;
 
 namespace SCPBrowser.Controls;
 
@@ -51,8 +52,10 @@ public partial class FilterThresholdControl : UserControl
             return valid && count >= _minimum && count <= _maximum;
         }
 
-        bool parsed = decimal.TryParse(ValueTextBox.Text.Replace(',', '.'), NumberStyles.Float, culture, out value);
-        return parsed && (value == _offValue || (value >= _minimum && value <= _maximum));
+        // A decimal comma or point, by the program's one rule for typed numbers; far outside the limits, no decimal can hold it.
+        bool read = TypedNumber.TryRead(ValueTextBox.Text, CultureInfo.CurrentCulture, out double typed, out _) && Math.Abs(typed) < 1e12;
+        value = read ? (decimal)typed : 0;
+        return read && (value == _offValue || (value >= _minimum && value <= _maximum));
     }
 
     private void CommitEdit() => DisplayValue(TryReadText(out decimal value) ? value : Value);

@@ -57,7 +57,7 @@ public sealed class ProteomicsMergeTests : IDisposable
             ("first.xlsx", [["Genes", "run1", "run2"], ["ACTB", 10.0, 20.0], ["KRT1", 7.0, 8.0]]),
             ("second.xlsx", [["Genes", "run2"], ["ACTB", 99.0]])));
 
-        Assert.StartsWith("'second.xlsx' and 'first.xlsx' both contain 1 of the same run(s): run2.", refused.Message);
+        Assert.StartsWith("'second.xlsx' and 'first.xlsx' share 1 run: run2.", refused.Message);
         Assert.Contains(ParquetDataService.DeleteImportPlace, refused.Message);
     }
 }

@@ -26,7 +26,7 @@ namespace SCPBrowser.Services
             var shared = data.RawFileNames.Where(_fileOfRun.ContainsKey).ToList();
             if (shared.Count > 0)
                 throw new InvalidOperationException(
-                    $"'{file}' and '{_fileOfRun[shared[0]]}' both contain {shared.Count} of the same run(s): " +
+                    $"'{file}' and '{_fileOfRun[shared[0]]}' share {CountText.Of(shared.Count, "run")}: " +
                     $"{string.Join(", ", shared.Take(10))}{(shared.Count > 10 ? $", ... (+{shared.Count - 10} more)" : "")}. " +
                     "Per-run protein counts, peptide counts and the summed precursor quantity cannot be merged across files that share a run. Delete one of the " +
                     $"two imports from the project ({ParquetDataService.DeleteImportPlace}).");

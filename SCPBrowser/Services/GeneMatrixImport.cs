@@ -23,7 +23,7 @@ namespace SCPBrowser.Services
         /// value: which genes (the first 20, then a count), that the project keeps that reading, and how to add the rows.
         /// </summary>
         public static string KeptReadingMessage(IReadOnlyList<string> genes) =>
-            $"{genes.Count} gene(s) have more than one row in this project's Excel matrix. The project keeps the values it "
+            $"{CountText.Of(genes.Count, "gene")} {CountText.Noun(genes.Count, "has", "have")} more than one row in this project's Excel matrix. The project keeps the values it "
             + "was imported with (the last row's), so that every view and the stored quantities agree. Import the file "
             + "again to add the rows of each gene together:\n\n"
             + string.Join(", ", genes.Take(20))
@@ -83,12 +83,12 @@ namespace SCPBrowser.Services
                 parts.Add($"Sheet \"{notes.Sheet}\"" + (notes.Tabs > 1 ? $" (the first of {notes.Tabs} sheets)" : ""));
             parts.Add($"{data.RawFileNames.Count} samples");
             parts.Add($"{data.TotalProteinGroups:N0} {data.MatrixRowsName}");
-            parts.Add($"{conditions} condition(s) auto-detected from file paths");
+            parts.Add($"{CountText.Of(conditions, "condition")} auto-detected from file paths");
             parts.Add($"{detected:N0} detected values");
             if (notes.EmptySamples.Count > 0)
                 parts.Add($"{notes.EmptySamples.Count} with nothing detected ({Names(notes.EmptySamples)})");
             if (notes.TextColumns.Count > 0)
-                parts.Add($"{notes.TextColumns.Count} column(s) of text not read as samples ({Names(notes.TextColumns)})");
+                parts.Add($"{CountText.Of(notes.TextColumns.Count, "column")} of text not read as samples ({Names(notes.TextColumns)})");
             return string.Join(" · ", parts) + ".";
         }
 

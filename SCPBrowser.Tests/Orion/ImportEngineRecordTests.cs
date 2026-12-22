@@ -133,7 +133,7 @@ public sealed class ImportEngineRecordTests : IDisposable
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetRawFileNameToIdMappingAsync());
         SqlitePools.Release(project);
 
-        Assert.Equal("1 run name(s) are registered more than once in this project: Cell_01. This happens when the same search " +
+        Assert.Equal("1 run name is registered more than once in this project: Cell_01. This happens when the same search " +
                      "result was imported twice. Delete the duplicate import before continuing (Utils ▸ Project Browser ▸ Plate Data, " +
                      "\"Delete import...\" beside it): while it exists, per-run counts " +
                      "and cell-type classifications cannot be attributed to a single run unambiguously.", refused.Message);

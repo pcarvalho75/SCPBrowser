@@ -31,7 +31,7 @@ namespace SCPBrowser
                 projectFolder = projectDirectory;   // a project in the root of a drive
             ConditionLine.Text =
                 $"You are about to permanently remove the biological condition '{_conditionName}' from the project " +
-                $"'{projectFolder}' ({projectDbPath}), with every row of data attached to its raw files.";
+                $"'{projectFolder}' ({projectDbPath}), with every row of data attached to its runs.";
 
             RawFilesValue.Text = stats.RawFileCount.ToString("N0");
             PlatesValue.Text = stats.PlateCount.ToString("N0");

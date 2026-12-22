@@ -147,7 +147,7 @@
                                    FontWeight="SemiBold"
                                    Foreground="#1e40af"
                                    FontSize="12.5"/>
-                        <TextBlock Text="Imported cells are not yet linked to their MS runs. You will be offered the Reconcile Cells ↔ Runs step, which matches each isolated cell to its raw file."
+                        <TextBlock Text="Imported cells are not yet linked to their MS runs. You will be offered the Reconcile Cells ↔ Runs step, which matches each isolated cell to its run."
                                    Foreground="#1d4ed8"
                                    FontSize="11.5"
                                    Margin="0,6,0,0"

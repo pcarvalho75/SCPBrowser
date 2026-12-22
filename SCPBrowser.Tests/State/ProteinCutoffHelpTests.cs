@@ -29,7 +29,7 @@ public sealed class ProteinCutoffHelpTests : IDisposable
     {
         string page = Sta.Run(() => ScreenText.Of(new SettingsControl()).Distinct().Single(text => text.StartsWith("This is the main QC gate", StringComparison.Ordinal)));
         string guide = Regex.Replace(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Help", "SCPBrowserHelp.html")), @"\s+", " ");
-        string row = Regex.Match(guide, "<tr><td>Min. Proteins per Cell</td>.*?</tr>").Value;
+        string row = Regex.Match(guide, "<tr><td>Min protein groups</td>.*?</tr>").Value;
 
         foreach (string text in new[] { page, row })
         {

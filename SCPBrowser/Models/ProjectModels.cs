@@ -58,7 +58,7 @@ namespace SCPBrowser.Models
             set { _fileCount = value; OnPropertyChanged(nameof(FileCount)); OnPropertyChanged(nameof(FileCountText)); }
         }
 
-        public string FileCountText => Services.CountText.Of(_fileCount, "raw file");
+        public string FileCountText => Services.CountText.Of(_fileCount, "run");
 
         public event PropertyChangedEventHandler PropertyChanged;
 

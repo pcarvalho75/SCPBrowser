@@ -486,7 +486,7 @@ namespace SCPBrowser.Services
                     named += $", ... (+{duplicates.Count - 10} more)";
 
                 throw new InvalidOperationException(
-                    $"{duplicates.Count} run name(s) are registered more than once in this project: {named}. " +
+                    $"{CountText.Of(duplicates.Count, "run name")} {CountText.Noun(duplicates.Count, "is", "are")} registered more than once in this project: {named}. " +
                     "This happens when the same search result was imported twice. Delete the duplicate " +
                     $"import before continuing ({DeleteImportPlace}): while it exists, per-run counts and cell-type " +
                     "classifications cannot be attributed to a single run unambiguously.");
@@ -1290,7 +1290,7 @@ namespace SCPBrowser.Services
                         progress?.Report("Creating import record...");
                         int importId = await InsertParquetImportRowAsync(connection, transaction, importInfo);
 
-                        progress?.Report("Saving raw file information...");
+                        progress?.Report("Saving the runs...");
                         var insertedRawFiles = await InsertRawFileRowsAsync(connection, transaction, importId, rawFiles);
 
                         progress?.Report("Storing protein quantification records...");
@@ -1384,7 +1384,7 @@ namespace SCPBrowser.Services
         /// them, the import the first one is in, and what to do.
         /// </summary>
         public static string RunsAlreadyInProjectMessage(IReadOnlyList<string> runs, string? import, int shown = 1) =>
-            $"{runs.Count} run(s) in this file are already in this project (e.g. {string.Join(", ", runs.Take(shown))}" +
+            $"{CountText.Of(runs.Count, "run")} in this file {CountText.Noun(runs.Count, "is", "are")} already in this project (e.g. {string.Join(", ", runs.Take(shown))}" +
             $"{(import == null ? "" : $", in {import}")}). Delete that import first: {DeleteImportPlace}.";
 
         /// <summary>

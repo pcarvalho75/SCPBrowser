@@ -288,7 +288,7 @@ namespace SCPBrowser
             //    lose the other.
             string setting = null;
             try { setting = await new Services.ProjectDatabaseService(projectDatabasePath).GetSettingAsync("classification_method", null); }
-            catch { /* setting unreadable — try the stored method below */ }
+            catch { /* setting unreadable: the stored method below is tried */ }
 
             if (!string.IsNullOrEmpty(setting))
             {

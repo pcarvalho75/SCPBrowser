@@ -168,7 +168,7 @@ namespace SCPBrowser.Services
                 parts.Add(string.Format(inv, "background removed ({0}): {1:N0} of {2:N0} measurements",
                     RuleText(Plan.Settings, inv), MeasurementsRemovedByFrequency + MeasurementsRemovedByIntensity, MeasurementsTotal));
             if (ExcludedBlankRuns.Count > 0)
-                parts.Add(Removes ? string.Format(inv, "{0:N0} blank run(s) left out", ExcludedBlankRuns.Count) : "blank runs left out");
+                parts.Add(Removes ? CountText.Of(ExcludedBlankRuns.Count, "blank run", culture: inv) + " left out" : "blank runs left out");
             return string.Join(", ", parts);
         }
 
@@ -198,13 +198,13 @@ namespace SCPBrowser.Services
                         ? string.Format(culture, " ({0:N0} by frequency, {1:N0} by intensity)", MeasurementsRemovedByFrequency, MeasurementsRemovedByIntensity)
                         : "";
                     parts.Add(string.Format(culture,
-                        "background removal on ({0}; {1:N0} blank run(s), {2}): {3:N0} of {4:N0} measurements removed{5}, {6:N0} protein(s) left with no measurement",
-                        RuleText(s, culture), Plan.SelectedBlanks.Count, s.PerPlate ? "per plate" : "whole project",
-                        MeasurementsRemovedByFrequency + MeasurementsRemovedByIntensity, MeasurementsTotal, byRule, ProteinsRemovedEverywhere));
+                        "background removal on ({0}; {1}, {2}): {3:N0} of {4:N0} measurements removed{5}, {6} left with no measurement",
+                        RuleText(s, culture), CountText.Of(Plan.SelectedBlanks.Count, "blank run", culture: culture), s.PerPlate ? "per plate" : "whole project",
+                        MeasurementsRemovedByFrequency + MeasurementsRemovedByIntensity, MeasurementsTotal, byRule, CountText.Of(ProteinsRemovedEverywhere, "protein", culture: culture)));
                 }
             }
             if (ExcludedBlankRuns.Count > 0)
-                parts.Add(string.Format(culture, "{0:N0} blank run(s) left out of the analyses", ExcludedBlankRuns.Count));
+                parts.Add(CountText.Of(ExcludedBlankRuns.Count, "blank run", culture: culture) + " left out of the analyses");
             return string.Join("; ", parts);
         }
 

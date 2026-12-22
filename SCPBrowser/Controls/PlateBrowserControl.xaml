@@ -77,14 +77,14 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                         <Border.ToolTip>
                             <ToolTip>
                                 <TextBlock TextWrapping="Wrap" MaxWidth="300">
-                                    <Bold>Total Raw Files</Bold>
+                                    <Bold>Total Runs</Bold>
                                     <LineBreak/>
-                                    Total number of MS raw files across all plates, every run as imported. Each raw file represents one sample or well.
+                                    Counts all imported runs across all plates. Each run represents one sample or well.
                                 </TextBlock>
                             </ToolTip>
                         </Border.ToolTip>
                         <StackPanel>
-                            <TextBlock Text="Total Raw Files" 
+                            <TextBlock Text="Total Runs"
                                        FontSize="11" 
                                        Foreground="#64748b"/>
                             <TextBlock x:Name="TotalRawFilesText" 
@@ -199,7 +199,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                                    Foreground="#94a3b8"
                                                    Margin="0,2,0,0">
                                             <Run Text="{Binding FileCountText, Mode=OneWay}"
-                                                 ToolTip="Every run imported into this plate, from any report (counted from the raw files, not the report files)"/>
+                                                 ToolTip="Every run imported into this plate, from any report"/>
                                         </TextBlock>
                                     </Grid>
                                 </Border>
@@ -232,7 +232,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                             Margin="0,0,0,10">
                         <StackPanel>
                             <TextBlock x:Name="RawFilesHeaderText"
-                                       Text="Select a plate to view raw files" 
+                                       Text="Select a plate to view its runs"
                                        FontSize="14" 
                                        FontWeight="SemiBold"
                                        Margin="0,0,0,5"/>
@@ -270,7 +270,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                         Orientation="Horizontal">
                                 <TextBlock FontSize="11" Margin="0,0,20,0"
                                            ToolTip="Every run imported into this plate, from any report">
-                                    <Run Text="Raw Files: " Foreground="#64748b"/>
+                                    <Run Text="Runs: " Foreground="#64748b"/>
                                     <Run x:Name="SelectedPlateRawFilesText" Text="0" FontWeight="SemiBold"/>
                                 </TextBlock>
                                 <TextBlock x:Name="SelectedPlateProteinsLabel" FontSize="11" Margin="0,0,20,0">
@@ -367,7 +367,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                 </DataGridTextColumn>
 
                                 <!-- Raw File Name -->
-                                <DataGridTextColumn Header="Raw File Name" 
+                                <DataGridTextColumn Header="Run Name"
                                                     Binding="{Binding RawFileName}" 
                                                     Width="*"
                                                     MinWidth="150">

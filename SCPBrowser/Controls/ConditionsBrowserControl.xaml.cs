@@ -87,7 +87,7 @@ namespace SCPBrowser
         {
             public string Name { get; set; } = string.Empty;
             public int RawFileCount { get; set; }
-            public string RawFilesText => CountText.Of(RawFileCount, "raw file");
+            public string RunsText => CountText.Of(RawFileCount, "run");
             public bool IsNegativeControl { get; set; }
         }
 
@@ -375,7 +375,7 @@ namespace SCPBrowser
 
                 ConditionHeaderText.Text = $"Condition: {condition}";
                 ConditionSubText.Text =
-                    $"Deleting this condition removes its {CountText.Of(stats.RawFileCount, "raw file")} and everything stored for {(stats.RawFileCount == 1 ? "it" : "them")}.";
+                    $"Deleting this condition removes its {CountText.Of(stats.RawFileCount, "run")} and everything stored for {(stats.RawFileCount == 1 ? "it" : "them")}.";
                 ConditionSubText.Visibility = Visibility.Visible;
 
                 _syncingNegativeControls = true;
@@ -1459,7 +1459,7 @@ namespace SCPBrowser
             if (stats.RawFileCount == 0)
             {
                 MessageBox.Show(
-                    $"No raw files are currently labeled '{condition}'. Nothing to delete.",
+                    $"No runs are currently labeled '{condition}'. Nothing to delete.",
                     "Nothing To Delete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
@@ -1512,7 +1512,7 @@ namespace SCPBrowser
             MessageBox.Show(
                 $"Condition '{condition}' was deleted from the project at:\n{databasePath}\n\n" +
                 $"Removed:\n" +
-                $"  Raw files: {deleteResult.DeletedRawFiles:N0}\n" +
+                $"  Runs: {deleteResult.DeletedRawFiles:N0}\n" +
                 $"  Protein quant rows: {deleteResult.DeletedProteinQuantRows:N0}\n" +
                 $"  Cell type classifications: {deleteResult.DeletedClassifications:N0}\n" +
                 $"  Run exclusions: {deleteResult.DeletedExclusions:N0}\n" +

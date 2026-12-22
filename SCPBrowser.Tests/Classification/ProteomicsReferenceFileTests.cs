@@ -30,10 +30,10 @@ public sealed class ProteomicsReferenceFileTests : IDisposable
     private static Task<TranscriptomicDatabase> LoadAsync(string path) => new ReferenceDataService().LoadProteomicsReferenceAsync(path);
 
     [Theory]
-    [InlineData("ACTB\t12,53\t11.02\nGAPDH\t9.5\t8.1", "ACTB\t0.95\t0.5\nGAPDH\t0.4\t0.3", "line 6, ACTB in A: \"12,53\"", "holds 1 value(s)")]
-    [InlineData("ACTB\t12.53\t11.02\nGAPDH\t9.5\tn/a", "ACTB\t0,95\t0,5\nGAPDH\t0.4\t0.3", "line 7, GAPDH in B: \"n/a\"; line 11, ACTB in A: \"0,95\"; line 11, ACTB in B: \"0,5\"", "holds 3 value(s)")]
-    [InlineData("ACTB\t12.53\t11.02\nGAPDH\t9.5\t8.1", "ACTB\t95\t50\nGAPDH\t40\t-1", "line 11, ACTB in A: \"95\"", "holds 4 value(s)")]
-    [InlineData("ACTB\t1,253.0\tNaN\nGAPDH\t9.5\t8.1", "ACTB\t0.95\t0.5\nGAPDH\t0.4\t0.3", "line 6, ACTB in A: \"1,253.0\"; line 6, ACTB in B: \"NaN\"", "holds 2 value(s)")]
+    [InlineData("ACTB\t12,53\t11.02\nGAPDH\t9.5\t8.1", "ACTB\t0.95\t0.5\nGAPDH\t0.4\t0.3", "line 6, ACTB in A: \"12,53\"", "holds 1 value")]
+    [InlineData("ACTB\t12.53\t11.02\nGAPDH\t9.5\tn/a", "ACTB\t0,95\t0,5\nGAPDH\t0.4\t0.3", "line 7, GAPDH in B: \"n/a\"; line 11, ACTB in A: \"0,95\"; line 11, ACTB in B: \"0,5\"", "holds 3 values")]
+    [InlineData("ACTB\t12.53\t11.02\nGAPDH\t9.5\t8.1", "ACTB\t95\t50\nGAPDH\t40\t-1", "line 11, ACTB in A: \"95\"", "holds 4 values")]
+    [InlineData("ACTB\t1,253.0\tNaN\nGAPDH\t9.5\t8.1", "ACTB\t0.95\t0.5\nGAPDH\t0.4\t0.3", "line 6, ACTB in A: \"1,253.0\"; line 6, ACTB in B: \"NaN\"", "holds 2 values")]
     public async Task AFileWithAValueThatIsNotOneOfItsNumbersIsRefusedWithTheFirstNamed(string expression, string detection, string named, string count)
     {
         var refused = await Assert.ThrowsAsync<InvalidDataException>(() => LoadAsync(Write(expression, detection)));

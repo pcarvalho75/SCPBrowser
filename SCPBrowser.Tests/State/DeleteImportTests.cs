@@ -279,7 +279,7 @@ public sealed class DeleteImportTests : IDisposable
         SqlitePools.Release(project);
 
         Assert.Equal(0, runsBefore);
-        var stop = messages.First(m => m.Text.Contains("both contain"));
+        var stop = messages.First(m => m.Text.Contains("cannot be merged across files that share a run"));
         Assert.Contains("Delete one of the two imports from the project (Utils ▸ Project Browser ▸ Plate Data, \"Delete import...\" beside it).", stop.Text);
         Assert.Equal(1, held);
         Assert.Equal(["r3"], runsAfter);   // b.parquet's other run is registered no more
@@ -309,7 +309,7 @@ public sealed class DeleteImportTests : IDisposable
         });
         SqlitePools.Release(project);
 
-        Assert.Equal("1 run(s) in this file are already in this project (e.g. r2, in a.parquet). Delete that import first: " +
+        Assert.Equal("1 run in this file is already in this project (e.g. r2, in a.parquet). Delete that import first: " +
                      "Utils ▸ Project Browser ▸ Plate Data, \"Delete import...\" beside it.", reason);
     }
 

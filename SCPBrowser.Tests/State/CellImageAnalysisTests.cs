@@ -41,7 +41,7 @@ public sealed class CellImageAnalysisTests : IDisposable
         var (project, warnings) = await ImportAsync([OneCell, TwoCells, OneCell, CutShort], Image());
 
         Assert.Equal(new Dictionary<int, int?> { [1] = 1, [2] = 2, [3] = 1, [4] = null }, Counts(project));
-        Assert.Equal("1 cell image(s) could not be read, so those cells were not checked for doublets: drop 4.", Assert.Single(warnings));
+        Assert.Equal("1 cell image could not be read, so that cell was not checked for doublets: drop 4.", Assert.Single(warnings));
     }
 
     /// <summary>The size stored with an image is the image's own, not that of the part its thumbnail shows.</summary>
@@ -164,7 +164,7 @@ public sealed class CellImageAnalysisTests : IDisposable
         });
         SqlitePools.Release(project);
 
-        Assert.StartsWith("Reanalyzed plate \"Plate 1\": 1 doublet(s) flagged in the 2 of 3 cells checked; phenotype features updated.", info);
+        Assert.StartsWith("Reanalyzed plate \"Plate 1\": 1 doublet flagged in the 2 of 3 cells checked; phenotype features updated.", info);
         Assert.Contains("drop 3", info);
         Assert.Equal(new Dictionary<int, int?> { [1] = 1, [2] = 2, [3] = null }, Counts(project));
     }

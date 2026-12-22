@@ -24,7 +24,7 @@ namespace SCPBrowser.Services
                 return $"Nothing was analysed for {what}; its earlier flags are unchanged.{problems}";
             string doublets = Doublets == null
                 ? "doublets not checked, the earlier flags are unchanged"
-                : $"{Doublets} doublet(s) flagged" + (Checked < Cells ? $" in the {Checked} of {Cells} cells checked" : "");
+                : $"{CountText.Of(Doublets.Value, "doublet")} flagged" + (Checked < Cells ? $" in the {Checked} of {Cells} cells checked" : "");
             string features = Profiled == null ? "phenotype features not updated" : "phenotype features updated";
             return $"Reanalyzed {what}: {doublets}; {features}.{problems}";
         }
@@ -66,7 +66,7 @@ namespace SCPBrowser.Services
                 problems.Add($"The doublet check failed ({ex.Message}), so no cell was checked for doublets.");
             }
             if (check is { UnreadableDrops.Count: > 0 })
-                problems.Add($"{check.UnreadableDrops.Count} cell image(s) could not be read, so those cells were not checked for doublets: " +
+                problems.Add($"{CountText.Of(check.UnreadableDrops.Count, "cell image")} could not be read, so {CountText.Noun(check.UnreadableDrops.Count, "that cell was", "those cells were")} not checked for doublets: " +
                              $"drop {string.Join(", ", check.UnreadableDrops.Take(10))}{(check.UnreadableDrops.Count > 10 ? ", ..." : "")}.");
             int withoutImage = images.RunCells - images.Cells.Count;
             if (withoutImage > 0)

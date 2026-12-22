@@ -82,7 +82,7 @@ public sealed class GeneMatrixDuplicateTests
 
         Assert.Equal(["GENE1"], notes.RepeatedGenes);
         string message = ImportGeneMatrixDialog.MergedGenesMessage(notes.RepeatedGenes);
-        Assert.StartsWith("1 gene(s) have more than one row", message);
+        Assert.StartsWith("1 gene has more than one row", message);
         Assert.EndsWith("GENE1.", message);
     }
 }

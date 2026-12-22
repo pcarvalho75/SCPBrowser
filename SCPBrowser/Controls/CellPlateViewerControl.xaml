@@ -16,7 +16,9 @@
 
         <!-- Toolbar -->
         <StackPanel Grid.Row="0">
-        <DockPanel Margin="0,0,0,4" LastChildFill="False">
+        <!-- In groups that go to the next line whole when the window is too narrow for one line: nothing is cut off -->
+        <WrapPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
             <TextBlock Text="Run:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,8,0"/>
             <ComboBox x:Name="RunCombo" Width="360" Height="26" VerticalContentAlignment="Center"
                       SelectionChanged="RunCombo_SelectionChanged"/>
@@ -26,10 +28,14 @@
             <Button x:Name="ReanalyzeButton" Content="↻ Reanalyze" Margin="6,0,0,0" Padding="10,4"
                     Click="ReanalyzeButton_Click"
                     ToolTip="Check this run's images for doublets again and replace its automatic flags (your keep/discard decisions are kept)"/>
-            <TextBlock Text="Size:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="16,0,4,0"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+            <TextBlock Text="Size:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,4,0"/>
             <Slider x:Name="ZoomSlider" Width="120" Minimum="0.4" Maximum="3.0" Value="1.0" SmallChange="0.1" LargeChange="0.5"
                     VerticalAlignment="Center" ValueChanged="ZoomSlider_ValueChanged" ToolTip="Cell image size (the grid also rescales as you resize the window)"/>
-            <TextBlock Text="Show:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="16,0,4,0"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+            <TextBlock Text="Show:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,4,0"/>
             <ComboBox x:Name="ReviewFilterCombo" Width="120" Height="26" VerticalContentAlignment="Center"
                       SelectionChanged="ReviewFilterCombo_SelectionChanged"
                       ToolTip="Filter the grid to cells in a given review state">
@@ -39,10 +45,11 @@
                 <ComboBoxItem Content="Discarded"/>
             </ComboBox>
             <TextBlock x:Name="ReviewCountText" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#92400e" FontWeight="SemiBold"/>
-            <Button x:Name="ApplyDiscardsButton" Content="Apply discards ▸ exclusions" Margin="10,0,0,0" Padding="8,2" IsEnabled="False"
+        </StackPanel>
+            <Button x:Name="ApplyDiscardsButton" Content="Apply discards ▸ exclusions" Margin="0,0,0,4" Padding="8,2" IsEnabled="False"
                     Click="ApplyDiscardsButton_Click"
                     ToolTip="Keep/discard is recorded as an annotation only. This turns the discarded cells that are linked to an MS run into run exclusions, the mechanism that actually removes them from the UMAP, the classification and the PLP export. Undoable from the excluded-runs grid."/>
-        </DockPanel>
+        </WrapPanel>
 
         <!-- Ejection / sedimentation zone boundaries (run-level, camera px): display, edit, save, filter, draw. -->
         <DockPanel Margin="0,0,0,8" LastChildFill="False">

@@ -121,7 +121,7 @@ namespace SCPBrowser.Services
 
             if (unreadableCount > 0)
                 throw new InvalidDataException(
-                    $"Proteomics reference '{Path.GetFileName(prefFilePath)}' holds {unreadableCount:N0} value(s) that cannot be read: " +
+                    $"Proteomics reference '{Path.GetFileName(prefFilePath)}' holds {CountText.Of(unreadableCount, "value")} that cannot be read: " +
                     $"{string.Join("; ", unreadable)}{(unreadableCount > unreadable.Count ? "; ..." : "")}. Expression values are " +
                     "numbers with a decimal point (12.53, not 12,53) and detections are fractions from 0 to 1. A spreadsheet that " +
                     "writes decimal commas changes such a file when it saves it. Nothing was imported and the existing reference is unchanged.");

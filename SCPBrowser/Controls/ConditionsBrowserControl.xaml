@@ -135,7 +135,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                                    FontSize="11"
                                                    Foreground="#64748b"
                                                    Margin="0,2,0,0">
-                                            <Run Text="{Binding RawFilesText, Mode=OneTime}"/>
+                                            <Run Text="{Binding RunsText, Mode=OneTime}"/>
                                         </TextBlock>
                                     </Grid>
                                 </Border>
@@ -221,7 +221,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                            FontSize="12"
                                            FontWeight="SemiBold"
                                            Foreground="#991b1b"/>
-                                <TextBlock Text="This permanently removes all raw files and dependent data for the selected condition. A full project backup is created before the delete runs."
+                                <TextBlock Text="This permanently removes the runs of the selected condition and everything stored for them. A full backup of the project is made first."
                                            FontSize="11"
                                            Foreground="#7f1d1d"
                                            TextWrapping="Wrap"
@@ -282,7 +282,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                             BorderBrush="#e2e8f0"
                                             BorderThickness="1">
                                         <StackPanel>
-                                            <TextBlock Text="Raw Files" FontSize="11" Foreground="#64748b"/>
+                                            <TextBlock Text="Runs" FontSize="11" Foreground="#64748b"/>
                                             <TextBlock x:Name="StatRawFilesText" Text="0"
                                                        FontSize="20" FontWeight="Bold" Foreground="#dc2626"/>
                                         </StackPanel>

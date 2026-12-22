@@ -551,7 +551,7 @@ namespace SCPBrowser
 
                 ShowMessage(
                     $"Condition '{newConditionName}' has been added successfully.\n\n" +
-                    $"You can now assign it to raw files.",
+                    $"You can now assign it to runs.",
                     "Condition Added",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
@@ -1040,7 +1040,7 @@ namespace SCPBrowser
 
         private void UpdateFilterStatus(int filteredCount, int totalCount)
         {
-            FilterStatusText.Text = RunListFilter.Status(filteredCount, totalCount, "raw files");
+            FilterStatusText.Text = RunListFilter.Status(filteredCount, totalCount, "runs");
             if (filteredCount == totalCount)
             {
                 FilterStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
@@ -1164,7 +1164,7 @@ namespace SCPBrowser
 
             var runNames = _previewRunNames;
             var confirm = ShowMessage(
-                $"Assign plate '{selectedPlate.PlateName}' to the {filteredList.Count} run(s) currently shown?",
+                $"Assign plate '{selectedPlate.PlateName}' to the {CountText.Of(filteredList.Count, "run")} currently shown?",
                 "Preview Batch Assignment",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
@@ -1197,7 +1197,7 @@ namespace SCPBrowser
         private bool ShowBatchAssignmentPreview(List<RawFileInfo> runs, string condition)
         {
             var sb = new System.Text.StringBuilder();
-            sb.AppendLine($"About to assign condition '{condition}' to {runs.Count} run(s):");
+            sb.AppendLine($"About to assign condition '{condition}' to {CountText.Of(runs.Count, "run")}:");
             sb.AppendLine();
 
             int displayCount = Math.Min(runs.Count, 10);
@@ -1217,7 +1217,7 @@ namespace SCPBrowser
             if (runs.Count > 10)
             {
                 sb.AppendLine();
-                sb.AppendLine($"... and {runs.Count - 10} more run(s)");
+                sb.AppendLine($"... and {CountText.Of(runs.Count - 10, "more run")}");
             }
 
             sb.AppendLine();
@@ -1305,7 +1305,7 @@ namespace SCPBrowser
                 {
                     // Build list of unassigned file names
                     var sb = new System.Text.StringBuilder();
-                    sb.AppendLine($"{unassignedFiles.Count} raw file(s) do not have biological conditions assigned:");
+                    sb.AppendLine($"{CountText.Of(unassignedFiles.Count, "run")} {CountText.Noun(unassignedFiles.Count, "has", "have")} no biological condition assigned:");
                     sb.AppendLine();
 
                     int displayCount = Math.Min(unassignedFiles.Count, 10);
@@ -1320,7 +1320,7 @@ namespace SCPBrowser
                     }
 
                     sb.AppendLine();
-                    sb.AppendLine("Please assign biological conditions to all raw files before importing.");
+                    sb.AppendLine("Please assign a biological condition to every run before importing.");
 
                     ShowMessage(
                         sb.ToString(),
@@ -1338,7 +1338,7 @@ namespace SCPBrowser
                 if (unplatedFiles.Count > 0)
                 {
                     ShowMessage(
-                        $"{unplatedFiles.Count} raw file(s) have no plate assigned, starting with " +
+                        $"{CountText.Of(unplatedFiles.Count, "run")} {CountText.Noun(unplatedFiles.Count, "has", "have")} no plate assigned, starting with " +
                         $"'{unplatedFiles[0].RawFileName}'.\n\n" +
                         "Set the Plate column for every run (the Batch Plate control assigns all " +
                         "currently filtered runs at once) before importing.",
@@ -1492,7 +1492,7 @@ namespace SCPBrowser
                 if (_conflictingRunNames.Count > 0)
                 {
                     ShowMessage(
-                        $"{_conflictingRunNames.Count} run(s) in this file are already registered in " +
+                        $"{CountText.Of(_conflictingRunNames.Count, "run")} in this file {CountText.Noun(_conflictingRunNames.Count, "is", "are")} already registered in " +
                         $"this project, starting with '{_conflictingRunNames[0]}'.\n\n" +
                         "Importing them again would store the same run twice, and per-run counts and " +
                         "cell-type classifications could no longer be attributed to one cell. Delete " +

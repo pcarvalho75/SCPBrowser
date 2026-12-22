@@ -1184,7 +1184,10 @@ namespace SCPBrowser
             string valuesInfo = values.Length > 0 ? $" | {values}" : "";
             // Without separators, as the line always wrote its numbers.
             static string Counted(int count, string noun) => $"{count} {CountText.Noun(count, noun)}";
-            StatusText.Text = $"Displaying {Counted(_fullDataTable?.DefaultView.Count ?? 0, "protein")} across {Counted(_currentData?.RawFileNames.Count ?? 0, "raw file")}{valuesInfo}{hvpInfo}{contaminantInfo}";
+            bool excelMatrix = _currentData?.IsGeneMatrix == true;
+            string row = _currentData is { IsGeneMatrix: true, RowsAreProteinGroups: false } ? "gene" : "protein group";
+            string column = excelMatrix ? "sample" : "run";
+            StatusText.Text = $"Displaying {Counted(_fullDataTable?.DefaultView.Count ?? 0, row)} across {Counted(_currentData?.RawFileNames.Count ?? 0, column)}{valuesInfo}{hvpInfo}{contaminantInfo}";
             var methods = ProteinFilterText.LinesForRuns(_currentData);
             if (methods.Count > 0)
                 StatusText.Text += Environment.NewLine + string.Join(Environment.NewLine, methods);

@@ -65,7 +65,7 @@ public sealed class ProteinFilterOutputTests
         var matrix = new ProteinMatrixControl();
         matrix.UpdateMatrix(PlantedData());
         var status = Assert.IsType<TextBlock>(matrix.FindName("StatusText"));
-        Assert.StartsWith("Displaying 1 protein across 2 raw files", status.Text);
+        Assert.StartsWith("Displaying 1 protein group across 2 runs", status.Text);
         Assert.Contains(Environment.NewLine + SelectedMethods, status.Text);
         Assert.Contains("other.orn \u00b7 Not filtered by protein q-value (filtering disabled).", status.Text);
         await Renders.SaveAsync(matrix, "protein-matrix-methods-planted", 1100, 420);

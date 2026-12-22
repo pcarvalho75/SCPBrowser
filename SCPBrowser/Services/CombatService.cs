@@ -111,7 +111,7 @@ namespace SCPBrowser.Services
             // solve below would silently emit NaN. Detect it up front and fail cleanly so the caller can fall back.
             int designRank = design.Rank();
             if (designRank < design.ColumnCount)
-                return Fail($"Batch-correction design is rank-deficient (rank {designRank} of {design.ColumnCount} columns) — " +
+                return Fail($"Batch-correction design is rank-deficient (rank {designRank} of {design.ColumnCount} columns): " +
                             "the biological covariate is confounded with batch and cannot be separated from it.");
 
             // Step 2: Standardize data

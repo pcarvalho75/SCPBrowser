@@ -115,7 +115,7 @@ public sealed class OldStoredRowsTests : IDisposable
 
                 // Classify the cells on their markers again, as after a change of the negative controls.
                 ProjectWindow.Field<ProjectSession>(window, "_session").MarkerLabelsStale = true;
-                Assert.True(await (Task<bool>)typeof(MainWindow).GetMethod("ShowStoredMarkerLabelsAsync", Private)!.Invoke(window, [false])!);
+                Assert.True(await (Task<bool>)typeof(MainWindow).GetMethod("ShowStoredMarkerLabelsAsync", Private)!.Invoke(window, [false, false])!);
             }
             finally
             {

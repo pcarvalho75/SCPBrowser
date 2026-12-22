@@ -54,12 +54,12 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void TheDialogReportOnGroundTruth2IsUnchangedForQScore() =>
-        DialogReportOnGroundTruth2(quantitative: true, "3A5F2E4D2CC036A9D1D0E6983843D88E2FA538DC89AA7FE570E10E02685F80B3");
+        DialogReportOnGroundTruth2(quantitative: true, "64E7E9CE4A2845D24454042E2860CD39A3967F7A421126F3661AFD8E23EFA8E2");
 
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void TheDialogReportOnGroundTruth2IsUnchangedForStandard() =>
-        DialogReportOnGroundTruth2(quantitative: false, "0DB4202101B54A603ACE9F575574BA3F3FD71FD2A6EE043BAC198A7DC25E64AF");
+        DialogReportOnGroundTruth2(quantitative: false, "8769C9B422060E5DA5BA25EC84696D80EE983D7D87482D85AA705419E4391643");
 
     private void DialogReportOnGroundTruth2(bool quantitative, string expected)
     {

@@ -2850,6 +2850,9 @@ namespace SCPBrowser
                 int rescued = ScatterPlot.MarkersRescued;
                 if (rescued > 0)
                     baseHeader += $"  |  {rescued:N0} key-marker protein group{(rescued == 1 ? "" : "s")} kept below the floor";
+                int normalizedOver = ScatterPlot.NormalizedOver;
+                if (normalizedOver > 0)
+                    baseHeader += $"  |  cells scaled to one {(options.DimRedSettings?.Normalization == Models.CellNormalization.TotalIntensity ? "total" : "median")} over {normalizedOver:N0} proteins";
                 if (ScatterPlot.DepthRegressed)
                     baseHeader += options.DimRedSettings?.AllStepsOnMeasuredValues == true ? "  |  depth regressed on measured values" : "  |  depth regressed after filling";
                 int smoothK = ScatterPlot.SmoothingApplied;

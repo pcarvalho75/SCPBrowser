@@ -188,27 +188,28 @@ public class MeasuredStepsTests(ITestOutputHelper output)
 
     /// <summary>
     /// Two populations with the same amount of protein differ fourfold in 20 of 420 proteins, and only those 20 are
-    /// embedded. Scaled over all measured proteins they keep their difference; scaled over the 20 it was gone.
+    /// embedded. Scaled over the 420 they keep their difference; scaled over the 20 it was gone. The five deepest cells
+    /// also have 200 weak proteins, below the detection floor, which do not count.
     /// </summary>
     [Theory]
     [InlineData(CellNormalization.MedianCentre)]
     [InlineData(CellNormalization.TotalIntensity)]
-    public void NormalisationReadsTheWholeCell(CellNormalization normalization)
+    public void NormalisationReadsTheProteinsAboveTheFloor(CellNormalization normalization)
     {
         var rng = new Random(826);
         var load = Enumerable.Range(0, 40).Select(_ => 2 * rng.NextDouble()).ToArray();
-        var data = Data(40, 420, (i, j) => 14 + load[i] + (j < 20 && i >= 20 ? 2 : 0));
-        double Difference(bool measured)
+        var data = Data(40, 620, (i, j) => j >= 420 ? i >= 35 ? 8 + load[i] : null : 14 + 0.01 * j + load[i] + (j < 20 && i >= 20 ? 2 : 0));
+        double[] Differences(bool measured)
         {
-            var m = Input(data, Settings(measured, s => { s.Normalization = normalization; s.ZScoreScale = false; }), out _,
+            var m = Input(data, Settings(measured, s => { s.Normalization = normalization; s.ZScoreScale = false; s.MinDetectionRate = 0.2; }), out _,
                 proteins: Enumerable.Range(0, 20).Select(j => $"P{j:D3}"));
             for (int i = 1; i < 20; i++) Assert.Equal(m[0, 0], m[i, 0], 1e-3);        // the cells' loads are gone either way
-            return Enumerable.Range(20, 20).Average(i => m[i, 0]) - Enumerable.Range(0, 20).Average(i => m[i, 0]);
+            return Enumerable.Range(20, 20).Select(i => m[i, 0] - m[0, 0]).ToArray();
         }
-        double now = Difference(true), before = Difference(false);
-        output.WriteLine($"{normalization}: {now:F2} of 2.00 kept, {before:F2} by the earlier rule");
-        Assert.InRange(now, 1.75, 2.001);
-        Assert.InRange(before, -0.001, 0.001);
+        double[] now = Differences(true), before = Differences(false);
+        output.WriteLine($"{normalization}: {now.Min():F2} to {now.Max():F2} of 2.00 kept, {before.Min():F2} to {before.Max():F2} by the earlier rule");
+        Assert.All(now, kept => Assert.InRange(kept, 1.75, 2.001));
+        Assert.All(before, kept => Assert.InRange(kept, -0.001, 0.001));
     }
 
     [Fact]

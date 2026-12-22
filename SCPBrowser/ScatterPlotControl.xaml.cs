@@ -863,6 +863,9 @@ namespace SCPBrowser
             /// <summary>Cells the HVP ranking of the stored embedding was computed on; 0 without the HVP filter.</summary>
             public int HvpRankedOnCells => _embedding?.HvpRankedOnCells ?? 0;
 
+            /// <inheritdoc cref="EmbeddingEngine.NormalizedOver"/>
+            public int NormalizedOver => _embedding?.NormalizedOver ?? 0;
+
         private void DrawUmapChart(ProteomicsData data, ScatterPlotOptions options, List<string> rawFiles, double canvasWidth, double canvasHeight)
         {
             var umap1 = new List<double>();

@@ -80,6 +80,7 @@ namespace SCPBrowser
             next._depthRegressed = pca._depthRegressed;
             next._smoothingApplied = pca._smoothingApplied;
             next._hvpRankedOnCells = pca._hvpRankedOnCells;
+            next._normalizedOver = pca._normalizedOver;
             return next;
         }
 
@@ -457,6 +458,7 @@ namespace SCPBrowser
             private int _embeddingCohortSize;
             private int _embeddingProteinCount;
             private int _hvpRankedOnCells;
+            private int _normalizedOver;
             private string _umapEngineUsed;
             private string _umapEngineWarning;
             private string _coverageFloorWarning;
@@ -488,6 +490,9 @@ namespace SCPBrowser
             /// Hide Grey Dots removed populations from it, otherwise every cell the filters kept. 0 without the HVP filter.
             /// </summary>
             public int HvpRankedOnCells => _hvpRankedOnCells;
+
+            /// <summary>How many proteins the last embedding took each cell's median or total over; 0 without per-cell normalisation.</summary>
+            public int NormalizedOver => _normalizedOver;
 
             /// <summary>Human-readable UMAP engine actually used for the last layout (after any fallback).</summary>
             public string UmapEngineUsed => _umapEngineUsed;
@@ -621,6 +626,7 @@ namespace SCPBrowser
                 // depth) instead of how much protein they held.
                 _coverageFloorDropped = 0;
                 _coverageFloorWarning = null;
+                Func<IEnumerable<string>, (List<string> Kept, int Rescued)> aboveFloor = null;
                 if (settings != null && settings.MinDetectionRate > 0 && rawFiles.Count > 0)
                 {
                     var fileSet = new HashSet<string>(rawFiles);
@@ -633,18 +639,23 @@ namespace SCPBrowser
                         keepAlways.Contains(protein)
                         || (data.ProteinToGeneMap.TryGetValue(protein, out var genes) && !string.IsNullOrEmpty(genes)
                             && genes.Split(';').Any(g => keepAlways.Contains(g.Trim())));
-                    _markersRescued = 0;
-                    var surviving = proteins.Where(pr =>
+                    aboveFloor = candidates =>
                     {
-                        if (!data.ProteinQuantMatrix.TryGetValue(pr, out var perFile)) return false;
-                        int seen = 0;
-                        foreach (var kv in perFile)
-                            if (kv.Value > 0 && fileSet.Contains(kv.Key)) seen++;
-                        if (seen >= need) return true;
-                        // Below the floor, but a declared marker: keep it and count its protein group, so the header can say so.
-                        if (seen > 0 && keepAlways != null && IsKeyMarker(pr)) { _markersRescued++; return true; }
-                        return false;
-                    }).ToList();
+                        int rescued = 0;
+                        var kept = candidates.Where(pr =>
+                        {
+                            if (!data.ProteinQuantMatrix.TryGetValue(pr, out var perFile)) return false;
+                            int seen = 0;
+                            foreach (var kv in perFile)
+                                if (kv.Value > 0 && fileSet.Contains(kv.Key)) seen++;
+                            if (seen >= need) return true;
+                            // Below the floor, but a declared marker: keep it and count its protein group, so the header can say so.
+                            if (seen > 0 && keepAlways != null && IsKeyMarker(pr)) { rescued++; return true; }
+                            return false;
+                        }).ToList();
+                        return (kept, rescued);
+                    };
+                    (var surviving, _markersRescued) = aboveFloor(proteins);
 
                     // Never hand PCA a near-empty matrix because the floor was set too high; fall back to the
                     // unfiltered list and say so rather than silently producing a meaningless embedding.
@@ -657,6 +668,7 @@ namespace SCPBrowser
                     {
                         // The floor did not take effect, so it rescued nothing.
                         _markersRescued = 0;
+                        aboveFloor = null;
                         _coverageFloorWarning = "Detection floor " + settings.MinDetectionRate.ToString("P0") +
                             " left only " + surviving.Count + " proteins - floor ignored for this view.";
                     }
@@ -687,10 +699,17 @@ namespace SCPBrowser
                 }
                 var proteinRows = proteins.Select(pr => data.ProteinQuantMatrix[pr]).ToArray();
 
-                // The proteins a cell's total or median is taken over: all of the cell's, or by the earlier rule those picked
-                // above, which with the variable-protein filter are the ones that differ between populations.
+                // The proteins a cell's total or median is taken over: those above the detection floor, before the variable
+                // ones are picked. The variable ones are what differs between populations, and with the proteins below the
+                // floor, which mostly deep cells have, the median would fall with depth. By the earlier rule: those embedded.
                 bool allOnMeasured = settings?.AllStepsOnMeasuredValues == true;
-                IEnumerable<Dictionary<string, double>> scaleRows = allOnMeasured ? data.ProteinQuantMatrix.Values : proteinRows;
+                var scaleRows = proteinRows;
+                if (allOnMeasured && _hvpProteinIds is { Count: > 0 })
+                {
+                    var measured = data.ProteinQuantMatrix.Where(row => row.Value.Count > 0).Select(row => row.Key);
+                    scaleRows = (aboveFloor == null ? measured : aboveFloor(measured).Kept).Select(pr => data.ProteinQuantMatrix[pr]).ToArray();
+                }
+                _normalizedOver = settings == null || settings.Normalization == Models.CellNormalization.None ? 0 : scaleRows.Length;
 
                 // Optional per-cell scaling BEFORE the log: equalises how much material each cell contributed, so
                 // that input amount / cell size / depth does not masquerade as biology in the embedding.

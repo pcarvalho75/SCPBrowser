@@ -82,15 +82,18 @@ namespace SCPBrowser
                 var notes = new GeneMatrixNotes();
                 _parsedData = XlsxGeneMatrixParser.Parse(_selectedFilePath, notes);
                 PopulateGrid(_parsedData);
-                UpdateSummary();
-                ImportButton.IsEnabled = _rawFiles.Count > 0;
+                SummaryText.Text = GeneMatrixImport.Summary(_parsedData, notes, _rawFiles.Select(r => r.BiologicalCondition)
+                    .Where(c => !string.IsNullOrEmpty(c)).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+                DetectedColumn.Header = $"Detected {_parsedData.MatrixRowsName}";
+                bool anyDetected = _rawFiles.Any(r => r.ProteinCount > 0);
+                ImportButton.IsEnabled = anyDetected;
 
                 if (notes.Unread.Count > 0)
                     MessageBox.Show(GeneMatrixImport.UnreadCellsMessage(notes.Unread), "Cells Not Read", MessageBoxButton.OK, MessageBoxImage.Warning);
                 if (notes.RepeatedGenes.Count > 0)
                     MessageBox.Show(MergedGenesMessage(notes.RepeatedGenes), "Import", MessageBoxButton.OK, MessageBoxImage.Warning);
 
-                if (_rawFiles.Count == 0)
+                if (!anyDetected)
                     MessageBox.Show(
                         "No samples with detected genes were found. Make sure this is a DIA-NN gene matrix " +
                         "(gene symbols as rows, samples as columns, intensities in the cells).",
@@ -130,16 +133,6 @@ namespace SCPBrowser
                     TotalIonCurrent = data.TotalIonCurrentPerFile.TryGetValue(run, out var tic) ? tic : 0
                 });
             }
-        }
-
-        private void UpdateSummary()
-        {
-            int conds = _rawFiles.Select(r => r.BiologicalCondition)
-                                 .Where(c => !string.IsNullOrEmpty(c))
-                                 .Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            long detected = _rawFiles.Sum(r => (long)r.ProteinCount);
-            SummaryText.Text = $"{_rawFiles.Count} samples · {_parsedData.TotalProteinGroups:N0} genes · " +
-                               $"{conds} condition(s) auto-detected from file paths · {detected:N0} detected values.";
         }
 
         private async void Import_Click(object sender, RoutedEventArgs e) =>

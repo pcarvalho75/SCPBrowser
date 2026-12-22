@@ -52,6 +52,47 @@ namespace SCPBrowser.Services
             + "quantities agree. Import the file again to read them.";
 
         /// <summary>
+        /// For the user: what an earlier import reads in another way than a new one, so the project keeps its numbers (the
+        /// sheet, the samples without a value, the genes of protein groups); null when nothing of that touches the file.
+        /// </summary>
+        public static string? KeptMessage(string file, GeneMatrixNotes notes, GeneMatrixReading reading)
+        {
+            var kept = new List<string>();
+            if (!reading.FirstVisibleTab && notes.Sheet != notes.FirstTab)
+                kept.Add($"It read the sheet \"{notes.Sheet}\", which is not the first one the workbook shows (\"{notes.FirstTab}\").");
+            if (!reading.KeepsEmptySamples && notes.EmptySamples.Count > 0)
+                kept.Add($"It left out {notes.EmptySamples.Count} samples with nothing detected ({Names(notes.EmptySamples)}), which a new import keeps as runs.");
+            if (!reading.KnowsProteinGroups && notes.ProteinGroups)
+                kept.Add("It took the name of each protein group for a gene, so cell types and pathways find none of their genes.");
+            return kept.Count == 0 ? null
+                : $"The project keeps the import of {file} as it was made:\n\n{string.Join("\n", kept)}\n\n"
+                  + "To read the file as a new import does, delete the import and import the file again.";
+        }
+
+        private static string Names(IReadOnlyList<string> names) => string.Join(", ", names.Take(3)) + (names.Count > 3 ? ", ..." : "");
+
+        /// <summary>
+        /// What was read, for the line under the file: the sheet (and that it is the first of several), the samples, the rows,
+        /// the conditions found in the paths, the detected values, and what was left out or is empty.
+        /// </summary>
+        public static string Summary(ProteomicsData data, GeneMatrixNotes notes, int conditions)
+        {
+            long detected = data.ProteinCountPerFile.Values.Sum(count => (long)count);
+            var parts = new List<string>();
+            if (notes.Sheet.Length > 0)
+                parts.Add($"Sheet \"{notes.Sheet}\"" + (notes.Tabs > 1 ? $" (the first of {notes.Tabs} sheets)" : ""));
+            parts.Add($"{data.RawFileNames.Count} samples");
+            parts.Add($"{data.TotalProteinGroups:N0} {data.MatrixRowsName}");
+            parts.Add($"{conditions} condition(s) auto-detected from file paths");
+            parts.Add($"{detected:N0} detected values");
+            if (notes.EmptySamples.Count > 0)
+                parts.Add($"{notes.EmptySamples.Count} with nothing detected ({Names(notes.EmptySamples)})");
+            if (notes.TextColumns.Count > 0)
+                parts.Add($"{notes.TextColumns.Count} column(s) of text not read as samples ({Names(notes.TextColumns)})");
+            return string.Join(" · ", parts) + ".";
+        }
+
+        /// <summary>
         /// Copies <paramref name="sourcePath"/> into the project's imports folder under a name that no file there has and
         /// no import of the project names, then writes the import in one transaction: a new plate named after the file
         /// when <paramref name="plateId"/> is null, the import record, <paramref name="runs"/> and their quantities from

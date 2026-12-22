@@ -213,6 +213,15 @@ namespace SCPBrowser.Services
         public bool IsGeneMatrix { get; set; }
 
         /// <summary>
+        /// For an Excel matrix: whether its rows are protein groups (DIA-NN's pg_matrix) with their genes in
+        /// <see cref="ProteinToGeneMap"/>, and not genes. False for every other source.
+        /// </summary>
+        public bool RowsAreProteinGroups { get; set; }
+
+        /// <summary>What the rows of an Excel matrix are, for a label: "protein groups" or "genes".</summary>
+        public string MatrixRowsName => RowsAreProteinGroups ? "protein groups" : "genes";
+
+        /// <summary>
         /// The confidence filter the report reader applied to identifications, in words, for texts that state which
         /// identifications a count includes (for example "1% FDR: precursor and protein-group q-values at or below
         /// 0.01"). Empty when no reader recorded one, which is always the case for a gene matrix.

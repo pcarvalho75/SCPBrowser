@@ -523,6 +523,7 @@ namespace SCPBrowser.Services
             var cleaned = buildCopy ? new ProteomicsData
             {
                 IsGeneMatrix = data.IsGeneMatrix,
+                RowsAreProteinGroups = data.RowsAreProteinGroups,
                 ContaminantIds = new HashSet<string>(data.ContaminantIds, StringComparer.OrdinalIgnoreCase),
                 RawFileNames = keptRuns,
                 IdentificationFilter = data.IdentificationFilter,

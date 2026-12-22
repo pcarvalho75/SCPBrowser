@@ -710,7 +710,7 @@ namespace SCPBrowser
             string subtitle = lost
                 ? "Identified only in this condition's runs (data as loaded, after the FDR filter), so deleting the condition removes them from the project."
                 : "Identified in at least one run outside this condition (data as loaded, after the FDR filter), so they stay in the project if it is deleted. Runs in condition 0 means the condition never identified it.";
-            var dialog = new ProteinListDialog(title, subtitle, rows, idHeader: data.IsGeneMatrix ? "Gene" : "Protein")
+            var dialog = new ProteinListDialog(title, subtitle, rows, idHeader: data.IsGeneMatrix && !data.RowsAreProteinGroups ? "Gene" : "Protein")
             {
                 Owner = Window.GetWindow(this)
             };

@@ -347,7 +347,10 @@ shows how many groups are removed, and the run count shows how many runs the fil
 minimum. Use <b>Save PNG</b> on a histogram to export it at 300 DPI.</p>
 
 <h3>Excel gene matrix</h3>
-<p><span class="path">Import ▸ Excel Gene Matrix…</span> for a gene- or protein-group matrix. Cell type is
+<p><span class="path">Import ▸ Excel Gene Matrix…</span> for a gene- or protein-group matrix. The first visible sheet of
+the workbook is read, and the dialog names it. A matrix whose first column is <code>Protein.Group</code> keeps its
+protein groups and takes their genes from its <code>Genes</code> column. A sample with nothing detected stays a run, so
+an empty blank counts among the blanks; a column of text is not a sample, and the dialog names it. Cell type is
 auto-detected from each sample's folder path. Gene-matrix projects have no peptide dimension: each run's
 peptide count is filled with its protein count. The Selected Points grid hides its Peptides column; the other
 Peptides columns show that copied count. A number stored as text may have a decimal point or a decimal comma. Text

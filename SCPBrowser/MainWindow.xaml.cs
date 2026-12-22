@@ -3146,6 +3146,7 @@ namespace SCPBrowser
                 ContaminantIds = new HashSet<string>(loaded.ContaminantIds, StringComparer.OrdinalIgnoreCase),
                 ProteinQuantMatrix = rows,
                 IsGeneMatrix = filtered.IsGeneMatrix,
+                RowsAreProteinGroups = filtered.RowsAreProteinGroups,
                 TotalRawFiles = filtered.RawFileNames.Count,
                 TotalProteinGroups = rows.Count,
                 // What the numbers are stays with the runs the matrix shows, so its status can say so.

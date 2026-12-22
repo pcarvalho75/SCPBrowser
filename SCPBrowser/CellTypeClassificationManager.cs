@@ -488,6 +488,7 @@ namespace SCPBrowser
                 BiologicalConditionPerFile = data.BiologicalConditionPerFile,
                 ProteinToGeneMap = data.ProteinToGeneMap,
                 IsGeneMatrix = data.IsGeneMatrix,
+                RowsAreProteinGroups = data.RowsAreProteinGroups,
                 ContaminantIds = data.ContaminantIds,
                 IdentificationFilter = data.IdentificationFilter,
                 ProteinQuantityLabel = data.ProteinQuantityLabel,

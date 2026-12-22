@@ -614,6 +614,7 @@ namespace SCPBrowser.Services
                 ProteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>(source.ProteinQuantMatrix.Count),
                 ContaminantIds = new HashSet<string>(contaminants, StringComparer.OrdinalIgnoreCase),
                 IsGeneMatrix = source.IsGeneMatrix, // preserve the gene-matrix flag through filtering (drives the axis relabel)
+                RowsAreProteinGroups = source.RowsAreProteinGroups,
                 // The per-run identification lists (shared arrays, not copies), so the filtered data can still report
                 // distinct counts over its own runs, also after a second filter stage.
                 ProteinsPerFile = Kept(source.ProteinsPerFile),

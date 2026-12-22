@@ -323,10 +323,10 @@ namespace SCPBrowser
         /// Builds ProteomicsData from one or more Excel gene-matrix files (unioning genes/runs if several). Each file is read
         /// the way its import recorded, <paramref name="readings"/>, so that its stored quantities agree; what an earlier
         /// way of reading leaves out or keeps is told to the user through <paramref name="keptGenes"/> (its repeated genes)
-        /// and <paramref name="keptUnread"/> (a message per file).
+        /// and <paramref name="keptUnread"/> and <paramref name="keptOther"/> (a message per file).
         /// </summary>
         private static ProteomicsData LoadXlsxMatrices(List<string> paths, IReadOnlyDictionary<string, GeneMatrixReading> readings,
-            ICollection<string> keptGenes, ICollection<string> keptUnread)
+            ICollection<string> keptGenes, ICollection<string> keptUnread, ICollection<string> keptOther)
         {
             ProteomicsData Read(string p)
             {
@@ -339,6 +339,8 @@ namespace SCPBrowser
                         keptGenes.Add(gene);
                 if (!reading.TextNumbersWithEitherSeparator && notes.Unread.Count > 0)
                     keptUnread.Add(GeneMatrixImport.KeptUnreadMessage(file, notes.Unread));
+                if (GeneMatrixImport.KeptMessage(file, notes, reading) is { } kept)
+                    keptOther.Add(kept);
                 return d;
             }
 
@@ -349,6 +351,7 @@ namespace SCPBrowser
             foreach (var p in paths)
             {
                 var d = Read(p);
+                merged.RowsAreProteinGroups |= d.RowsAreProteinGroups;
                 foreach (var run in d.RawFileNames)
                     if (!merged.RawFileNames.Contains(run)) merged.RawFileNames.Add(run);
                 foreach (var kv in d.ProteinCountPerFile) merged.ProteinCountPerFile[kv.Key] = kv.Value;
@@ -426,7 +429,10 @@ namespace SCPBrowser
                                 readings[file] = GeneMatrixReading.FromRecord(recorded);
                         var keptGenes = new List<string>();
                         var keptUnread = new List<string>();
-                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths, readings, keptGenes, keptUnread));
+                        var keptOther = new List<string>();
+                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths, readings, keptGenes, keptUnread, keptOther));
+                        if (keptOther.Count > 0)
+                            MessageBox.Show(string.Join("\n\n", keptOther), "Excel Matrix Imported Earlier", MessageBoxButton.OK, MessageBoxImage.Information);
                         if (keptUnread.Count > 0)
                             MessageBox.Show(string.Join("\n\n", keptUnread), "Cells Not Read", MessageBoxButton.OK, MessageBoxImage.Warning);
                         if (keptGenes.Count > 0)
@@ -577,7 +583,7 @@ namespace SCPBrowser
                 TotalPeptidesText.Text = _currentData.TotalPeptides.ToString();
                 // A gene matrix has no peptide dimension — the "Peptides" card shows the detected-gene count, so
                 // relabel it honestly (see XlsxGeneMatrixParser: PeptideCountPerFile is substituted with gene counts).
-                PeptidesCaptionText.Text = _currentData.IsGeneMatrix ? "Genes" : "Peptides";
+                PeptidesCaptionText.Text = !_currentData.IsGeneMatrix ? "Peptides" : _currentData.RowsAreProteinGroups ? "Protein groups" : "Genes";
 
                 UpdateChart(_currentData);
 

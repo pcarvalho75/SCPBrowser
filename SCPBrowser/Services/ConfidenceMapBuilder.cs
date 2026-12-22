@@ -19,9 +19,6 @@ namespace SCPBrowser.Services
     /// </summary>
     public static class ConfidenceMapBuilder
     {
-        /// <summary>The number of cells up to which the held-out pass leaves out one cell at a time.</summary>
-        private const int HeldOutLeaveOneOutCells = 150;
-
         public sealed class CellRow
         {
             public string Run { get; set; }
@@ -74,9 +71,9 @@ namespace SCPBrowser.Services
                 string why = HeldOutError == null ? "" : $" The reason given: {HeldOutError.TrimEnd('.')}.";
                 if (evaluated == 0)
                     return $"Held-out validation could not be computed for this dataset, so no correct/wrong marks are shown: the colours reflect on-reference confidence only.{why}";
-                string note = $"The held-out calls ({(Rows.Count <= HeldOutLeaveOneOutCells ? "leave-one-out" : "5 folds")}) use the project's key markers, exclusions and priors, which Evaluate Classifier leaves out.";
+                string note = $"The held-out calls are those of Evaluate Classifier ({(Rows.Count <= ClassifierEvaluationService.LeaveOneOutCells ? "leave-one-out" : "its first pass of 5 folds")}), here with the project's key markers, exclusions and priors.";
                 return missing == 0 ? note
-                    : note + $" {missing} of {Rows.Count} cells have no held-out call (no call was made) and carry no mark; that does not mean they are correct.";
+                    : note + $" {missing} of {Rows.Count} cells have no held-out call (the only cell of its condition, or no call was made) and carry no mark; that does not mean they are correct.";
             }
         }
 
@@ -87,13 +84,7 @@ namespace SCPBrowser.Services
             Dictionary<string, double> priorWeights = null,
             IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null)
         {
-            var labelMap = new Dictionary<string, string>(RunIdentity.Comparer);
-            foreach (var kv in data.BiologicalConditionPerFile)
-            {
-                if (string.IsNullOrWhiteSpace(kv.Value)) continue;
-                if (includeConditions != null && includeConditions.Count > 0 && !includeConditions.Contains(kv.Value)) continue;
-                labelMap[kv.Key] = kv.Value.Trim();
-            }
+            var labelMap = ClassifierEvaluationService.BuildLabelMap(data, includeConditions);
             if (labelMap.Count == 0) throw new InvalidOperationException("No labelled cells to display.");
 
             var parsed = new ReferenceDataService().BuildProteomicReference(data, labelMap);
@@ -140,12 +131,27 @@ namespace SCPBrowser.Services
 
             // Held-out (cross-validated) correctness: Mode B classifies every cell correctly by construction (each
             // cell helped build its own reference), so the correct/wrong marks would be meaningless. A stratified
-            // 5-fold pass classifies each cell against a reference built WITHOUT its fold: the honest error signal.
+            // or leave-one-out pass classifies each cell against a reference built WITHOUT it: the honest error signal.
             string heldOutError = null;
             try
             {
                 var rowByRun = rows.ToDictionary(r => r.Run, r => r, RunIdentity.Comparer);
-                ComputeHeldOut(data, labelMap, method, keyMarkers, excludedCellTypes, priorWeights, markerOptions, rowByRun);
+                foreach (var call in ClassifierEvaluationService.HeldOutCalls(data, new ClassifierEvaluationService.Options
+                {
+                    IncludeConditions = includeConditions,
+                    UseProfileMethod = profile,
+                    UseQuantitativeScorer = clf.MethodName == ClassifierMethods.QScore,
+                    KeyMarkers = keyMarkers,
+                    ExcludedCellTypes = excludedCellTypes,
+                    PriorWeights = priorWeights,
+                    MarkerOptions = markerOptions,
+                }))
+                {
+                    if (call.Unclassified || !call.TrueClassInReference || !rowByRun.TryGetValue(call.RunName, out var row)) continue;
+                    row.HeldOutPredicted = call.PredictedLabel;
+                    row.HeldOutCorrect = call.Correct;
+                    row.HeldOutEvaluated = true;
+                }
             }
             catch (Exception ex) { heldOutError = ex.GetBaseException().Message; }   // the figure is still worth showing; it says why
 
@@ -173,65 +179,6 @@ namespace SCPBrowser.Services
                     ? "QScore classifier (margin specificity + rank enrichment + detection likelihood)"
                     : "Standard four-metric scorer"
             };
-        }
-
-        /// <summary>
-        /// Held-out classification filling HeldOutCorrect/HeldOutPredicted per cell. Uses leave-one-out for modest
-        /// cell counts (deterministic, matches the cross-validated benchmark) and stratified 5-fold above a size
-        /// cutoff so the compute stays bounded on large datasets.
-        /// </summary>
-        private static void ComputeHeldOut(ProteomicsData data, Dictionary<string, string> labelMap, string method,
-            Dictionary<string, HashSet<string>> keyMarkers, HashSet<string> excluded, Dictionary<string, double> priors,
-            IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions,
-            Dictionary<string, CellRow> rowByRun)
-        {
-            // Build the fold assignment: LOOCV (each cell its own fold) when small; stratified 5-fold otherwise.
-            const int kFolds = 5;
-            var byClass = labelMap.GroupBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
-                                  .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList(), StringComparer.OrdinalIgnoreCase);
-
-            var foldOf = new Dictionary<string, int>(RunIdentity.Comparer);
-            int folds;
-            if (labelMap.Count <= HeldOutLeaveOneOutCells)
-            {
-                folds = labelMap.Count;
-                int idx = 0;
-                foreach (var run in labelMap.Keys.OrderBy(r => r, StringComparer.Ordinal)) foldOf[run] = idx++;
-            }
-            else
-            {
-                folds = kFolds;
-                var rng = new Random(1);   // app code (not a workflow script): a fixed seed is deterministic
-                foreach (var c in byClass.OrderBy(c => c.Key, StringComparer.Ordinal))
-                {
-                    var shuffled = c.Value.OrderBy(_ => rng.Next()).ToList();
-                    for (int i = 0; i < shuffled.Count; i++) foldOf[shuffled[i]] = i % kFolds;
-                }
-            }
-
-            for (int f = 0; f < folds; f++)
-            {
-                var testRuns = new HashSet<string>(foldOf.Where(kv => kv.Value == f).Select(kv => kv.Key), RunIdentity.Comparer);
-                if (testRuns.Count == 0) continue;
-                var trainMap = labelMap.Where(kv => !testRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
-
-                var parsed = new ReferenceDataService().BuildProteomicReference(data, trainMap);
-                if (parsed?.CellTypeProfiles == null || parsed.CellTypeProfiles.Count < 2) continue;
-                var db = TranscriptomicDatabase.FromParsed(parsed);
-                IClassifier clf = ClassifierMethods.WithMarkerOptions(ClassifierMethods.Create(method, db), markerOptions);
-
-                foreach (var run in testRuns)
-                {
-                    if (!rowByRun.TryGetValue(run, out var row)) continue;
-                    var ab = CellTypeClassificationManager.ExtractProteinAbundances(data, run);
-                    if (ab.Count == 0) continue;
-                    var pred = clf.PredictCellType(ab, keyMarkers, excluded, priors);
-                    if (pred?.TopCellType == null) continue;
-                    row.HeldOutPredicted = pred.TopCellType;
-                    row.HeldOutCorrect = string.Equals(pred.TopCellType, row.TrueLabel, StringComparison.OrdinalIgnoreCase);
-                    row.HeldOutEvaluated = true;
-                }
-            }
         }
 
         // ---- Rendering (self-contained HTML with inline SVG; the heatmap is also extractable as a standalone SVG) --

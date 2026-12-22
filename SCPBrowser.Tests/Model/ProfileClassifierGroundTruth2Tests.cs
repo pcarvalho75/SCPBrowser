@@ -153,10 +153,11 @@ public class ProfileClassifierGroundTruth2Tests(ITestOutputHelper output)
         Assert.Equal(cell.DetectedGenes, result.DetectedGenes);
     }
 
-    /// <summary>The benchmark cells and their classes, in the order of the data, as the harness reads them.</summary>
+    /// <summary>The benchmark cells and their classes, by run name, as the harness reads them.</summary>
     private static List<KeyValuePair<string, string>> Labels(ProteomicsData data) =>
         data.BiologicalConditionPerFile
             .Where(kv => GroundTruth2.Classes.Contains(kv.Value?.Trim(), StringComparer.OrdinalIgnoreCase))
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => new KeyValuePair<string, string>(kv.Key, kv.Value.Trim()))
             .ToList();
 

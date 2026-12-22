@@ -251,7 +251,8 @@ and how stable each call is to the proteins measured.</div>
 
         private static string PerClassFigure(ClassifierEvaluationService.Report r)
         {
-            var cls = r.PerClass;
+            // A condition with no judged cell (its only cell is held out of its own reference) has no bars.
+            var cls = r.PerClass?.Where(c => c.Support > 0).ToList();
             if (cls == null || cls.Count == 0) return "";
 
             const int rowH = 26, groupGap = 16, padL = 108, padT = 8, barMax = 620;
@@ -411,7 +412,7 @@ and how stable each call is to the proteins measured.</div>
 
             var sb = new StringBuilder();
             sb.Append(@"<div class=""fig""><h2>Learning curve <span class=""why"">how much labelled reference data does it need?</span></h2>");
-            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">Accuracy as a function of how many reference cells per class the model is built from, i.e. how much labelled data the classifier actually needs.</p>");
+            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">Accuracy as a function of how many reference cells per class the model is built from, i.e. how much labelled data the classifier actually needs. {r.LearningCurveRepeats} random draws of each size.</p>");
             sb.Append($@"<div class=""scroll""><svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
 
             for (int t = 0; t <= 4; t++)
@@ -450,7 +451,7 @@ and how stable each call is to the proteins measured.</div>
 
             var sb = new StringBuilder();
             sb.Append(@"<div class=""fig""><h2>Uncertainty <span class=""why"">how stable is each call to the proteins measured?</span></h2>");
-            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">Each cell was re-classified many times using random halves of its measured proteins. The bar shows how many cells fell in each agreement band: a cell at 100% received the same call from every subset. Mean agreement {Pct(vals.Average(), 1)}; {vals.Count(v => v >= 0.999)} of {vals.Count} cells fully stable.</p>");
+            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">Each cell was re-classified {r.SubsetRepeats} times using random subsets of {Pct(r.SubsetFraction, 0)} of its measured proteins. The bar shows how many cells fell in each agreement band: a cell at 100% received the same call from every subset. Mean agreement {Pct(vals.Average(), 1)}; {vals.Count(v => v >= 0.999)} of {vals.Count} cells fully stable.</p>");
             sb.Append($@"<div class=""scroll""><svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
 
             int bw = plotW / bins;
@@ -474,7 +475,8 @@ and how stable each call is to the proteins measured.</div>
         private static string MethodsNote(ClassifierEvaluationService.Report r)
         {
             var sb = new StringBuilder(@"<div class=""note""><strong>Method.</strong> ");
-            sb.Append($"Stratified {r.RepeatAccuracies.Count}x repeated cross-validation over {r.TotalCells} cells in {r.Labels.Count} classes. ");
+            sb.Append(r.DescribeSplit() is string split ? $"Cross-validation with {split}, over " : $"{TextEscape.Markup(r.StressDescription ?? "Held-out scoring")}, over ");
+            sb.Append($"{r.TotalCells} cells in {r.Labels.Count} classes. ");
             sb.Append("Each fold rebuilds the reference profiles from its <em>training</em> cells only, so no cell is ever scored against a reference it helped define. ");
             sb.Append("Training labels are the ground-truth conditions, so the label spaces coincide by construction. ");
             sb.Append("Confidence intervals are Wilson score intervals on independent cells from a single pass, not on the repeats, which re-score the same cells and would understate uncertainty. ");
@@ -484,6 +486,8 @@ and how stable each call is to the proteins measured.</div>
             sb.Append(r.ChannelWeights.Length > 0 ? $", its four channels at {TextEscape.Markup(r.ChannelWeights)} weight, as the program uses for your cells." : ".");
             if (r.DescribeLearnedWeights() is string learned)
                 sb.Append($"<br><strong>With learned channel weights.</strong> {TextEscape.Markup(learned)}");
+            if (r.DescribeCellsWithoutTheirClass() is string alone)
+                sb.Append($"<br><strong>Left out.</strong> {TextEscape.Markup(alone)}");
             foreach (var wn in r.Warnings) sb.Append($"<br><strong>Warning.</strong> {TextEscape.Markup(wn)}");
             sb.Append("</div>");
             return sb.ToString();

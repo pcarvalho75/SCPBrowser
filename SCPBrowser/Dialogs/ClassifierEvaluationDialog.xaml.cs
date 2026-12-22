@@ -125,8 +125,10 @@ namespace SCPBrowser
             if (smallest < folds)
             {
                 var proceed = MessageBox.Show(
-                    $"The smallest selected condition has only {smallest} cells but {folds} folds were requested, " +
-                    $"so some folds will contain no cell of that class.\n\nContinue anyway?",
+                    $"The smallest selected condition has only {smallest} cell{(smallest == 1 ? "" : "s")} but {folds} folds were requested, " +
+                    "so some folds will contain no cell of that class." +
+                    (smallest == 1 ? " A condition of one cell cannot be judged: the report names it and leaves it out of the accuracies." : "") +
+                    "\n\nContinue anyway?",
                     "Evaluate Classifier", MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (proceed != MessageBoxResult.Yes) return;
             }

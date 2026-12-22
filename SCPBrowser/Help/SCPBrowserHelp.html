@@ -693,7 +693,9 @@ cell is ever scored against a reference it contributed to.</p>
   For QScore a line of its own shows what channel weights learned from your labels would give; the program does not use
   them, because the cells you classify have no labels.</li>
   <li><b>Cross-validation and leave-one-out:</b> repeated stratified k-fold, and leave-one-out with a Wilson 95%
-  interval.</li>
+  interval. Every report names the folds, the repeats and the seed; the same cells give the same report in whatever order
+  they were imported. A condition with a single cell cannot be judged, because holding that cell out leaves no reference
+  for it: the report names it and leaves it out of the accuracies.</li>
   <li><b>Leave one plate out:</b> when each evaluated cell has a plate and each condition spans at least two plates,
   each plate is left out of the reference in turn. Its cells are scored against the other plates.
   This result tests transfer to an unseen plate. It can differ from leave-one-out because of plate effects

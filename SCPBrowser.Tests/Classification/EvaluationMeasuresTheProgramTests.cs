@@ -11,7 +11,8 @@ namespace SCPBrowser.Tests.Classification;
 /// <summary>
 /// Evaluate Classifier measures what the program does with the user's cells: every held-out call and its confidence are
 /// those of the app's own classifier, in every method; channel weights learned from labels are a line of their own. The
-/// report does not depend on the machine's number format, and it describes each scorer as it is.
+/// report does not depend on the order of the runs or on the machine's number format, names its settings, and does not count
+/// a cell whose condition nothing is left of.
 /// </summary>
 public sealed class EvaluationMeasuresTheProgramTests(ITestOutputHelper output)
 {
@@ -158,6 +159,93 @@ public sealed class EvaluationMeasuresTheProgramTests(ITestOutputHelper output)
         Assert.DoesNotMatch(@"\d,\d+%", english);
     }
 
+    [Theory]
+    [InlineData("Quantitative")]
+    [InlineData("Standard")]
+    public void TheSameRunsInAnotherOrderGiveTheSameReport(string method)
+    {
+        var data = Hard();
+        var reversed = Hard();
+        reversed.RawFileNames = data.RawFileNames.AsEnumerable().Reverse().ToList();
+        reversed.BiologicalConditionPerFile = data.BiologicalConditionPerFile.Reverse().ToDictionary(kv => kv.Key, kv => kv.Value);
+
+        Assert.Equal(AllText(Run(data, DialogLike(method))), AllText(Run(reversed, DialogLike(method))));
+    }
+
+    [Fact]
+    public void EveryExportNamesFoldsRepeatsSeedAndWeights()
+    {
+        var options = DialogLike("Quantitative", folds: 4, repeats: 3);
+        options.Seed = 17;
+        var report = Run(Hard(), options);
+
+        string text = FormatSummary(report), html = EvaluationReportBuilder.Build(report);
+        Assert.Contains("Cross-validation: 4 folds x 3 repeats, stratified by condition, seed 17", text);
+        Assert.Contains("4 folds x 3 repeats, stratified by condition, seed 17", html);
+        Assert.Contains("equal weight", html);
+        var rows = Csv(report).TrimEnd().Split(Environment.NewLine).Select(l => l.Split(',')).ToList();
+        Assert.Equal(["true_class_in_reference", "folds", "repeats", "seed", "channel_weights"], rows[0][^5..]);
+        Assert.All(rows.Skip(1), r => Assert.Equal(["1", "4", "3", "17", "equal"], r[^5..]));
+
+        // Profile has one channel, so it has no weights to name.
+        var profile = Run(Hard(), DialogLike("Profile"));
+        Assert.DoesNotContain("Channel weights", FormatSummary(profile));
+        Assert.EndsWith(",1,5,2,42,", Csv(profile).TrimEnd());
+    }
+
+    /// <summary>Two classes of eight cells and a third class of one.</summary>
+    private static ProteomicsData WithASingleton()
+    {
+        var data = Hard();
+        foreach (string run in data.RawFileNames.Where(r => data.BiologicalConditionPerFile[r] == "C2").Skip(1).ToList())
+            data.BiologicalConditionPerFile.Remove(run);
+        return data;
+    }
+
+    [Theory]
+    [InlineData("Profile")]
+    [InlineData("Quantitative")]
+    [InlineData("Standard")]
+    public void TheOnlyCellOfItsConditionIsLeftOutOfTheAccuraciesAndNamed(string method)
+    {
+        var report = Run(WithASingleton(), DialogLike(method));
+
+        Assert.Equal((17, 16), (report.TotalCells, report.EvaluatedCells));
+        Assert.Equal((32, 16, 16), (report.PredictionsTotal, report.SinglePassTotal, report.LoocvTotal));
+        Assert.Equal(["C2_cell00"], report.CellsWithoutTheirClass);
+        Assert.All(report.PerCell.Concat(report.LoocvPerCell), p => Assert.Equal(p.TrueLabel != "C2", p.TrueClassInReference));
+        Assert.DoesNotContain("C2_cell00", report.SubsetAccuracy.Keys);
+        // The mean of the recalls is over the conditions that were judged.
+        Assert.Equal(report.PerClass.Where(c => c.Support > 0).Average(c => c.Recall), report.BalancedAccuracy, 12);
+        Assert.Equal(0, report.PerClass.Single(c => c.Label == "C2").Support);
+
+        const string Line = "1 cell is the only one of its condition (C2): with that cell held out the reference has no such condition, so no call could be right. It is in none of the accuracies.";
+        string text = FormatSummary(report);
+        Assert.Contains(Line, text);
+        Assert.DoesNotContain("produced no prediction", text);
+        Assert.Contains(Line, EvaluationReportBuilder.Build(report));
+        var rows = Csv(report).TrimEnd().Split(Environment.NewLine).Select(l => l.Split(',')).ToList();
+        Assert.All(rows.Skip(1), r => Assert.Equal(r[1] == "C2" ? "0" : "1", r[^5]));
+    }
+
+    /// <summary>With two conditions, one of them a single cell, holding that cell out leaves nothing to tell apart.</summary>
+    [Theory]
+    [InlineData("Profile")]
+    [InlineData("Quantitative")]
+    [InlineData("Standard")]
+    public void AFoldLeftWithOneConditionIsSkippedInEveryMethod(string method)
+    {
+        var data = TestProjects.ClassData(classes: 2, cellsPerClass: 6, genes: 60, seed: 9);
+        foreach (string run in data.RawFileNames.Where(r => data.BiologicalConditionPerFile[r] == "C1").Skip(1).ToList())
+            data.BiologicalConditionPerFile.Remove(run);
+
+        var report = Run(data, DialogLike(method, folds: 3, repeats: 1));
+
+        Assert.Contains(report.Warnings, w => w.Contains("fewer than two conditions in its reference and was skipped"));
+        Assert.All(report.PerCell, p => Assert.Equal("C0", p.TrueLabel));
+        Assert.Equal(6, report.LoocvTotal);
+    }
+
     [Fact]
     public void TheHtmlDescribesEachScorersFusionAsItIs()
     {
@@ -194,5 +282,26 @@ public sealed class EvaluationMeasuresTheProgramTests(ITestOutputHelper output)
         string html = EvaluationReportBuilder.Build(report);
 
         Assert.Contains("Specificity is uniform in 99 of 100 cells; Coverage is uniform in 100 of 100 cells", Regex.Replace(html, @"\s+", " "));
+    }
+
+    [Fact]
+    public void TheHeldOutCallsOfTheMapAreTheBenchmarksWithTheUsersSettings()
+    {
+        var data = Hard();
+        var plain = HeldOutCalls(data, DialogLike("Quantitative"));
+        var benchmark = Run(data, DialogLike("Quantitative")).LoocvPerCell;
+        Assert.Equal(benchmark.Select(p => (p.RunName, p.PredictedLabel, p.Confidence)), plain.Select(p => (p.RunName, p.PredictedLabel, p.Confidence)));
+
+        var options = DialogLike("Quantitative");
+        options.ExcludedCellTypes = ["C0"];
+        Assert.DoesNotContain(HeldOutCalls(data, options), p => p.PredictedLabel == "C0");
+
+        // Above the leave-one-out limit it is the first cross-validation pass of the benchmark.
+        var many = Hard(cells: 51, seed: 12);
+        options = DialogLike("Profile", repeats: 1);
+        options.RunLoocv = options.RunSubsetStability = false;
+        options.LearningCurveSizes = [];
+        Assert.Equal(Run(many, options).PerCell.Select(p => (p.RunName, p.Fold, p.PredictedLabel)),
+            HeldOutCalls(many, options).Select(p => (p.RunName, p.Fold, p.PredictedLabel)));
     }
 }

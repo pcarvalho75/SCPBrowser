@@ -1,4 +1,5 @@
 using SCPBrowser.Services;
+using SCPBrowser.Tests.Classification;
 using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Model;
@@ -83,6 +84,47 @@ public class ConfidenceMapProfileTests
         Assert.Equal(1.0, result.ScoreHigh);
         Assert.Equal(1.0, result.MarginHigh);
         Assert.Contains("25%", ConfidenceMapBuilder.BuildHtml(result, "test"));
+    }
+
+    /// <summary>The marks are the benchmark's own held-out calls, and the note says how they were made.</summary>
+    [Theory]
+    [InlineData("Profile")]
+    [InlineData("Quantitative")]
+    [InlineData("Standard")]
+    public void TheHeldOutMarksAreTheBenchmarksCalls(string method)
+    {
+        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 8, genes: 60, seed: 7);
+        var benchmark = ClassifierEvaluationService.Run(data, new ClassifierEvaluationService.Options
+        {
+            Repeats = 1, LearningCurveSizes = [], RunSubsetStability = false,
+            UseProfileMethod = method == "Profile", UseQuantitativeScorer = method == "Quantitative",
+        });
+
+        var result = ConfidenceMapBuilder.Compute(data, method);
+
+        Assert.Null(result.HeldOutError);
+        Assert.Equal(benchmark.LoocvPerCell.ToDictionary(p => p.RunName, p => (string?)p.PredictedLabel), result.Rows.ToDictionary(r => r.Run, r => r.HeldOutPredicted));
+        string html = ConfidenceMapBuilder.BuildHtml(result);
+        Assert.Contains("The held-out calls are those of Evaluate Classifier (leave-one-out)", html);
+        Assert.DoesNotContain("calibrated cross-validated", html);
+        Assert.DoesNotContain("carry no mark", html);
+        Assert.DoesNotMatch("[–—]", html);
+    }
+
+    /// <summary>A cell the held-out pass says nothing about is counted in the note, not drawn as a correct one.</summary>
+    [Fact]
+    public void TheOnlyCellOfItsConditionCarriesNoMarkAndTheNoteCountsIt()
+    {
+        var data = Data();
+        foreach (string run in new[] { "C1", "C2", "C3" }) data.BiologicalConditionPerFile.Remove(run);
+
+        var result = ConfidenceMapBuilder.Compute(data, "Standard");
+
+        var alone = Assert.Single(result.Rows, r => !r.HeldOutEvaluated);
+        Assert.Equal("C0", alone.Run);
+        const string Note = "1 of 9 cells have no held-out call";
+        Assert.Contains(Note, ConfidenceMapBuilder.BuildHtml(result));
+        Assert.Contains(Note, Texts(ConfidenceMapBuilder.HeatmapStandaloneSvg(result)));
     }
 
     /// <summary>A held-out pass that fails leaves the figure standing, with the reason and without a word about ticks.</summary>

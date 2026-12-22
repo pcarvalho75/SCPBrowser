@@ -175,7 +175,9 @@ public sealed class DialogLoadTaskTests : IDisposable
             {
                 await Assert.ThrowsAnyAsync<Exception>(() => dialog.Loading);
                 var run = new RunLabelInfo { RunName = "r1", CellTypeLabel = "T cell " };
-                dialog.AllRuns = new ObservableCollection<RunLabelInfo> { run };
+                // Enough runs of the type for the button to be on: Build does nothing while it is off.
+                dialog.AllRuns = new ObservableCollection<RunLabelInfo>([run,
+                    .. Enumerable.Range(2, 4).Select(i => new RunLabelInfo { RunName = "r" + i, CellTypeLabel = "T cell" })]);
                 var column = new DataGridTextColumn { Header = "Cell Type" };
                 var edit = new DataGridCellEditEndingEventArgs(column, new DataGridRow { Item = run },
                     new TextBox { Text = " T cell " }, DataGridEditAction.Commit);

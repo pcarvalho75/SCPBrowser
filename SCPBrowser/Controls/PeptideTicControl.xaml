@@ -489,11 +489,11 @@
                         </Grid.ColumnDefinitions>
                         <Slider x:Name="ContaminantCutoffSlider" 
                             Minimum="0" Maximum="100" Value="100"
-                            TickFrequency="5" IsSnapToTickEnabled="False"
+                            TickFrequency="1" IsSnapToTickEnabled="True"
                             SmallChange="1" LargeChange="5"
                             ValueChanged="ContaminantCutoffSlider_ValueChanged"/>
                         <TextBlock x:Name="ContaminantCutoffValueLabel" 
-                            Grid.Column="1" Text="100%" 
+                            Grid.Column="1" Text="Off" 
                             FontSize="11" FontWeight="SemiBold"
                             VerticalAlignment="Center" Margin="5,0,0,0"
                             MinWidth="40"/>

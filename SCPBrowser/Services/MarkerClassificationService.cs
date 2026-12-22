@@ -545,7 +545,8 @@ namespace SCPBrowser.Services
                     bool enabled = !c.DisabledGenes.Contains(gene);
                     int det = geneDet.GetValueOrDefault(gene, 0);
                     int high = geneHigh.GetValueOrDefault(gene, 0);
-                    int hits = assignedHit.GetValueOrDefault((c.Name, gene), 0);
+                    // A marker switched off took no part in the scoring, so no cell is credited to it.
+                    int hits = enabled ? assignedHit.GetValueOrDefault((c.Name, gene), 0) : 0;
                     diag.Markers.Add(new MarkerStat
                     {
                         ClassName = c.Name,

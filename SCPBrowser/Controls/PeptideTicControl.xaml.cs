@@ -54,7 +54,6 @@ namespace SCPBrowser
         public event EventHandler ExportDiagnosticsRequested;
         private bool _isLassoActive = false;
         private List<HvpResult> _hvpResults;
-        private int _hvpCount = 500;
 
         /// <summary>
         /// Set when the HVP filter was requested but no protein could be scored (VST did not run), so the filter
@@ -578,7 +577,8 @@ namespace SCPBrowser
 
             // Enable guided embedding only if cell type predictions exist
             bool hasClassifications = _cellTypePredictions != null && _cellTypePredictions.Count > 0;
-            GuidedEmbeddingCheckBox.IsEnabled = hasClassifications;
+            // Guidance saved with a project whose labels are gone can still be turned off.
+            GuidedEmbeddingCheckBox.IsEnabled = hasClassifications || GuidedEmbeddingCheckBox.IsChecked == true;
             GuidedWeightSlider.IsEnabled = hasClassifications && GuidedEmbeddingCheckBox.IsChecked == true;
 
             // Show Loadings button only in PCA mode
@@ -759,9 +759,12 @@ namespace SCPBrowser
                 projectDbPath);
         }
 
-        private void ApplySettingsToUI(DimensionReductionSettings s)
+        /// <summary>
+        /// Fills the boxes of the settings card, and nothing else: what they show is in force only once Apply or Refresh
+        /// takes it (<see cref="TakeSettingsFromPopup"/>), the number of highly variable proteins included.
+        /// </summary>
+        private void FillSettingsCard(DimensionReductionSettings s)
         {
-            if (s == null) return;
             ZScaleCheckBox.IsChecked = s.ZScoreScale;
             ObservedScalingCheckBox.IsChecked = s.ScaleOnObservedValues;
             ObservedCombatCheckBox.IsChecked = s.CombatOnObservedValues;
@@ -786,22 +789,31 @@ namespace SCPBrowser
             SmoothingKTextBox.Text = s.SmoothingNeighbors.ToString();
             SmoothingStepsTextBox.Text = s.SmoothingSteps.ToString();
             HvpCountTextBox.Text = s.HvpCount.ToString();
-            _hvpCount = s.HvpCount;
             SelectComboByTag(NormalizationComboBox, ((int)s.Normalization).ToString());
             SelectComboByTag(MissingValuesComboBox, ((int)s.MissingValues).ToString());
-
-            // Show/hide PCA view mode
-            PcaViewItem.Visibility = s.ShowPcaView ? Visibility.Visible : Visibility.Collapsed;
 
             // Enable/disable HVP count controls
             bool hvpActive = s.UseHvpFilter;
             HvpCountTextBox.IsEnabled = hvpActive;
             HvpCountUp.IsEnabled = hvpActive;
             HvpCountDown.IsEnabled = hvpActive;
-
-            // Restore batch correction state
-            BatchCorrectionCheckBox.IsChecked = s.ApplyBatchCorrection;
         }
+
+        /// <summary>
+        /// Shows settings that are in force: in the boxes of the settings card, and outside it in the list of views and the
+        /// Batch Correction box, which act at once when the user changes them and must not when they are set from here.
+        /// </summary>
+        private void ApplySettingsToUI(DimensionReductionSettings s)
+        {
+            if (s == null) return;
+            FillSettingsCard(s);
+            PcaViewItem.Visibility = s.ShowPcaView ? Visibility.Visible : Visibility.Collapsed;
+            _settingBatchCorrection = true;
+            try { BatchCorrectionCheckBox.IsChecked = s.ApplyBatchCorrection; }
+            finally { _settingBatchCorrection = false; }
+        }
+
+        private bool _settingBatchCorrection;
 
         /// <summary>Selects the item whose Tag matches, leaving the selection unchanged if none does.</summary>
         private static void SelectComboByTag(System.Windows.Controls.ComboBox combo, string tag)
@@ -896,7 +908,6 @@ namespace SCPBrowser
         private void TakeSettingsFromPopup()
         {
             _dimRedSettings = ReadSettingsFromUI();
-            _hvpCount = _dimRedSettings.HvpCount;
             ApplySettingsToUI(_dimRedSettings);
             AskForClustersOnNewAxes();
         }
@@ -931,7 +942,7 @@ namespace SCPBrowser
 
         private void DimRedResetButton_Click(object sender, RoutedEventArgs e)
         {
-            ApplySettingsToUI(DimensionReductionSettings.CreateDefaults());
+            FillSettingsCard(DimensionReductionSettings.CreateDefaults());
         }
 
         private async void DimRedRefreshButton_Click(object sender, RoutedEventArgs e)
@@ -2157,6 +2168,8 @@ namespace SCPBrowser
                 if (IsStaleRefresh(generation) || !await PrepareEmbeddingAsync(options, generation))
                     return;
                 RenderPlot(options);
+                if (colorMode == "TargetRatio")
+                    DrawContaminantGradient();   // the scale is known once the points are drawn
                 RefreshHeader(options);
 
                 // K-means colours points by cluster computed on the displayed coordinates, so it must run AFTER UpdatePlot
@@ -2411,21 +2424,39 @@ namespace SCPBrowser
         /// </summary>
         private PlotExportInfo BuildExportInfo()
         {
-            var header = new List<string> { PlotGroupBoxHeader.Text };
+            // The header in the figure's own number format, as its axes: the same on every machine.
+            var header = new List<string>
+            {
+                _currentData != null && _lastHeaderOptions != null
+                    ? InExportCulture(() => BuildPlotHeader(_currentData.PeptideCountPerFile.Count, _lastHeaderOptions))
+                    : PlotGroupBoxHeader.Text,
+            };
             if (BatchCorrectionWarningText.Visibility == Visibility.Visible)
                 header.Add(BatchCorrectionWarningText.Text);
 
             string mode = CurrentColoringMode();
             var legend = new List<PlotLegendEntry>();
             string title = LegendPanelTitle.Text;
-            if (mode == "KMeans")
+            if (_moduleName != null && _lastHeaderOptions?.UseUmapView == true)
+            {
+                // The points are painted by module share, whatever Color by says: this is their legend.
+                title = ModuleScoreCaption.Text;
+                double maximum = ScatterPlot.MaximumModuleShare;
+                foreach (double step in maximum > 0 ? new[] { 1, 0.75, 0.5, 0.25, 0 } : new[] { 0.0 })
+                    legend.Add(new PlotLegendEntry(InExportCulture(() => (step * maximum).ToString("P2")), ScatterPlotControl.GetModuleScaleColor(step), true));
+                legend.Add(new PlotLegendEntry("No score", ScatterPlotControl.NoModuleScoreColour, true));
+            }
+            else if (mode == "KMeans")
             {
                 foreach (var kv in _clusterColorMap.OrderBy(kv => ParseClusterId(kv.Key)))
                     legend.Add(new PlotLegendEntry(kv.Key, kv.Value, true));
             }
             else if (mode == "TargetRatio")
             {
-                title = "Colour: contaminant ratio (Viridis scale, low to high)";
+                title = "Contaminant ratio";
+                double maximum = ScatterPlot.ContaminantScaleMaximum;
+                foreach (double step in new[] { 1, 0.75, 0.5, 0.25, 0 })
+                    legend.Add(new PlotLegendEntry(InExportCulture(() => (step * maximum).ToString("P2")), ColorMapper.GetViridisColor(step), true));
             }
             else
             {
@@ -2437,6 +2468,28 @@ namespace SCPBrowser
                 }
             }
             return new PlotExportInfo { HeaderLines = header, LegendTitle = title, Legend = legend };
+        }
+
+        /// <summary>
+        /// The number format of an exported figure: the invariant one, as its axes are written, with the percent sign next to
+        /// the number.
+        /// </summary>
+        private static readonly CultureInfo ExportCulture = MakeExportCulture();
+
+        private static CultureInfo MakeExportCulture()
+        {
+            var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.NumberFormat.PercentPositivePattern = 1;
+            culture.NumberFormat.PercentNegativePattern = 1;
+            return culture;
+        }
+
+        private static string InExportCulture(Func<string> write)
+        {
+            var screen = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = ExportCulture;
+            try { return write(); }
+            finally { CultureInfo.CurrentCulture = screen; }
         }
 
         /// <summary>
@@ -2517,6 +2570,7 @@ namespace SCPBrowser
             {
                 foreach (var w in new[] { ScatterPlot?.BatchCorrectionWarning, ScatterPlot?.CoverageFloorWarning,
                                           ScatterPlot?.PcaConvergenceWarning,
+                                          view == "UMAP" ? ScatterPlot?.GuidanceWarning : null,
                                           view == "UMAP" ? ScatterPlot?.UmapEngineWarning : null })
                     if (!string.IsNullOrEmpty(w)) parts.Add(w);
             }
@@ -2589,7 +2643,7 @@ namespace SCPBrowser
                 return _hvpResults
                     .Where(h => h.IsScored)
                     .OrderByDescending(h => h.VarianceStandardized)
-                    .Take(_hvpCount)
+                    .Take(_dimRedSettings?.HvpCount ?? DimensionReductionSettings.CreateDefaults().HvpCount)
                     .Select(h => new HvpResult
                     {
                         ProteinId = h.ProteinId,
@@ -2659,6 +2713,15 @@ namespace SCPBrowser
         private void UpdatePlotHeader(int fileCount, ScatterPlotOptions options)
         {
             _lastHeaderOptions = options;
+            PlotGroupBoxHeader.Text = BuildPlotHeader(fileCount, options);
+        }
+
+        /// <summary>
+        /// The header above the plot, its numbers in the current culture: what the plot shows and what was done to the data
+        /// for it, read from the plot and its embedding, not from what the settings ask for.
+        /// </summary>
+        private string BuildPlotHeader(int fileCount, ScatterPlotOptions options)
+        {
             string baseHeader;
 
             if (options.UsePcaView)
@@ -2672,7 +2735,7 @@ namespace SCPBrowser
                 var purity = ScatterPlot.LabelPurity;
                 if (purity.HasValue)
                     baseHeader += $"  |  Label purity: {purity.Value:F2}";
-                if (options.DimRedSettings?.UseGuidedEmbedding == true)
+                if (ScatterPlot.GuidedClasses.Count > 0)
                     baseHeader += "  [guided]";
             }
             else if (options.UseCellTypeColoring && _cellTypePredictions != null)
@@ -2754,7 +2817,7 @@ namespace SCPBrowser
                     baseHeader += $"  |  kNN-smoothed (k={smoothK})";
                 if (options.DimRedSettings?.ZScoreScale == true)
                     baseHeader += options.DimRedSettings.ScaleOnObservedValues ? "  |  z-scored on measured values" : "  |  z-scored with missing values filled";
-                if (options.ApplyBatchCorrection && options.DimRedSettings != null)
+                if (ScatterPlot.BatchesCorrected > 0 && options.DimRedSettings != null)
                     baseHeader += options.DimRedSettings.CombatOnObservedValues ? "  |  batch correction on measured values" : "  |  batch correction after filling";
 
                 // The depth diagnostic. Above roughly 0.5 the leading components are tracking how deeply each
@@ -2785,7 +2848,7 @@ namespace SCPBrowser
             // The data themselves were changed before any of the above: say so on every view.
             if (!string.IsNullOrEmpty(NegativeControlTag))
                 baseHeader += "  |  " + NegativeControlTag;
-            PlotGroupBoxHeader.Text = baseHeader;
+            return baseHeader;
         }
 
         private void LogLogCheckBox_Changed(object sender, RoutedEventArgs e)
@@ -2944,7 +3007,8 @@ namespace SCPBrowser
             if (!_isInitialized) return;
 
             double percent = ContaminantCutoffSlider.Value;
-            ContaminantCutoffValueLabel.Text = percent >= 100 ? "Off" : $"{percent:F0}%";
+            // As it is in force: the slider steps by whole percent, but a project may hold a cutoff between two.
+            ContaminantCutoffValueLabel.Text = percent >= 100 ? "Off" : $"{percent:0.####}%";
 
             double newCutoff = percent / 100.0;
             if (Math.Abs(newCutoff - _lastAppliedContaminantCutoff) < 0.005)
@@ -2995,12 +3059,9 @@ namespace SCPBrowser
             int segments = 50;
             double segmentHeight = gradientHeight / segments;
 
-            // Find max ratio from current data
-            double maxRatio = 0;
-            if (_currentData?.TargetProteinRatioPerFile != null && _currentData.TargetProteinRatioPerFile.Count > 0)
-            {
-                maxRatio = _currentData.TargetProteinRatioPerFile.Values.Max();
-            }
+            // The scale the points on screen are drawn on, from the plot itself: it leaves out the runs the view does not
+            // draw, so the ratios of all runs would label the colours wrongly.
+            double maxRatio = ScatterPlot.ContaminantScaleMaximum;
             if (maxRatio <= 0) maxRatio = 1.0;
 
             // Draw gradient bar
@@ -3150,6 +3211,8 @@ namespace SCPBrowser
 
         private async void BatchCorrectionCheckBox_Changed(object sender, RoutedEventArgs e)
         {
+            if (_settingBatchCorrection)
+                return;
             // Persist batch correction state
             if (_dimRedSettings != null)
             {
@@ -3252,30 +3315,23 @@ namespace SCPBrowser
 
         private void HvpCountTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
-            ApplyHvpCountValue();
+            TidyHvpCountBox();
         }
 
         private void HvpCountTextBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key == System.Windows.Input.Key.Enter)
             {
-                ApplyHvpCountValue();
+                TidyHvpCountBox();
                 e.Handled = true;
             }
         }
 
-        private void ApplyHvpCountValue()
-        {
-            if (int.TryParse(HvpCountTextBox.Text, out int parsed))
-            {
-                _hvpCount = Math.Max(10, Math.Min(5000, parsed));
-                HvpCountTextBox.Text = _hvpCount.ToString();
-            }
-            else
-            {
-                HvpCountTextBox.Text = _hvpCount.ToString();
-            }
-        }
+        /// <summary>The count in its box, which Apply will take: within its limits, or the one in force when the text is no number.</summary>
+        private int HvpCountInBox() =>
+            Math.Clamp(int.TryParse(HvpCountTextBox.Text, out int typed) ? typed : _dimRedSettings.HvpCount, 10, 5000);
+
+        private void TidyHvpCountBox() => HvpCountTextBox.Text = HvpCountInBox().ToString();
 
         private void HvpCountUp_Click(object sender, RoutedEventArgs e)
         {
@@ -3289,8 +3345,7 @@ namespace SCPBrowser
 
         private void AdjustHvpCount(int delta)
         {
-            _hvpCount = Math.Clamp(_hvpCount + delta, 10, 5000);
-            HvpCountTextBox.Text = _hvpCount.ToString();
+            HvpCountTextBox.Text = Math.Clamp(HvpCountInBox() + delta, 10, 5000).ToString();
         }
 
         private void ExportDiagnosticsButton_Click(object sender, RoutedEventArgs e)

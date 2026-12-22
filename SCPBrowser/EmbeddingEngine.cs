@@ -71,6 +71,7 @@ namespace SCPBrowser
             next._pcaConvergenceWarning = pca._pcaConvergenceWarning;
             next._depthPcCorrelation = pca._depthPcCorrelation;
             next._batchCorrectionWarning = pca._batchCorrectionWarning;
+            next._batchesCorrected = pca._batchesCorrected;
             next._coverageFloorDropped = pca._coverageFloorDropped;
             next._coverageFloorWarning = pca._coverageFloorWarning;
             next._markersRescued = pca._markersRescued;
@@ -449,6 +450,8 @@ namespace SCPBrowser
             return true;
         }
             private string _batchCorrectionWarning;
+            private int _batchesCorrected;
+            private string _guidanceWarning;
             private int _coverageFloorDropped;
             private int _markersRescued;
             private int _embeddingCohortSize;
@@ -506,6 +509,12 @@ namespace SCPBrowser
             /// plate-only, or failed; surfaced to the user by the host control. Null = clean correction (or none).</summary>
             public string BatchCorrectionWarning => _batchCorrectionWarning;
 
+            /// <summary>The plates whose offsets batch correction removed from the last embedding; 0 when nothing was corrected.</summary>
+            public int BatchesCorrected => _batchesCorrected;
+
+            /// <summary>Set when a guided layout was asked for and the last UMAP had nothing to guide it by.</summary>
+            public string GuidanceWarning => _guidanceWarning;
+
             /// <summary>Maps each run's biological condition to an integer covariate for ComBat to preserve, or null if
             /// conditions are unavailable, incomplete, or single-valued (nothing to protect → fall back to plate-only).</summary>
             private List<int> BuildConditionCovariate(List<string> rawFiles)
@@ -541,6 +550,7 @@ namespace SCPBrowser
                 out List<string> rawFiles)
             {
                     _batchCorrectionWarning = null; // cleared each run; set below if correction is skipped/falls back/fails
+                    _batchesCorrected = 0;
                     rawFiles = data.RawFileNames.ToList();
 
                     // Exclude contaminant-ratio-cutoff runs from dimensionality reduction
@@ -793,11 +803,13 @@ namespace SCPBrowser
                 // Apply batch correction if enabled. ComBat removes plate (batch) effects; we pass the biological
                 // condition as a covariate so real condition differences are preserved, and fall back to plate-only
                 // (with a warning) when condition can't be separated from plate.
-                if (_currentOptions?.ApplyBatchCorrection == true && _currentOptions.BatchLabelPerFile != null)
+                if (_currentOptions?.ApplyBatchCorrection == true)
                 {
                     var batchLabels = rawFiles
-                        .Select(rf => _currentOptions.BatchLabelPerFile.TryGetValue(rf, out int plateId) ? plateId : 0)
+                        .Select(rf => _currentOptions.BatchLabelPerFile != null && _currentOptions.BatchLabelPerFile.TryGetValue(rf, out int plateId) ? plateId : 0)
                         .ToList();
+                    if (batchLabels.Distinct().Count() < 2)
+                        _batchCorrectionWarning = "Batch correction: all cells of the embedding are on one plate, so there was nothing to correct.";
 
                     if (batchLabels.Distinct().Count() >= 2 && settings?.CombatOnObservedValues == true)
                     {
@@ -816,6 +828,7 @@ namespace SCPBrowser
                         if (result.Success)
                         {
                             matrix = result.CorrectedData;
+                            _batchesCorrected = batchLabels.Distinct().Count();
                             if (covariate == null)
                                 _batchCorrectionWarning = "Batch correction: no biological condition set, corrected for plate only (biology not protected).";
                         }
@@ -826,6 +839,7 @@ namespace SCPBrowser
                             if (batchOnly.Success)
                             {
                                 matrix = batchOnly.CorrectedData;
+                                _batchesCorrected = batchLabels.Distinct().Count();
                                 _batchCorrectionWarning = "Batch correction: biological condition is confounded with plate, corrected for plate only; condition differences that align with plates may be removed.";
                             }
                             else
@@ -937,6 +951,7 @@ namespace SCPBrowser
                 }
                 if (!result.Success)
                     return;
+                _batchesCorrected = batchLabels.Distinct().Count();
                 if (result.FeaturesNotCorrected > 0)
                     _batchCorrectionWarning = (_batchCorrectionWarning == null ? "" : _batchCorrectionWarning + " ") +
                         $"Batch correction: {result.FeaturesNotCorrected} protein(s) measured in only one plate, or whose cells cannot separate condition from plate, were left uncorrected.";
@@ -1103,6 +1118,8 @@ namespace SCPBrowser
                     List<string> cellTypeLabels = null;
                     string[] uniqueTypes = null;
                     _guidedClasses = null;
+                    _guidanceWarning = settings.UseGuidedEmbedding
+                        ? "Guided layout: the cells carry fewer than two cell types, so the layout was not guided." : null;
                     if (settings.UseGuidedEmbedding &&
                         _currentOptions?.CellTypePredictions != null &&
                         _currentOptions.CellTypePredictions.Count > 0)
@@ -1127,6 +1144,7 @@ namespace SCPBrowser
                         {
                             nDimensions += uniqueTypes.Length;
                             _guidedClasses = uniqueTypes;
+                            _guidanceWarning = null;
 
                         }
                         else

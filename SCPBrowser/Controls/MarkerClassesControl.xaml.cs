@@ -40,8 +40,18 @@ namespace SCPBrowser.Controls
             InitializeComponent();
         }
 
-        /// <summary>Forgets the diagnostics; they are recomputed when the Diagnostics tab is next shown.</summary>
-        public void InvalidateDiagnostics() => _diag = null;
+        /// <summary>
+        /// Forgets the diagnostics; they are recomputed when the Diagnostics tab is next shown. Every change of a class, a
+        /// marker or a setting comes here, so the tab never shows the numbers of earlier settings as current. A computation
+        /// still running is not kept either: it may have read the settings before the change.
+        /// </summary>
+        public void InvalidateDiagnostics()
+        {
+            _diag = null;
+            _diagVersion++;
+        }
+
+        private int _diagVersion;
 
         // Read at every pass: the negative controls can be re-applied while this tab stays open.
         private void PassBackgroundRemoval()
@@ -54,6 +64,7 @@ namespace SCPBrowser.Controls
         {
             _dbPath = dbPath;
             _service = new MarkerClassificationService(dbPath);
+            InvalidateDiagnostics();
             await ReloadClassesAsync();
             MinMarkersBox.Value = await _service.GetMinMarkersAsync();
             ExprTopPctBox.Value = await _service.GetExprTopPctAsync();
@@ -88,7 +99,10 @@ namespace SCPBrowser.Controls
         private async void ClassEnabled_Click(object sender, RoutedEventArgs e)
         {
             if (_service != null && sender is CheckBox cb && cb.DataContext is MarkerClass c)
+            {
                 await _service.SetClassEnabledAsync(c.Name, cb.IsChecked == true);
+                InvalidateDiagnostics();
+            }
         }
 
         /// <summary>Toggling a marker checkbox enables/disables that marker within the selected class.</summary>
@@ -96,10 +110,11 @@ namespace SCPBrowser.Controls
         {
             if (_service == null || _selectedClass == null || sender is not CheckBox cb || cb.DataContext is not MarkerToggle mt) return;
             bool on = cb.IsChecked == true;
-            await _service.SetMarkerEnabledAsync(_selectedClass.Name, mt.Gene, on);
+            var owner = _selectedClass;
+            await _service.SetMarkerEnabledAsync(owner.Name, mt.Gene, on);
             // Keep the in-memory class in sync so the toggle survives reselection without a reload.
-            if (on) _selectedClass.DisabledGenes.Remove(mt.Gene);
-            else _selectedClass.DisabledGenes.Add(mt.Gene);
+            owner.SetMarkerEnabled(mt.Gene, on);
+            InvalidateDiagnostics();
         }
 
         private void AddClass_Click(object sender, RoutedEventArgs e)
@@ -119,6 +134,7 @@ namespace SCPBrowser.Controls
             if (genes.Count == 0) { Warn("Enter at least one marker gene."); return; }
 
             await _service.SaveClassAsync(new MarkerClass { Name = name, Genes = genes });
+            InvalidateDiagnostics();
             await ReloadClassesAsync();
             StatusText.Text = $"Saved \"{name}\" ({genes.Count} markers).";
         }
@@ -128,6 +144,7 @@ namespace SCPBrowser.Controls
             if (_service == null || ClassList.SelectedItem is not MarkerClass c) return;
             if (MessageBox.Show($"Delete class \"{c.Name}\"?", "Delete", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             await _service.DeleteClassAsync(c.Name);
+            InvalidateDiagnostics();
             NameBox.Text = ""; MarkersBox.Text = "";
             await ReloadClassesAsync();
         }
@@ -135,19 +152,28 @@ namespace SCPBrowser.Controls
         private async void MinMarkers_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
             if (_service != null && MinMarkersBox.Value is int v)
+            {
                 await _service.SetMinMarkersAsync(v);
+                InvalidateDiagnostics();
+            }
         }
 
         private async void ExprTopPct_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
             if (_service != null && ExprTopPctBox.Value is int v)
+            {
                 await _service.SetExprTopPctAsync(v);
+                InvalidateDiagnostics();
+            }
         }
 
         private async void ExprGatePct_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
             if (_service != null && ExprGatePctBox.Value is int v)
+            {
                 await _service.SetExprGatePctAsync(v);
+                InvalidateDiagnostics();
+            }
         }
 
         private async void Classify_Click(object sender, RoutedEventArgs e)
@@ -171,7 +197,7 @@ namespace SCPBrowser.Controls
                 SummaryText.Text = $"Classified {total} cells:  {string.Join(",  ", parts)}\n" +
                                    "Saved. The main-screen \"Cell Type\" colour mode is now unlocked and showing these assignments.";
                 StatusText.Text = "Done.";
-                _diag = null; // diagnostics are now stale
+                InvalidateDiagnostics();
                 CellsClassified?.Invoke(this, EventArgs.Empty); // unlock + colour the main-screen scatter
             }
             catch (Exception ex)
@@ -218,14 +244,17 @@ namespace SCPBrowser.Controls
             {
                 var progress = new Progress<string>(s => DiagStatusText.Text = s);
                 PassBackgroundRemoval();
-                _diag = await _service.ComputeDiagnosticsAsync(progress);
-                ClassBars.ItemsSource = _diag.ClassCounts;
-                PrevalenceBars.ItemsSource = _diag.Markers.Take(12).ToList();
-                ContributionBars.ItemsSource = _diag.Markers.OrderByDescending(m => m.AssignedHits).Take(12).ToList();
-                MarkerGrid.ItemsSource = _diag.Markers;
-                DiagStatusText.Text = _diag.TotalCells == 0
-                    ? "No cells or classes to analyze yet — define classes and Classify first."
-                    : $"{_diag.TotalCells} cells · {_diag.ClassCounts.Count} classes · {_diag.Markers.Count} markers. " +
+                int version = _diagVersion;
+                var diag = await _service.ComputeDiagnosticsAsync(progress);
+                if (version == _diagVersion)
+                    _diag = diag;
+                ClassBars.ItemsSource = diag.ClassCounts;
+                PrevalenceBars.ItemsSource = diag.Markers.Take(12).ToList();
+                ContributionBars.ItemsSource = diag.Markers.OrderByDescending(m => m.AssignedHits).Take(12).ToList();
+                MarkerGrid.ItemsSource = diag.Markers;
+                DiagStatusText.Text = diag.TotalCells == 0
+                    ? "No cells or classes to analyze yet: define classes and Classify first."
+                    : $"{diag.TotalCells} cells · {diag.ClassCounts.Count} classes · {diag.Markers.Count} markers. " +
                       "Untick abundant markers/classes on the Classes tab, then Re-classify.";
             }
             catch (Exception ex) { DiagStatusText.Text = "Error: " + ex.Message; }

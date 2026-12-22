@@ -47,7 +47,7 @@
                                             <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Click="ClassEnabled_Click"
                                                       VerticalAlignment="Center" Margin="0,0,6,0"
                                                       ToolTip="Include this class in classification"/>
-                                            <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Caption}" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>

@@ -571,7 +571,11 @@ namespace SCPBrowser
 
         private string AutomaticTitle => _grouping == IdentificationGrouping.Plate ? "Plates" : "Biological conditions";
 
-        private string AutomaticYLabel => _isGeneMatrix ? "Genes per sample" : UsePeptides ? "Peptides per run" : "Protein groups per run";
+        // A saved figure carries no caption, so the axis itself says when its counts are those left after background removal.
+        private string AutomaticYLabel => (_isGeneMatrix ? "Genes per sample" : UsePeptides ? "Peptides per run" : "Protein groups per run")
+            + (ShowsAfterRemoval ? ", after background removal" : "");
+
+        private bool ShowsAfterRemoval => ShowAfterRemoval && !ShowingBars;
 
         private bool _syncingStyle;
 
@@ -767,7 +771,7 @@ namespace SCPBrowser
         }
 
         private string DefaultFileName(string suffix) =>
-            $"{MetricSlug}_by_{(_grouping == IdentificationGrouping.Plate ? "plate" : "condition")}{(ShowingBars ? "_bars" : "")}{suffix}";
+            $"{MetricSlug}_by_{(_grouping == IdentificationGrouping.Plate ? "plate" : "condition")}{(ShowingBars ? "_bars" : "")}{(ShowsAfterRemoval ? "_after_removal" : "")}{suffix}";
 
         /// <summary>Writes the figure as a PNG of the given DPI (the menu's handler, without the file dialog).</summary>
         internal void SavePng(string path, int dpi) =>

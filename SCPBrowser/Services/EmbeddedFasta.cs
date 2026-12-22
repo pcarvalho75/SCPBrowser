@@ -47,7 +47,7 @@ namespace SCPBrowser.Services
             var database = new ProjectDatabaseService(projectDbPath);
             await database.EnsureProteinAnnotationsTableExistsAsync();
             await database.MigrateProteinAnnotationsAddSourceColumnAsync();
-            string existingPath = await database.GetSettingAsync("fasta_path", "") ?? "";
+            string existingPath = await database.GetFastaPathAsync();   // in the imports folder when the project was moved
             int existingAnnotations = (await new FastaParserService(projectDbPath).GetAllAnnotationsAsync()).Count;
 
             progress?.Report("Reading the search database in the Orion result...");

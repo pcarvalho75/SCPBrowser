@@ -196,14 +196,14 @@ namespace SCPBrowser.Services
             public int Cells { get; set; }
             /// <summary>Class the left-out cells were called, with counts.</summary>
             public Dictionary<string, int> CalledAs { get; set; } = new Dictionary<string, int>();
-            /// <summary>What the confidences below are (a probability, a decision margin or a score).</summary>
+            /// <summary>What the confidences below are (an assignment share, a decision margin or a score).</summary>
             public ConfidenceMeasure Measure { get; set; }
             public double MedianConfidence { get; set; }
-            /// <summary>Share of the left-out cells called with a top probability above 0.9; NaN when the confidence is not a probability.</summary>
+            /// <summary>Share of the left-out cells called with a top assignment share above 0.9; NaN for a margin or score.</summary>
             public double ShareAbove09 { get; set; }
             /// <summary>Chance that a known cell's confidence exceeds a left-out cell's (ties count half).</summary>
             public double AurocByConfidence { get; set; }
-            /// <summary>The same with the best raw correlation (channel 0 over the classes) in place of the probability.</summary>
+            /// <summary>The same with the best raw correlation (channel 0 over the classes) in place of the assignment share.</summary>
             public double AurocByBestCorrelation { get; set; }
         }
 
@@ -211,7 +211,7 @@ namespace SCPBrowser.Services
         public enum ConfidenceMeasure
         {
             /// <summary>The call's share among the classes (QScore, Standard), from 0 to 1: relative, not a calibrated probability.</summary>
-            Probability,
+            AssignmentShare,
             /// <summary>The Profile method's decision margin: how far the call's correlation leads the runner-up's. Not a probability.</summary>
             DecisionMargin,
             /// <summary>A candidate scorer's own score of the called class. Not a probability.</summary>
@@ -231,7 +231,7 @@ namespace SCPBrowser.Services
         {
             ConfidenceMeasure.DecisionMargin => "decision margin",
             ConfidenceMeasure.AssignmentScore => "top assignment score",
-            _ => "top probability",
+            _ => "top assignment share",
         };
 
         public sealed class CellPrediction
@@ -459,7 +459,7 @@ namespace SCPBrowser.Services
                 SubsetFraction = options.SubsetFraction,
                 Measure = options.Candidate != CandidateScorer.None ? ConfidenceMeasure.AssignmentScore
                     : options.UseProfileMethod ? ConfidenceMeasure.DecisionMargin
-                    : ConfidenceMeasure.Probability,
+                    : ConfidenceMeasure.AssignmentShare,
                 ScorerName = options.Candidate == CandidateScorer.PerProteinLog
                     ? "Per-protein log score (Pearson on log2, across-class mean removed per protein; candidate)"
                     : options.Candidate == CandidateScorer.ProfileCorrelationAndPerProteinLog
@@ -995,8 +995,8 @@ namespace SCPBrowser.Services
                                       .ToDictionary(g => g.Key, g => g.Count()),
                     Measure = measure,
                     MedianConfidence = RobustStats.Median(unknownConfidence),
-                    // 0.9 is a probability; a margin or a score above it means nothing.
-                    ShareAbove09 = measure == ConfidenceMeasure.Probability
+                    // The 0.9 cut is for an assignment share; a margin or a score above it means nothing.
+                    ShareAbove09 = measure == ConfidenceMeasure.AssignmentShare
                         ? (double)unknown.Count(p => p.Confidence > 0.9) / unknown.Count
                         : double.NaN,
                     AurocByConfidence = Auroc(knownConfidence, unknownConfidence),
@@ -1195,8 +1195,8 @@ namespace SCPBrowser.Services
             var sb = new StringBuilder();
             var labels = report.Labels;
 
-            // The confidence column is named after what it is: a probability, the Profile method's decision margin (with
-            // the called class's correlation beside it), or a candidate's score; never a margin under a probability's name.
+            // The confidence column is named after what it is: an assignment share, the Profile method's decision margin
+            // (with the called class's correlation beside it), or a candidate's score; never one under another's name.
             bool margin = report.Measure == ConfidenceMeasure.DecisionMargin;
             sb.Append("run,true_label,predicted_label,correct,repeat,fold,").Append(CsvColumn(report.Measure))
               .Append(margin ? ",top_assignment_score" : "")
@@ -1332,8 +1332,8 @@ namespace SCPBrowser.Services
                 sb.AppendLine("  (AUROC = chance a known cell scores above a left-out cell; 0.5 = no separation)");
                 foreach (var o in r.OpenSet)
                 {
-                    // Only a probability has a share above 0.9.
-                    string above = o.Measure == ConfidenceMeasure.Probability
+                    // Only an assignment share has a share above 0.9.
+                    string above = o.Measure == ConfidenceMeasure.AssignmentShare
                         ? string.Create(CultureInfo.InvariantCulture, $" | above 0.9: {o.ShareAbove09 * 100:F0}%")
                         : "";
                     string median = FormatOpenSetConfidence(o.MedianConfidence, o.Measure);

@@ -47,7 +47,7 @@ namespace SCPBrowser.Models
 
         /// <summary>
         /// Score expressed as a fraction of the maximum attainable for the winning class's panel, so it lies in
-        /// [0,1] and can be compared against the confidence threshold slider (whose axis is a probability).
+        /// [0,1] and can be compared against the confidence threshold slider (whose axis is a relative score, not a calibrated probability).
         /// 1.0 means every marker in that panel was detected.
         /// </summary>
         public double Confidence { get; set; }

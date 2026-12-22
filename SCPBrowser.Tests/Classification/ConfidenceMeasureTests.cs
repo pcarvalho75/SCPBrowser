@@ -5,9 +5,9 @@ using static SCPBrowser.Services.ClassifierEvaluationService;
 namespace SCPBrowser.Tests.Classification;
 
 /// <summary>
-/// The benchmark names each scorer's confidence as what it is: a probability for QScore and Standard, the Profile
-/// method's decision margin (with the called class's correlation beside it), a candidate's top assignment score. A
-/// margin or a score is never exported or reported as a probability.
+/// The benchmark names each scorer's confidence as what it is: a relative assignment share for QScore and Standard,
+/// the Profile method's decision margin (with the called class's correlation beside it), a candidate's top assignment
+/// score. None is exported or reported as a calibrated probability.
 /// </summary>
 public sealed class ConfidenceMeasureTests
 {
@@ -49,13 +49,14 @@ public sealed class ConfidenceMeasureTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void QScoreAndStandardKeepTheirTopProbability(bool quantitative)
+    public void QScoreAndStandardKeepTheirTopAssignmentShare(bool quantitative)
     {
         var report = Run(Data, Quick(o => o.UseQuantitativeScorer = quantitative));
         var header = CsvHeader(report);
 
-        Assert.Equal(ConfidenceMeasure.Probability, report.Measure);
+        Assert.Equal(ConfidenceMeasure.AssignmentShare, report.Measure);
         Assert.Equal("top_assignment_share", header[6]);
+        Assert.Equal("top assignment share", Phrase(report.Measure));
         Assert.DoesNotContain("decision_margin", header);
         Assert.All(report.PerCell, cell => Assert.InRange(cell.Confidence, 0.0, 1.0));
     }
@@ -135,7 +136,7 @@ public sealed class ConfidenceMeasureTests
     [Theory]
     [InlineData(ClassifierBenchmark.Scorer.QScore)]
     [InlineData(ClassifierBenchmark.Scorer.Standard)]
-    public void TheProbabilityOnlyBenchmarkHtmlKeepsItsOpenSetTable(ClassifierBenchmark.Scorer scorer)
+    public void TheAssignmentShareBenchmarkHtmlKeepsItsOpenSetTable(ClassifierBenchmark.Scorer scorer)
     {
         var row = new ClassifierBenchmark.OpenSetRow
         {
@@ -143,14 +144,17 @@ public sealed class ConfidenceMeasureTests
             Result = new OpenSetClass
             {
                 LeftOut = "C0", Cells = 2, CalledAs = new() { ["C1"] = 2 },
-                Measure = ConfidenceMeasure.Probability, MedianConfidence = 0.8,
+                Measure = ConfidenceMeasure.AssignmentShare, MedianConfidence = 0.8,
                 ShareAbove09 = 0.5, AurocByConfidence = 0.75, AurocByBestCorrelation = 0.6
             }
         };
-        string path = Path.Combine(TestData.NewScratchFolder("probability-benchmark"), "benchmark.html");
+        string path = Path.Combine(TestData.NewScratchFolder("assignment-share-benchmark"), "benchmark.html");
         ClassifierBenchmark.WriteHtml([], [row], path, "Synthetic");
         string html = File.ReadAllText(path);
 
+        Assert.Contains("top assignment share (or score)", html);
+        Assert.Contains("not a calibrated probability", html);
+        Assert.DoesNotContain("top probability", html);
         Assert.Contains("<th>Called as</th><th>Median top value</th><th>Above 0.9</th><th>AUROC by top value</th>", html);
         Assert.Contains($"<td class=\"s\">{scorer}</td><td>C0</td><td class=\"n\">2</td><td>C1 2</td>" +
             "<td class=\"n\">0.80</td><td class=\"n\">50%</td><td class=\"n\">0.75</td><td class=\"n\">0.60</td>", html);

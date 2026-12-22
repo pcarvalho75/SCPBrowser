@@ -89,14 +89,15 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// False for the Profile method, true for every other (QScore, Standard and marker results). The confidence
-        /// threshold control compares a probability between 0 and 1; the Profile method's confidence is its decision
-        /// margin, a difference of correlations, which that control does not measure, so it is not applied there.
+        /// threshold control compares a relative assignment share between 0 and 1, not a calibrated probability; the
+        /// Profile method's confidence is its decision margin, a difference of correlations, which that control does
+        /// not measure, so it is not applied there.
         /// </summary>
         public static bool ConfidenceThresholdApplies(string method) => Normalize(method, null) != Profile;
 
         /// <summary>
-        /// True when the confidence threshold control applies to this result: for every method whose confidence is a
-        /// probability (<see cref="ConfidenceThresholdApplies(string)"/>), and for a Profile result read on its reference's
+        /// True when the confidence threshold control applies to this result: for every method whose confidence is an
+        /// assignment share (<see cref="ConfidenceThresholdApplies(string)"/>), and for a Profile result read on its reference's
         /// own scale, whose confidence is then the margin percentile of its call, between 0 and 1. A Profile result
         /// without that scale keeps its raw decision margin, which the control does not measure. A call with no
         /// runner-up has no margin, so a percentile stored from the old 0 does not put it on the scale.
@@ -121,8 +122,8 @@ namespace SCPBrowser.Services
                 : " (markers: " + adjustment.ToString("+0.000;-0.000", System.Globalization.CultureInfo.InvariantCulture) + " on the margin)";
 
         /// <summary>
-        /// A result's confidence as shown to the user: a percentage for the methods whose confidence is a probability,
-        /// as it has always been shown, and "decision margin" with three decimals for the Profile method.
+        /// A result's confidence as shown to the user: a percentage for the methods whose confidence is a relative
+        /// assignment share, as it has always been shown, and "decision margin" with three decimals for the Profile method.
         /// </summary>
         public static string DescribeConfidence(string method, double confidence) =>
             ConfidenceThresholdApplies(method)

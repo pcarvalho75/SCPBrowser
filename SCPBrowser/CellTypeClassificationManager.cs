@@ -1134,7 +1134,7 @@ namespace SCPBrowser
                     // A Profile call with no runner-up has no margin, so its confidence, which holds the margin, is blank too;
                     // so is that of a call among one class.
                     ClassifierMethods.HasNoMargin(result) || double.IsNaN(result.Confidence) ? "" : result.Confidence.ToString("F4", CultureInfo.InvariantCulture),
-                    // What the confidence is depends on the method: a probability, or the Profile decision margin.
+                    // What the confidence is depends on the method: a relative assignment share, or the Profile decision margin.
                     result.ScorerMethod ?? "",
                     // The Profile method's raw decision margin (blank for the others), and the class it separates the call
                     // from with that class's score, so both raw values stand beside the margin.

@@ -68,6 +68,29 @@ public class NumberBoxTests
         Assert.Equal((culture == "pt-BR" ? "0,25" : "0.25", null), (Text(box).Text, box.Problem));
     });
 
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("pt-BR")]
+    public void AnAmbiguousDecimalIsRefusedWithADecimalTheBoxAccepts(string culture) => Under(culture, () =>
+    {
+        var box = new NumberBox { Maximum = 100000, Decimals = 4, Value = 0.25 };
+        int changes = 0;
+        box.ValueChanged += (_, _) => changes++;
+        Text(box).Text = "12.125";
+        Leave(box);
+        Assert.Equal(0.25, box.Value);
+        Assert.Equal("12.125", Text(box).Text);
+        Assert.Equal(0, changes);
+        Assert.Contains("Type it without a thousands separator: 12125 or 12.1250.", box.Problem);
+        Assert.DoesNotContain("or 12.125.", box.Problem);
+
+        Text(box).Text = "12.1250";
+        Leave(box);
+        Assert.Equal(12.125, box.Value);
+        Assert.Equal(1, changes);
+        Assert.Null(box.Problem);
+    });
+
     [Fact]
     public void OnlyABoxThatMayBeEmptyTakesNoNumber_AndAPercentageIsAShare() => Under("en-US", () =>
     {

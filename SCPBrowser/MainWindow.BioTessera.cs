@@ -287,6 +287,8 @@ namespace SCPBrowser
             };
             window.ShowDialog();
 
+            if (_goStatusService?.Error != null)
+                _goDatabaseStamp = "";   // it could not be read the last time: read again, also when the file is the same
             await RefreshAfterGoDatabaseChangeAsync();
         }
 
@@ -325,9 +327,18 @@ namespace SCPBrowser
             _goStatusService = new BioTessera.GO.GoStatusService();
 
             bool isReady = _goStatusService.IsReady;
+            const string notOpened = "The Gene Ontology database could not be opened";
+            string? reason = _goStatusService.Error;
 
             // Update GO status panel visibility and content
-            if (!_goStatusService.DatabaseExists || !_goStatusService.HasOntology)
+            if (reason != null)
+            {
+                // There, but not readable now (another program is using it, for one): nothing has to be set up.
+                GoStatusPanel.Visibility = Visibility.Visible;
+                GoStatusTitle.Text = notOpened;
+                GoStatusMessage.Text = reason;
+            }
+            else if (!_goStatusService.DatabaseExists || !_goStatusService.HasOntology)
             {
                 GoStatusPanel.Visibility = Visibility.Visible;
                 GoStatusTitle.Text = "BioTessera needs a Gene Ontology database";
@@ -350,6 +361,8 @@ namespace SCPBrowser
             BioTesseraTabItem.IsEnabled = isReady;
             BioTesseraTabItem.ToolTip = isReady
                 ? null
+                : reason != null
+                ? $"{notOpened}. {reason}"
                 : "Needs the Gene Ontology database - set it up via Utils ▸ GO Database...";
         }
     }

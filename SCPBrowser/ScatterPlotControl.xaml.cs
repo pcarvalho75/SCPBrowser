@@ -37,8 +37,8 @@ namespace SCPBrowser
     }
 
     /// <summary>
-    /// Inputs for one plot render. Every collection here is genuinely OPTIONAL — a caller supplies only the maps
-    /// for the colouring mode it wants, and the render path null-checks each one — so they are annotated nullable.
+    /// Inputs for one plot render. Every collection here is optional. A caller supplies only the maps
+    /// for the colouring mode it wants, and the render path checks each one for null.
     /// That is the accurate contract, not a suppression: declaring them non-nullable while every call site passes
     /// null for most of them is what produced the warnings.
     /// </summary>
@@ -223,7 +223,6 @@ namespace SCPBrowser
         public double? LabelPurity => _embedding?.LabelPurityFor(_currentOptions?.CellTypePredictions);
         public IReadOnlyList<DataPoint> DataPoints => _dataPoints;
         public bool NeedsPcaCompute => StoredPca == null;
-        public bool NeedsUmapCompute => StoredUmap == null;
 
         /// <summary>
         /// The data-to-screen transform of the view drawn last (its own ranges, margins and inset); null when nothing
@@ -456,8 +455,6 @@ namespace SCPBrowser
         public static string PcaConvergenceNote(bool[] componentConverged, int maxIterations) =>
             EmbeddingEngine.PcaConvergenceNote(componentConverged, maxIterations);
 
-        private Dictionary<string, int> _plateMappingPerFile;
-
         // Selection styling constants
         private static readonly Color UnselectedGray = Color.FromRgb(210, 210, 210);
         private const double UnselectedOpacity = 0.5;
@@ -471,14 +468,6 @@ namespace SCPBrowser
             _selectionManager = new SelectionManager();
 
             PlotCanvas.SizeChanged += PlotCanvas_SizeChanged;
-        }
-
-        /// <summary>
-        /// Sets the plate mapping for batch effect correction (plate = batch)
-        /// </summary>
-        public void SetPlateMapping(Dictionary<string, int> plateMapping)
-        {
-            _plateMappingPerFile = plateMapping ?? new Dictionary<string, int>();
         }
 
         /// <summary>
@@ -1539,7 +1528,7 @@ namespace SCPBrowser
                 .Select(transform.ScreenToAxis)
                 .ToList();
 
-            _selectionManager.StoreDataCoordinates(dataCoordinates);
+            _selectionManager.SetPolygonPointsData(dataCoordinates);
             _lassoRunNames = new HashSet<string>(
                 _dataPoints.Where(p => !p.IsHidden && _selectionManager.IsPointInSelection(new Point(p.XScreen, p.YScreen)))
                            .Select(p => p.RunName),

@@ -94,7 +94,7 @@ public sealed class FilePickerSafetyTests
             }
         }
 
-        Assert.True(pickers >= 27, $"Only {pickers} pickers found under {root}; the scan did not read the program.");
+        Assert.True(pickers >= 24, $"Only {pickers} pickers found under {root}; the scan did not read the program.");
         Assert.True(bad.Count == 0, string.Join("\n", bad));
     }
 

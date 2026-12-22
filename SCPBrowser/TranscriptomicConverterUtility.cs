@@ -1,7 +1,5 @@
 ﻿using SCPBrowser.Services;
-using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -41,10 +39,8 @@ namespace SCPBrowser
                     metadataTsvPath,
                     progress);
 
-                // Create the database using ProjectDatabaseService since it has the schema. Schema ONLY: this is a
-                // standalone reference file, not a project, and writing a project_info row here made it openable
-                // as a project that then appeared to contain no data.
-                progress?.ReportMessage("Creating SQLite database...");
+                // The output can be a project or a standalone reference. Never add a project_info row here.
+                progress?.ReportMessage("Preparing the reference tables...");
                 var projectService = new ProjectDatabaseService(outputDatabasePath);
                 await projectService.CreateSchemaOnlyAsync();
 

@@ -78,6 +78,6 @@ public sealed class OrionReferenceTests : IDisposable
             }
         });
 
-        Assert.Equal($"Error loading parquet file:\n\n{refused}: {package}", message);
+        Assert.Equal($"The search results could not be read:\n\n{refused}: {package}", message);
     }
 }

@@ -43,7 +43,7 @@ namespace SCPBrowser
             BackupPathValue.Text = string.IsNullOrEmpty(backupDestinationPath)
                 ? "(unable to determine backup destination)"
                 : backupDestinationPath;
-            BackupSizeValue.Text = $"Estimated size: {FormatBytes(projectSizeBytes)}";
+            BackupSizeValue.Text = $"Estimated size: {ByteSize.Describe(projectSizeBytes)}";
 
             TypeToConfirmLabel.Text = $"To confirm, type the condition name exactly: {_conditionName}";
 
@@ -76,21 +76,6 @@ namespace SCPBrowser
             Confirmed = false;
             DialogResult = false;
             Close();
-        }
-
-        private static string FormatBytes(long bytes)
-        {
-            if (bytes <= 0) return "unknown";
-
-            string[] units = { "B", "KB", "MB", "GB", "TB" };
-            double value = bytes;
-            int unit = 0;
-            while (value >= 1024 && unit < units.Length - 1)
-            {
-                value /= 1024;
-                unit++;
-            }
-            return $"{value:0.##} {units[unit]}";
         }
     }
 }

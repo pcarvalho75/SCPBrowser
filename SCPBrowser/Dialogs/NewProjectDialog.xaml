@@ -12,76 +12,11 @@
         Background="#f8fafc">
 
     <Window.Resources>
-        <!-- Label Style -->
-        <Style x:Key="LabelText" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#334155"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="0,0,10,0"/>
-        </Style>
-
-        <!-- Help Text Style -->
-        <Style x:Key="HelpText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="Foreground" Value="#64748b"/>
-            <Setter Property="FontStyle" Value="Italic"/>
-        </Style>
-
-        <!-- Primary Button Style -->
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#2563eb"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Padding" Value="20,8"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="4"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#1d4ed8"/>
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#cbd5e1"/>
-                    <Setter Property="Cursor" Value="Arrow"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- Secondary Button Style -->
-        <Style x:Key="SecondaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#e2e8f0"/>
-            <Setter Property="Foreground" Value="#475569"/>
-            <Setter Property="Padding" Value="20,8"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="4"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#cbd5e1"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/SCPBrowser;component/Dialogs/DialogStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid Margin="30">
@@ -116,7 +51,7 @@
 
             <TextBlock Grid.Column="0" 
                        Text="Project Name:*" 
-                       Style="{StaticResource LabelText}"/>
+                       Style="{StaticResource FormLabel}"/>
             <TextBox Grid.Column="1" 
                      x:Name="ProjectNameTextBox"
                      Padding="8"
@@ -140,7 +75,7 @@
 
             <TextBlock Grid.Column="0" 
                        Text="Project Location:*" 
-                       Style="{StaticResource LabelText}"/>
+                       Style="{StaticResource FormLabel}"/>
             <TextBox Grid.Column="1" 
                      x:Name="ProjectLocationTextBox"
                      IsReadOnly="True"
@@ -160,7 +95,7 @@
         <TextBlock Grid.Row="4"
                    Margin="140,0,0,15"
                    Style="{StaticResource HelpText}"
-                   Text="Select a folder where the project database and imported files will be stored"/>
+                   Text="Choose a folder for the project database and imported files."/>
 
         <!-- Description -->
         <Grid Grid.Row="5" Margin="0,0,0,0">
@@ -171,7 +106,7 @@
 
             <TextBlock Grid.Column="0"
                        Text="Description:" 
-                       Style="{StaticResource LabelText}"
+                       Style="{StaticResource FormLabel}"
                        VerticalAlignment="Top"
                        Margin="0,8,10,0"/>
 

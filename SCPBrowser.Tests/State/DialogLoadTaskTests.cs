@@ -160,7 +160,7 @@ public sealed class DialogLoadTaskTests : IDisposable
             }
         });
 
-        Assert.Contains("Error loading parquet file", message);
+        Assert.Contains("The search results could not be read", message);
     }
 
     /// <summary>A cell type typed with a space at either end is stored as the words, so "T cell" and "T cell " are one type.</summary>

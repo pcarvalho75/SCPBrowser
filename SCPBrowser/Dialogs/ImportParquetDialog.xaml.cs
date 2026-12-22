@@ -546,24 +546,8 @@ namespace SCPBrowser
                     return;
                 }
 
-                // Add the new condition to the list
-
                 ConditionNames.Add(newConditionName);
-
-
-                // Print all conditions
-
-                foreach (var cond in ConditionNames)
-                {
-
-                }
-
-                // Select the newly added condition in the ComboBox
                 BatchConditionComboBox.SelectedItem = newConditionName;
-
-
-
-
 
                 ShowMessage(
                     $"Condition '{newConditionName}' has been added successfully.\n\n" +
@@ -1152,12 +1136,6 @@ namespace SCPBrowser
                     }
                 }
             }
-            else
-            {
-
-            }
-
-
         }
 
         private void ApplyBatchPlate_Click(object sender, RoutedEventArgs e)
@@ -1290,9 +1268,9 @@ namespace SCPBrowser
             else if (!hasPlate)
                 reason = "Select the plate these runs belong to.";
             else if (unassignedPlates > 0)
-                reason = $"{unassignedPlates} run(s) have no plate assigned.";
+                reason = $"{unassignedPlates} {(unassignedPlates == 1 ? "run has" : "runs have")} no plate assigned.";
             else if (unassignedConditions > 0)
-                reason = $"{unassignedConditions} run(s) have no biological condition assigned.";
+                reason = $"{unassignedConditions} {(unassignedConditions == 1 ? "run has" : "runs have")} no biological condition assigned.";
             else if (_conflictingRunNames.Count > 0)
                 reason = ParquetDataService.RunsAlreadyInProjectMessage(_conflictingRunNames, _conflictingImport);
 

@@ -183,9 +183,6 @@ namespace SCPBrowser
         // True while the matcher fills the rows, which are then looked at once, at the end.
         private bool _filling;
 
-        /// <summary>True when a row shows another MS run than the project stores: a choice, or a suggestion, not applied yet.</summary>
-        public bool HasUnsavedChoices => _shown != null && Rows.Any(row => row.RawFileName != row.StoredRawFileName);
-
         /// <summary>Asks before choices not applied are dropped; true when there are none, or the user lets them go.</summary>
         private bool MayDropChoices(string what)
         {

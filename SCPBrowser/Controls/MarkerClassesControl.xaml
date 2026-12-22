@@ -47,7 +47,7 @@
                                             <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Click="ClassEnabled_Click"
                                                       VerticalAlignment="Center" Margin="0,0,6,0"
                                                       ToolTip="Include this class in classification"/>
-                                            <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Caption}" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
@@ -105,12 +105,12 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="Min markers to assign:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,6,0"/>
-                                <xctk:IntegerUpDown x:Name="MinMarkersBox" Minimum="1" Maximum="50" Value="2" Width="70" ValueChanged="MinMarkers_ValueChanged"/>
+                                <xctk:IntegerUpDown x:Name="MinMarkersBox" Minimum="1" Maximum="50" Value="2" MinWidth="70" ValueChanged="MinMarkers_ValueChanged"/>
                                 <TextBlock Text="High-expression: top" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="18,0,4,0"
                                            ToolTip="A marker only counts for a cell if the cell is in this top % of cells expressing it (by intensity relative to the cell's own median intensity). The number of cells kept is this % of the expressing cells, rounded up, at least one; cells tied with the last one kept count too. Lower = stricter, more Unassigned."/>
-                                <xctk:IntegerUpDown x:Name="ExprTopPctBox" Minimum="1" Maximum="100" Value="50" Width="62" ValueChanged="ExprTopPct_ValueChanged"/>
+                                <xctk:IntegerUpDown x:Name="ExprTopPctBox" Minimum="1" Maximum="100" Value="50" MinWidth="78" ValueChanged="ExprTopPct_ValueChanged"/>
                                 <TextBlock Text="% of expressers — for markers in &gt;" VerticalAlignment="Center" Foreground="#64748b" Margin="4,0,0,0"/>
-                                <xctk:IntegerUpDown x:Name="ExprGatePctBox" Minimum="0" Maximum="100" Value="50" Width="56" ValueChanged="ExprGatePct_ValueChanged"
+                                <xctk:IntegerUpDown x:Name="ExprGatePctBox" Minimum="0" Maximum="100" Value="50" MinWidth="78" ValueChanged="ExprGatePct_ValueChanged"
                                                     ToolTip="Only markers detected in more than this % of cells get the intensity cut; sparser / specific markers are trusted on detection alone (this protects low-abundance markers)."/>
                                 <TextBlock Text="% of cells" VerticalAlignment="Center" Foreground="#64748b" Margin="4,0,0,0"/>
                                 <Button x:Name="ClassifyButton" Content="Classify cells" Click="Classify_Click" Padding="16,5" Margin="16,0,0,0"

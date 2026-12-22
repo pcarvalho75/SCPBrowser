@@ -31,6 +31,8 @@ namespace SCPBrowser
     public partial class ProteinListDialog : Window
     {
         private readonly IReadOnlyList<ProteinListRow> _rows;
+        // The rows as the grid shows them: one view for the dialog's life, so that a filter keeps the order the user sorted by.
+        private readonly System.Windows.Data.ListCollectionView _view;
         private readonly string _noun;
 
         /// <param name="title">The heading line, for example "Control: 184 proteins lost if removed".</param>
@@ -44,6 +46,8 @@ namespace SCPBrowser
         {
             InitializeComponent();
             _rows = rows ?? Array.Empty<ProteinListRow>();
+            _view = new System.Windows.Data.ListCollectionView(_rows.ToList());
+            ProteinGrid.ItemsSource = _view;
             _noun = idHeader.Equals("Gene", StringComparison.OrdinalIgnoreCase) ? "genes" : "proteins";
             Title = title;
             TitleText.Text = title;
@@ -61,14 +65,13 @@ namespace SCPBrowser
         private void ApplyFilter()
         {
             string filter = FilterBox.Text.Trim();
-            var shown = filter.Length == 0
-                ? _rows
-                : _rows.Where(r => r.Protein.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                                   || r.Genes.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
-            ProteinGrid.ItemsSource = shown;
+            _view.Filter = filter.Length == 0
+                ? null
+                : item => item is ProteinListRow r && (r.Protein.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                                                      || r.Genes.Contains(filter, StringComparison.OrdinalIgnoreCase));
             CountText.Text = filter.Length == 0
                 ? $"{_rows.Count:N0} {_noun}"
-                : $"{shown.Count:N0} of {_rows.Count:N0} {_noun} shown";
+                : $"{_view.Count:N0} of {_rows.Count:N0} {_noun} shown";
             CopyStatusText.Text = string.Empty;
         }
 
@@ -76,7 +79,7 @@ namespace SCPBrowser
         {
             if (FilterWatermark != null)
                 FilterWatermark.Visibility = FilterBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (ProteinGrid != null)
+            if (_view != null)   // null while the dialog is built
                 ApplyFilter();
         }
 

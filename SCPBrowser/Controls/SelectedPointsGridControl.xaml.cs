@@ -204,7 +204,7 @@ namespace SCPBrowser
             if (_currentGridData == null || _currentGridData.Count == 0)
                 return;
 
-            Clipboard.SetText(BuildClipboardText(RowsToCopy(), _isGeneMatrix));
+            Services.AppClipboard.TrySetText(BuildClipboardText(RowsToCopy(), _isGeneMatrix), "Copy Selected Points");
         }
 
         /// <summary>The rows in the order the grid shows them, sorted as the user sorted it.</summary>

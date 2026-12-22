@@ -97,7 +97,7 @@
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="DecimalTextBox_PreviewTextInput"
-                                     ToolTip="Percentage of cells in which a protein must be quantified.&#x0a;0 = no floor. Range 0-99."/>
+                                     ToolTip="Percentage of cells in which a protein must be quantified.&#x0a;0 = no floor."/>
                             <TextBlock Text="% of cells" Foreground="#9090A0" VerticalAlignment="Center" Margin="4,0,0,0"/>
                         </StackPanel>
 
@@ -122,7 +122,7 @@
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
-                                     ToolTip="Diffusion steps. Range 1-5."/>
+                                     ToolTip="Diffusion steps."/>
                             <TextBlock Text="steps" Foreground="#9090A0" VerticalAlignment="Center" Margin="4,0,0,0"/>
                         </StackPanel>
 
@@ -153,7 +153,7 @@
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="DecimalTextBox_PreviewTextInput"
-                                     ToolTip="Clipping threshold for z-scored values.&#x0a;Range: 1 to 50. Default: 10."/>
+                                     ToolTip="Clipping threshold for z-scored values."/>
                         </StackPanel>
 
                         <!-- Feature Selection Section -->
@@ -178,7 +178,7 @@
                                     LostFocus="HvpCountTextBox_LostFocus"
                                     KeyDown="HvpCountTextBox_KeyDown"
                                     IsEnabled="False"
-                                    ToolTip="Number of top HVPs. Range: 10 to 5000."/>
+                                    ToolTip="Number of top HVPs."/>
                             <Button x:Name="HvpCountUp" Content="+" FontSize="11" FontWeight="Bold" Padding="4,1"
                                     Background="#2A2A40" Foreground="#C0C0D0" BorderBrush="#4A4A60" BorderThickness="1"
                                     Click="HvpCountUp_Click" Cursor="Hand" IsEnabled="False"/>
@@ -198,7 +198,7 @@
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
-                                     ToolTip="Number of PCA components to extract.&#x0a;Range: 2 to 100. Default: 30.&#x0a;Only the first 2 are plotted; the rest feed UMAP."/>
+                                     ToolTip="Number of PCA components to extract.&#x0a;Only the first 2 are plotted; the rest feed UMAP."/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <CheckBox x:Name="FastPcaCheckBox" VerticalAlignment="Center" Margin="0,0,6,0"
@@ -212,7 +212,7 @@
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
-                                     ToolTip="Top N principal components fed into UMAP.&#x0a;Range: 2 to 100. Default: 20.&#x0a;Lower = smoother clusters, higher = more detail."/>
+                                     ToolTip="Top N principal components fed into UMAP.&#x0a;Lower = smoother clusters, higher = more detail."/>
                         </StackPanel>
 
                         <!-- UMAP Section -->
@@ -224,7 +224,7 @@
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                      PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
-                                                 ToolTip="k-nearest neighbors for UMAP graph.&#x0a;Range: 5 to 50. Default: 15.&#x0a;Also used for label purity kNN diagnostic."/>
+                                                 ToolTip="k-nearest neighbors for UMAP graph.&#x0a;Also used for label purity kNN diagnostic."/>
                                      </StackPanel>
                                      <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                              <TextBlock Text="Seed:" Foreground="#9090A0" VerticalAlignment="Center" Width="90"
@@ -233,7 +233,7 @@
                                                              Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                                              BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                                              PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
-                                                             ToolTip="UMAP random seed. 0 = random each run. Default: 42."/>
+                                                             ToolTip="UMAP random seed. 0 = random each run."/>
                                      </StackPanel>
 
                         <!-- UMAP engine. uwot exposes min_dist and spread; the legacy managed package hardcodes them
@@ -281,6 +281,9 @@
                         </StackPanel>
                         <TextBlock Text="⚠ Nudges embedding with labels. Not for discovery."
                                    Foreground="#AA8844" FontSize="10" Margin="16,0,0,10" TextWrapping="Wrap"/>
+
+                        <TextBlock x:Name="SettingsProblemText" Visibility="Collapsed" Foreground="#FF8A80" FontSize="11"
+                                   TextWrapping="Wrap" MaxWidth="260" HorizontalAlignment="Left" Margin="0,0,0,6"/>
 
                         <!-- Buttons -->
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
@@ -494,11 +497,11 @@
                         </Grid.ColumnDefinitions>
                         <Slider x:Name="ContaminantCutoffSlider" 
                             Minimum="0" Maximum="100" Value="100"
-                            TickFrequency="5" IsSnapToTickEnabled="False"
+                            TickFrequency="1" IsSnapToTickEnabled="True"
                             SmallChange="1" LargeChange="5"
                             ValueChanged="ContaminantCutoffSlider_ValueChanged"/>
                         <TextBlock x:Name="ContaminantCutoffValueLabel" 
-                            Grid.Column="1" Text="100%" 
+                            Grid.Column="1" Text="Off" 
                             FontSize="11" FontWeight="SemiBold"
                             VerticalAlignment="Center" Margin="5,0,0,0"
                             MinWidth="40"/>

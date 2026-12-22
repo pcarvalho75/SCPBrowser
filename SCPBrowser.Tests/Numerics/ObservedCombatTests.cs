@@ -242,7 +242,7 @@ public class ObservedCombatTests(ITestOutputHelper output)
 
     private sealed record ExplorerShows(bool? Switch, string Header);
 
-    // The Explorer of a project with Batch Correction ticked, in PCA view over 12 cells and 20 proteins.
+    // The Explorer of a project with Batch Correction ticked, in PCA view over 12 cells on two plates and 20 proteins.
     private static async Task<ExplorerShows> ExplorerWithBatchCorrectionAsync(string projectPath)
     {
         var control = Sta.Run(() =>
@@ -259,7 +259,11 @@ public class ObservedCombatTests(ITestOutputHelper output)
         {
             // Ticked before there is data, so the box only records the setting and the chart is drawn once.
             ((CheckBox)control.FindName("BatchCorrectionCheckBox")).IsChecked = true;
-            control.UpdateChart(Plot.SyntheticProject.Create(12, 20, seed: 62));
+            var data = Plot.SyntheticProject.Create(12, 20, seed: 62);
+            // The header names a correction only when plates were corrected.
+            control.SetPlateMapping(data.RawFileNames.Select((run, i) => (run, i)).ToDictionary(x => x.run, x => 1 + x.i % 2),
+                new Dictionary<int, string> { [1] = "Plate 1", [2] = "Plate 2" });
+            control.UpdateChart(data);
             var view = (ComboBox)control.FindName("ViewModeComboBox");
             view.SelectedItem = view.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "PCA");
         });

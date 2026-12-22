@@ -69,7 +69,7 @@ namespace SCPBrowser
             CreateButton.IsEnabled = name.Length > 0 && !taken;
         }
 
-        private void ImportCellenOne_Click(object sender, RoutedEventArgs e)
+        private async void ImportCellenOne_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new Microsoft.Win32.OpenFolderDialog
             {
@@ -79,9 +79,14 @@ namespace SCPBrowser
                 return;
 
             string folder = dlg.FolderName;
+            ImportCellenOneButton.IsEnabled = false;
             try
             {
-                if (!CellenOneParser.IsIsolationRun(folder))
+                // Off the screen's thread: a run folder can hold hundreds of files on a slow disk.
+                var run = await System.Threading.Tasks.Task.Run(() => CellenOneParser.IsIsolationRun(folder) ? CellenOneParser.ParseRun(folder) : null);
+                if (_closed)
+                    return;
+                if (run == null)
                 {
                     MessageBox.Show(
                         "That folder doesn't look like a cellenONE isolation run (no *_isolated.xls found).\n\n" +
@@ -91,7 +96,6 @@ namespace SCPBrowser
                     return;
                 }
 
-                var run = CellenOneParser.ParseRun(folder);
                 if (run.Cells.Count == 0)
                 {
                     MessageBox.Show("No isolated cells were found in that run.", "Nothing to import",
@@ -116,11 +120,27 @@ namespace SCPBrowser
                 CellenOneStatusText.Text = $"✓ {run.Cells.Count} cells from {Path.GetFileName(folder.TrimEnd('\\', '/'))}";
                 ValidateInputs();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!_closed)
             {
                 MessageBox.Show($"Failed to read cellenONE run:\n\n{ex.Message}", "Import error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
+            catch (Exception)
+            {
+                // The dialog was closed during the read: nobody asks any more.
+            }
+            finally
+            {
+                ImportCellenOneButton.IsEnabled = true;
+            }
+        }
+
+        private bool _closed;
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _closed = true;
+            base.OnClosed(e);
         }
 
         private void Create_Click(object sender, RoutedEventArgs e)

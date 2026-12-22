@@ -1,9 +1,12 @@
 using System;
 using System.Configuration;
 using System.Data;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Documents;
+using System.Windows.Markup;
 using System.Windows.Threading;
 
 namespace SCPBrowser
@@ -29,6 +32,36 @@ namespace SCPBrowser
         /// running session, and WPF's own exit-time cleanup could not find vcruntime140_cor3.dll in the removed folder.
         /// </summary>
         private static volatile bool _isShuttingDown;
+
+        /// <summary>
+        /// Makes the bindings of XAML write numbers in the format of Windows, as the code does. Left alone, WPF writes them
+        /// as in the United States, so under a Windows that writes 1.234 for a thousand one row held both ways. Done once
+        /// per process, before the first element is made.
+        /// </summary>
+        static App()
+        {
+            XmlLanguage language = LanguageOf(CultureInfo.CurrentCulture);
+            FrameworkElement.LanguageProperty.OverrideMetadata(typeof(FrameworkElement), new FrameworkPropertyMetadata(language));
+            FrameworkContentElement.LanguageProperty.OverrideMetadata(typeof(TextElement), new FrameworkPropertyMetadata(language));
+        }
+
+        /// <summary>The language that gives an element the number format of <paramref name="culture"/>; WPF's own default when it has none for it.</summary>
+        internal static XmlLanguage LanguageOf(CultureInfo culture)
+        {
+            var standard = XmlLanguage.GetLanguage("en-US");
+            if (culture.Name.Length == 0)
+                return standard;
+            try
+            {
+                var language = XmlLanguage.GetLanguage(culture.IetfLanguageTag);
+                language.GetSpecificCulture();   // what a binding asks it for
+                return language;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return standard;
+            }
+        }
 
         public App()
         {
@@ -57,8 +90,9 @@ namespace SCPBrowser
 
             // --perf [path]: one timing line per stage of the work (see PerfLog). A log that cannot be opened is
             // reported and the app runs without it.
-            if (!Services.PerfLog.ConfigureFromArgs(e.Args, out string? perfError))
-                MessageBox.Show(perfError, "SCP Browser - Timing Log", MessageBoxButton.OK, MessageBoxImage.Warning);
+            // A scripted run says it in its dump, once the runner records messages.
+            if (!Services.PerfLog.ConfigureFromArgs(e.Args, out string? perfError) && script == null)
+                MessageBox.Show(perfError, Services.ScriptRunner.TimingLogCaption, MessageBoxButton.OK, MessageBoxImage.Warning);
 
             base.OnStartup(e);
 
@@ -67,8 +101,15 @@ namespace SCPBrowser
             if (System.Reflection.Assembly.GetEntryAssembly() != typeof(App).Assembly)
                 return;
 
+            // Work nobody waited for that failed leaves a record; it changes nothing else.
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, failed) =>
+            {
+                TryWriteErrorLog(failed.Exception, "a background task nobody waited for");
+                failed.SetObserved();
+            };
+
             if (script != null)
-                StartScript(script, dump!);
+                StartScript(script, dump!, perfError);
             else
                 new MainWindow().Show();
         }
@@ -78,7 +119,7 @@ namespace SCPBrowser
         /// see MainWindow.CreateHidden), the script runs once the dispatcher is idle, and the application exits with the
         /// runner's code. The runner's own time limit ends the process if the script hangs (see ScriptRunner).
         /// </summary>
-        private void StartScript(string script, string dump)
+        private void StartScript(string script, string dump, string? startWarning)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             MainWindow window = SCPBrowser.MainWindow.CreateHidden();
@@ -88,7 +129,7 @@ namespace SCPBrowser
                 int code;
                 try
                 {
-                    code = await Services.ScriptRunner.RunAsync(window, script, dump);
+                    code = await Services.ScriptRunner.RunAsync(window, script, dump, startWarning: startWarning);
                 }
                 catch (Exception ex)
                 {
@@ -123,17 +164,48 @@ namespace SCPBrowser
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
-            string logPath = TryWriteErrorLog(e.Exception, "UI thread");
-
-            MessageBox.Show(
-                BuildErrorMessage(e.Exception, logPath, fatal: false),
-                "SCP Browser - Unexpected Error",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            // The message box runs the window's own loop, so an error of a drawing or a timer comes back while it is up. It
+            // is then logged (the first few times), not shown: each new box would only bring the next.
+            if (!ShowErrorOnce(() =>
+                {
+                    string logPath = TryWriteErrorLog(e.Exception, "UI thread");
+                    MessageBox.Show(
+                        BuildErrorMessage(e.Exception, logPath, fatal: false),
+                        "SCP Browser - Unexpected Error",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                })
+                && _errorsWhileOneIsShown++ < MaxLoggedWhileOneIsShown)
+                TryWriteErrorLog(e.Exception, "UI thread, while an error was on screen");
 
             // Keep the window alive: losing the whole session (open project, loaded data, review state) is worse
             // than living with one failed action, and the message above tells the user what to re-check.
             e.Handled = true;
+        }
+
+        private const int MaxLoggedWhileOneIsShown = 5;
+        private static bool _errorIsShown;            // the UI thread's
+        private static int _errorsWhileOneIsShown;    // the UI thread's
+
+        /// <summary>
+        /// Runs <paramref name="show"/>, which shows an error to its end, unless one is on screen already; false when it was
+        /// not run. On the UI thread only.
+        /// </summary>
+        internal static bool ShowErrorOnce(Action show)
+        {
+            if (_errorIsShown)
+                return false;
+            _errorIsShown = true;
+            _errorsWhileOneIsShown = 0;
+            try
+            {
+                show();
+                return true;
+            }
+            finally
+            {
+                _errorIsShown = false;
+            }
         }
 
         private void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)

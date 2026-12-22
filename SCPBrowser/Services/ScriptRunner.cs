@@ -188,8 +188,10 @@ namespace SCPBrowser.Services
         /// the time limit passes first, the dump is written as it stands and <paramref name="endProcess"/> is called with
         /// <see cref="ExitTimeLimit"/> (by default the process ends there).
         /// </summary>
+        public const string TimingLogCaption = "SCP Browser - Timing Log";
+
         public static async Task<int> RunAsync(IScriptHost host, string scriptPath, string dumpPath,
-            Action<int>? endProcess = null, TimeSpan? timeLimit = null)
+            Action<int>? endProcess = null, TimeSpan? timeLimit = null, string? startWarning = null)
         {
             string fullDump = Path.GetFullPath(dumpPath);
             var report = new ScriptReport { Script = Path.GetFullPath(scriptPath), Started = Now() };
@@ -264,6 +266,9 @@ namespace SCPBrowser.Services
                 }
             }
             AppMessageBox.Recorded += OnMessage;
+            // Said by the program before the runner was listening: a timing log that could not be opened.
+            if (startWarning != null)
+                AppMessageBox.Show(startWarning, TimingLogCaption, MessageBoxButton.OK, MessageBoxImage.Warning);
 
             try
             {

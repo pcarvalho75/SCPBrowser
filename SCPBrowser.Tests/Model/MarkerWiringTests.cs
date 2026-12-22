@@ -151,6 +151,62 @@ public class MarkerWiringTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// The Profile method applies no prior weights, so changing one leaves its stored parameters, and with them its stored
+    /// calls, as they are; for a method that applies them the parameters change.
+    /// </summary>
+    [Fact]
+    public void APriorWeightIsPartOfTheParametersOnlyWhereItIsApplied()
+    {
+        var reference = ToyReference();
+        var prior = new Dictionary<string, double> { ["Beta"] = 3 };
+        string Parameters(string method, Dictionary<string, double>? priors) =>
+            ClassificationParameters.ForProfileMethod(ClassifierMethods.Create(method, reference), reference, null, null, priors);
+
+        Assert.Equal(Parameters("Profile", null), Parameters("Profile", prior));
+        Assert.Contains("\"prior_weights\":{}", Parameters("Profile", prior));
+        Assert.Contains("\"Beta\":3", Parameters("Quantitative", prior));
+        Assert.Contains("\"Beta\":3", Parameters("Standard", prior));
+    }
+
+    /// <summary>
+    /// A marker's stored outcome that this version does not know (a newer one wrote it) is read as unknown and said so
+    /// in the ledger, not as a marker that counted.
+    /// </summary>
+    [Theory]
+    [InlineData("SharedByBoth")]
+    [InlineData("99")]
+    public async Task AStoredOutcomeThisVersionDoesNotKnowIsNotReadAsCounted(string newer)
+    {
+        var data = TestProjects.ClassData(classes: 3, cellsPerClass: 4, genes: 80, seed: 107);
+        var labels = data.BiologicalConditionPerFile.ToDictionary(kv => kv.Key, kv => kv.Value);
+        string path = await TestProjects.CreateWithReferenceAsync(
+            TranscriptomicDatabase.FromParsed(new ReferenceDataService().BuildProteomicReference(data, labels)));
+        await TestProjects.AddRunsAsync(path, data.RawFileNames, "Profile");
+        var markers = new Dictionary<string, HashSet<string>> { ["C0"] = new([TestProjects.Gene(0)]) };
+        await Task.Run(async () =>
+        {
+            var manager = new CellTypeClassificationManager();
+            await manager.LoadDatabaseAsync(path);
+            await manager.GetOrComputePredictionsAsync(data, path, importId: 1, keyMarkers: markers, forceRecompute: true);
+        });
+        using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"UPDATE {CellTypeClassificationService.MarkerTermsTable} SET outcome = @o";
+            command.Parameters.AddWithValue("@o", newer);
+            Assert.True(command.ExecuteNonQuery() > 0);
+        }
+
+        var stored = await new CellTypeClassificationService(path).LoadCellTypeClassificationsAsync();
+        SqlitePools.Release(path);
+
+        Assert.All(stored.Values, r => Assert.Equal(MarkerOutcome.Unknown, Assert.Single(r.MarkerTerms!).Outcome));
+        string ledger = EvidenceLedger.For(stored.Values.First())!.OneLine();
+        Assert.Contains("stored by a newer version, with an outcome this one does not know", ledger);
+    }
+
+    /// <summary>
     /// A cell for which only one class can be scored (here the other of a two-class reference is excluded) has no
     /// runner-up and no second look; its declared marker is still recorded, as not applied, with nothing contributed,
     /// stored with the result and read back after reopen, so the saved result says the marker was declared and not used.

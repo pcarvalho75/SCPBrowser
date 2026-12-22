@@ -19,8 +19,9 @@ namespace SCPBrowser.Services
     {
         /// <summary>
         /// A pass of a profile classifier: the method, the reference's classes, the method's own settings (QScore:
-        /// channel weights and tie tolerance; Standard: softmax temperatures), and the key markers, prior weights and
-        /// excluded cell types it used. From its second version on, the method's calculation is named as well;
+        /// channel weights and tie tolerance; Standard: softmax temperatures), and the key markers, prior weights (none for
+        /// a method that applies none, so that changing one there classifies nothing again) and excluded cell types it
+        /// used. From its second version on, the method's calculation is named as well;
         /// <paramref name="calculation"/> gives the text an earlier version wrote (null: the current one).
         /// </summary>
         public static string ForProfileMethod(IClassifier classifier, TranscriptomicDatabase reference,
@@ -85,8 +86,9 @@ namespace SCPBrowser.Services
                     WriteStrings(w, cellType, markers);
                 w.WriteEndObject();
 
+                var applied = ClassifierMethods.AppliesPriors(classifier?.MethodName) ? priorWeights : null;
                 w.WriteStartObject("prior_weights");
-                foreach (var (cellType, weight) in (priorWeights ?? new Dictionary<string, double>())
+                foreach (var (cellType, weight) in (applied ?? new Dictionary<string, double>())
                              .Where(kv => kv.Key != null).OrderBy(kv => kv.Key, StringComparer.Ordinal))
                 {
                     w.WritePropertyName(cellType);

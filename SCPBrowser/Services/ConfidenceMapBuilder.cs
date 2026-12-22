@@ -223,11 +223,11 @@ Because each cell contributes to its own class's reference, confidence reads cle
 <div style=""height:14px""></div>
 
 <div class=""fig""><h2 style=""font-size:15px;margin:0 0 2px"">Per-cell confidence across candidate classes</h2>
-<p class=""cap"" style=""margin:0 0 10px"">Rows = cells grouped by assigned condition; columns = candidate classes. Colour intensity = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation, from the lowest to the highest shown")} against the full-dataset reference (Mode B display). A red tick on the right of a row flags a cell the classifier <strong>misclassifies out-of-sample</strong> (held-out cross-validation): the honest error signal, since Mode B scores almost every cell confidently on its own reference. {heldOutNote}</p>
+<p class=""cap"" style=""margin:0 0 10px"">Rows = cells grouped by assigned condition; columns = candidate classes. Colour intensity = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation, from the lowest to the highest shown")} against a reference built from the whole dataset, the cell itself included. A red tick on the right of a row flags a cell the classifier <strong>misclassifies out-of-sample</strong> (held-out cross-validation): the error to go by, since a cell that is part of the reference almost always fits it. {heldOutNote}</p>
 <div class=""scroll"">{svg}</div></div>
 
 <div class=""fig""><h2 style=""font-size:15px;margin:0 0 2px"">Assignment margin by condition</h2>
-<p class=""cap"" style=""margin:0 0 10px"">{(r.ScoresAreProbabilities ? "Top score minus runner-up" : "Decision margin: the call's correlation minus the runner-up's, with the key markers counted again for the two closest classes, on its own scale")}, per cell (Mode B). Large margins = confident calls. Each point is coloured by its <strong>held-out</strong> (cross-validated) outcome, blue if classified correctly out-of-sample and red if not, so a confident-looking cell that is nonetheless red is one the classifier confuses with a proteomically similar class.</p>
+<p class=""cap"" style=""margin:0 0 10px"">{(r.ScoresAreProbabilities ? "Top score minus runner-up" : "Decision margin: the call's correlation minus the runner-up's, with the key markers counted again for the two closest classes, on its own scale")}, per cell, against the same whole-dataset reference. Large margins = confident calls. Each point is coloured by its <strong>held-out</strong> (cross-validated) outcome, blue if classified correctly out-of-sample and red if not, so a confident-looking cell that is nonetheless red is one the classifier confuses with a proteomically similar class.</p>
 <div class=""scroll"">{margin}</div></div>
 
 </div></body></html>");

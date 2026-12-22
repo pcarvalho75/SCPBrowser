@@ -21,7 +21,10 @@ namespace HeadlessEmbed;
 /// per-run overrides below, which are written into that copy before it is opened.
 ///
 /// Usage:
-///   HeadlessEmbed &lt;projectDir&gt; &lt;out.csv&gt; [options]
+///   HeadlessEmbed &lt;projectDir&gt; [out.csv] [options]
+///
+///   The CSV's cell_type is the label the Explorer shows: at the project's confidence thresholds, with Undetermined for a
+///   cell below them. An option that does not exist, or a value that cannot be read, ends the run before anything is done.
 ///
 ///   --no-batch-correction        turn ComBat off (otherwise the project setting is used)
 ///   --engine uwot|legacy         UMAP engine          --min-dist X   --spread X   --nn N
@@ -51,12 +54,13 @@ internal static class Program
     {
         try
         {
+            var paths = CheckArguments(args);
             if (args.Contains("--ui-roundtrip")) return UiRoundTrip();
 
-            if (args.Length == 0)
+            if (paths.Count == 0)
                 throw new ArgumentException("Give the project folder as the first argument.");
-            string projectDir = args[0];
-            string outCsv = args.Length > 1 ? args[1] : Path.Combine(projectDir, "embedding.csv");
+            string projectDir = paths[0];
+            string outCsv = paths.Count > 1 ? paths[1] : Path.Combine(projectDir, "embedding.csv");
             string dbPath = Path.Combine(projectDir, "project.db");
             if (!File.Exists(dbPath)) throw new FileNotFoundException("project.db not found", dbPath);
 
@@ -82,6 +86,65 @@ internal static class Program
             Console.Error.WriteLine("FAILED: " + ex);
             return 1;
         }
+    }
+
+    private static readonly string[] Switches =
+        ["--no-batch-correction", "--keep-markers", "--new-project-defaults", "--sweep", "--ui-roundtrip"];
+
+    /// <summary>The options that take a value: what the value must be, and whether a text is one.</summary>
+    private static readonly Dictionary<string, (string Expected, Func<string, bool> Reads)> ValueOptions = new(StringComparer.Ordinal)
+    {
+        ["--engine"] = ("uwot or legacy", v => Is(v, "uwot", "legacy")),
+        ["--depth"] = ("on or off", v => Is(v, "on", "off")),
+        ["--guided"] = ("on or off", v => Is(v, "on", "off")),
+        ["--min-dist"] = ("a number, with a decimal point", IsNumber),
+        ["--spread"] = ("a number, with a decimal point", IsNumber),
+        ["--min-detect"] = ("a percentage from 0 to 100", v => IsNumber(v) && double.Parse(v, NumberStyles.Float, Inv) is >= 0 and <= 100),
+        ["--nn"] = ("a whole number above 0", v => IsCount(v, 1)),
+        ["--pca"] = ("a whole number above 0", v => IsCount(v, 1)),
+        ["--pcs"] = ("a whole number above 0", v => IsCount(v, 1)),
+        ["--smooth"] = ("a whole number, 0 for none", v => IsCount(v, 0)),
+        ["--smooth-steps"] = ("a whole number, 0 for none", v => IsCount(v, 0)),
+        ["--pca-out"] = ("a file", v => v.Length > 0),
+        ["--settings-out"] = ("a file", v => v.Length > 0),
+    };
+
+    private static bool Is(string value, params string[] words) => words.Contains(value, StringComparer.OrdinalIgnoreCase);
+    private static bool IsNumber(string value) => double.TryParse(value, NumberStyles.Float, Inv, out double v) && double.IsFinite(v);
+    private static bool IsCount(string value, int least) => int.TryParse(value, NumberStyles.Integer, Inv, out int v) && v >= least;
+
+    /// <summary>
+    /// The project folder and the CSV among <paramref name="args"/>. Throws for an option that does not exist, one given
+    /// twice, one without its value, a value that cannot be read, and a third path: a figure must never be made with other
+    /// settings than the command says.
+    /// </summary>
+    internal static List<string> CheckArguments(string[] args)
+    {
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (!arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                paths.Add(arg);
+                if (paths.Count > 2)
+                    throw new ArgumentException($"\"{arg}\" is one path too many: give the project folder and the CSV to write.");
+                continue;
+            }
+            bool takesValue = ValueOptions.TryGetValue(arg, out var option);
+            if (!takesValue && !Switches.Contains(arg))
+                throw new ArgumentException($"There is no option {arg}. The options are {string.Join(", ", Switches.Concat(ValueOptions.Keys))}.");
+            if (!seen.Add(arg))
+                throw new ArgumentException($"{arg} is given twice.");
+            if (!takesValue)
+                continue;
+            if (i + 1 == args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                throw new ArgumentException($"{arg} needs a value: {option.Expected}.");
+            if (!option.Reads(args[++i]))
+                throw new ArgumentException($"{arg} {args[i]}: the value must be {option.Expected}.");
+        }
+        return paths;
     }
 
     private static async Task<int> RunAsync(string[] args, string projectDir, string outCsv, string dbPath)
@@ -137,12 +200,12 @@ internal static class Program
             await host.RunActionAsync(new ScriptAction { Do = "setView", Mode = "UMAP" });
 
             var (stored, data) = StoredEmbedding(window);
-            var meta = LoadRunMetadata(copy);
+            var meta = LoadRunMetadata(copy, ShownCellTypes(window));
             if (args.Contains("--keep-markers"))
             {
                 // The Explorer's own inputs, with the key-marker proteins protected from the detection floor.
                 var options = stored.Options;
-                options.AlwaysKeepProteins = MarkerProteins(copy, data);
+                options.AlwaysKeepProteins = await EmbeddingEngine.KeyMarkerGenesAsync(new SCPBrowser.Services.ProjectDatabaseService(copy));
                 var kept = new EmbeddingEngine(options, stored.HvpProteinIds, stored.HideUnselected);
                 kept.ComputePca(data);
                 kept.ComputeUmap(data);
@@ -236,6 +299,15 @@ internal static class Program
                    ?? throw new InvalidOperationException("The Explorer holds no data.");
         return (embedding, data);
     }
+
+    /// <summary>
+    /// The cell type the Explorer shows for each run: the stored labels at the project's confidence thresholds, marked or
+    /// Undetermined as on screen. Empty when it shows none.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ShownCellTypes(MainWindow window) =>
+        (((PeptideTicControl)GetField(window, "PeptideTicTab")).GetCellTypePredictions() ?? new Dictionary<string, CellTypePredictionResult>())
+        .Where(p => !string.IsNullOrEmpty(p.Value?.TopCellType))
+        .ToDictionary(p => p.Key, p => p.Value.TopCellType, StringComparer.Ordinal);
 
     /// <summary>
     /// project.db copied into <paramref name="work"/> with SQLite's online backup, which takes a consistent snapshot also
@@ -442,14 +514,26 @@ internal static class Program
             SmoothingNeighbors = 12, SmoothingSteps = 3, NumPcaComponents = 17, NumPcsForUmap = 13,
             UmapNeighbors = 33, UmapSeed = 7, UmapEngine = UmapEngineKind.Uwot, UmapMinDist = 0.6, UmapSpread = 2.0,
             UseGuidedEmbedding = true, GuidedWeight = 0.2, ShowPcaView = true, UseHvpFilter = true, HvpCount = 750,
-            ApplyBatchCorrection = true
+            ApplyBatchCorrection = true, ScaleOnObservedValues = true, CombatOnObservedValues = true,
+            ClassifiedLabelsOnly = true, FastPca = true
         };
         int fails = 0;
         void Check(string what, bool ok) { Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}"); if (!ok) fails++; }
 
-        // Round trip, with the control's current settings set to defaults so nothing can leak in from a clone.
+        // A setting left at its default passes whether or not the dialog carries it, so each must differ from it here (the
+        // engine is tried with both of its values below: the legacy one switches two boxes off).
+        Console.WriteLine("every setting under test differs from its default:");
+        var defaults = DimensionReductionSettings.CreateDefaults();
+        foreach (var prop in typeof(DimensionReductionSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                     .Where(p => p.CanWrite && p.Name != nameof(DimensionReductionSettings.UmapEngine)))
+            Check(prop.Name, !Equals(prop.GetValue(want), prop.GetValue(defaults)));
+
+        // Round trip, with the control's current settings set to defaults so nothing can leak in from a clone. The one
+        // setting without a box of its own is kept as it is in force.
         Invoke(ctl, "ApplySettingsToUI", want);
-        SetField(ctl, "_dimRedSettings", DimensionReductionSettings.CreateDefaults());
+        var inForce = DimensionReductionSettings.CreateDefaults();
+        inForce.ClassifiedLabelsOnly = want.ClassifiedLabelsOnly;
+        SetField(ctl, "_dimRedSettings", inForce);
         var got = (DimensionReductionSettings)ctl.GetType().GetMethod("ReadSettingsFromUI", Any).Invoke(ctl, null);
         Console.WriteLine("settings -> dialog -> settings:");
         foreach (var prop in typeof(DimensionReductionSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance))
@@ -480,10 +564,12 @@ internal static class Program
         var legacy = want.Clone(); legacy.UmapEngine = UmapEngineKind.Legacy;
         Invoke(ctl, "ApplySettingsToUI", legacy);
         bool minOff = !((System.Windows.Controls.TextBox)GetField(ctl, "UmapMinDistTextBox")).IsEnabled;
+        var readLegacy = (DimensionReductionSettings)ctl.GetType().GetMethod("ReadSettingsFromUI", Any).Invoke(ctl, null);
         Invoke(ctl, "ApplySettingsToUI", want);
         bool minOn = ((System.Windows.Controls.TextBox)GetField(ctl, "UmapMinDistTextBox")).IsEnabled;
         Console.WriteLine("engine toggle:");
         Check("min_dist disabled for Legacy, enabled for uwot", minOff && minOn);
+        Check($"UmapEngine Legacy -> {readLegacy.UmapEngine}", readLegacy.UmapEngine == UmapEngineKind.Legacy);
 
         Console.WriteLine(fails == 0 ? "\nALL PASS" : $"\n{fails} FAILURE(S)");
         return fails == 0 ? 0 : 2;
@@ -527,43 +613,21 @@ internal static class Program
 
     private sealed record RunMeta(string Condition, string Plate, int PlateId, string CellType);
 
-    private static Dictionary<string, RunMeta> LoadRunMetadata(string dbPath)
+    private static Dictionary<string, RunMeta> LoadRunMetadata(string dbPath, IReadOnlyDictionary<string, string> cellTypes)
     {
         var d = new Dictionary<string, RunMeta>(StringComparer.Ordinal);
         using var c = new SqliteConnection(SCPBrowser.Services.DatabaseServiceBase.ConnectionStringFor(dbPath, SqliteOpenMode.ReadOnly));
         c.Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText =
-            "SELECT rf.raw_file_name, rf.biological_condition, p.plate_name, COALESCE(rf.plate_id,0), " +
-            "       COALESCE(cl.predicted_cell_type,'') " +
+            "SELECT rf.raw_file_name, rf.biological_condition, p.plate_name, COALESCE(rf.plate_id,0) " +
             "FROM raw_files rf " +
-            "LEFT JOIN plates p ON p.plate_id = rf.plate_id " +
-            "LEFT JOIN raw_file_cell_type_classifications cl ON cl.raw_file_id = rf.raw_file_id";
+            "LEFT JOIN plates p ON p.plate_id = rf.plate_id";
         using var r = cmd.ExecuteReader();
         while (r.Read())
             d[r.GetString(0)] = new RunMeta(r.IsDBNull(1) ? "" : r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2),
-                                            r.GetInt32(3), r.GetString(4));
+                                            r.GetInt32(3), cellTypes.GetValueOrDefault(r.GetString(0), ""));
         return d;
-    }
-
-    /// <summary>Protein groups whose gene symbol is in the project key-marker table.</summary>
-    private static HashSet<string> MarkerProteins(string dbPath, ProteomicsData data)
-    {
-        var genes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var c = new SqliteConnection(SCPBrowser.Services.DatabaseServiceBase.ConnectionStringFor(dbPath, SqliteOpenMode.ReadOnly)))
-        {
-            c.Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT DISTINCT UPPER(gene_name) FROM cell_type_key_markers";
-            using var r = cmd.ExecuteReader();
-            while (r.Read()) if (!r.IsDBNull(0)) genes.Add(r.GetString(0));
-        }
-        var keep = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var pg in data.ProteinQuantMatrix.Keys)
-            if (data.ProteinToGeneMap.TryGetValue(pg, out var gs) && !string.IsNullOrEmpty(gs) &&
-                gs.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(genes.Contains))
-                keep.Add(pg);
-        return keep;
     }
 
     // ---------------- small helpers ----------------

@@ -8,6 +8,8 @@ using System.Text;
 using System.Threading.Tasks;
 using static SCPBrowser.Services.ClassifierEvaluationService;
 
+#nullable disable warnings
+
 namespace SCPBrowser.Services
 {
     /// <summary>
@@ -328,7 +330,7 @@ namespace SCPBrowser.Services
             sb.AppendLine(".r{display:block;color:#64748b;font-size:11px}tr.main td{font-weight:600}</style></head><body>");
             sb.AppendLine("<h1>Classifier benchmark</h1>");
             sb.Append("<p>").Append(TextEscape.Markup(subtitle)).AppendLine("</p>");
-            sb.AppendLine("<p>Accuracy in percent of the predictions of each regime, with its standard error after the &plusmn; (over the draws for the k-cell regimes and the random cut; binomial over the scored cells for leave-one-out). Under a number, in grey: the value the review measured with its Python port, where it measured one. Channel rows use the same predictions as their scorer: the class with the best value of that channel alone.</p>");
+            sb.AppendLine("<p>Accuracy in percent of the predictions of each regime, with its standard error after the &plusmn; (over the draws for the k-cell regimes and the random cut; binomial over the scored cells for leave-one-out). Under a number, in grey: the value an independent Python implementation of the same scorer gave, where there is one. Channel rows use the same predictions as their scorer: the class with the best value of that channel alone.</p>");
 
             sb.Append("<table><tr><th>Scorer</th>");
             foreach (var regime in regimes)

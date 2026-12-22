@@ -12,10 +12,10 @@
   </PropertyGroup>
 
   <!--
-    Runs SCPBrowser's own embedding pipeline outside the GUI so a figure can be generated reproducibly and checked
-    against the application. It calls the real methods on ScatterPlotControl by reflection rather than reimplementing
-    them: any divergence between this harness and what the user sees on screen would defeat the purpose. Nothing
-    here touches classification. The UMAP engines, including the native uwot.dll, come through the SCPBrowser
+    Runs SCPBrowser's own embedding outside the GUI so a figure can be generated reproducibly and checked against the
+    application. It opens a private copy of the project in the application's own main window, created hidden, and reads the
+    embedding, the data and the cell types the Explorer holds: any divergence between this program and what the user sees
+    on screen would defeat the purpose. The UMAP engines, including the native uwot.dll, come through the SCPBrowser
     reference.
   -->
   <ItemGroup>

@@ -9,7 +9,7 @@ namespace SCPBrowser.Services
     /// An alternative, quantitative cell-type scorer built to fix a structural failure in the marker-based channels.
     ///
     /// THE PROBLEM (measured on ground truth, not assumed):
-    /// The shipped scorer defines gene specificity as IDF over a BINARY presence test —
+    /// The Standard scorer defines gene specificity as IDF over a BINARY presence test:
     /// specificity(g) = log(N_classes / N_classes_where_median>0). That was inherited from single-cell
     /// transcriptomics, where dropout makes presence/absence informative. In deep single-cell proteomics the
     /// well-measured proteins are detected in ~100% of cells of EVERY class, so specificity collapses to 0 for
@@ -21,18 +21,19 @@ namespace SCPBrowser.Services
     ///     markers than chance predicts (k=5 vs expected 16), and the right-tailed hypergeometric returns p=1.000
     ///     for every class — a perfectly inert channel.
     ///
-    /// THE FIX — every channel here is quantitative and rank-based:
-    ///   1. Continuous specificity via the tau index on LINEAR abundances (tau=0 uniform, tau=1 class-exclusive),
-    ///      replacing binary IDF. VIM scores high instead of zero.
-    ///   2. Signature weights w(g,c) = tau(g) * (x_c(g)/x_max(g)) — specific AND high in this class.
-    ///   3. Channel: weighted signature rank — are class c's signature genes highly ranked IN THIS CELL?
-    ///   4. Channel: AUROC (Mann-Whitney) — do class c's signature genes separate from background in the cell's
+    /// THE FIX: every channel here is quantitative and rank-based:
+    ///   1. Channel: Spearman correlation of the cell with class c's profile.
+    ///   2. Signature weights w(g,c) = margin(g,c) * detectionRate_c(g), the margin being the log2 difference between
+    ///      class c and the class closest to it (only genes that c expresses highest get one), in place of binary IDF.
+    ///      VIM scores high instead of zero.
+    ///   3. Channel: weighted signature rank. Are class c's signature genes highly ranked IN THIS CELL?
+    ///   4. Channel: AUROC (Mann-Whitney). Do class c's signature genes separate from background in the cell's
     ///      ranking? The proper rank-based analogue of the enrichment test.
-    ///   5. Channel: detection log-likelihood — a naive-Bayes term over PercentExpressing, which the shipped
-    ///      scorer stores but never uses quantitatively. Makes ABSENCE informative, which matters in SCP.
+    ///   5. Channel: detection log-likelihood, a naive-Bayes term over PercentExpressing, which the Standard
+    ///      scorer never uses quantitatively. Makes ABSENCE informative, which matters in SCP.
     ///   6. Fusion by LOG-POOLING (product of experts) rather than an arithmetic mean, so an uninformative channel
     ///      contributes a constant that cancels on renormalisation instead of diluting the decision toward 1/N.
-    ///   7. Each channel is standardised by its SPREAD across classes before softmax — the shipped code auto-scales
+    ///   7. Each channel is standardised by its SPREAD across classes before softmax; the Standard scorer auto-scales
     ///      the specificity temperature to the LEVEL of the scores (max(medianSpec*0.2, 1.0)), which flattens a
     ///      channel whose values are large but tightly clustered.
     /// </summary>
@@ -40,7 +41,6 @@ namespace SCPBrowser.Services
     {
         private readonly List<string> _classes;
         // Gene-keyed collections use GeneNameUtility.Comparer; class-keyed ones compare class names without case.
-        private readonly Dictionary<string, double> _tau = new(GeneNameUtility.Comparer);
         private readonly Dictionary<string, Dictionary<string, double>> _weight = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, HashSet<string>> _signature = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Dictionary<string, double>> _detect = new(StringComparer.OrdinalIgnoreCase);
@@ -52,7 +52,6 @@ namespace SCPBrowser.Services
         /// <summary>Pooled probabilities closer than this are a tie (decided by the profile correlation).</summary>
         public const double TieTolerance = 1e-12;
 
-        public IReadOnlyDictionary<string, double> Tau => _tau;
         public IReadOnlyDictionary<string, HashSet<string>> Signatures => _signature;
         public IReadOnlyList<double> ChannelWeights => _channelWeight;
 
@@ -124,17 +123,14 @@ namespace SCPBrowser.Services
             SourceIsLog2 = db.ResolvedExpressionScale == ExpressionScale.Log2;
             PercentIsHundredScale = db.ResolvedDetectionScale == DetectionScale.Percent;
 
-            var lin = new Dictionary<string, Dictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
             foreach (var c in _classes)
             {
                 var med = db.CellTypeProfiles[c].MedianExpression ?? new Dictionary<string, double>();
                 var pct = db.CellTypeProfiles[c].PercentExpressing ?? new Dictionary<string, double>();
 
-                // canonical log2 space (used for the margin) and linear space (used for tau, a ratio statistic)
+                // canonical log2 space
                 _median[c] = GeneNameUtility.ToReferenceColumn(med,
                     v => SourceIsLog2 ? v : Math.Log(Math.Max(0, v) + 1, 2));
-                lin[c] = GeneNameUtility.ToReferenceColumn(med,
-                    v => SourceIsLog2 ? Math.Max(0, Math.Pow(2, v) - 1) : Math.Max(0, v));
 
                 double denom = PercentIsHundredScale ? 100.0 : 1.0;
                 _detect[c] = GeneNameUtility.ToReferenceColumn(pct, v => Math.Min(1.0, Math.Max(0.0, v / denom)));
@@ -143,20 +139,9 @@ namespace SCPBrowser.Services
             var allGenes = new HashSet<string>(GeneNameUtility.Comparer);
             foreach (var c in _classes) foreach (var g in _median[c].Keys) allGenes.Add(g);
 
-            // ---- 1. Continuous specificity (tau) on LINEAR abundance --------------------------------------------
-            // tau is a ratio statistic, so it must be computed on linear values, never on log2 ones.
-            foreach (var g in allGenes)
-            {
-                var v = _classes.Select(c => lin[c].TryGetValue(g, out var m) ? m : 0.0).ToArray();
-                double max = v.Max();
-                if (max <= 0) { _tau[g] = 0; continue; }
-                double sum = v.Sum(x => 1.0 - x / max);
-                _tau[g] = sum / (_classes.Count - 1);   // 0 = uniform, 1 = exclusive to one class
-            }
-
             // ---- 2. Signature weights: MARGIN vs the closest rival, x how reliably this class detects it --------
-            // tau is a ONE-VS-ALL statistic, and one-vs-all cannot separate an isogenic pair: R67 and H1975 share
-            // near-identical profiles, so tau-based signatures are near-identical too (measured: 49/49 errors were
+            // A ONE-VS-ALL statistic (the tau index was tried) cannot separate an isogenic pair: R67 and H1975 share
+            // near-identical profiles, so their signatures were near-identical too (measured: 49/49 errors were
             // R67->H1975). What discriminates a pair is the margin against the CLOSEST rival, not against the mean.
             // VIM is 24.6x above H1975 but only ~2x above Hela — a one-vs-all weight buries exactly the signal we need.
             //   margin(g,c) = median_c - max_{c' != c} median_c'      (log2 units; >0 only if c is the top expresser)

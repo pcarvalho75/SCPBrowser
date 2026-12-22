@@ -629,7 +629,7 @@ namespace SCPBrowser
                     bool IsKeyMarker(string protein) =>
                         keepAlways.Contains(protein)
                         || (data.ProteinToGeneMap.TryGetValue(protein, out var genes) && !string.IsNullOrEmpty(genes)
-                            && genes.Split(';').Any(g => keepAlways.Contains(g.Trim())));
+                            && genes.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(keepAlways.Contains));
                     _markersRescued = 0;
                     var surviving = proteins.Where(pr =>
                     {
@@ -1130,6 +1130,14 @@ namespace SCPBrowser
             }
 
             /// <summary>
+            /// The neighbour count a layout used and its seed, for the name of the engine: with seed 0 every run draws
+            /// another layout, and the plot has to say so.
+            /// </summary>
+            private static string NeighborsAndSeed(int neighbors, int seed) =>
+                string.Format(System.Globalization.CultureInfo.InvariantCulture, "k {0}, ", neighbors)
+                + (seed > 0 ? "seed " + seed.ToString(System.Globalization.CultureInfo.InvariantCulture) : "random seed");
+
+            /// <summary>
             /// Lays out the UMAP input with uwot, using its default (HNSW) neighbour search, which is deterministic for
             /// a fixed seed. Do NOT set forceExactKnn: in UMAPuwotSharp 3.42.3 the exact path collapses the layout (220
             /// cells landed on 15 distinct points), and it bought no reproducibility the default path lacks.
@@ -1154,7 +1162,7 @@ namespace SCPBrowser
                 var outp = new float[n][];
                 for (int i = 0; i < n; i++) outp[i] = new[] { e[i, 0], e[i, 1] };
                 label = string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                    "uwot, min_dist {0:0.###}, spread {1:0.###}", minDist, spread);
+                    "uwot, min_dist {0:0.###}, spread {1:0.###}, ", minDist, spread) + NeighborsAndSeed(nNeighbors, s.UmapSeed);
                 return outp;
             }
 
@@ -1307,7 +1315,7 @@ namespace SCPBrowser
                             umap.Step();
 
                         layout = umap.GetEmbedding();
-                        _umapEngineUsed = "legacy engine";
+                        _umapEngineUsed = "legacy engine, " + NeighborsAndSeed(neighbors, settings.UmapSeed);
                     }
 
                         _umapResult = layout;
@@ -1368,6 +1376,7 @@ namespace SCPBrowser
 
                             // Compute pairwise squared Euclidean distances in PCA space
                             int kActual = Math.Min(k, labeledCount - 1);
+                            var nearest = new (int idx, double dist)[kActual];
                             double totalPurity = 0;
                             int evaluated = 0;
 
@@ -1375,8 +1384,8 @@ namespace SCPBrowser
                             {
                                 if (labels[i] == null) continue;
 
-                                // Compute distances from i to all other labeled samples
-                                var distances = new List<(int idx, double dist)>();
+                                // The k nearest labeled samples, nearest first; of two at the same distance the first stays.
+                                int held = 0;
                                 for (int j = 0; j < nSamples; j++)
                                 {
                                     if (i == j || labels[j] == null) continue;
@@ -1386,12 +1395,13 @@ namespace SCPBrowser
                                         double d = _pcaResult.Scores[i, p] - _pcaResult.Scores[j, p];
                                         dist += d * d;
                                     }
-                                    distances.Add((j, dist));
+                                    if (held == kActual && !(dist < nearest[held - 1].dist)) continue;
+                                    int at = held < kActual ? held++ : held - 1;
+                                    for (; at > 0 && dist < nearest[at - 1].dist; at--) nearest[at] = nearest[at - 1];
+                                    nearest[at] = (j, dist);
                                 }
 
-                                // Get k nearest neighbors
-                                var neighbors = distances.OrderBy(d => d.dist).Take(kActual).ToList();
-                                int sameLabel = neighbors.Count(n => labels[n.idx] == labels[i]);
+                                int sameLabel = nearest.Count(n => labels[n.idx] == labels[i]);
                                 totalPurity += (double)sameLabel / kActual;
                                 evaluated++;
                             }

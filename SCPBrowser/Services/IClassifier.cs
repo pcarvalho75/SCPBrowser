@@ -5,13 +5,17 @@ using System.Linq;
 namespace SCPBrowser.Services
 {
     /// <summary>
-    /// A cell-type classifier the app can select between at runtime. Both implementations return the SAME wire type
-    /// (<see cref="CellTypePredictionResult"/>) so every downstream consumer — DataPoint, the scatter builders, the
-    /// hover tooltip, RunDetails, PLP export, the confidence-threshold slider — stays untouched.
+    /// A cell-type classifier the app can select between at runtime (<see cref="ClassifierMethods.Create"/>). Every
+    /// implementation (Profile, QScore, Standard) returns the SAME wire type (<see cref="CellTypePredictionResult"/>),
+    /// which every downstream consumer reads: DataPoint, the scatter builders, the hover tooltip, RunDetails, PLP export,
+    /// the confidence-threshold slider.
     /// </summary>
     public interface IClassifier
     {
-        /// <summary>"Standard" or "Quantitative" — persisted per prediction and used to gate method-specific display.</summary>
+        /// <summary>
+        /// The method's stored name: <see cref="ClassifierMethods.Profile"/>, <see cref="ClassifierMethods.QScore"/> or
+        /// <see cref="ClassifierMethods.Standard"/>. Persisted per prediction and used to gate method-specific display.
+        /// </summary>
         string MethodName { get; }
 
         /// <summary>Per-class marker/signature sets, for the diagnostics consumers. May be null.</summary>

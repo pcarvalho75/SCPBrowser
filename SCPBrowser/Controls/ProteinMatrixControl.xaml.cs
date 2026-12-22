@@ -37,12 +37,23 @@ namespace SCPBrowser
         // set in use is empty for want of a read, not because the project marks none.
         private string? _contaminantsNotRead;
 
+        // Why the protein annotations could not be read (null: they were read, including a project that has none).
+        // A failed read leaves the gene and description columns blank, which otherwise looks like a FASTA with no names.
+        private string? _annotationsNotRead;
+
         /// <summary>
         /// Says that the contaminants saved in the open project could not be read, so that none is left out of the
         /// analyses; null when they were read.
         /// </summary>
         public string? ContaminantsNotReadNote => _contaminantsNotRead == null ? null
             : "The contaminants saved in this project could not be read, so none is left out of the analyses";
+
+        /// <summary>
+        /// Says that the protein annotations could not be read, so the gene and description columns are blank; null when
+        /// they were read.
+        /// </summary>
+        public string? AnnotationsNotReadNote => _annotationsNotRead == null ? null
+            : "The protein annotations of this project could not be read, so gene and description columns are blank";
 
         /// <summary>
         /// Raised when contaminant IDs are applied and ratios recalculated.
@@ -252,6 +263,7 @@ namespace SCPBrowser
             _contaminantIds.Clear();
             _draftContaminantIds.Clear();
             _contaminantsNotRead = null;
+            _annotationsNotRead = null;
             _projectDbPath = null;
             ProteinMatrixGrid.ItemsSource = null;
             ProteinMatrixGrid.Columns.Clear();
@@ -297,12 +309,14 @@ namespace SCPBrowser
             {
                 var fastaService = new FastaParserService(projectDbPath);
                 _proteinAnnotations = await fastaService.GetAllAnnotationsAsync();
-
+                _annotationsNotRead = null;
             }
             catch (Exception ex)
             {
+                // Soft, as a missing name must not stop the matrix, but the blank columns have to say why.
                 System.Diagnostics.Debug.WriteLine($"[ProteinMatrixControl load annotations] {ex}");
                 _proteinAnnotations = new Dictionary<string, FastaParserService.ProteinAnnotation>();
+                _annotationsNotRead = ex.Message;
             }
 
             if (!sameProject)
@@ -337,6 +351,8 @@ namespace SCPBrowser
             // ticks not applied yet stay.
             if (!sameProject)
                 _draftContaminantIds = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
+            if (_fullDataTable != null)
+                UpdateContaminantStatusText();
         }
 
         private static async Task<HashSet<string>> ReadSavedContaminantsAsync(string projectDbPath)
@@ -1168,6 +1184,8 @@ namespace SCPBrowser
             int pending = PendingContaminantChanges();
             if (pending > 0)
                 contaminantInfo += $" | {pending} contaminant change{(pending == 1 ? "" : "s")} not applied (Apply Contaminants)";
+            if (AnnotationsNotReadNote is string annotationsNotRead)
+                contaminantInfo += $" | {annotationsNotRead}";
             // What the values are, when the reader says so (an Orion result); a DIA-NN report's line is as before.
             string values = ProteinValues.Caption(_currentData);
             string valuesInfo = values.Length > 0 ? $" | {values}" : "";

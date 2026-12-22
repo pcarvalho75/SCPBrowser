@@ -131,4 +131,26 @@ public class UnreadContaminantsTests
         Assert.DoesNotContain("could not be read", stripAfter);
         Assert.True(ticked, "The saved contaminant is not ticked in the matrix after the reload.");
     }
+
+    [Fact]
+    public async Task AnnotationsThatCannotBeReadAreSaidInTheStatusLine()
+    {
+        string project = await ProjectWithContaminantsAsync("P1");
+        // A file that is no longer a database stands for a read that fails. An empty annotation table is a project with no FASTA.
+        SqlitePools.Release(project);
+        File.WriteAllBytes(project, "not a sqlite database"u8.ToArray());
+
+        var (note, status) = await Sta.RunAsync(async () =>
+        {
+            var matrix = new ProteinMatrixControl();
+            await matrix.LoadProteinAnnotationsAsync(project);
+            matrix.UpdateMatrix(Data("P1"));
+            return (matrix.AnnotationsNotReadNote, ((TextBlock)matrix.FindName("StatusText")).Text);
+        });
+        SqlitePools.Release(project);
+
+        Assert.NotNull(note);
+        Assert.Contains("could not be read", note);
+        Assert.Contains("gene and description", status);
+    }
 }

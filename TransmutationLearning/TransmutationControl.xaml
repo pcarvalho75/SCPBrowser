@@ -393,7 +393,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="Prior Influence:" FontWeight="SemiBold" VerticalAlignment="Center"
-                                               ToolTip="0 = pure kNN, 1 = prior dominates"/>
+                                               ToolTip="How much the expected mix of types counts beside the votes of the neighbors. It counts more for a cell&#x0a;whose neighbors are hardly closer to it than any other cell, and less for one with close neighbors.&#x0a;At 0 the neighbors alone decide. Near 1 a wrong mix can relabel cells that were right."/>
                                     <TextBlock x:Name="SensitivityValueText" Grid.Column="1" Text="0.50" FontWeight="Bold" FontSize="14"
                                                Foreground="#059669" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                     <Slider x:Name="SensitivitySlider" Grid.Column="2" Minimum="0" Maximum="1" Value="0.5" Margin="8,0,8,0"

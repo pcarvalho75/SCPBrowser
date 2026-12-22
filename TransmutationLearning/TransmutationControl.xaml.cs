@@ -1319,13 +1319,13 @@ namespace TransmutationLearning
 
             // Update hint text for kNN prior influence
             if (e.NewValue < 0.2)
-                SensitivityHintText.Text = "(pure kNN - data only)";
+                SensitivityHintText.Text = "(neighbors only)";
             else if (e.NewValue < 0.5)
-                SensitivityHintText.Text = "(kNN + mild prior)";
+                SensitivityHintText.Text = "(mild prior)";
             else if (e.NewValue < 0.8)
                 SensitivityHintText.Text = "(balanced)";
             else
-                SensitivityHintText.Text = "(prior dominates)";
+                SensitivityHintText.Text = "(strong prior)";
         }
 
         private void DetectionPatternSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

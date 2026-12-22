@@ -21,7 +21,7 @@
             <!-- Label -->
             <TextBlock x:Name="LabelText"
                        Grid.Row="0"
-                       Text="Min. Proteins G." 
+                       Text="Min protein groups" 
                        FontSize="11" 
                        Foreground="#64748b" 
                        FontWeight="SemiBold"/>

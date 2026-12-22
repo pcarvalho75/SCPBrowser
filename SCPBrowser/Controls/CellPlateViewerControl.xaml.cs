@@ -666,28 +666,17 @@ namespace SCPBrowser.Controls
 
         private void ComputeMorphStats()
         {
-            (_diMed, _diScale) = RobustStats(_cells.Where(c => c.Diameter.HasValue).Select(c => c.Diameter!.Value));
-            (_elMed, _elScale) = RobustStats(_cells.Where(c => c.Elongation.HasValue).Select(c => c.Elongation!.Value));
-            (_ciMed, _ciScale) = RobustStats(_cells.Where(c => c.Circularity.HasValue).Select(c => c.Circularity!.Value));
+            (_diMed, _diScale) = CentreAndScale(_cells.Where(c => c.Diameter.HasValue).Select(c => c.Diameter!.Value));
+            (_elMed, _elScale) = CentreAndScale(_cells.Where(c => c.Elongation.HasValue).Select(c => c.Elongation!.Value));
+            (_ciMed, _ciScale) = CentreAndScale(_cells.Where(c => c.Circularity.HasValue).Select(c => c.Circularity!.Value));
         }
 
         /// <summary>Returns (median, 1.4826·MAD). Scale is 0 when undefined (no spread / too few points), which disables that metric's outlier test.</summary>
-        private static (double med, double scale) RobustStats(IEnumerable<double> values)
+        private static (double med, double scale) CentreAndScale(IEnumerable<double> values)
         {
             var a = values.ToArray();
-            if (a.Length < 8) return (a.Length > 0 ? Median(a) : double.NaN, 0); // too few to judge outliers robustly
-            double med = Median(a);
-            var dev = a.Select(v => Math.Abs(v - med)).ToArray();
-            return (med, 1.4826 * Median(dev));
-        }
-
-        private static double Median(double[] xs)
-        {
-            var s = (double[])xs.Clone();
-            Array.Sort(s);
-            int n = s.Length;
-            if (n == 0) return double.NaN;
-            return n % 2 == 1 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]);
+            double scale = a.Length < 8 ? 0 : RobustStats.NormalScale * RobustStats.MedianAbsoluteDeviation(a); // too few to judge outliers robustly
+            return (RobustStats.Median(a), scale);
         }
 
         /// <summary>Applies the non-selected appearance to a tile: border colour (doublet/link), discard dimming, and the doublet + review badges.</summary>
@@ -946,16 +935,12 @@ namespace SCPBrowser.Controls
         // ----- ejection / sedimentation zone boundaries -----
 
         /// <summary>
-        /// A cell is within bounds when its detected X (along the channel) is at or before the farther of the ejection and
-        /// sedimentation lines, whichever that is, or before the one line the run has. There is no lower limit: real cells
-        /// sit before the nearer line too. A cell whose position is unknown, and every cell of a run without lines, is within.
+        /// A cell is within bounds when its detected X (along the channel) is in the isolation zone (see
+        /// <see cref="IsolationZone"/>). A cell whose position is unknown is within.
         /// </summary>
         private bool WithinBounds(IsolatedCell c)
         {
-            int? ej = _currentRun?.EjectionBound, sed = _currentRun?.SedimentationBound;
-            int? cutoff = ej.HasValue && sed.HasValue ? Math.Max(ej.Value, sed.Value) : (ej ?? sed);
-            if (cutoff == null || c.ImageX == null) return true;
-            return c.ImageX.Value <= cutoff.Value;
+            return c.ImageX == null || IsolationZone.Contains(c.ImageX.Value, _currentRun?.EjectionBound, _currentRun?.SedimentationBound);
         }
 
         /// <summary>Returns the image with vertical ejection (red) / sedimentation (green) boundary lines drawn at their camera-pixel X when "Show zones" is on. Pixel-accurate (drawn into the bitmap, so it scales with the Uniform-stretched display).</summary>

@@ -10,6 +10,10 @@ namespace SCPBrowser.Tests.Plot
     /// </summary>
     public class ExplorerPlateNamesTests
     {
+        /// <summary>The plate name of each run, as the plot, the legend and the grid take it.</summary>
+        private static Dictionary<string, string> Names(PeptideTicControl control) => (Dictionary<string, string>)typeof(PeptideTicControl)
+            .GetMethod("GeneratePlatePerFile", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(control, null)!;
+
         [Fact]
         public void Plate8AndPlate10_EachRunKeepsItsOwnPlate()
         {
@@ -27,7 +31,7 @@ namespace SCPBrowser.Tests.Plot
                 var plateIdToName = new Dictionary<int, string> { [8] = "Plate 8", [10] = "Plate 10" };
 
                 control.SetPlateMapping(runToPlateId, plateIdToName);
-                var names = control.GetPlateNamePerRun();
+                var names = Names(control);
 
                 foreach (var (run, plateId) in runToPlateId)
                     Assert.Equal(PeptideTicControl.PlateDisplayName(plateId, plateIdToName), names[run]);
@@ -47,7 +51,7 @@ namespace SCPBrowser.Tests.Plot
                     new Dictionary<string, int> { ["a"] = 3, ["b"] = 12 },
                     new Dictionary<int, string> { [3] = "Alpha" });
 
-                var names = control.GetPlateNamePerRun();
+                var names = Names(control);
                 Assert.Equal("Alpha", names["a"]);
                 Assert.Equal("Plate 12", names["b"]);
             });
@@ -63,7 +67,7 @@ namespace SCPBrowser.Tests.Plot
                 control.SetPlateMapping(new Dictionary<string, int> { ["a"] = 8 }, plateIdToName);
                 plateIdToName.Clear();
 
-                Assert.Equal("Plate 8", control.GetPlateNamePerRun()["a"]);
+                Assert.Equal("Plate 8", Names(control)["a"]);
             });
         }
     }

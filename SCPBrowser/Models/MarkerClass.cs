@@ -105,7 +105,7 @@ namespace SCPBrowser.Models
         public string AssignedLabel => $"{AssignedHits} cells";
         public string DetectionPercent => $"{DetectionFraction * 100:0.0}%";
         public string ContributionPercent => $"{ContributionFraction * 100:0.0}%";
-        public string WeightText => Enabled ? $"{Weight:0.00}" : "—";
+        public string WeightText => Enabled ? $"{Weight:0.00}" : "off";
         public string Label => $"{Gene}  ({ClassName})";
         public bool IsHighPrevalence => DetectionFraction >= 0.80; // probably too abundant to be informative
     }

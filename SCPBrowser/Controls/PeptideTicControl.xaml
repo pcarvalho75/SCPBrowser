@@ -32,7 +32,7 @@
           SelectionChanged="ViewModeComboBox_SelectionChanged"
           ToolTip="Select visualization mode"
           Margin="0,0,4,0">
-                <ComboBoxItem Content="Peptide vs TIC" Tag="PeptideTic"/>
+                <ComboBoxItem x:Name="PeptideTicViewItem" Content="Peptides vs TIC" Tag="PeptideTic"/>
                 <ComboBoxItem x:Name="PcaViewItem" Content="PCA" Tag="PCA" Visibility="Collapsed"/>
                 <ComboBoxItem Content="UMAP" Tag="UMAP"/>
             </ComboBox>
@@ -155,13 +155,13 @@
                         <TextBlock Text="FEATURE SELECTION" FontSize="10" Foreground="#8888AA" FontWeight="SemiBold" Margin="0,0,0,6"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <CheckBox x:Name="UseHvpCheckBox" IsChecked="False" VerticalAlignment="Center" Margin="0,0,6,0"
-                                    ToolTip="Use only the top N highly variable proteins (HVPs) for PCA/UMAP.&#x0a;Filters out low-variance proteins before dimensionality reduction.&#x0a;Usually unnecessary (PCA already downweights flat proteins),&#x0a;but can help with very large protein sets (3000+)."
+                                    ToolTip="Use only the top N highly variable proteins (HVPs) for PCA/UMAP.&#x0a;Filters out low-variance proteins before dimensionality reduction.&#x0a;With Z-score scaling on, every protein kept weighs the same however little it varies,&#x0a;so this decides which ones count. With it off, flat proteins already weigh little in the PCA."
                                     Checked="UseHvpCheckBox_Changed" Unchecked="UseHvpCheckBox_Changed"/>
                             <TextBlock Text="Top HVPs only" Foreground="#C0C0D0" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="16,0,0,10">
                             <TextBlock Text="Count:" Foreground="#9090A0" VerticalAlignment="Center" Margin="0,0,6,0"
-                                    ToolTip="Number of top highly variable proteins to keep.&#x0a;Ranked by standardized variance (Brennecke et al.).&#x0a;Range: 10 to 5000. Default: 500."/>
+                                    ToolTip="Number of top highly variable proteins to keep.&#x0a;Ranked by standardized variance: the variance-stabilizing transformation&#x0a;of Seurat v3 (Stuart et al., Cell 2019)."/>
                             <Button x:Name="HvpCountDown" Content="−" FontSize="11" FontWeight="Bold" Padding="4,1"
                                     Background="#2A2A40" Foreground="#C0C0D0" BorderBrush="#4A4A60" BorderThickness="1"
                                     Click="HvpCountDown_Click" Cursor="Hand" IsEnabled="False"/>

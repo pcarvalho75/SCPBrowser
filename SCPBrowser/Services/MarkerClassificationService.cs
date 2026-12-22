@@ -470,10 +470,7 @@ namespace SCPBrowser.Services
             var relative = new Dictionary<string, Dictionary<string, double>>(levels.Count, RunIdentity.Comparer);
             foreach (var (cell, gl) in levels)
             {
-                var sorted = gl.Values.OrderBy(v => v).ToList();
-                double median = sorted.Count == 0 ? 0
-                    : sorted.Count % 2 == 1 ? sorted[sorted.Count / 2]
-                    : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2.0;
+                double median = RobustStats.Median(gl.Values, ofNone: 0);
                 double scale = median > 0 ? median : 1.0;
                 var rel = new Dictionary<string, double>(gl.Count, StringComparer.OrdinalIgnoreCase);
                 foreach (var kv in gl) rel[kv.Key] = kv.Value / scale;

@@ -105,24 +105,10 @@ namespace SCPBrowser.Services
                         mask[y * w + x] = true;
             return ConnectedComponents(mask, w, h)
                 .Where(b => b.Area >= CandidateFloor && b.Area <= MaxArea && b.Fill >= MinFill
-                            && InIsolationRoi((b.MinX + b.MaxX) / 2.0, (b.MinY + b.MaxY) / 2.0, ejBound, sedBound))
+                            && IsolationZone.Contains((b.MinX + b.MaxX) / 2.0, ejBound, sedBound))
                 .Select(b => b.Area)
                 .OrderByDescending(a => a)
                 .ToList();
-        }
-
-        /// <summary>True if a blob centroid lies inside the isolation corridor — the band on the along-channel X axis
-        /// BETWEEN the two (vertical) zone boundary lines. Order-agnostic (ejection may be left or right of
-        /// sedimentation depending on the run). Objects outside the band (the nozzle beyond the fire line, far edges)
-        /// are excluded so only genuinely co-isolated cells count. Needs both bounds; missing either ⇒ no restriction.</summary>
-        private static bool InIsolationRoi(double x, double y, int? ejBound, int? sedBound)
-        {
-            // Over-flagging junk (the nozzle, reflections) sits BEYOND the ejection/fire line at high X. Real
-            // co-isolated cells lie at/before it and can sit anywhere down to the far-left channel start (the confirmed
-            // doublet 2676 is at X≈35-87). So the rule is a single high-X cutoff = the OUTER (larger) boundary; no lower
-            // cutoff, which would wrongly drop far-left real cells. A null bound ⇒ no restriction.
-            int? cutoff = ejBound.HasValue && sedBound.HasValue ? Math.Max(ejBound.Value, sedBound.Value) : (ejBound ?? sedBound);
-            return !cutoff.HasValue || x <= cutoff.Value;
         }
 
         private class Blob

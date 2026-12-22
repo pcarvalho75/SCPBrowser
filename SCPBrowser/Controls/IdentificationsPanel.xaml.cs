@@ -699,10 +699,13 @@ namespace SCPBrowser
         {
             if (_syncingStyle || BoxFillSlider == null || PointOpacitySlider == null || PointSizeSlider == null)
                 return;
+            // A value between automatic (0) and the smallest one is not kept (see BoxPlotStyle.Clamp): moved down to one,
+            // the slider goes on to automatic, or the arrow keys would never get there.
+            double Kept(Slider slider, double smallest) => ReferenceEquals(slider, sender) && e.NewValue < e.OldValue && slider.Value < smallest ? 0 : slider.Value;
             BoxPlotStyleStore.Update(style =>
             {
-                style.PointSize = PointSizeSlider.Value;
-                style.PointOpacity = PointOpacitySlider.Value / 100.0;
+                style.PointSize = Kept(PointSizeSlider, BoxPlotStyle.SmallestPoint);
+                style.PointOpacity = Kept(PointOpacitySlider, 100 * BoxPlotStyle.LowestOpacity) / 100.0;
                 style.BoxFillOpacity = BoxFillSlider.Value / 100.0;
             });
         }

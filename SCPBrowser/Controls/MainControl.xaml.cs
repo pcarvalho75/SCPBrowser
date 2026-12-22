@@ -24,7 +24,6 @@ namespace SCPBrowser
         private string _currentFilePath;
         private Dictionary<string, CellTypePredictionResult> _cellTypePredictions;
         private string _projectDatabasePath;
-        private ProjectDatabaseService _databaseService;
         private List<string> _allParquetFilePaths;
         public event EventHandler<int> ProteinCutoffChanged;
         public event EventHandler<int> MaxProteinCutoffChanged;
@@ -74,7 +73,7 @@ namespace SCPBrowser
             _cellTypeClassificationManager = new CellTypeClassificationManager();
 
             // Configure the upper limit control
-            MaxProteinCutoffControl.Label = "Max. Proteins G.";
+            MaxProteinCutoffControl.Label = "Max protein groups";
             MaxProteinCutoffControl.Maximum = 99999;
             MaxProteinCutoffControl.Value = 99999;
             MaxProteinCutoffControl.Minimum = 0;
@@ -217,11 +216,6 @@ namespace SCPBrowser
             }
         }
 
-
-        public void SetDatabaseService(ProjectDatabaseService db)
-        {
-            _databaseService = db;
-        }
 
         /// <summary>
         /// Drops every in-memory copy of the cell-type predictions: this control's own set and the classification
@@ -686,31 +680,22 @@ namespace SCPBrowser
         public void SetContaminantExclusions(IEnumerable<string> runs, double cutoff) => ProteinHistogram.SetContaminantExclusions(runs, cutoff);
 
         /// <summary>
-        /// What the Protein Groups tab shows: its per-run bar chart (the runs, the bars greyed out, plates and plate
-        /// colours) and the cutoff boxes. Reads only.
-        /// </summary>
-        /// <summary>
         /// Forgets what the Protein Groups tab keeps of the open project (its data, file paths, classifications, GO
         /// results, database and plate maps) and clears its charts, so nothing of it shows under the next project.
         /// Registered as this tab's reset for a project switch.
         /// </summary>
         public void ResetForProjectSwitch()
         {
-            _currentData = null;
-            _loadedData = null;
-            AnalysisData = null;
-            BackgroundRemoval = null;
-            _currentFilePath = null;
-            _allParquetFilePaths = null;
-            _cellTypePredictions = null;
+            ClearLoadedData();
             _projectDatabasePath = null;
-            _databaseService = null;
             _rawFileToPlateId = null;
             _plateIdToName = null;
-            ProteinHistogram.Clear();
-            ProteinDistribution.Clear();
         }
 
+        /// <summary>
+        /// What the Protein Groups tab shows: its per-run bar chart (the runs, the bars greyed out, plates and plate
+        /// colours) and the cutoff boxes. Reads only.
+        /// </summary>
         public Models.ViewState DescribeState()
         {
             var state = ProteinHistogram.DescribeState("Protein Groups");

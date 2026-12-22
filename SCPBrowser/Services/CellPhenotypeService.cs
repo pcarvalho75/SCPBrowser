@@ -116,7 +116,7 @@ namespace SCPBrowser.Services
 
             var blobs = ConnectedComponents(mask, w, h)
                 .Where(b => b.Count >= floor && b.Count <= maxArea)
-                .Where(b => { var c = Centroid(b, w); return InRoi(c.x, c.y, ejBound, sedBound); })
+                .Where(b => { var c = Centroid(b, w); return IsolationZone.Contains(c.x, ejBound, sedBound); })
                 .ToList();
             if (blobs.Count == 0) return null;
 
@@ -202,7 +202,7 @@ namespace SCPBrowser.Services
             double iMean = iSum / n;
             f["Intensity_StdIntensity"] = Math.Sqrt(Math.Max(0, iSum2 / n - iMean * iMean));
             f["Intensity_IntegratedIntensity"] = iSum;
-            f["Intensity_MADIntensity"] = MedianAbsDev(vals);
+            f["Intensity_MADIntensity"] = RobustStats.MedianAbsoluteDeviation(vals, ofNone: 0);
 
             // --- Haralick texture (GLCM, intra-mask neighbor pairs, symmetric, d=1, 0°+90°) ---
             AddTexture(f, g, w, blobSet, pixels, levels);
@@ -295,31 +295,6 @@ namespace SCPBrowser.Services
             double sx = 0, sy = 0;
             foreach (int p in blob) { sx += p % w; sy += p / w; }
             return (sx / blob.Count, sy / blob.Count);
-        }
-
-        /// <summary>True if a blob centroid is inside the isolation corridor — the X band between the two zone boundary lines (order-agnostic). Needs both bounds; missing either ⇒ no restriction.</summary>
-        private static bool InRoi(double x, double y, int? ejBound, int? sedBound)
-        {
-            // Single high-X cutoff at the outer (ejection) boundary; objects past it (nozzle) are excluded, real cells
-            // anywhere before it are kept. See CellImageAnalysisService.InIsolationRoi for the rationale.
-            int? cutoff = ejBound.HasValue && sedBound.HasValue ? Math.Max(ejBound.Value, sedBound.Value) : (ejBound ?? sedBound);
-            return !cutoff.HasValue || x <= cutoff.Value;
-        }
-
-        private static double MedianAbsDev(double[] vals)
-        {
-            double med = Median(vals);
-            var dev = new double[vals.Length];
-            for (int i = 0; i < vals.Length; i++) dev[i] = Math.Abs(vals[i] - med);
-            return Median(dev);
-        }
-
-        private static double Median(double[] xs)
-        {
-            var s = (double[])xs.Clone();
-            Array.Sort(s);
-            int n = s.Length;
-            return n == 0 ? 0 : (n % 2 == 1 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]));
         }
 
         /// <summary>Area of the convex hull of the blob's pixels (Andrew's monotone chain + shoelace).</summary>

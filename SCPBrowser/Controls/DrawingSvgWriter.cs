@@ -5,6 +5,7 @@
 
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
@@ -138,8 +139,17 @@ namespace SCPBrowser
                 return string.Empty;
             string cap = pen.StartLineCap switch { PenLineCap.Round => "round", PenLineCap.Square => "square", _ => "butt" };
             string join = pen.LineJoin switch { PenLineJoin.Round => "round", PenLineJoin.Bevel => "bevel", _ => "miter" };
-            return $" stroke=\"{Hex(solid.Color)}\" stroke-width=\"{N(pen.Thickness)}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"{join}\"" +
+            return $" stroke=\"{Hex(solid.Color)}\" stroke-width=\"{N(pen.Thickness)}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"{join}\"" + Dashes(pen) +
                    Alpha("stroke-opacity", solid.Color.A / 255.0 * solid.Opacity);
+        }
+
+        /// <summary>The dashes of a pen, which are given in units of its thickness.</summary>
+        private static string Dashes(Pen pen)
+        {
+            if (pen.DashStyle?.Dashes is not { Count: > 0 } dashes)
+                return string.Empty;
+            string pattern = $" stroke-dasharray=\"{string.Join(",", dashes.Select(d => N(d * pen.Thickness)))}\"";
+            return pen.DashStyle.Offset != 0 ? pattern + $" stroke-dashoffset=\"{N(pen.DashStyle.Offset * pen.Thickness)}\"" : pattern;
         }
 
         private static string Alpha(string attribute, double alpha) => alpha < 0.999 ? $" {attribute}=\"{N(alpha)}\"" : string.Empty;

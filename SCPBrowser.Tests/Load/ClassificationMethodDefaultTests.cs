@@ -132,8 +132,9 @@ public sealed class ClassificationMethodDefaultTests : IDisposable
     {
         // Classified with QScore, then the setting removed: a project the last release wrote (it saved no setting).
         string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
+        await new CellTypeClassificationService(project).DeleteAllCellTypeClassificationsAsync();
         await new ProjectDatabaseService(project).SetSettingAsync("classification_method", "Quantitative");
-        await OpenAndLookAsync(project);
+        await LoadProject.ClassifyAsImportedAsync(project);
         Execute(project, "DELETE FROM project_settings WHERE setting_key = 'classification_method'");
         var before = Stored(project);
 
@@ -250,8 +251,9 @@ public sealed class ClassificationMethodDefaultTests : IDisposable
         // A new project, and a project with QScore classifications and no setting: each reclassified with no method named.
         string fresh = await LoadProject.CreateTwoPlateProjectAsync(Directory.CreateDirectory(Path.Combine(_folder, "new")).FullName);
         string legacy = await LoadProject.CreateTwoPlateProjectAsync(Directory.CreateDirectory(Path.Combine(_folder, "legacy")).FullName);
+        await new CellTypeClassificationService(legacy).DeleteAllCellTypeClassificationsAsync();
         await new ProjectDatabaseService(legacy).SetSettingAsync("classification_method", "Quantitative");
-        await OpenAndLookAsync(legacy);
+        await LoadProject.ClassifyAsImportedAsync(legacy);
         Execute(legacy, "DELETE FROM project_settings WHERE setting_key = 'classification_method'");
 
         foreach (string project in new[] { fresh, legacy })

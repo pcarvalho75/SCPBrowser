@@ -60,11 +60,11 @@ public sealed class ClassificationRequestTests : IDisposable
     }
 
     [Fact]
-    public async Task ARequestShowsTheProjectsLabelsAndClearsAPendingReclassify()
+    public async Task ARequestShowsTheProjectsLabelsAndLeavesAPendingReclassifyToTheUser()
     {
         string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
         int labelled = 0;
-        bool pendingBefore = false, pendingAfter = true;
+        bool pendingBefore = false, pendingAfter = false;
 
         await Sta.RunAsync(async () =>
         {
@@ -78,8 +78,6 @@ public sealed class ClassificationRequestTests : IDisposable
                 pendingBefore = await (Task<bool>)pending.Invoke(window, [])!;
 
                 RequestFromExplorer(window);
-                Assert.True(await LoadProject.UntilAsync(async () => !await (Task<bool>)pending.Invoke(window, [])!),
-                    "The request did not clear the pending reclassify.");
                 Assert.True(await LoadProject.UntilAsync(() => (explorer.GetCellTypePredictions()?.Count ?? 0) == LoadProject.Runs),
                     "The request's labels did not reach the Explorer.");
                 labelled = explorer.GetCellTypePredictions()!.Count;
@@ -93,7 +91,7 @@ public sealed class ClassificationRequestTests : IDisposable
         SqlitePools.Release(project);
 
         Assert.True(pendingBefore);
-        Assert.False(pendingAfter);
+        Assert.True(pendingAfter);   // the stored calls were shown, not made again
         Assert.Equal(LoadProject.Runs, labelled);
     }
 }

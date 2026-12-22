@@ -306,8 +306,9 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// After a new contaminant list: the labels shown were made from the earlier input, so they are cleared, the next
-        /// profile classification recomputes instead of serving stored labels, and marker labels are classified again.
+        /// After a new contaminant list: the labels shown were made from the earlier input, so the cells are classified again,
+        /// as after a change of the negative controls. The calls this replaces are kept in the project; a project that had
+        /// none gets none.
         /// </summary>
         private async Task InvalidateLabelsAfterContaminantsAsync()
         {
@@ -316,6 +317,7 @@ namespace SCPBrowser
             // Forgetting the labels turns a Cell Type colouring away; it comes back with the labels, and no other colouring
             // the user has on is changed.
             bool colouredByCellType = ExplorerColourMode() == "CellType";
+            bool again = _session?.Predictions is { Count: > 0 } && MainControlTab.IsTranscriptomicDatabaseLoaded();
             ForgetCellTypeLabels();
             try
             {
@@ -328,7 +330,15 @@ namespace SCPBrowser
                     await ShowStoredMarkerLabelsAsync(selectCellTypeMode: colouredByCellType, refresh: true);
                 }
                 else
-                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: colouredByCellType, storedOnly: true);
+                {
+                    if (again)
+                    {
+                        LoadingOverlay.SetMessage("Applying Contaminants...");
+                        LoadingOverlay.SetProgress("Classifying cells again...");
+                        LoadingOverlay.Show();
+                    }
+                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: colouredByCellType, storedOnly: !again, replaceStored: again);
+                }
             }
             finally
             {

@@ -247,10 +247,10 @@ public sealed class ContaminantApplyTests : IDisposable
     }
 
     [Fact]
-    public async Task ApplyingANewContaminantListClearsTheLabelsAndTheNextClassificationMakesThemAgain()
+    public async Task ApplyingANewContaminantListClassifiesTheCellsAgainAndKeepsTheEarlierCalls()
     {
         string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
-        int shownBefore = 0, shownAfterApply = -1, shownAfterAsking = 0;
+        int shownBefore = 0, shownAfter = 0;
         string? pending = null;
         await Sta.RunAsync(async () =>
         {
@@ -263,27 +263,25 @@ public sealed class ContaminantApplyTests : IDisposable
                 Assert.True(await LoadProject.UntilAsync(() => session.Predictions is { Count: > 0 }), "the open classified nothing");
                 shownBefore = session.Predictions!.Count;
 
-                await ApplyContaminantAsync(window, "P0001");
-                Assert.True(await LoadProject.UntilAsync(() => session.Predictions is null or { Count: 0 }), "the labels made from the earlier input are still shown");
-                shownAfterApply = session.Predictions?.Count ?? 0;
-                pending = await new ProjectDatabaseService(project).GetSettingAsync("negctrl.ReclassifyPending");
+                string? inputBefore = session.Predictions.Values.First().InputFingerprint;
 
-                // Colouring by Cell Type asks for labels again: they are classified from the new input.
-                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "setColour", Mode = "BioCondition" });
-                await ProjectWindow.RunActionAsync(window, new ScriptAction { Do = "setColour", Mode = "CellType" });
-                Assert.True(await LoadProject.UntilAsync(() => session.Predictions is { Count: > 0 }), "Cell Type colouring classified nothing");
-                shownAfterAsking = session.Predictions!.Count;
+                await ApplyContaminantAsync(window, "P0001");
+                Assert.True(await LoadProject.UntilAsync(() => session.Predictions is { Count: > 0 } now && now.Values.First().InputFingerprint != inputBefore),
+                    "the cells were not classified from the new input");
+                shownAfter = session.Predictions!.Count;
+                pending = await new ProjectDatabaseService(project).GetSettingAsync("negctrl.ReclassifyPending");
             }
             finally
             {
                 window.Close();
             }
         });
+        var kept = await new EarlierCallsService(project).ListAsync();
         SqlitePools.Release(project);
 
         Assert.Equal(LoadProject.Runs, shownBefore);
-        Assert.Equal(0, shownAfterApply);
-        Assert.Equal("True", pending);
-        Assert.Equal(LoadProject.Runs, shownAfterAsking);
+        Assert.Equal(LoadProject.Runs, shownAfter);
+        Assert.Equal("False", pending);
+        Assert.Single(kept);
     }
 }

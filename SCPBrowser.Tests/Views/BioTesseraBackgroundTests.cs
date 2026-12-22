@@ -66,7 +66,7 @@ public sealed class BioTesseraBackgroundTests : IDisposable
         Assert.Contains($" tiles covering {LoadProject.Runs / 2} runs in ", subset);
         // The text for a paper names the runs each display used, counts as the status line does, and the exact build.
         Assert.Contains($"out of all {LoadProject.Runs / 2} runs.", methods);
-        Assert.Contains("contained 1,500 genes in biological process", methods);
+        Assert.Contains("1,500 genes in biological process, ", methods);
         Assert.Matches("^BioTessera build [0-9a-f]{7}, in an unreleased SCPBrowser \\(build [0-9a-f]{7}\\), generated the mosaic for Human ", methods);
         Assert.DoesNotContain(last!.Warnings, warning => warning.Contains("GO"));
     }

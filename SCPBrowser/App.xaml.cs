@@ -57,8 +57,9 @@ namespace SCPBrowser
 
             // --perf [path]: one timing line per stage of the work (see PerfLog). A log that cannot be opened is
             // reported and the app runs without it.
-            if (!Services.PerfLog.ConfigureFromArgs(e.Args, out string? perfError))
-                MessageBox.Show(perfError, "SCP Browser - Timing Log", MessageBoxButton.OK, MessageBoxImage.Warning);
+            // A scripted run says it in its dump, once the runner records messages.
+            if (!Services.PerfLog.ConfigureFromArgs(e.Args, out string? perfError) && script == null)
+                MessageBox.Show(perfError, Services.ScriptRunner.TimingLogCaption, MessageBoxButton.OK, MessageBoxImage.Warning);
 
             base.OnStartup(e);
 
@@ -67,8 +68,15 @@ namespace SCPBrowser
             if (System.Reflection.Assembly.GetEntryAssembly() != typeof(App).Assembly)
                 return;
 
+            // Work nobody waited for that failed leaves a record; it changes nothing else.
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, failed) =>
+            {
+                TryWriteErrorLog(failed.Exception, "a background task nobody waited for");
+                failed.SetObserved();
+            };
+
             if (script != null)
-                StartScript(script, dump!);
+                StartScript(script, dump!, perfError);
             else
                 new MainWindow().Show();
         }
@@ -78,7 +86,7 @@ namespace SCPBrowser
         /// see MainWindow.CreateHidden), the script runs once the dispatcher is idle, and the application exits with the
         /// runner's code. The runner's own time limit ends the process if the script hangs (see ScriptRunner).
         /// </summary>
-        private void StartScript(string script, string dump)
+        private void StartScript(string script, string dump, string? startWarning)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             MainWindow window = SCPBrowser.MainWindow.CreateHidden();
@@ -88,7 +96,7 @@ namespace SCPBrowser
                 int code;
                 try
                 {
-                    code = await Services.ScriptRunner.RunAsync(window, script, dump);
+                    code = await Services.ScriptRunner.RunAsync(window, script, dump, startWarning: startWarning);
                 }
                 catch (Exception ex)
                 {
@@ -123,17 +131,48 @@ namespace SCPBrowser
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
-            string logPath = TryWriteErrorLog(e.Exception, "UI thread");
-
-            MessageBox.Show(
-                BuildErrorMessage(e.Exception, logPath, fatal: false),
-                "SCP Browser - Unexpected Error",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            // The message box runs the window's own loop, so an error of a drawing or a timer comes back while it is up. It
+            // is then logged (the first few times), not shown: each new box would only bring the next.
+            if (!ShowErrorOnce(() =>
+                {
+                    string logPath = TryWriteErrorLog(e.Exception, "UI thread");
+                    MessageBox.Show(
+                        BuildErrorMessage(e.Exception, logPath, fatal: false),
+                        "SCP Browser - Unexpected Error",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                })
+                && _errorsWhileOneIsShown++ < MaxLoggedWhileOneIsShown)
+                TryWriteErrorLog(e.Exception, "UI thread, while an error was on screen");
 
             // Keep the window alive: losing the whole session (open project, loaded data, review state) is worse
             // than living with one failed action, and the message above tells the user what to re-check.
             e.Handled = true;
+        }
+
+        private const int MaxLoggedWhileOneIsShown = 5;
+        private static bool _errorIsShown;            // the UI thread's
+        private static int _errorsWhileOneIsShown;    // the UI thread's
+
+        /// <summary>
+        /// Runs <paramref name="show"/>, which shows an error to its end, unless one is on screen already; false when it was
+        /// not run. On the UI thread only.
+        /// </summary>
+        internal static bool ShowErrorOnce(Action show)
+        {
+            if (_errorIsShown)
+                return false;
+            _errorIsShown = true;
+            _errorsWhileOneIsShown = 0;
+            try
+            {
+                show();
+                return true;
+            }
+            finally
+            {
+                _errorIsShown = false;
+            }
         }
 
         private void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)

@@ -45,7 +45,8 @@ namespace SCPBrowser
                 if (--_filterPassesRunning == 0 && _filterPassShowsWaitScreen)
                 {
                     _filterPassShowsWaitScreen = false;
-                    LoadingOverlay.Hide();
+                    if (!_projectLoadInProgress)   // then the screen is the opening project's, which takes it down
+                        LoadingOverlay.Hide();
                 }
             }
         }

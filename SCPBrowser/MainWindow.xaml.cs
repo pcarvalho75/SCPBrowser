@@ -413,17 +413,7 @@ namespace SCPBrowser
                 // Update UI (must be on UI thread)
                 WelcomeScreen.Visibility = Visibility.Collapsed;
                 MainTabControl.Visibility = Visibility.Visible;
-                ImportPlateMetadataMenuItem.IsEnabled = true;
-                ImportCellenOneRunMenuItem.IsEnabled = true;
-                ImportParquetMenuItem.IsEnabled = true;
-                ImportGeneMatrixMenuItem.IsEnabled = true;
-                EvaluateClassifierMenuItem.IsEnabled = true;
-                ConfidenceMapMenuItem.IsEnabled = true;
-                ImportFastaMenuItem.IsEnabled = true;
-                ImportOmicProfileMenuItem.IsEnabled = true;
-                CloseProjectMenuItem.IsEnabled = true;
-                ClearCellTypeClassificationsMenuItem.IsEnabled = true;
-                ReloadProjectDataMenuItem.IsEnabled = true;
+                SetProjectMenuItemsEnabled(true);   // in reach once the load ends: the menu bar is off until then
 
                 // Load and show plate filter control
                 LoadingOverlay.SetProgress("Loading plates...");
@@ -495,12 +485,6 @@ namespace SCPBrowser
                 await SeedProjectSettingsAsync(_projectDatabaseService);
 
                 SettingsDialog.SetDatabaseService(_projectDatabaseService);
-
-                ProjectBrowserMenuItem.IsEnabled = true;
-                ExportPLPMenuItem.IsEnabled = true;
-                CellViewerMenuItem.IsEnabled = true;
-                ReconcileCellsMenuItem.IsEnabled = true;
-                ExportAnalysisReportMenuItem.IsEnabled = true;
             }
             catch (Exception ex)
             {
@@ -517,6 +501,19 @@ namespace SCPBrowser
                 _projectLoadInProgress = false;
                 EndBusy();
             }
+        }
+
+        /// <summary>Turns the menu items that work on the open project on or off, all of them together.</summary>
+        private void SetProjectMenuItemsEnabled(bool enabled)
+        {
+            foreach (var item in new[]
+                     {
+                         ImportPlateMetadataMenuItem, ImportCellenOneRunMenuItem, ImportParquetMenuItem, ImportGeneMatrixMenuItem,
+                         ImportFastaMenuItem, ImportOmicProfileMenuItem, EvaluateClassifierMenuItem, ConfidenceMapMenuItem,
+                         ClearCellTypeClassificationsMenuItem, ReloadProjectDataMenuItem, ProjectBrowserMenuItem, ExportPLPMenuItem,
+                         ExportAnalysisReportMenuItem, CellViewerMenuItem, ReconcileCellsMenuItem, CloseProjectMenuItem,
+                     })
+                item.IsEnabled = enabled;
         }
 
         /// <summary>
@@ -848,7 +845,7 @@ namespace SCPBrowser
                 var parquetService = _parquetService;
                 if (filterService == null || parquetService == null) return;
 
-                await RefreshAllTabsWithFilteredDataAsync();
+                RefreshAllTabsWithFilteredData();
 
                 // Re-check after the await: project may have been closed while we
                 // were suspended.
@@ -1025,27 +1022,29 @@ namespace SCPBrowser
             // Propagate updated color map to histogram/distribution via MainControl
             MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
 
-            // Redraw histogram and distribution with the new colors
-            if (_dataFilterService?.FilteredData != null)
-            {
-                var dataForBarChart = _dataFilterService.PlateFilteredData ?? _dataFilterService.FilteredData;
-                MainControlTab.UpdateChart(dataForBarChart, _dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
-            }
+            RedrawProteinGroupsCharts();
             await explorerColoursSaved;
         }
 
-        private async Task RefreshAllTabsWithFilteredDataAsync()
+        /// <summary>Draws the histogram and the distribution of the Protein Groups tab again, with the plate colours and names set now.</summary>
+        private void RedrawProteinGroupsCharts()
+        {
+            if (_dataFilterService?.FilteredData == null)
+                return;
+            var dataForBarChart = _dataFilterService.PlateFilteredData ?? _dataFilterService.FilteredData;
+            MainControlTab.UpdateChart(dataForBarChart, _dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
+        }
+
+        /// <summary>Gives every tab the result of the last filter pass.</summary>
+        private void RefreshAllTabsWithFilteredData()
         {
             if (!_hasOpenProject || _dataFilterService?.FilteredData == null)
                 return;
 
-
-
             // Bar chart shows plate-filtered data (all bars) with visual cutoff
-            var dataForBarChart = _dataFilterService.PlateFilteredData ?? _dataFilterService.FilteredData;
             MainControlTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
             MainControlTab.SetContaminantExclusions(_dataFilterService.ContaminantRatioExcludedRuns, _dataFilterService.ContaminantRatioCutoff);
-            MainControlTab.UpdateChart(dataForBarChart, _dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
+            RedrawProteinGroupsCharts();
 
             // Pass HVP results to PeptideTicTab before updating chart
             PeptideTicTab.SetHvpResults(_dataFilterService.HvpResults);
@@ -1491,26 +1490,16 @@ namespace SCPBrowser
             App.CurrentProjectPath = null;
             SettingsDialog.SetDatabaseService(null);
             _hasOpenProject = false;
+            // Nothing of this project fires or stays up after it: no cutoff change still waiting, no wait screen of work it
+            // overtook (that work leaves the screen alone once its project is gone).
+            _proteinCutoffDebounceTimer.Stop();
+            _maxProteinCutoffDebounceTimer.Stop();
+            LoadingOverlay.Hide();
 
             // Reset UI
             WelcomeScreen.Visibility = Visibility.Visible;
             MainTabControl.Visibility = Visibility.Collapsed;
-            ImportPlateMetadataMenuItem.IsEnabled = false;
-            ImportCellenOneRunMenuItem.IsEnabled = false;
-            ImportParquetMenuItem.IsEnabled = false;
-            ImportGeneMatrixMenuItem.IsEnabled = false;
-            EvaluateClassifierMenuItem.IsEnabled = false;
-            ConfidenceMapMenuItem.IsEnabled = false;
-            ImportOmicProfileMenuItem.IsEnabled = false;
-            CloseProjectMenuItem.IsEnabled = false;
-            ClearCellTypeClassificationsMenuItem.IsEnabled = false;
-            ReloadProjectDataMenuItem.IsEnabled = false;
-
-            ProjectBrowserMenuItem.IsEnabled = false;
-            ExportPLPMenuItem.IsEnabled = false;
-            CellViewerMenuItem.IsEnabled = false;
-            ReconcileCellsMenuItem.IsEnabled = false;
-            ExportAnalysisReportMenuItem.IsEnabled = false;
+            SetProjectMenuItemsEnabled(false);
             ExportPLPControl.Visibility = Visibility.Collapsed;
             SettingsDialog.Visibility = Visibility.Collapsed;   // it shows this project's settings, over the welcome screen
 
@@ -1589,8 +1578,14 @@ namespace SCPBrowser
                 if (!string.IsNullOrEmpty(cellenOneRunDir))
                     await RunCellenOneImportAsync(cellenOneRunDir, plateId, _currentProjectPath);
 
-                // Refresh the plate filter so the new plate is available immediately.
+                // The new plate is in the plate bar and in every view's plate names and colours at once.
                 await PlateFilterControl.LoadPlatesAsync(_currentProjectPath);
+                PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
+                MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
+                _dataFilterService.InvalidatePlateMappingCache();
+                await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
+                PeptideTicTab.SetPlateMapping(_dataFilterService.RawFileToPlateId, _dataFilterService.PlateIdToName);
+                RedrawProteinGroupsCharts();
                 await UpdatePipelineStatusAsync();
 
                 string msg = string.IsNullOrEmpty(cellenOneRunDir)
@@ -2187,6 +2182,16 @@ namespace SCPBrowser
             base.OnClosing(e);
         }
 
+        /// <summary>Releases what the window holds open: BioTessera with its GO database, and the GO status.</summary>
+        protected override void OnClosed(EventArgs e)
+        {
+            _proteinCutoffDebounceTimer.Stop();
+            _maxProteinCutoffDebounceTimer.Stop();
+            BioTesseraTab.Dispose();
+            _goStatusService?.Dispose();
+            base.OnClosed(e);
+        }
+
         /// <summary>
         /// Brings a full-window panel (Settings, the Project Browser, the export panel) in front of the others, so that the
         /// one just asked for is never hidden behind one still open; closing it shows that one again, as it was.
@@ -2724,7 +2729,7 @@ namespace SCPBrowser
 
         private async Task RefreshBioTesseraWhenVisibleAsync()
         {
-            if (_bioTesseraRefreshing || _projectLoadInProgress || !_hasOpenProject)
+            if (_bioTesseraRefreshing || _projectLoadInProgress || !_hasOpenProject || !BioTesseraTabItem.IsEnabled)
                 return;
 
             _bioTesseraRefreshing = true;
@@ -3303,6 +3308,7 @@ namespace SCPBrowser
                         // Re-push updated colors to all consumers
                         PeptideTicTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMap());
                         MainControlTab.SetPlateColorMap(PlateFilterControl.GetPlateColorMapById());
+                        RedrawProteinGroupsCharts();   // drawn by the load's filter pass in the default colours
                     }
                 }
             }
@@ -3459,6 +3465,8 @@ namespace SCPBrowser
 
                 var outcome = await RequestClassificationAsync(session, new LoadingOverlayProgressReporter(LoadingOverlay),
                     selectCellTypeMode: false, showNoLabels: true);
+                if (outcome == ClassificationRequest.Superseded)
+                    return;   // the wait screen is the project's that is opening now, or was taken down with this one
                 LoadingOverlay.Hide();
                 if (outcome == ClassificationRequest.NoData)
                     MessageBox.Show("No data loaded.", "Error", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -3873,8 +3881,8 @@ namespace SCPBrowser
                     classification.PriorWeights, new LoadingOverlayProgressReporter(LoadingOverlay));
                 if (!IsCurrent(session))
                 {
-                    // The project was replaced while its cells were classified; the new one has its own state.
-                    LoadingOverlay.Hide();
+                    // The project was replaced while its cells were classified; the new one has its own state, the wait
+                    // screen included.
                     return;
                 }
                 if (predictions == null)
@@ -4189,7 +4197,9 @@ namespace SCPBrowser
 
         private async void RemoveRecentProject_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button button && button.Tag is RecentProjectItem item)
+            if (sender is not Button { Tag: RecentProjectItem item })
+                return;
+            try
             {
                 string projectPath = item.Path;
                 // Remove from settings
@@ -4201,6 +4211,11 @@ namespace SCPBrowser
 
                 // Refresh the UI
                 await LoadRecentProjectsUI();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"The project could not be removed from the recent projects:\n\n{ex.Message}", "Recent Projects",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
@@ -4244,6 +4259,7 @@ namespace SCPBrowser
         // ==================== GENE ONTOLOGY STATUS CHECK ====================
         private void CheckGoStatus()
         {
+            _goStatusService?.Dispose();   // it holds the database open
             _goStatusService = new BioTessera.GO.GoStatusService();
 
             bool isReady = _goStatusService.IsReady;

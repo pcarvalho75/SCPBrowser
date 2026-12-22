@@ -161,7 +161,7 @@ public class NumberBoxTests
             typeof(SettingsControl).GetMethod("SaveSettings_Click", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [page, new RoutedEventArgs()]);
             Assert.Equal("", ((TextBlock)page.FindName("SaveStatusText")).Text);
         });
-        Assert.Contains("Nothing was saved. Min. Proteins per Cell: Type a whole number from 0 to 99999. Still in use: 800.", Assert.Single(messages).Text);
+        Assert.Contains("Nothing was saved. Min protein groups: Type a whole number from 0 to 99999. Still in use: 800.", Assert.Single(messages).Text);
     }
 
     private sealed class Weighted

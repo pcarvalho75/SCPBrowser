@@ -1202,7 +1202,8 @@ namespace SCPBrowser.Controls
         {
             if (_currentResult == null) return;
 
-            Clipboard.SetText(CopyText());
+            if (!AppClipboard.TrySetText(CopyText(), "Copy Coverage"))
+                return;
 
             // Brief visual feedback
             CopyStatsButton.Content = "Copied!";

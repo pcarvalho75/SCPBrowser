@@ -65,16 +65,57 @@ namespace SCPBrowser.Controls
             _dbPath = dbPath;
             _service = new MarkerClassificationService(dbPath);
             InvalidateDiagnostics();
-            await ReloadClassesAsync();
-            MinMarkersBox.Value = await _service.GetMinMarkersAsync();
-            ExprTopPctBox.Value = await _service.GetExprTopPctAsync();
-            ExprGatePctBox.Value = await _service.GetExprGatePctAsync();
+            await ShowStoredAsync();
         }
 
-        private async Task ReloadClassesAsync()
+        /// <summary>Reads the classes again and keeps <paramref name="selected"/> (else the one selected) selected, when it is still there.</summary>
+        private async Task ReloadClassesAsync(string? selected = null)
         {
             if (_service == null) return;
-            ClassList.ItemsSource = await _service.GetClassesAsync();
+            selected ??= _selectedClass?.Name;
+            var classes = await _service.GetClassesAsync();
+            ClassList.ItemsSource = classes;
+            ClassList.SelectedItem = classes.FirstOrDefault(c => c.Name == selected);
+        }
+
+        /// <summary>
+        /// Makes one change of the classes or settings in the project. A change that fails (a locked or full database) is
+        /// told, and the tab is read again, so that it never shows as stored what the project does not hold.
+        /// </summary>
+        private async Task<bool> ChangeAsync(string what, Func<MarkerClassificationService, Task> change)
+        {
+            if (_service == null) return false;
+            try
+            {
+                await change(_service);
+                InvalidateDiagnostics();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Warn($"The project could not store {what}, so it keeps what it had:\n\n{ex.Message}");
+                try { await ShowStoredAsync(); }
+                catch (Exception reading) { StatusText.Text = "Error: " + reading.Message; }
+                return false;
+            }
+        }
+
+        private bool _showingStored;
+
+        /// <summary>Shows the classes and settings the project holds; the setting boxes are filled without saving them back.</summary>
+        private async Task ShowStoredAsync()
+        {
+            if (_service == null) return;
+            await ReloadClassesAsync();
+            int minMarkers = await _service.GetMinMarkersAsync(), topPercent = await _service.GetExprTopPctAsync(), gatePercent = await _service.GetExprGatePctAsync();
+            _showingStored = true;
+            try
+            {
+                MinMarkersBox.Value = minMarkers;
+                ExprTopPctBox.Value = topPercent;
+                ExprGatePctBox.Value = gatePercent;
+            }
+            finally { _showingStored = false; }
         }
 
         private void ClassList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -98,23 +139,21 @@ namespace SCPBrowser.Controls
         /// <summary>Toggling the checkbox beside a class name enables/disables the whole class.</summary>
         private async void ClassEnabled_Click(object sender, RoutedEventArgs e)
         {
-            if (_service != null && sender is CheckBox cb && cb.DataContext is MarkerClass c)
+            if (sender is CheckBox cb && cb.DataContext is MarkerClass c)
             {
-                await _service.SetClassEnabledAsync(c.Name, cb.IsChecked == true);
-                InvalidateDiagnostics();
+                bool on = cb.IsChecked == true;
+                await ChangeAsync($"the change of class \"{c.Name}\"", service => service.SetClassEnabledAsync(c.Name, on));
             }
         }
 
         /// <summary>Toggling a marker checkbox enables/disables that marker within the selected class.</summary>
         private async void MarkerEnabled_Click(object sender, RoutedEventArgs e)
         {
-            if (_service == null || _selectedClass == null || sender is not CheckBox cb || cb.DataContext is not MarkerToggle mt) return;
+            if (_selectedClass == null || sender is not CheckBox cb || cb.DataContext is not MarkerToggle mt) return;
             bool on = cb.IsChecked == true;
             var owner = _selectedClass;
-            await _service.SetMarkerEnabledAsync(owner.Name, mt.Gene, on);
-            // Keep the in-memory class in sync so the toggle survives reselection without a reload.
-            owner.SetMarkerEnabled(mt.Gene, on);
-            InvalidateDiagnostics();
+            if (await ChangeAsync($"the change of marker {mt.Gene}", service => service.SetMarkerEnabledAsync(owner.Name, mt.Gene, on)))
+                owner.SetMarkerEnabled(mt.Gene, on);   // so the toggle survives reselection without a reload
         }
 
         private void AddClass_Click(object sender, RoutedEventArgs e)
@@ -133,47 +172,48 @@ namespace SCPBrowser.Controls
             var genes = ParseGenes(MarkersBox.Text);
             if (genes.Count == 0) { Warn("Enter at least one marker gene."); return; }
 
-            await _service.SaveClassAsync(new MarkerClass { Name = name, Genes = genes });
-            InvalidateDiagnostics();
-            await ReloadClassesAsync();
-            StatusText.Text = $"Saved \"{name}\" ({genes.Count} markers).";
+            // The class selected is the one being edited, under whatever name the box now gives it; with none selected
+            // (+ Add) it is a new one. Neither may take the name of another class.
+            var edited = _selectedClass;
+            if (ClassList.Items.OfType<MarkerClass>().Any(c => c.Name != edited?.Name && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                Warn($"There is already a class named \"{name}\". Select it in the list to change it, or choose another name.");
+                return;
+            }
+            if (!await ChangeAsync($"class \"{name}\"", service => service.SaveClassAsync(new MarkerClass { Name = name, Color = edited?.Color, Genes = genes }, edited?.Name)))
+                return;
+            await ReloadClassesAsync(name);
+            StatusText.Text = edited != null && edited.Name != name
+                ? $"Renamed \"{edited.Name}\" to \"{name}\" ({genes.Count} markers). Classify again to label the cells with it."
+                : $"Saved \"{name}\" ({genes.Count} markers).";
         }
 
         private async void DeleteClass_Click(object sender, RoutedEventArgs e)
         {
             if (_service == null || ClassList.SelectedItem is not MarkerClass c) return;
             if (MessageBox.Show($"Delete class \"{c.Name}\"?", "Delete", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            await _service.DeleteClassAsync(c.Name);
-            InvalidateDiagnostics();
+            if (!await ChangeAsync($"the deletion of class \"{c.Name}\"", service => service.DeleteClassAsync(c.Name)))
+                return;
             NameBox.Text = ""; MarkersBox.Text = "";
             await ReloadClassesAsync();
         }
 
         private async void MinMarkers_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
-            if (_service != null && MinMarkersBox.Value is int v)
-            {
-                await _service.SetMinMarkersAsync(v);
-                InvalidateDiagnostics();
-            }
+            if (!_showingStored && MinMarkersBox.Value is int v)
+                await ChangeAsync("the minimum number of markers", service => service.SetMinMarkersAsync(v));
         }
 
         private async void ExprTopPct_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
-            if (_service != null && ExprTopPctBox.Value is int v)
-            {
-                await _service.SetExprTopPctAsync(v);
-                InvalidateDiagnostics();
-            }
+            if (!_showingStored && ExprTopPctBox.Value is int v)
+                await ChangeAsync("the high-expression share", service => service.SetExprTopPctAsync(v));
         }
 
         private async void ExprGatePct_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
-            if (_service != null && ExprGatePctBox.Value is int v)
-            {
-                await _service.SetExprGatePctAsync(v);
-                InvalidateDiagnostics();
-            }
+            if (!_showingStored && ExprGatePctBox.Value is int v)
+                await ChangeAsync("the share of cells the cut applies from", service => service.SetExprGatePctAsync(v));
         }
 
         private async void Classify_Click(object sender, RoutedEventArgs e)

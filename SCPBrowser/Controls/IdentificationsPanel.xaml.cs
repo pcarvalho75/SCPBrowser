@@ -847,14 +847,7 @@ namespace SCPBrowser
             if (_plottedRuns.Count == 0)
                 return;
 
-            try
-            {
-                Clipboard.SetText(BuildValuesText());
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Could not copy the values:\n\n{ex.Message}", "Copy Values", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            AppClipboard.TrySetText(BuildValuesText(), "Copy Values");
         }
 
         /// <summary>

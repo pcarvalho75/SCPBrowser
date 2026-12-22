@@ -110,14 +110,47 @@ namespace SCPBrowser.Controls
         {
             if (RunCombo.SelectedItem is not CellRunSummary run) return;
             _currentRun = run;
+            EnableRunButtons();   // off until its cells and zones are on screen: those shown are another run's
             _runLoad = LoadRunAsync(run);
             await _runLoad;
+        }
+
+        /// <summary>The run whose cells and zones are on screen; null when none is.</summary>
+        private CellRunSummary? _shownRun;
+
+        /// <summary>
+        /// The buttons that act on the selected run with what is on screen are on only while the two are the same run.
+        /// Apply discards follows the counts besides (<see cref="RefreshFilterAndCounts"/>).
+        /// </summary>
+        private void EnableRunButtons()
+        {
+            bool enabled = _shownRun != null && ReferenceEquals(_shownRun, _currentRun);
+            SaveBoundsButton.IsEnabled = ReanalyzeButton.IsEnabled = ReconcileButton.IsEnabled = enabled;
+            if (!enabled)
+                ApplyDiscardsButton.IsEnabled = false;
+        }
+
+        /// <summary>Shows no cell and no zone: the selected run could not be read, and those on screen were another run's.</summary>
+        private void ShowNoCells()
+        {
+            _shownRun = null;
+            _cells = new List<IsolatedCell>();
+            _thumbs = new Dictionary<int, byte[]>();
+            _rawById = new Dictionary<int, RawFileRef>();
+            EjBoundBox.Value = null;
+            SedBoundBox.Value = null;
+            RenderGrid();
+            RenderScatter();
+            ClearDetail();
+            RefreshFilterAndCounts();
+            EnableRunButtons();
         }
 
         /// <summary>
         /// Reads <paramref name="run"/>'s cells and shows them, with its bounds. Shown only while it is still the
         /// selected run: a load that ends after another run was chosen leaves that run's tiles, bounds and counts alone,
-        /// so the run on screen is always the one Save zones and Apply discards write to.
+        /// so the run on screen is always the one Save zones and Apply discards write to. A run that cannot be read is shown
+        /// empty, with its buttons off.
         /// </summary>
         private async Task LoadRunAsync(CellRunSummary run)
         {
@@ -144,19 +177,31 @@ namespace SCPBrowser.Controls
                 InfoText.Text = $"{_cells.Count} cells · {linked} linked · plate \"{run.PlateName}\""
                               + (outOfZone > 0 ? $" · {outOfZone} past the farther zone line" : "");
 
-                RenderGrid();
+                int unreadable = RenderGrid();
+                if (unreadable > 0)
+                    InfoText.Text += $" · {unreadable} {(unreadable == 1 ? "image" : "images")} could not be read";
                 RenderScatter();
                 ClearDetail();
                 RefreshFilterAndCounts();
+                _shownRun = run;
+                EnableRunButtons();
             }
-            catch (Exception ex) { InfoText.Text = "Error loading run: " + ex.Message; }
+            catch (Exception ex)
+            {
+                if (!ReferenceEquals(run, _currentRun))
+                    return; // another run was chosen since, and is shown or on its way
+                ShowNoCells();
+                InfoText.Text = $"Plate \"{run.PlateName}\" could not be read, so none of its cells are shown: " + ex.Message;
+            }
         }
 
-        private void RenderGrid()
+        /// <summary>Draws a tile per cell. A thumbnail that cannot be decoded gives an empty tile that says so; returns how many.</summary>
+        private int RenderGrid()
         {
             GridCanvas.Children.Clear();
             _tiles.Clear();
-            if (_cells.Count == 0) { GridCanvas.Width = GridCanvas.Height = 0; return; }
+            int unreadable = 0;
+            if (_cells.Count == 0) { GridCanvas.Width = GridCanvas.Height = 0; return 0; }
 
             foreach (var cell in _cells)
             {
@@ -174,9 +219,18 @@ namespace SCPBrowser.Controls
                 var content = new Grid();
                 if (_thumbs.TryGetValue(cell.CellId, out var tb))
                 {
-                    var img = new Image { Source = BytesToImage(tb), Stretch = Stretch.UniformToFill };
-                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                    content.Children.Add(img);
+                    try
+                    {
+                        var img = new Image { Source = BytesToImage(tb), Stretch = Stretch.UniformToFill };
+                        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                        content.Children.Add(img);
+                    }
+                    catch (Exception)
+                    {
+                        unreadable++;
+                        border.ToolTip = BuildTileTooltip(cell) + "\nIts image could not be read";
+                        border.Background = UnreadableTile;
+                    }
                 }
                 border.Child = content;
                 StyleTile(cell, border); // border colour + doublet/review badges from current state
@@ -187,16 +241,20 @@ namespace SCPBrowser.Controls
             }
 
             RelayoutGrid();
+            return unreadable;
         }
+
+        private static readonly SolidColorBrush UnreadableTile = new(Color.FromRgb(0x94, 0xa3, 0xb8));
 
         /// <summary>
         /// The cells as they are drawn: the current filter's survivors in a stable reading order. Layout, the
         /// "showing N of M" count and keyboard navigation all key off this one list, so what is on screen and what
         /// the arrow keys can reach are by construction the same set.
         /// </summary>
-        private List<IsolatedCell> DisplayOrder()
-            => _cells.Where(PassesFilter)
-                     .OrderBy(c => c.Field ?? 0)
+        private List<IsolatedCell> DisplayOrder() => ReadingOrder(_cells.Where(PassesFilter));
+
+        private static List<IsolatedCell> ReadingOrder(IEnumerable<IsolatedCell> cells)
+            => cells.OrderBy(c => c.Field ?? 0)
                      .ThenBy(c => c.XPos ?? 0)
                      .ThenBy(c => c.YPos ?? 0)
                      .ThenBy(c => c.DropNo)
@@ -330,6 +388,10 @@ namespace SCPBrowser.Controls
         /// <summary>Selects <paramref name="cell"/> and shows its details; the task ends once its images are shown.</summary>
         private async Task SelectCellAsync(IsolatedCell cell)
         {
+            // A note typed for the cell shown until now is saved for that cell, before the panel turns to the new one.
+            if (_selected != null && !ReferenceEquals(_selected, cell))
+                await SaveReviewNoteAsync();
+
             // Update tile highlight (restore the previous tile's normal border first).
             if (_selected != null && _tiles.TryGetValue(_selected.CellId, out var prev))
                 ApplyNormalBorder(_selected, prev);
@@ -340,6 +402,8 @@ namespace SCPBrowser.Controls
                 tile.BorderThickness = new Thickness(3);
                 tile.BringIntoView();
             }
+            // The note box holds the new cell's note before it loses the focus, which saves what it holds.
+            UpdateReviewDetail(cell);
             Focus(); // keep keyboard focus so arrow keys navigate after a click
 
             DetailHint.Visibility = Visibility.Collapsed;
@@ -360,36 +424,76 @@ namespace SCPBrowser.Controls
                 $"MS run:      {link}";
 
             ReviewPanel.Visibility = Visibility.Visible;
-            UpdateReviewDetail(cell);
 
             // Highlight the selected cell on the scatter (using whichever axes are active).
             HighlightSelectedOnScatter();
 
-            // Lazily load the full-resolution images.
+            // Lazily load the full-resolution images. The pictures and features of the cell before go first, and what cannot
+            // be read is said: a decision must never be made on the picture of another cell.
+            ClearImages();
+            var problems = new List<string>();
+            var trans = await ReadImageAsync(cell, "Trans", "brightfield", problems);
+            var blue = await ReadImageAsync(cell, "Blue", "fluorescence", problems);
+            if (!ReferenceEquals(_selected, cell)) return; // superseded by a newer selection (rapid arrow nav)
+            _lastTrans = trans;
+            _lastBlue = blue;
+            RefreshDetailImages();
+            ShowImageProblems(problems);
+
+            string features;
             try
             {
-                var t = await _query!.GetCellImageAsync(cell.CellId, "Trans");
-                var b = await _query!.GetCellImageAsync(cell.CellId, "Blue");
-                if (!ReferenceEquals(_selected, cell)) return; // superseded by a newer selection (rapid arrow nav)
-                _lastTrans = t != null ? BytesToImage(t) : null;
-                _lastBlue = b != null ? BytesToImage(b) : null;
-                TransImage.Source = _lastTrans != null ? ApplyZoneStripes(_lastTrans) : null;
-                BlueImage.Source = _lastBlue != null ? ApplyZoneStripes(_lastBlue) : null;
-
                 var feats = await _query!.GetCellFeaturesAsync(cell.CellId);
-                if (!ReferenceEquals(_selected, cell)) return;
-                PhenotypeText.Text = feats.Count == 0
+                features = feats.Count == 0
                     ? "(none yet: use ↻ Reanalyze to compute phenotype features)"
                     : string.Join("\n", feats.Select(ft => $"{ft.Feature,-34} {ft.Value,9:0.###}"));
             }
-            catch { /* image / feature load failure shouldn't break selection */ }
+            catch (Exception ex)
+            {
+                features = "(could not be read: " + ex.Message + ")";
+            }
+            if (ReferenceEquals(_selected, cell))
+                PhenotypeText.Text = features;
+        }
+
+        private async Task<BitmapSource?> ReadImageAsync(IsolatedCell cell, string channel, string name, List<string> problems)
+        {
+            try
+            {
+                var bytes = await _query!.GetCellImageAsync(cell.CellId, channel);
+                return bytes != null ? BytesToImage(bytes) : null;
+            }
+            catch (Exception ex)
+            {
+                problems.Add($"The {name} image of this cell could not be read: {ex.Message}");
+                return null;
+            }
+        }
+
+        private void ShowImageProblems(List<string> problems)
+        {
+            ImageProblemText.Text = string.Join("\n", problems);
+            ImageProblemText.Visibility = problems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>Takes the pictures, the features and what was said about them off the detail panel.</summary>
+        private void ClearImages()
+        {
+            _lastTrans = null;
+            _lastBlue = null;
+            TransImage.Source = null;
+            BlueImage.Source = null;
+            PhenotypeText.Text = "";
+            ShowImageProblems(new List<string>());
         }
 
         private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (_selected == null) return;
-            // Don't hijack keys while the run picker, size slider, or the note box has focus.
-            if (e.OriginalSource is System.Windows.Controls.Primitives.Selector || e.OriginalSource is Slider || e.OriginalSource is TextBox) return;
+            // Don't hijack keys while a list, the size slider or a box has the focus. In a list that is open the key comes
+            // from its item, which is no Selector.
+            if (e.OriginalSource is System.Windows.Controls.Primitives.Selector or ListBoxItem or Slider or TextBox
+                || new[] { RunCombo, ReviewFilterCombo, XAxisCombo, YAxisCombo }.Any(list => list.IsDropDownOpen)) return;
             Func<Task>? action = e.Key switch
             {
                 Key.Left => () => MoveSelectionAsync(-1, 0),
@@ -412,7 +516,8 @@ namespace SCPBrowser.Controls
         /// Moves the selection through the on-screen order: Left/Right step one tile, Up/Down one row. Navigating the
         /// display order (rather than XPos/YPos deltas) is what makes every cell reachable — with the old position
         /// comparison, co-located cells had a zero offset and were skipped outright, and a run whose YPos is constant
-        /// had no Up/Down candidate at all.
+        /// had no Up/Down candidate at all. When the filter has hidden the selected cell (a decision made under "Needs
+        /// review" does), the step goes on from where it was, to the next cell still shown in that direction.
         /// </summary>
         private async Task MoveSelectionAsync(int dx, int dy)
         {
@@ -422,7 +527,15 @@ namespace SCPBrowser.Controls
             if (sel == null) { await SelectCellAsync(ordered[0]); return; }
 
             int idx = ordered.FindIndex(c => c.CellId == sel.CellId);
-            if (idx < 0) { await SelectCellAsync(ordered[0]); return; } // the filter hid the selection: re-enter at the start
+            if (idx < 0)
+            {
+                var place = ReadingOrder(_cells).Select(c => c.CellId).ToList();
+                int hidden = place.IndexOf(sel.CellId);
+                bool forward = dx > 0 || dy > 0;
+                var beyond = forward ? ordered.FirstOrDefault(c => place.IndexOf(c.CellId) > hidden) : ordered.LastOrDefault(c => place.IndexOf(c.CellId) < hidden);
+                await SelectCellAsync(beyond ?? (forward ? ordered[^1] : ordered[0]));
+                return;
+            }
 
             int next = idx + (dx != 0 ? dx : dy * Math.Max(1, _cols));
             if (next < 0 || next >= ordered.Count) return;
@@ -440,11 +553,7 @@ namespace SCPBrowser.Controls
             _selected = null;
             DetailHint.Visibility = Visibility.Visible;
             DetailText.Text = "";
-            PhenotypeText.Text = "";
-            TransImage.Source = null;
-            BlueImage.Source = null;
-            _lastTrans = null;
-            _lastBlue = null;
+            ClearImages();
             ReviewPanel.Visibility = Visibility.Collapsed;
         }
 
@@ -512,7 +621,7 @@ namespace SCPBrowser.Controls
                 }
             }
             catch (Exception ex) { InfoText.Text = "Reanalyze failed: " + ex.Message; }
-            finally { ReanalyzeButton.IsEnabled = true; ReconcileButton.IsEnabled = true; RunCombo.IsEnabled = true; }
+            finally { EnableRunButtons(); RunCombo.IsEnabled = true; }
         }
 
         // ----- QC review: auto-flag (doublet + morphology outlier) + manual keep/discard disposition -----

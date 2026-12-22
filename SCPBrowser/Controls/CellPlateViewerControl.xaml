@@ -114,6 +114,7 @@
                         <TextBlock x:Name="DetailHint" Text="Click a cell in the grid, or a point in the scatter below."
                                    Foreground="#94a3b8" FontStyle="Italic" TextWrapping="Wrap"/>
 
+                        <TextBlock x:Name="ImageProblemText" Visibility="Collapsed" Foreground="#b91c1c" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,0"/>
                         <TextBlock Text="Brightfield (Trans)" FontWeight="SemiBold" Foreground="#334155" Margin="0,8,0,2"/>
                         <Border BorderBrush="#e2e8f0" BorderThickness="1" Background="#0b1220" MinHeight="70">
                             <Image x:Name="TransImage" Stretch="Uniform" MaxHeight="340"/>

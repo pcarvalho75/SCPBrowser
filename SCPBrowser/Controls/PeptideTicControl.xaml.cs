@@ -1279,6 +1279,8 @@ namespace SCPBrowser
             bool profileWithoutScale = !_sliderOnPercentile && predictions is { Count: > 0 }
                 && predictions.Values.All(r => r == null || !ClassifierMethods.ConfidenceThresholdApplies(r.ScorerMethod));
             ConfidenceThresholdSlider.IsEnabled = !profileWithoutScale;
+            // Without the reference's own cells no cell can be told to be unlike them, so there is nothing to choose.
+            ShowUnassignedCheckBox.IsEnabled = !profileWithoutScale;
             if (profileWithoutScale)
                 _confidenceSliderDebounce?.Cancel();
 
@@ -2790,6 +2792,7 @@ namespace SCPBrowser
                 baseHeader += "  |  HVP filter inactive: too few cells to score variability, so all proteins are used";
 
             if (ClassifierMethods.EarlierCalculationNote(_cellTypePredictions?.Values) is { Length: > 0 } earlier) baseHeader += HeaderSeparator + earlier;
+            if (MarkerPanel.Note(_cellTypePredictions?.Values) is { Length: > 0 } panel) baseHeader += HeaderSeparator + panel;
             baseHeader += FailureNotes();
 
             // The data themselves were changed before any of the above: say so on every view.

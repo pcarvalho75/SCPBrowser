@@ -1255,6 +1255,9 @@ namespace SCPBrowser
             string earlier = ClassifierMethods.EarlierCalculationNote(selectedRuns.Select(run => _cellTypePredictions?.GetValueOrDefault(run)));
             if (earlier.Length > 0)
                 sb.AppendLine(ReportLine("Classifier calculation", earlier));
+            string panel = MarkerPanel.Note(selectedRuns.Select(run => _cellTypePredictions?.GetValueOrDefault(run)));
+            if (panel.Length > 0)
+                sb.AppendLine(ReportLine("Marker panel", panel));
 
             if (Thresholds is ConfidenceThresholds thresholds)
             {

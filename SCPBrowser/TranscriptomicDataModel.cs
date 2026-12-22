@@ -165,6 +165,9 @@ namespace SCPBrowser
         /// <summary>The cells of the whole reference, for a file that does not say how many each type has; otherwise null.</summary>
         public int? TotalCells { get; set; }
 
+        /// <summary>True when the profiles hold chosen marker genes only (see <see cref="Services.MarkerPanel"/>).</summary>
+        public bool IsMarkerPanel { get; set; }
+
         /// <summary>
         /// The runs the profiles were built from, with the class of each (run to class), when they were built from
         /// runs; null for a reference given as profiles (a count table or a reference file).
@@ -213,6 +216,12 @@ namespace SCPBrowser
         /// </summary>
         public Dictionary<string, CellTypeMetadata> CellTypeMetadata { get; set; }
 
+        /// <summary>
+        /// True for a reference of chosen marker genes only, as its file says (stored with the reference). Its cells are
+        /// judged by the share of the panel they detect (see <see cref="Services.MarkerPanel"/>).
+        /// </summary>
+        public bool IsMarkerPanel { get; set; }
+
         /// <summary>Scale of the expression values (stored with the reference); null when unknown.</summary>
         public ExpressionScale? ExpressionScale { get; set; }
 
@@ -257,6 +266,7 @@ namespace SCPBrowser
             CellTypeMetadata = (parsed?.CellTypeMetadata ?? new List<CellTypeMetadata>())
                 .GroupBy(m => m.CellType, System.StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), System.StringComparer.OrdinalIgnoreCase),
+            IsMarkerPanel = parsed?.IsMarkerPanel == true,
             ExpressionScale = parsed?.ExpressionScale,
             DetectionScale = parsed?.DetectionScale,
             SourceRuns = parsed?.SourceRuns == null ? null : new Dictionary<string, string>(parsed.SourceRuns, System.StringComparer.Ordinal),

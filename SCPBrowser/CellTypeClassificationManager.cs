@@ -382,6 +382,8 @@ namespace SCPBrowser
 
                     // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
                     RankAgainstReference(served, ReferenceScaleOf(lookupReference));
+                    await Task.Run(() => MarkerPanel.Count(served, proteomicsData, lookupReference));
+                    ThrowIfLookupSuperseded(lookupVersion);
 
                     _cachedPredictions = served;
                     _cachedImportId = importId;
@@ -634,7 +636,7 @@ namespace SCPBrowser
             bool ready = reference != null && classifier != null;
             var runs = proteomicsData.RawFileNames.ToList();
             int totalRuns = proteomicsData.TotalRawFiles;
-            var overlap = new GeneOverlap(ReferenceGenes(reference));
+            var overlap = new GeneOverlap(ReferenceGenes(reference), reference?.IsMarkerPanel == true, classifier?.MethodName);
             int done = 0, reportEvery = Math.Max(1, runs.Count / 100);
             using var perf = PerfLog.Stage("classify runs",
                 $"runs={runs.Count} method={classifier?.MethodName ?? "none"} threads={Environment.ProcessorCount}");
@@ -683,6 +685,7 @@ namespace SCPBrowser
 
             // Labels from a reference that shares too few genes with the data mean nothing, so none is returned.
             overlap.ThrowIfTooSmall();
+            MarkerPanel.Count(predictions, proteomicsData, reference);
             return predictions;
         }
 
@@ -707,7 +710,7 @@ namespace SCPBrowser
         }
 
         /// <summary>Every gene of a reference, compared with the shared gene-name comparer.</summary>
-        private static HashSet<string> ReferenceGenes(TranscriptomicDatabase reference)
+        internal static HashSet<string> ReferenceGenes(TranscriptomicDatabase reference)
         {
             var genes = new HashSet<string>(GeneNameUtility.Comparer);
             if (reference?.CellTypeProfiles == null) return genes;
@@ -722,7 +725,8 @@ namespace SCPBrowser
         /// <see cref="MinGenesInReference"/> of its genes, and at least 30% of them, are in the reference.
         /// Classification stops when most cells (the median cell) do not have enough: the reference then names its
         /// features differently from the data (accessions against gene names, another species), and every label
-        /// would rest on a handful of genes. Cells with no detected gene take no part in the count.
+        /// would rest on a handful of genes. Cells with no detected gene take no part in the count. A marker panel holds few
+        /// genes by design, so there a cell has enough by its share of the panel (<see cref="MarkerPanel.IsEnough"/>).
         /// </summary>
         public sealed class GeneOverlap
         {
@@ -733,7 +737,22 @@ namespace SCPBrowser
             private readonly List<(int genes, int inReference)> _cells = new();
             private List<string> _dataExamples;
 
-            public GeneOverlap(HashSet<string> referenceGenes) => _referenceGenes = referenceGenes;
+            private readonly bool _isMarkerPanel;
+            private readonly string _method;
+
+            /// <param name="referenceGenes">Every gene of the reference</param>
+            /// <param name="isMarkerPanel">True when these are chosen markers, not all genes of the reference's cells</param>
+            /// <param name="method">The classification method, named when it stops</param>
+            public GeneOverlap(HashSet<string> referenceGenes, bool isMarkerPanel = false, string method = null)
+            {
+                _referenceGenes = referenceGenes;
+                _isMarkerPanel = isMarkerPanel;
+                _method = method;
+            }
+
+            private bool HasEnough((int genes, int inReference) cell) => _isMarkerPanel
+                ? MarkerPanel.IsEnough(_referenceGenes.Count, cell.inReference)
+                : IsEnough(cell.genes, cell.inReference);
 
             /// <summary>True when <paramref name="inReference"/> of a cell's <paramref name="genes"/> are enough.</summary>
             public static bool IsEnough(int genes, int inReference) =>
@@ -756,11 +775,12 @@ namespace SCPBrowser
             }
 
             /// <summary>True when at least half of the cells with genes have enough of them in the reference.</summary>
-            public bool IsEnoughForMostCells => _cells.Count == 0 || _cells.Count(c => IsEnough(c.genes, c.inReference)) * 2 >= _cells.Count;
+            public bool IsEnoughForMostCells => _cells.Count == 0 || _cells.Count(HasEnough) * 2 >= _cells.Count;
 
             public void ThrowIfTooSmall()
             {
                 if (IsEnoughForMostCells) return;
+                if (_isMarkerPanel) ThrowForPanel();
 
                 // One real cell is quoted, the one with the median share of its genes in the reference, so the two
                 // counts and the percentage describe the same cell.
@@ -781,6 +801,23 @@ namespace SCPBrowser
                 message.AppendLine();
                 message.Append("The reference may name proteins by accession while the data uses gene names (or the other way round), or come from another species.");
                 throw new GeneOverlapException(message.ToString());
+            }
+
+            private void ThrowForPanel()
+            {
+                int size = _referenceGenes.Count;
+                int detected = _cells.Select(c => c.inReference).OrderBy(n => n).ElementAt((_cells.Count - 1) / 2);
+                string text =
+                    "Classification stopped: the cells detect too little of the marker panel, so no cell was labelled." +
+                    Environment.NewLine + Environment.NewLine +
+                    $"In the median cell, {detected} of the panel's {size} genes ({Math.Round(100.0 * detected / Math.Max(1, size))}%) are detected. " +
+                    $"The {ClassifierMethods.DisplayName(_method ?? ClassifierMethods.Profile)} method needs at least {MarkerPanel.MinGenes} genes and {MarkerPanel.MinPercent}% of the panel." +
+                    Environment.NewLine;
+                var panelExamples = _referenceGenes.OrderBy(g => g, StringComparer.Ordinal).Take(3).ToList();
+                if (_dataExamples?.Count > 0 && panelExamples.Count > 0)
+                    text += $"Names in the data look like {string.Join(", ", _dataExamples)}; names in the panel look like {string.Join(", ", panelExamples)}." + Environment.NewLine;
+                throw new GeneOverlapException(text + Environment.NewLine +
+                    "The panel may come from another species or name its proteins otherwise, or these cells were measured less deeply than the panel's own.");
             }
 
         }

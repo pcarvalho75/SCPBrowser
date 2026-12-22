@@ -109,6 +109,8 @@ namespace SCPBrowser.Services
             CalculationVersion = result.CalculationVersion,
             UnlikeReferenceRank = result.UnlikeReferenceRank,
             UnlikeReferenceOf = result.UnlikeReferenceOf,
+            PanelGenes = result.PanelGenes,
+            PanelSize = result.PanelSize,
         };
     }
 }

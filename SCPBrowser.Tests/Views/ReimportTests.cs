@@ -162,6 +162,47 @@ public class ReimportTests
         _ => MessageBoxResult.OK,
     };
 
+    /// <summary>
+    /// Windows keeps "report.parquet" and "Report.parquet" as one file, so the second is the first import's file: the
+    /// pick asks about that import, by its name, and Import replaces it. Both used to stay listed while the first one's
+    /// file was gone, and its runs with it.
+    /// </summary>
+    [Fact]
+    public async Task AReportWhoseNameDiffersOnlyByCaseIsTheEarlierImportsFile()
+    {
+        var p = await ProjectWithImportedReportAsync();
+        string external = Path.Combine(TestData.NewScratchFolder("othercase"), "REPORT.parquet");
+        await SyntheticReport.WriteAsync(external, new List<ReportRow> { new("s1", "P1", "PEPTIDEA", 1), new("s2", "P1", "PEPTIDEA", 2) });
+
+        var (dialog, messages) = await PickAsync(p, external, ReplaceTheFileAndTheImport);
+        Assert.Equal(new[] { "File Already Exists", "Replace Existing File", "File Already Imported" }, messages);
+        Assert.Contains("report.parquet", LastMessageText, StringComparison.Ordinal);   // the earlier import, by its own name
+        Assert.True(await WriteAsync(dialog));
+        Sta.Run(() => dialog.Close());
+
+        var after = await StoredAsync(p.Path);
+        Assert.Equal(1, after.Imports);
+        Assert.Equal(["s1", "s2"], after.Runs.Select(r => r.Run));
+        Assert.Single(Directory.GetFiles(Path.Combine(p.Folder, "imports")));
+    }
+
+    [Fact]
+    public async Task AWriteUnderANameThatDiffersOnlyByCaseIsRefusedBeforeTheFileIsTouched()
+    {
+        var p = await ProjectWithImportedReportAsync();
+        string external = Path.Combine(TestData.NewScratchFolder("othercase"), "other.parquet");
+        await SyntheticReport.WriteAsync(external, new List<ReportRow> { new("s1", "P1", "PEPTIDEA", 1) });
+        bool fileTouched = false;
+
+        await Assert.ThrowsAsync<ImportPickOutdatedException>(() => new ParquetDataService(p.Path).WriteImportAsync(
+            new ParquetImportInfo { PlateId = p.PlateId, FileName = "Report.PARQUET", FileHash = "h", ImportTimestamp = DateTime.Now, ColumnMappingJson = "{}" },
+            [new RawFileInfo { RawFileName = "s1", PlateId = p.PlateId, BiologicalCondition = "A" }], external, replacedImportId: null,
+            beforeCommit: () => { fileTouched = true; return Task.CompletedTask; }));
+
+        Assert.False(fileTouched);
+        Assert.Equal((1, 2), ((await StoredAsync(p.Path)).Imports, (await StoredAsync(p.Path)).Runs.Count));
+    }
+
     [Fact]
     public async Task ChoosingToReplaceAnImportAndThenClosingKeepsItsRuns()
     {

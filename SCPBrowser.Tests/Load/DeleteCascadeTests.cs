@@ -68,7 +68,7 @@ public sealed class DeleteCascadeTests
     {
         var (project, firstImport) = await ProjectAsync();
 
-        await new ParquetDataService(project).DeleteParquetImportByIdAsync(firstImport);
+        await new ParquetDataService(project).DeleteImportAsync(firstImport);
 
         Assert.Equal((0L, 0L), Dangling(project));
         // The cells of the deleted runs stay, unlinked; the runs that stay keep their links and labels.
@@ -96,7 +96,7 @@ public sealed class DeleteCascadeTests
         var (project, firstImport) = await ProjectAsync(withCellsAndLabels: false);
         bool hadKMeans = Scalar(project, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'kmeans_clusters'") > 0;
 
-        await new ParquetDataService(project).DeleteParquetImportByIdAsync(firstImport);
+        await new ParquetDataService(project).DeleteImportAsync(firstImport);
         await new ParquetDataService(project).DeleteConditionCascadeAsync("B");
 
         Assert.False(hadKMeans);
@@ -124,7 +124,7 @@ public sealed class DeleteCascadeTests
         await WriteReplacementAsync(project);
 
         // The re-import succeeded: the import it replaces goes.
-        await new ParquetDataService(project).DeleteParquetImportByIdAsync(firstImport);
+        await new ParquetDataService(project).DeleteImportAsync(firstImport);
 
         Assert.Equal((0L, 0L), Dangling(project));
         Assert.Equal(0, Scalar(project, "SELECT COUNT(*) FROM kmeans_clusters WHERE run_name IN ('r1', 'r2')"));
@@ -138,7 +138,7 @@ public sealed class DeleteCascadeTests
         int replacement = await WriteReplacementAsync(project);
 
         // The re-import failed after writing its rows: they are taken away again, the original import stays.
-        await new ParquetDataService(project).DeleteParquetImportByIdAsync(replacement);
+        await new ParquetDataService(project).DeleteImportAsync(replacement);
 
         Assert.Equal((0L, 0L), Dangling(project));
         Assert.Equal(4, Scalar(project, "SELECT COUNT(*) FROM kmeans_clusters"));

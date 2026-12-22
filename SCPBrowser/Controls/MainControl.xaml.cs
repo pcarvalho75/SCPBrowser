@@ -67,6 +67,12 @@ namespace SCPBrowser
         /// </summary>
         public ProteomicsData? AnalysisData { get; private set; }
 
+        /// <summary>
+        /// The runs the project registers that the last load did not find in the file of their import, although it read
+        /// that file (<see cref="RegisteredRuns.NotInTheirFiles"/>). The window says so to the user.
+        /// </summary>
+        public IReadOnlyList<RegisteredRuns.RunNotInItsFile> RunsNotInTheirFiles { get; private set; } = [];
+
         public MainControl()
         {
             InitializeComponent();
@@ -136,7 +142,7 @@ namespace SCPBrowser
                 if (_cellTypeClassificationManager.IsLoaded)
                 {
                     var db = _cellTypeClassificationManager.Database;
-                    StatusText.Text = $"Reference reloaded: {db.TotalGenes:N0} features, {db.TotalCells:N0} cells, {db.TotalCellTypes} cell types";
+                    StatusText.Text = $"Reference reloaded: {db.TotalGenes:N0} features, {db.CellsText}, {db.TotalCellTypes} cell types";
                 }
                 else
                 {
@@ -188,7 +194,7 @@ namespace SCPBrowser
                     if (_cellTypeClassificationManager.IsLoaded)
                     {
                         var db = _cellTypeClassificationManager.Database;
-                        StatusText.Text = $"Reference loaded: {db.TotalGenes:N0} features, {db.TotalCells:N0} cells, {db.TotalCellTypes} cell types";
+                        StatusText.Text = $"Reference loaded: {db.TotalGenes:N0} features, {db.CellsText}, {db.TotalCellTypes} cell types";
                     }
                     else
                     {
@@ -251,6 +257,7 @@ namespace SCPBrowser
         {
             _projectDatabasePath = databasePath; // Store it
             _loadedData = null; // the previous project's data must not stand in for this one's
+            RunsNotInTheirFiles = [];
 
             if (parquetFilePaths == null || parquetFilePaths.Count == 0)
             {
@@ -321,20 +328,25 @@ namespace SCPBrowser
 
 
         /// <summary>
-        /// Builds ProteomicsData from one or more Excel gene-matrix files (unioning genes/runs if several). A file named in
-        /// <paramref name="keepLastValue"/> was imported before the rows of a repeated gene were added together: it is read
-        /// as its stored quantities hold it (the last row's value), and its repeated genes go to <paramref name="keptGenes"/>.
+        /// Builds ProteomicsData from one or more Excel gene-matrix files (unioning genes/runs if several). Each file is read
+        /// the way its import recorded, <paramref name="readings"/>, so that its stored quantities agree; what an earlier
+        /// way of reading leaves out or keeps is told to the user through <paramref name="keptGenes"/> (its repeated genes)
+        /// and <paramref name="keptUnread"/> (a message per file).
         /// </summary>
-        private static ProteomicsData LoadXlsxMatrices(List<string> paths, IReadOnlySet<string> keepLastValue, ICollection<string> keptGenes)
+        private static ProteomicsData LoadXlsxMatrices(List<string> paths, IReadOnlyDictionary<string, GeneMatrixReading> readings,
+            ICollection<string> keptGenes, ICollection<string> keptUnread)
         {
             ProteomicsData Read(string p)
             {
-                bool keep = keepLastValue.Contains(Path.GetFileName(p));
-                var repeated = new List<string>();
-                var d = XlsxGeneMatrixParser.Parse(p, repeated, sumRepeatedRows: !keep);
-                if (keep)
-                    foreach (var gene in repeated)
+                string file = Path.GetFileName(p);
+                var reading = readings.GetValueOrDefault(file) ?? GeneMatrixReading.Current;
+                var notes = new GeneMatrixNotes();
+                var d = XlsxGeneMatrixParser.Parse(p, notes, reading);
+                if (!reading.SumsRepeatedRows)
+                    foreach (var gene in notes.RepeatedGenes)
                         keptGenes.Add(gene);
+                if (!reading.TextNumbersWithEitherSeparator && notes.Unread.Count > 0)
+                    keptUnread.Add(GeneMatrixImport.KeptUnreadMessage(file, notes.Unread));
                 return d;
             }
 
@@ -414,15 +426,17 @@ namespace SCPBrowser
                         if (mainWindow != null)
                             mainWindow.LoadingOverlay.SetProgress("Reading Excel gene matrix...");
                         var xlsxPaths = loadPaths.Where(p => p != null && p.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)).ToList();
-                        // Each file is read by the rule its import recorded: one reading for every view and the stored
-                        // quantities, and the user is told which repeated genes keep the last row's value.
-                        var keepLastValue = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        // Each file is read by the rules its import recorded: one reading for every view and the stored
+                        // quantities, and the user is told what an earlier reading keeps.
+                        var readings = new Dictionary<string, GeneMatrixReading>(StringComparer.OrdinalIgnoreCase);
                         if (!string.IsNullOrEmpty(_projectDatabasePath))
                             foreach (var (file, recorded) in await new ParquetDataService(_projectDatabasePath).GetImportColumnMappingsAsync())
-                                if (!GeneMatrixImport.SumsRepeatedRows(recorded))
-                                    keepLastValue.Add(file);
+                                readings[file] = GeneMatrixReading.FromRecord(recorded);
                         var keptGenes = new List<string>();
-                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths, keepLastValue, keptGenes));
+                        var keptUnread = new List<string>();
+                        _currentData = await System.Threading.Tasks.Task.Run(() => LoadXlsxMatrices(xlsxPaths, readings, keptGenes, keptUnread));
+                        if (keptUnread.Count > 0)
+                            MessageBox.Show(string.Join("\n\n", keptUnread), "Cells Not Read", MessageBoxButton.OK, MessageBoxImage.Warning);
                         if (keptGenes.Count > 0)
                             MessageBox.Show(GeneMatrixImport.KeptReadingMessage(keptGenes.Distinct(StringComparer.Ordinal).ToList()),
                                 "Repeated genes", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -450,7 +464,10 @@ namespace SCPBrowser
                 if (!string.IsNullOrEmpty(_projectDatabasePath))
                 {
                     var dataServiceWithDb = new ParquetDataService(_projectDatabasePath);
-                    RegisteredRuns.KeepOnly(_currentData, await dataServiceWithDb.GetAllRawFileNamesAsync());
+                    var registered = await dataServiceWithDb.GetRawFilesAsync();
+                    var fileOfImport = (await dataServiceWithDb.GetImportRecordsAsync()).ToDictionary(r => r.ImportId, r => r.FileName);
+                    RunsNotInTheirFiles = RegisteredRuns.NotInTheirFiles(_currentData, registered, fileOfImport, loadPaths);
+                    RegisteredRuns.KeepOnly(_currentData, registered.Select(run => run.RawFileName).ToHashSet(StringComparer.Ordinal));
                     await dataServiceWithDb.PopulateBiologicalConditionsAsync(_currentData);
                 }
                 _loadedData = _currentData;

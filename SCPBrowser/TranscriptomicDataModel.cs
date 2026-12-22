@@ -92,6 +92,9 @@ namespace SCPBrowser
         /// <summary>Scale of the detection shares, when the producer knows it; null means "guess when stored".</summary>
         public DetectionScale? DetectionScale { get; set; }
 
+        /// <summary>The cells of the whole reference, for a file that does not say how many each type has; otherwise null.</summary>
+        public int? TotalCells { get; set; }
+
         /// <summary>
         /// The runs the profiles were built from, with the class of each (run to class), when they were built from
         /// runs; null for a reference given as profiles (a count table or a reference file).
@@ -203,16 +206,19 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>The cells of the whole reference as its file gives them, when it does not say how many each type has.</summary>
+        public int? RecordedTotalCells { get; set; }
+
         /// <summary>
-        /// Total number of cells represented across all cell types
+        /// Total number of cells represented across all cell types; 0 when the reference does not say.
         /// </summary>
-        public int TotalCells
-        {
-            get
-            {
-                return CellTypeMetadata.Values.Sum(m => m.CellCount);
-            }
-        }
+        public int TotalCells => RecordedTotalCells ?? CellTypeMetadata.Values.Sum(m => m.CellCount);
+
+        /// <summary><see cref="TotalCells"/> for a screen: "1,234", or "not recorded".</summary>
+        public string TotalCellsText => TotalCells == 0 ? "not recorded" : TotalCells.ToString("N0");
+
+        /// <summary><see cref="TotalCells"/> in words: "1,234 cells", or "cells not recorded".</summary>
+        public string CellsText => TotalCells == 0 ? "cells not recorded" : $"{TotalCells:N0} cells";
 
         /// <summary>
         /// Total number of distinct cell types

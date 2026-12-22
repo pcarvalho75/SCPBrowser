@@ -95,9 +95,17 @@ namespace SCPBrowser
                 Math.Pow(currentPoint.Y - _polygonPointsScreen[0].Y, 2)
             );
 
-            _startPointIndicator.Fill = distanceToStart < CloseThreshold
-                ? new SolidColorBrush(Color.FromRgb(34, 197, 94))
-                : new SolidColorBrush(Color.FromRgb(220, 38, 38));
+            _startPointIndicator.Fill = distanceToStart < CloseThreshold ? Closes : StaysOpen;
+        }
+
+        // The start point's two colours: a drawing sets one at every move of the mouse.
+        private static readonly Brush Closes = Frozen(Color.FromRgb(34, 197, 94)), StaysOpen = Frozen(Color.FromRgb(220, 38, 38));
+
+        private static Brush Frozen(Color colour)
+        {
+            var brush = new SolidColorBrush(colour);
+            brush.Freeze();
+            return brush;
         }
 
         public void FinishDrawing()
@@ -123,9 +131,12 @@ namespace SCPBrowser
             _selectionPolygon.Visibility = Visibility.Visible;
         }
 
+        /// <summary>Breaks a drawing off: its points are forgotten, so that they cannot be taken for a finished outline.</summary>
         public void CancelDrawing()
         {
             _isDrawing = false;
+            _polygonPointsScreen.Clear();
+            _drawingPolyline.Points.Clear();
             _drawingPolyline.Visibility = Visibility.Collapsed;
             _startPointIndicator.Visibility = Visibility.Collapsed;
         }

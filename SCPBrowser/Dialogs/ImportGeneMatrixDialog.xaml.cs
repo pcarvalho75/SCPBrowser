@@ -66,22 +66,29 @@ namespace SCPBrowser
                 Filter = "Excel gene matrix (*.xlsx)|*.xlsx",
                 Title = "Select a DIA-NN gene matrix (.xlsx)"
             };
-            if (!FilePicker.Show(dlg)) return;
+            if (FilePicker.Show(dlg))
+                PickFile(dlg.FileName);
+        }
 
+        /// <summary>Reads the picked matrix, shows its samples, and says what of it was not read as it stands in the file.</summary>
+        private void PickFile(string path)
+        {
             try
             {
                 Mouse.OverrideCursor = Cursors.Wait;
-                _selectedFilePath = dlg.FileName;
+                _selectedFilePath = path;
                 FilePathTextBox.Text = _selectedFilePath;
 
-                var mergedGenes = new List<string>();
-                _parsedData = XlsxGeneMatrixParser.Parse(_selectedFilePath, mergedGenes);
+                var notes = new GeneMatrixNotes();
+                _parsedData = XlsxGeneMatrixParser.Parse(_selectedFilePath, notes);
                 PopulateGrid(_parsedData);
                 UpdateSummary();
                 ImportButton.IsEnabled = _rawFiles.Count > 0;
 
-                if (mergedGenes.Count > 0)
-                    MessageBox.Show(MergedGenesMessage(mergedGenes), "Import", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (notes.Unread.Count > 0)
+                    MessageBox.Show(GeneMatrixImport.UnreadCellsMessage(notes.Unread), "Cells Not Read", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (notes.RepeatedGenes.Count > 0)
+                    MessageBox.Show(MergedGenesMessage(notes.RepeatedGenes), "Import", MessageBoxButton.OK, MessageBoxImage.Warning);
 
                 if (_rawFiles.Count == 0)
                     MessageBox.Show(
@@ -91,9 +98,15 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                // Nothing of a file picked before stays under this one's name, and nothing can be imported.
+                _parsedData = null;
+                _selectedFilePath = null;
+                _rawFiles.Clear();
+                FilePathTextBox.Text = string.Empty;
+                SummaryText.Text = string.Empty;
+                ImportButton.IsEnabled = false;
                 MessageBox.Show($"Could not read the Excel matrix:\n\n{ex.Message}", "Import",
                     MessageBoxButton.OK, MessageBoxImage.Error);
-                ImportButton.IsEnabled = false;
             }
             finally { Mouse.OverrideCursor = null; }
         }

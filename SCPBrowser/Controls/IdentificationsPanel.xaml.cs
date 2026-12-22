@@ -206,9 +206,12 @@ namespace SCPBrowser
                 Rebuild();
         }
 
-        // Set once the user clicks Raw or After removal; from then on the view is theirs.
+        // Set once the user clicks Raw or After removal; from then on the view is theirs, while the project is open.
         private bool _userPickedRemovalView;
         private bool _settingRemovalView;
+
+        /// <summary>Forgets the user's Raw or After removal choice: the next project opens on the counts its analyses use.</summary>
+        public void ResetForProjectSwitch() => _userPickedRemovalView = false;
 
         private bool ShowAfterRemoval => _negativeControls?.Removal != null && AfterRemovalRadio.IsChecked == true;
 
@@ -840,11 +843,30 @@ namespace SCPBrowser
             if (_plottedRuns.Count == 0)
                 return;
 
+            try
+            {
+                Clipboard.SetText(BuildValuesText());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not copy the values:\n\n{ex.Message}", "Copy Values", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>
+        /// The plotted runs as Copy values puts them on the clipboard: tab-separated, one run per line, with a header. Every
+        /// run drawn is there, and "Counted in n" says which of them the box, its median and its n use: not a run excluded
+        /// by hand, a blank in a plate's box, or a blank left out of the background estimate.
+        /// </summary>
+        internal string BuildValuesText()
+        {
+            var countedInN = Plot.Categories.SelectMany(c => c.Boxes).SelectMany(b => b.Runs).Where(r => r.InStatistics)
+                .Select(r => r.RunName).ToHashSet(StringComparer.Ordinal);
             var plateNames = _plates.ToDictionary(p => p.PlateId, p => p.PlateName);
             string metric = _isGeneMatrix ? "Genes" : UsePeptides ? "Peptides" : "Protein groups";
             bool removal = _negativeControls?.Removal != null;
             var text = new StringBuilder();
-            text.AppendLine($"Run\tPlate\tBiological condition\t{metric}" + (removal ? $"\t{metric} after removal\tRemoved" : "") + "\tExcluded");
+            text.AppendLine($"Run\tPlate\tBiological condition\t{metric}" + (removal ? $"\t{metric} after removal\tRemoved" : "") + "\tExcluded\tBlank\tCounted in n");
             foreach (var run in _plottedRuns.OrderBy(r => r.File.RawFileName, StringComparer.Ordinal))
             {
                 string plate = run.File.PlateId.HasValue && plateNames.TryGetValue(run.File.PlateId.Value, out var name) ? name : string.Empty;
@@ -856,17 +878,11 @@ namespace SCPBrowser
                     cells.Add((run.Raw - kept).ToString(CultureInfo.InvariantCulture));
                 }
                 cells.Add(run.IsExcluded ? "yes" : "no");
+                cells.Add(run.IsBlank ? "yes" : "no");
+                cells.Add(countedInN.Contains(run.File.RawFileName) ? "yes" : "no");
                 text.AppendLine(string.Join("\t", cells));
             }
-
-            try
-            {
-                Clipboard.SetText(text.ToString());
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Could not copy the values:\n\n{ex.Message}", "Copy Values", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            return text.ToString();
         }
     }
 

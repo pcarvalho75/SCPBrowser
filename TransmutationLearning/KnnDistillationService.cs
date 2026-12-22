@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using TransmutationLearning.Services;
 
 namespace TransmutationLearning
@@ -21,6 +22,9 @@ namespace TransmutationLearning
     /// </summary>
     public class KnnDistillationService
     {
+        /// <summary>The label of a cell whose neighbours support neither its own label nor another. It is not a cell type.</summary>
+        public const string Unassigned = "Unassigned";
+
         /// <summary>
         /// Run kNN-based distillation on retained cells
         /// </summary>
@@ -72,10 +76,11 @@ namespace TransmutationLearning
             var priorWeights = ComputePriorWeights(expectedDistribution);
 
             // Step 6: Process each cell with weighted voting
-            // Note: We use batch updates - all cells are evaluated against the ORIGINAL labels
-            // from the start of this iteration. This avoids order-dependency where early
-            // reclassifications would affect later cells within the same iteration.
-            // Propagation happens BETWEEN iterations (in IterativeDistillationService), not within.
+            // Note: every cell is judged by the ORIGINAL labels of its neighbors, so the order of the cells does not
+            // matter. The rounds of the iterative distillation do the same: they differ in the proteins that decide who
+            // is a neighbor, not in the labels that vote. Voting with the labels of the round before was measured on
+            // GroundTruth2 with 10% and 25% of the labels made wrong (5 draws each): it left 89% and 80% of the cells
+            // right, the original labels 98% and 85%, because the first errors confirm each other.
             for (int i = 0; i < retainedCells.Count; i++)
             {
                 var cell = retainedCells[i];
@@ -85,7 +90,7 @@ namespace TransmutationLearning
                     cell,
                     cellNeighbors,
                     runOrder,
-                    runToLabel,  // Uses original labels for all cells in this iteration
+                    runToLabel,
                     priorWeights,
                     expectedDistribution,
                     sensitivity,
@@ -96,8 +101,6 @@ namespace TransmutationLearning
                 result.DistilledCells.Add(cell);
                 result.DistilledLabels[cell.Run] = record.DistilledLabel;
 
-                // Note: We intentionally do NOT update runToLabel here.
-                // All cells in this iteration see the same snapshot of labels.
             }
 
             return result;
@@ -202,7 +205,8 @@ namespace TransmutationLearning
 
             var similarity = new double[nCells, nCells];
 
-            for (int i = 0; i < nCells; i++)
+            // Each pair of cells is computed once, by the row of its first cell, so the rows can run side by side.
+            Parallel.For(0, nCells, i =>
             {
                 similarity[i, i] = 1.0; // Self-similarity
 
@@ -234,7 +238,7 @@ namespace TransmutationLearning
                     similarity[i, j] = finalSim;
                     similarity[j, i] = finalSim;
                 }
-            }
+            });
 
             return similarity;
         }
@@ -566,7 +570,7 @@ namespace TransmutationLearning
                 if (originalSupport < 0.2)
                 {
                     // Neighbors don't support original label either - mark as Unassigned
-                    record.DistilledLabel = "Unassigned";
+                    record.DistilledLabel = Unassigned;
                     record.Reason = $"Ambiguous: Low confidence in both kNN suggestion ({winnerLabel}, conf={confidence:F2}) and original (support={originalSupport:P0})";
                     return record;
                 }

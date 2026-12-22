@@ -28,8 +28,8 @@ namespace TransmutationLearning
         public int MarkersSelected { get; set; }
         public int LabelsChanged { get; set; }
         public double ChangePercent { get; set; }
-        public double CVAccuracy { get; set; }  // Cross-validation accuracy for this iteration
-        public string Notes { get; set; }  // e.g., "Relaxed p-value to 0.05"
+        public double CVAccuracy { get; set; }  // Share of held-out cells that this round's labels lead back to their original label
+        public string Notes { get; set; }
     }
 
     /// <summary>
@@ -46,7 +46,6 @@ namespace TransmutationLearning
         public double MarkerMinDelta { get; set; } = 0.50;
         public double MarkerMinDetection { get; set; } = 0.30;
         public int MinMarkersRequired { get; set; } = 20;
-        public int MaxMarkersAllowed { get; set; } = 200;
 
         // Convergence
         public double ConvergenceThreshold { get; set; } = 0.02;  // <2% change
@@ -89,7 +88,7 @@ namespace TransmutationLearning
         public int IterationsRun { get; set; }
         public List<IterationSummary> History { get; set; } = new List<IterationSummary>();
         public DistilledDataset FinalLabels { get; set; }
-        public List<ProteinStatistics> AutoSelectedMarkers { get; set; } = new List<ProteinStatistics>();
+        public List<ProteinStatistics> AutoSelectedMarkers => FinalLabels?.AutoSelectedMarkers ?? new List<ProteinStatistics>();
         public IterativeDistillationSettings SettingsUsed { get; set; }
 
         // Summary helpers
@@ -102,7 +101,8 @@ namespace TransmutationLearning
 
     /// <summary>
     /// Service for iterative smart distillation.
-    /// Automatically selects discriminative markers and refines labels through iteration.
+    /// Each round chooses markers with the labels of the round before, finds the neighbors of every cell again on those
+    /// markers, and lets their original labels vote.
     /// </summary>
     public class IterativeDistillationService
     {
@@ -196,9 +196,9 @@ namespace TransmutationLearning
 
             // ═══════════════════════════════════════════════════════════════
             // ITERATIONS 1-N: Refine with auto-selected markers
+            // The labels of each round choose the markers of the next. The original labels vote in every round
+            // (see KnnDistillationService).
             // ═══════════════════════════════════════════════════════════════
-            Dictionary<string, string> previousLabelMap = null;
-            List<ProteinStatistics> selectedMarkers = null;
             double previousCVAccuracy = 0;
 
             for (int iter = 1; iter <= settings.MaxIterations; iter++)
@@ -210,9 +210,6 @@ namespace TransmutationLearning
                     Status = $"Iteration {iter}: Selecting markers..."
                 });
 
-                // Save previous labels for convergence check
-                previousLabelMap = new Dictionary<string, string>(currentLabels.DistilledLabels);
-
                 // Auto-select markers based on current labels
                 var (markers, selectionNotes) = AutoSelectMarkers(
                     retainedCells,
@@ -220,22 +217,23 @@ namespace TransmutationLearning
                     currentLabels,
                     settings);
 
-                selectedMarkers = markers;
-
-                if (selectedMarkers.Count < settings.MinMarkersRequired)
+                if (markers.Count < settings.MinMarkersRequired)
                 {
+                    // The round before stands, with its own markers; the first round has only these few.
+                    if (iter == 1)
+                        currentLabels.AutoSelectedMarkers = markers;
                     result.History.Add(new IterationSummary
                     {
                         Iteration = iter,
                         ProteinsUsed = 0,
-                        MarkersSelected = selectedMarkers.Count,
-                        Notes = $"Stopped: Only {selectedMarkers.Count} markers (min {settings.MinMarkersRequired})"
+                        MarkersSelected = markers.Count,
+                        Notes = $"Stopped: Only {markers.Count} markers (min {settings.MinMarkersRequired})"
                     });
                     break;
                 }
 
                 // Build protein subset from selected markers
-                var markerProteins = new HashSet<string>(selectedMarkers.Select(m => m.ProteinName));
+                var markerProteins = new HashSet<string>(markers.Select(m => m.ProteinName));
 
                 progress?.Report(new IterationProgress
                 {
@@ -245,7 +243,7 @@ namespace TransmutationLearning
                 });
 
                 // Re-run distillation with marker subset
-                currentLabels = _knnService.RunKnnDistillation(
+                var newLabels = _knnService.RunKnnDistillation(
                     retainedCells,
                     proteinMatrix,
                     expectedDistribution,
@@ -257,34 +255,37 @@ namespace TransmutationLearning
                     settings.DetectionPatternWeight,
                     settings.PPIService,
                     settings.PPIWeight);
+                newLabels.AutoSelectedMarkers = markers;
 
                 // Check convergence
-                int changed = CountLabelChanges(previousLabelMap, currentLabels.DistilledLabels);
+                int changed = CountLabelChanges(currentLabels.DistilledLabels, newLabels.DistilledLabels);
                 double changePercent = (double)changed / retainedCells.Count;
 
-                // Run cross-validation to check if we're overfitting
+                // Check whether the new labels still lead back to the original ones: the markers are chosen again from the
+                // new labels of four fifths of the cells, and the rest are classified. The labels themselves were voted
+                // with all cells, so this number compares rounds; it is not the accuracy of the panel.
                 double cvAccuracy = 0;
                 bool cvDropped = false;
 
-                if (settings.UseCVEarlyStopping && selectedMarkers.Count >= 10)
+                if (settings.UseCVEarlyStopping && markers.Count >= 10)
                 {
                     progress?.Report(new IterationProgress
                     {
                         Current = iter,
                         Total = settings.MaxIterations + 1,
-                        Status = $"Iteration {iter}: Running {settings.CVFolds}-fold CV..."
+                        Status = $"Iteration {iter}: Checking the labels..."
                     });
 
                     var cvResult = _validationService.RunCrossValidation(
                         retainedCells,
                         proteinMatrix,
-                        selectedMarkers,
-                        currentLabels.DistilledLabels,
+                        training => new TrainedPanel(newLabels.DistilledLabels,
+                            AutoSelectMarkers(training, proteinMatrix, newLabels, settings).markers.Select(m => m.ProteinName).ToList()),
                         settings.CVFolds);
 
                     if (cvResult.IsValid)
                     {
-                        cvAccuracy = cvResult.MeanAccuracy;
+                        cvAccuracy = cvResult.Accuracy;
 
                         // Check if CV accuracy dropped significantly from previous iteration
                         if (iter > 1 && previousCVAccuracy > 0)
@@ -293,7 +294,7 @@ namespace TransmutationLearning
                             if (drop > settings.MinCVAccuracyDrop)
                             {
                                 cvDropped = true;
-                                selectionNotes += $", CV dropped {drop:P1}";
+                                selectionNotes += $", {drop:P1} fewer cells led back to their original label";
                             }
                         }
 
@@ -305,20 +306,21 @@ namespace TransmutationLearning
                 {
                     Iteration = iter,
                     ProteinsUsed = markerProteins.Count,
-                    MarkersSelected = selectedMarkers.Count,
+                    MarkersSelected = markers.Count,
                     LabelsChanged = changed,
                     ChangePercent = changePercent * 100,
                     CVAccuracy = cvAccuracy,
                     Notes = selectionNotes
                 });
 
-                // Stop if CV accuracy dropped (overfitting signal)
+                // Stop if the labels lose touch with the original ones; the round before stands
                 if (cvDropped)
                 {
-                    result.History.Last().Notes += " - STOPPED (CV accuracy dropped)";
+                    result.History.Last().Notes += $". Stopped: the labels and markers of round {iter - 1} are kept";
                     result.IterationsRun = iter;
                     break;
                 }
+                currentLabels = newLabels;
 
                 if (changePercent < settings.ConvergenceThreshold)
                 {
@@ -333,8 +335,9 @@ namespace TransmutationLearning
             // ═══════════════════════════════════════════════════════════════
             // FINALIZE
             // ═══════════════════════════════════════════════════════════════
+            currentLabels.Retrain = training =>
+                RunIterativeDistillation(training, proteinMatrix, expectedDistribution, settings).FinalLabels;
             result.FinalLabels = currentLabels;
-            result.AutoSelectedMarkers = selectedMarkers ?? new List<ProteinStatistics>();
 
             if (!result.Converged && result.IterationsRun >= settings.MaxIterations)
             {
@@ -484,6 +487,10 @@ namespace TransmutationLearning
             double minDelta = settings.MarkerMinDelta;
             double minDetection = settings.MarkerMinDetection;
 
+            // The statistics depend on the labels only, not on the criteria
+            var proteins = _featureService.ComputeProteinStatistics(
+                tempFiltered, tempDataset, new FeatureSelectionCriteria(), currentLabels).AllProteinStats;
+
             List<ProteinStatistics> selectedMarkers = null;
             int attempts = 0;
             const int maxAttempts = 4;
@@ -501,12 +508,9 @@ namespace TransmutationLearning
                     MaxMissingRate = 0.80
                 };
 
-                // Compute protein statistics using current (distilled) labels
-                var featureResult = _featureService.ComputeProteinStatistics(
-                    tempFiltered, tempDataset, criteria, currentLabels);
-
                 // Get proteins that pass the filter
-                selectedMarkers = featureResult.AllProteinStats
+                _featureService.ApplyCriteria(proteins, criteria);
+                selectedMarkers = proteins
                     .Where(p => p.PassesFilter)
                     .OrderByDescending(p => p.WeightedSpecificityScore)
                     .ToList();

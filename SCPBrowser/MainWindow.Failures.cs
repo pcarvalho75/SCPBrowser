@@ -23,11 +23,12 @@ namespace SCPBrowser
             string log = App.WriteErrorLog(ex, what);
             if (session != null && !IsCurrent(session))
                 return;
-            MessageBox.Show(
+            // One error at a time: what fails while one is on screen is in the log.
+            App.ShowErrorOnce(() => MessageBox.Show(
                 $"{what}\n\n{ex.GetBaseException().Message}" + (log.Length > 0 ? $"\n\nThe details are in:\n{log}" : ""),
                 "SCP Browser",
                 MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                MessageBoxImage.Warning));
         }
 
         /// <summary>Runs <paramref name="work"/> for an event handler and reports its failure (<see cref="ReportFailure"/>).</summary>

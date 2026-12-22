@@ -124,13 +124,22 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                 </Grid>
 
                 <!-- Each import: its search engine and version, runs, the search's q limit and the IDs Parallax added -->
-                <TextBlock x:Name="ImportsText"
-                           Margin="0,10,0,0"
-                           FontSize="12"
-                           Foreground="#334155"
-                           TextWrapping="Wrap"
-                           Visibility="Collapsed"
-                           ToolTip="Each import: the search engine that made it and its version, its runs, the search's q limit and the identifications Parallax added"/>
+                <ScrollViewer x:Name="ImportsArea" Margin="0,10,0,0" MaxHeight="120" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <ItemsControl x:Name="ImportsList" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,0,0,3">
+                                    <Button DockPanel.Dock="Right" Content="Delete import..." Click="DeleteImport_Click"
+                                            Margin="12,0,4,0" Padding="8,1" FontSize="11" VerticalAlignment="Top"
+                                            Background="#fef2f2" Foreground="#991b1b" BorderBrush="#fecaca" Cursor="Hand"
+                                            ToolTip="Removes this import from the project with its runs and everything stored for them, and its file from the imports folder, after a backup of the whole project. You are asked first."/>
+                                    <TextBlock Text="{Binding Text}" FontSize="12" Foreground="#334155" TextWrapping="Wrap" VerticalAlignment="Center"
+                                               ToolTip="Each import: the search engine that made it and its version, its runs, the search's q limit and the identifications Parallax added"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
             </StackPanel>
         </Border>
 

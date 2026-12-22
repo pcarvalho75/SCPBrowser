@@ -96,7 +96,7 @@
                             <TextBox x:Name="MinDetectionTextBox" Text="0" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                     PreviewTextInput="DecimalTextBox_PreviewTextInput"
                                      ToolTip="Percentage of cells in which a protein must be quantified.&#x0a;0 = no floor. Range 0-99."/>
                             <TextBlock Text="% of cells" Foreground="#9090A0" VerticalAlignment="Center" Margin="4,0,0,0"/>
                         </StackPanel>
@@ -115,13 +115,13 @@
                             <TextBox x:Name="SmoothingKTextBox" Text="0" Width="40" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                     PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
                                      ToolTip="Neighbours averaged per cell. 0 = off."/>
                             <TextBlock Text="k," Foreground="#9090A0" VerticalAlignment="Center" Margin="4,0,4,0"/>
                             <TextBox x:Name="SmoothingStepsTextBox" Text="1" Width="30" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                     PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
                                      ToolTip="Diffusion steps. Range 1-5."/>
                             <TextBlock Text="steps" Foreground="#9090A0" VerticalAlignment="Center" Margin="4,0,0,0"/>
                         </StackPanel>
@@ -147,7 +147,7 @@
                             <TextBox x:Name="ClipMaxTextBox" Text="10" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                     PreviewTextInput="DecimalTextBox_PreviewTextInput"
                                      ToolTip="Clipping threshold for z-scored values.&#x0a;Range: 1 to 50. Default: 10."/>
                         </StackPanel>
 
@@ -169,7 +169,7 @@
                                     Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                     BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
                                     HorizontalContentAlignment="Center"
-                                    PreviewTextInput="HvpCountTextBox_PreviewTextInput"
+                                    PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
                                     LostFocus="HvpCountTextBox_LostFocus"
                                     KeyDown="HvpCountTextBox_KeyDown"
                                     IsEnabled="False"
@@ -192,7 +192,7 @@
                             <TextBox x:Name="PcaComponentsTextBox" Text="30" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                     PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
                                      ToolTip="Number of PCA components to extract.&#x0a;Range: 2 to 100. Default: 30.&#x0a;Only the first 2 are plotted; the rest feed UMAP."/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
@@ -206,7 +206,7 @@
                             <TextBox x:Name="PcsForUmapTextBox" Text="20" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                     PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
                                      ToolTip="Top N principal components fed into UMAP.&#x0a;Range: 2 to 100. Default: 20.&#x0a;Lower = smoother clusters, higher = more detail."/>
                         </StackPanel>
 
@@ -218,7 +218,7 @@
                             <TextBox x:Name="UmapNeighborsTextBox" Text="15" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                     PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
                                                  ToolTip="k-nearest neighbors for UMAP graph.&#x0a;Range: 5 to 50. Default: 15.&#x0a;Also used for label purity kNN diagnostic."/>
                                      </StackPanel>
                                      <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
@@ -227,7 +227,7 @@
                                              <TextBox x:Name="UmapSeedTextBox" Text="42" Width="60" Height="22" FontSize="11"
                                                              Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                                              BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                                             PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                                             PreviewTextInput="WholeNumberTextBox_PreviewTextInput"
                                                              ToolTip="UMAP random seed. 0 = random each run. Default: 42."/>
                                      </StackPanel>
 
@@ -248,13 +248,13 @@
                             <TextBox x:Name="UmapMinDistTextBox" Text="0.1" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"/>
+                                     PreviewTextInput="DecimalTextBox_PreviewTextInput"/>
                             <TextBlock Text="Spread:" Foreground="#9090A0" VerticalAlignment="Center" Margin="12,0,6,0"
                                        ToolTip="Overall scale of the layout (uwot only). Default: 1."/>
                             <TextBox x:Name="UmapSpreadTextBox" Text="1" Width="45" Height="22" FontSize="11"
                                      Background="#2A2A40" Foreground="#E0E0E0" BorderBrush="#4A4A60"
                                      BorderThickness="1" Padding="4,2" VerticalContentAlignment="Center"
-                                     PreviewTextInput="NumericTextBox_PreviewTextInput"/>
+                                     PreviewTextInput="DecimalTextBox_PreviewTextInput"/>
                         </StackPanel>
 
                         <!-- Guided Embedding Section -->
@@ -566,7 +566,7 @@
                         <DataGridTextColumn Header="Peptides" Binding="{Binding PeptideCount, StringFormat=N0}" Width="80"/>
                         <DataGridTextColumn Header="TIC" Binding="{Binding TicValue, StringFormat=E2}" Width="100"/>
                         <DataGridTextColumn Header="Proteins" Binding="{Binding ProteinCount, StringFormat=N0}" Width="80"/>
-                        <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" Width="110"/>
+                        <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" SortMemberPath="ContaminantRatio" Width="110"/>
                         <DataGridTextColumn Header="Exclusion Reason" Binding="{Binding ExclusionReason}" Width="250"/>
                     </DataGrid.Columns>
                 </DataGrid>

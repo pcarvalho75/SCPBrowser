@@ -43,28 +43,25 @@ namespace SCPBrowser
         public void CalculateAxisRanges(List<int> peptideCounts, List<double> ticValues, bool useLogLog)
         {
             _useLogLog = useLogLog;
-
-            double minX = peptideCounts.Min();
-            double maxX = peptideCounts.Max();
-            double minY = ticValues.Where(v => v > 0).Min();
-            double maxY = ticValues.Max();
-
-            if (useLogLog)
-            {
-                minX = Math.Log10(Math.Max(minX, 1));
-                maxX = Math.Log10(maxX);
-                minY = Math.Log10(Math.Max(minY, 1));
-                maxY = Math.Log10(maxY);
-            }
-
-            _minX = minX;
-            _maxX = maxX;
-            _minY = minY;
-            _maxY = maxY;
+            (_minX, _maxX) = AxisRange(peptideCounts.Select(count => (double)count), useLogLog, leastPadding: 5);
+            (_minY, _maxY) = AxisRange(ticValues.Where(v => v > 0), useLogLog, leastPadding: 0);
         }
 
-
-
+        /// <summary>
+        /// The range of an axis, in its units (log10 on a log scale), over the values drawn on it: from the smallest to the
+        /// largest. One run, or runs of one value, have no range to divide by, so the axis is widened around the value: half
+        /// a decade each way on a log scale, a tenth of the value (at least <paramref name="leastPadding"/>) on a linear one,
+        /// never below zero.
+        /// </summary>
+        private static (double Min, double Max) AxisRange(IEnumerable<double> values, bool useLogLog, double leastPadding)
+        {
+            var axis = values.Select(v => ToAxisValue(v, useLogLog)).ToList();
+            double min = axis.Min(), max = axis.Max();
+            if (max > min)
+                return (min, max);
+            double padding = useLogLog ? 0.5 : Math.Max(leastPadding, min * 0.1);
+            return (Math.Max(0, min - padding), max + padding);
+        }
 
         /// <summary>
         /// The value an axis of the QC view shows for a raw peptide count or TIC: log10 in log-log mode, where values
@@ -271,7 +268,7 @@ namespace SCPBrowser
                 RenderTransform = new RotateTransform(-90)
             };
             yLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Canvas.SetLeft(yLabel, 15);
+            Canvas.SetLeft(yLabel, 9);   // clear of the widest number of the axis, "1.0E+007"
             Canvas.SetTop(yLabel, PlotMarginTop + plotHeight / 2 + yLabel.DesiredSize.Width / 2);
             canvas.Children.Add(yLabel);
         }

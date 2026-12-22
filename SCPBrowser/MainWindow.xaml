@@ -222,13 +222,15 @@
                                           BlurRadius="10" 
                                           ShadowDepth="2"/>
                             </Border.Effect>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel HorizontalAlignment="Center" 
                                 VerticalAlignment="Center"
                                 Width="380">
 
                                 <!-- Logo/Icon -->
-                                <Border Margin="0,0,0,30" HorizontalAlignment="Center">
+                                <Border Margin="0,0,0,24" HorizontalAlignment="Center">
                                     <Image Source="images/logo.png" 
+                                   MaxHeight="130"
                                    HorizontalAlignment="Center"  
                                    VerticalAlignment="Center"/>
                                 </Border>
@@ -306,6 +308,7 @@
                                    HorizontalAlignment="Center"
                                    Margin="0,16,0,0"/>
                             </StackPanel>
+                            </ScrollViewer>
                         </Border>
                     </Grid>
 

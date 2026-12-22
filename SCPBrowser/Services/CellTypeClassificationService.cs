@@ -167,8 +167,8 @@ namespace SCPBrowser.Services
         /// <param name="parameters">What the pass was run with (reference classes, the method's settings, key markers,
         /// priors, exclusions), stored on every row; null when unknown.</param>
         public Task SaveCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
-            string scorerMethod = "Standard", string parameters = null) =>
-            WriteCellTypeClassificationsAsync(predictions, scorerMethod, parameters, replace: false, keptRuns: null);
+            string scorerMethod = "Standard", string parameters = null, bool onlyNew = false) =>
+            WriteCellTypeClassificationsAsync(predictions, scorerMethod, parameters, replace: false, keptRuns: null, onlyNew);
 
         /// <summary>
         /// Replaces the stored classifications with <paramref name="predictions"/> in one transaction: every stored
@@ -183,7 +183,7 @@ namespace SCPBrowser.Services
             WriteCellTypeClassificationsAsync(predictions, scorerMethod, parameters, replace: true, keptRuns);
 
         private async Task WriteCellTypeClassificationsAsync(Dictionary<string, CellTypePredictionResult> predictions,
-            string scorerMethod, string parameters, bool replace, IReadOnlyCollection<string> keptRuns)
+            string scorerMethod, string parameters, bool replace, IReadOnlyCollection<string> keptRuns, bool onlyNew = false)
         {
             await WithConnectionAsync(async connection =>
             {
@@ -221,7 +221,7 @@ namespace SCPBrowser.Services
 
                         if (replace)
                         {
-                            await EarlierCallsService.KeepAsync(connection, keptIds, predictions, scorerMethod ?? "Standard");
+                            await EarlierCallsService.KeepAsync(connection, keptIds, predictions, scorerMethod ?? "Standard", parameters);
                             using var delete = connection.CreateCommand();
                             delete.Transaction = transaction;
                             delete.CommandText = DeleteStatement(keptIds);
@@ -231,8 +231,9 @@ namespace SCPBrowser.Services
                         int savedCount = 0;
                         using (var insertCmd = connection.CreateCommand())
                         {
-                            insertCmd.CommandText = @"
-                                INSERT OR REPLACE INTO raw_file_cell_type_classifications
+                            string insertMode = onlyNew ? "IGNORE" : "REPLACE";
+                            insertCmd.CommandText = $@"
+                                INSERT OR {insertMode} INTO raw_file_cell_type_classifications
                                 (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method, classified_at,
                                  marker_coverage, key_marker_adjustment, prior_adjustment, parameters, decision_margin, margin_percentile, input_fingerprint)
                                 VALUES (@rawFileId, @cellType, @compositeScore, @spearman, @specificity, @pvalue, @confidence, @scorerMethod, @timestamp,
@@ -308,7 +309,7 @@ namespace SCPBrowser.Services
                                 insertCmd.Parameters.AddWithValue("@marginPercentile", DbValue(prediction.MarginPercentile));
                                 insertCmd.Parameters.AddWithValue("@inputFingerprint", (object)prediction.InputFingerprint ?? DBNull.Value);
 
-                                await insertCmd.ExecuteNonQueryAsync();
+                                if (await insertCmd.ExecuteNonQueryAsync() == 0) continue;
                                 savedCount++;
 
                                 clearId.Value = rawFileId;
@@ -563,6 +564,7 @@ namespace SCPBrowser.Services
             {
                 await EnsureStoredResultSchemaAsync(connection);
                 using var transaction = connection.BeginTransaction();
+                await EarlierCallsService.KeepAsync(connection, Array.Empty<long>(), null, null);
                 using (var command = connection.CreateCommand())
                 {
                     command.Transaction = transaction;

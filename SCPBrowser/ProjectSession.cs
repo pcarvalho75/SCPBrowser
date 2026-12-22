@@ -143,6 +143,9 @@ namespace SCPBrowser
         /// <summary>True from an import to the end of the load that follows it, which classifies the runs without a call.</summary>
         public bool ClassifyNewRuns { get; set; }
 
+        /// <summary>The user asked to apply a change to the negative controls and rebuild the analyses now.</summary>
+        public bool ReclassifyAfterBackgroundChange { get; set; }
+
         /// <summary>
         /// True while the stored labels of the marker classes come from data this session has changed since; the next time
         /// they are shown they are classified again first, also those too old to say what they were made from. A project

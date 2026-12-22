@@ -271,6 +271,7 @@ namespace SCPBrowser
         /// every stored run counts as loaded.</param>
         /// <param name="storedOnly">True for an open, a reload or a change of view: nothing is computed and nothing is
         /// written, and runs without a stored call are left out.</param>
+        /// <param name="appendRuns">When an import triggers the request, only the runs of that import can get a new call.</param>
         public async Task<Dictionary<string, CellTypePredictionResult>> GetOrComputePredictionsAsync(
             ProteomicsData proteomicsData,
             string projectDatabasePath,
@@ -282,10 +283,12 @@ namespace SCPBrowser
             Dictionary<string, double> priorWeights = null,
             IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null,
             IEnumerable<string> loadedRuns = null,
-            bool storedOnly = false)
+            bool storedOnly = false,
+            IReadOnlySet<string> appendRuns = null)
         {
             if (proteomicsData == null)
                 throw new ArgumentNullException(nameof(proteomicsData));
+            forceRecompute = forceRecompute && !storedOnly;
             var requestedRuns = new HashSet<string>(proteomicsData.RawFileNames, StringComparer.Ordinal);
             var loaded = loadedRuns == null ? null : new HashSet<string>(loadedRuns, StringComparer.Ordinal);
 
@@ -354,14 +357,14 @@ namespace SCPBrowser
             }
 
             // 2. Check if transcriptomic database is loaded
-            if (!IsLoaded)
+            if (!storedOnly && !IsLoaded)
             {
                 throw new InvalidOperationException(LastLoadFailure is { } failure && SameFile(failure.Path, projectDatabasePath)
                     ? $"The reference of this project could not be read, so no cell was classified: {failure.Reason}"
                     : "Reference database is not loaded. Please import omic reference data first.");
             }
             // A reference loaded for another project is never used for this one.
-            if (!HoldsReferenceOf(projectDatabasePath))
+            if (!storedOnly && !HoldsReferenceOf(projectDatabasePath))
                 throw new InvalidOperationException(AnotherProjectsReference + " No cell of this project was classified.");
 
             // 3. The calls the project holds are given as they are (skip if the user asked to classify again).
@@ -373,7 +376,10 @@ namespace SCPBrowser
                 var stored = await new CellTypeClassificationService(projectDatabasePath).LoadCellTypeClassificationsAsync();
                 ThrowIfLookupSuperseded(lookupVersion);
                 var served = stored.Where(kv => requestedRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
-                if (served.Count == 0 && storedOnly)
+                if (storedOnly && (served.Count == 0 || !HoldsReferenceOf(projectDatabasePath)))
+                    return served;
+                // Without any of the old runs loaded we cannot confirm these calls belong beside a new pass.
+                if (served.Count == 0 && stored.Count > 0)
                     return served;
                 if (served.Count > 0)
                 {
@@ -402,6 +408,14 @@ namespace SCPBrowser
                     held = served;
                     proteomicsData = OfRuns(proteomicsData, without);
                 }
+            }
+
+            if (!forceRecompute && appendRuns != null)
+            {
+                var added = proteomicsData.RawFileNames.Where(appendRuns.Contains).ToList();
+                if (added.Count == 0)
+                    return held ?? new Dictionary<string, CellTypePredictionResult>();
+                proteomicsData = OfRuns(proteomicsData, added);
             }
 
             // 4. Need to compute predictions
@@ -463,7 +477,7 @@ namespace SCPBrowser
                 if (forceRecompute)
                     await saveCellTypeService.ReplaceCellTypeClassificationsAsync(predictions, method, parameters, kept);
                 else
-                    await saveCellTypeService.SaveCellTypeClassificationsAsync(predictions, method, parameters);
+                    await saveCellTypeService.SaveCellTypeClassificationsAsync(predictions, method, parameters, onlyNew: true);
                 foreach (var (run, call) in held ?? new Dictionary<string, CellTypePredictionResult>())
                     predictions.TryAdd(run, call);
 
@@ -564,9 +578,11 @@ namespace SCPBrowser
                 else
                     comparable.Add(run);
             }
-            foreach (var made in comparable.GroupBy(run => served[run].CalculationVersion).ToList())
+            bool profile = !ClassifierMethods.AppliesPriors(method);
+            foreach (var made in comparable.GroupBy(run => (served[run].CalculationVersion,
+                         RecordedPriors: profile ? StoredCallOrigin.RecordedPriors(served[run].Parameters) : null)))
             {
-                string parameters = parametersOf(made.Key);
+                string parameters = StoredCallOrigin.WithRecordedProfilePriors(parametersOf(made.Key.CalculationVersion), made.Key.RecordedPriors);
                 var current = await Task.Run(() =>
                     ClassificationInputs.RunFingerprints(data, made, parameters, ReferenceDigestOf(reference)));
                 foreach (string run in made)

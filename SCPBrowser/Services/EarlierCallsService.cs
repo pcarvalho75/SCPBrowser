@@ -55,19 +55,23 @@ namespace SCPBrowser.Services
         /// <param name="staying">Raw file ids whose stored call is not deleted.</param>
         /// <param name="replacement">The calls that take their place, by run name; null when they are only deleted.</param>
         /// <param name="replacementMethod">The method of those calls.</param>
+        /// <param name="replacementParameters">The parameters about to be stored on those calls.</param>
         internal static async Task KeepAsync(SqliteConnection connection, IReadOnlyCollection<long> staying,
-            IReadOnlyDictionary<string, CellTypePredictionResult> replacement, string replacementMethod)
+            IReadOnlyDictionary<string, CellTypePredictionResult> replacement, string replacementMethod, string replacementParameters = null)
         {
-            if ((await ColumnsAsync(connection, Calls)).Count == 0) return;
-            string going = staying.Count == 0 ? "" : $" WHERE c.raw_file_id NOT IN ({string.Join(",", staying.Select(id => id.ToString(CultureInfo.InvariantCulture)))})";
+            var sourceColumns = await ColumnsAsync(connection, Calls);
+            if (sourceColumns.Count == 0) return;
+            string ReadColumn(string name) => sourceColumns.ContainsKey(name) ? "c." + name : "NULL";
+            var retained = staying.ToHashSet();
 
             int count = 0;
             bool lost = replacement == null;
             string method = null, classifiedAt = null;
             using (var rows = connection.CreateCommand())
             {
-                rows.CommandText = $@"SELECT rf.raw_file_name, c.predicted_cell_type, c.confidence, c.scorer_method, c.classified_at
-                                      FROM {Calls} c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id{going}";
+                rows.CommandText = $@"SELECT rf.raw_file_name, c.predicted_cell_type, c.confidence, {ReadColumn("scorer_method")}, {ReadColumn("classified_at")},
+                                             c.raw_file_id, {ReadColumn("input_fingerprint")}, {ReadColumn("parameters")}
+                                      FROM {Calls} c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id";
                 using var reader = await rows.ExecuteReaderAsync();
                 while (await reader.ReadAsync())
                 {
@@ -76,9 +80,12 @@ namespace SCPBrowser.Services
                     method ??= rowMethod;
                     string at = reader.IsDBNull(4) ? null : reader.GetString(4);
                     if (string.CompareOrdinal(at, classifiedAt) > 0) classifiedAt = at;
+                    if (retained.Contains(reader.GetInt64(5))) continue;
                     lost = lost || !replacement.TryGetValue(reader.GetString(0), out var now)
                            || !string.Equals(now.TopCellType ?? "", reader.GetString(1), StringComparison.Ordinal)
-                           || !(Math.Abs((double.IsNaN(now.Confidence) ? 0.0 : now.Confidence) - reader.GetDouble(2)) <= 1e-9)
+                           || (double.IsNaN(now.Confidence) ? 0.0 : now.Confidence) != reader.GetDouble(2)
+                           || !string.Equals(now.InputFingerprint, reader.IsDBNull(6) ? null : reader.GetString(6), StringComparison.Ordinal)
+                           || !string.Equals(replacementParameters, reader.IsDBNull(7) ? null : reader.GetString(7), StringComparison.Ordinal)
                            || !string.Equals(rowMethod, replacementMethod, StringComparison.OrdinalIgnoreCase);
                 }
             }
@@ -107,7 +114,7 @@ namespace SCPBrowser.Services
                 string list = string.Join(", ", columns.Keys);
                 await ExecuteAsync(connection, $@"INSERT INTO {kept} (set_id, run_name, {list})
                     SELECT {set.ToString(CultureInfo.InvariantCulture)}, rf.raw_file_name, {string.Join(", ", columns.Keys.Select(c => "c." + c))}
-                    FROM {source} c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id{going}");
+                    FROM {source} c JOIN raw_files rf ON rf.raw_file_id = c.raw_file_id");
             }
         }
 
@@ -141,17 +148,20 @@ namespace SCPBrowser.Services
         public async Task RestoreAsync(long set)
         {
             string id = set.ToString(CultureInfo.InvariantCulture);
-            string method = null;
             await WithConnectionAsync(async connection =>
             {
                 await CellTypeClassificationService.EnsureStoredResultSchemaAsync(connection);
                 using var transaction = connection.BeginTransaction();
-                await KeepAsync(connection, Array.Empty<long>(), null, null);
+                if ((await ColumnsAsync(connection, Sets)).Count == 0)
+                    throw new InvalidOperationException("This earlier set is no longer in the project.");
+                string method;
                 using (var read = connection.CreateCommand())
                 {
-                    read.CommandText = $"SELECT method FROM {Sets} WHERE set_id = {id}";
-                    method = await read.ExecuteScalarAsync() as string;
+                    read.CommandText = $"SELECT COALESCE(method, 'Standard') FROM {Sets} WHERE set_id = {id}";
+                    method = await read.ExecuteScalarAsync() as string
+                        ?? throw new InvalidOperationException("This earlier set is no longer in the project.");
                 }
+                await KeepAsync(connection, Array.Empty<long>(), null, null);
                 foreach (var (source, _) in Tables)
                     await ExecuteAsync(connection, $"DELETE FROM {source}");
                 foreach (var (source, kept) in Tables)
@@ -167,10 +177,20 @@ namespace SCPBrowser.Services
                     await ExecuteAsync(connection, $"DELETE FROM {kept} WHERE set_id = {id}");
                 }
                 await ExecuteAsync(connection, $"DELETE FROM {Sets} WHERE set_id = {id}");
+                if (ClassifierMethods.Normalize(method, null) is string known)
+                {
+                    using var setting = connection.CreateCommand();
+                    setting.CommandText = """
+                        INSERT INTO project_settings (setting_key, setting_value, updated_at) VALUES (@key, @value, @timestamp)
+                        ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at
+                        """;
+                    setting.Parameters.AddWithValue("@key", ProjectClassificationMethod.Setting);
+                    setting.Parameters.AddWithValue("@value", known);
+                    setting.Parameters.AddWithValue("@timestamp", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                    await setting.ExecuteNonQueryAsync();
+                }
                 transaction.Commit();
             });
-            if (ClassifierMethods.Normalize(method, null) is string known)
-                await new ProjectDatabaseService(_projectDbPath).SetSettingAsync(ProjectClassificationMethod.Setting, known);
         }
 
         /// <summary>Deletes one kept set for good.</summary>

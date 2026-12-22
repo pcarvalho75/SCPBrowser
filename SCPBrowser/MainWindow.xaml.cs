@@ -1354,7 +1354,7 @@ namespace SCPBrowser
         private async void ClearCellTypeClassifications_Click(object sender, RoutedEventArgs e)
         {
             var result = MessageBox.Show(
-                "This will delete all saved cell type classifications.\n\n" +
+                "This will clear the active cell type classifications and keep them under Utils, Earlier Cell Type Calls.\n\n" +
                 (MainControlTab.IsTranscriptomicDatabaseLoaded()
                     ? "With a reference profile loaded, the cells are classified again when you choose Cell Type in the " +
                       "Explorer's Color by list or press Reclassify All Cells."
@@ -2915,6 +2915,7 @@ namespace SCPBrowser
         private async Task RebuildAnalysisDataAsync()
         {
             using var hold = HoldProjectForChange();
+            var session = _session;
             try
             {
                 await SetReclassifyPendingAsync(true);
@@ -2925,6 +2926,8 @@ namespace SCPBrowser
                 // the rebuilt data are on screen.
                 try { await _projectDatabaseService.SaveKMeansAssignmentsAsync(new Dictionary<string, int>(), 0, string.Empty); }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[RebuildAnalysisData] k-means labels: {ex.Message}"); }
+                if (session != null)
+                    session.ReclassifyAfterBackgroundChange = true;
                 var applied = await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
                 if (applied.Outcome == DataLoadOutcome.Failed)
                     throw new InvalidOperationException(
@@ -2941,6 +2944,11 @@ namespace SCPBrowser
             {
                 LoadingOverlay.Hide();
                 throw;
+            }
+            finally
+            {
+                if (session != null)
+                    session.ReclassifyAfterBackgroundChange = false;
             }
             LoadingOverlay.Hide();
             await UpdatePipelineStatusAsync();
@@ -3059,16 +3067,20 @@ namespace SCPBrowser
                 // Explorer is not turned to Cell Type here: that choice writes the view and colour on screen to the
                 // project, and the saved ones are not on yet. The restore below turns it to Cell Type when the project
                 // saved no colour mode.
+                bool replaceAfterBackgroundChange = _session?.ReclassifyAfterBackgroundChange == true;
                 if (await StoredLabelsAreMarkerLabelsAsync())
                 {
                     LoadingOverlay.SetProgress("Loading marker classes...");
-                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: false);
+                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: false, refresh: replaceAfterBackgroundChange);
                 }
-                else if (cellTypeAvailable)
+                else
                 {
                     LoadingOverlay.SetProgress("Reading cell types...");
-                    _beforeLoadClassificationForTest?.Invoke();
-                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: false, storedOnly: _session?.ClassifyNewRuns != true);
+                    if (cellTypeAvailable)
+                        _beforeLoadClassificationForTest?.Invoke();
+                    bool storedOnly = !cellTypeAvailable || !replaceAfterBackgroundChange && _session?.ClassifyNewRuns != true;
+                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: false, storedOnly: storedOnly,
+                        replaceStored: replaceAfterBackgroundChange);
                 }
 
                 // Restore checkbox states from database
@@ -3174,8 +3186,10 @@ namespace SCPBrowser
                     LoadingOverlay.SetMessage("Applying Contaminants...");
                     LoadingOverlay.SetProgress("Classifying cells on their markers again...");
                     LoadingOverlay.Show();
-                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: colouredByCellType);
+                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: colouredByCellType, refresh: true);
                 }
+                else
+                    await AutoRunCellTypeClassificationAsync(selectCellTypeMode: colouredByCellType, storedOnly: true);
             }
             finally
             {
@@ -3384,14 +3398,15 @@ namespace SCPBrowser
         /// caller's. A failure is thrown.
         /// </summary>
         private async Task<ClassificationRequest> RequestClassificationAsync(ProjectSession? session, IProgressReporter progress,
-            bool selectCellTypeMode, bool showNoLabels, bool storedOnly = false)
+            bool selectCellTypeMode, bool showNoLabels, bool storedOnly = false, bool replaceStored = false)
         {
             var proteomicsData = ClassificationData;
             if (proteomicsData == null)
                 return ClassificationRequest.NoData;
             // Labels of the marker classes are the project's: only a reclassify the user asks for replaces them.
             if (await StoredLabelsAreMarkerLabelsAsync())
-                return await ShowStoredMarkerLabelsAsync(selectCellTypeMode) ? ClassificationRequest.Shown : ClassificationRequest.NoLabels;
+                return await ShowStoredMarkerLabelsAsync(selectCellTypeMode, refresh: replaceStored && !storedOnly)
+                    ? ClassificationRequest.Shown : ClassificationRequest.NoLabels;
 
             int? importId = await _parquetService.GetMostRecentImportIdAsync();
             if (!IsCurrent(session))
@@ -3401,7 +3416,12 @@ namespace SCPBrowser
 
             // The project's key markers, exclusions and weights, whether or not the reference browser was opened
             var classification = await ClassificationSettingsStore.CurrentAsync(session!.ReferenceDatabasePath, ProjectBrowserDialog?.OmicBrowser);
-            bool recompute = session.ReclassifyPending;
+            bool recompute = replaceStored && !storedOnly;
+            var appendRuns = !storedOnly && !recompute && session.ClassifyNewRuns
+                ? await _parquetService.GetRawFileNamesOfImportAsync(importId.Value)
+                : null;
+            if (!IsCurrent(session))
+                return ClassificationRequest.Superseded;
             var predictions = await MainControlTab.GetCellTypePredictionsAsync(
                 proteomicsData,
                 session.ReferenceDatabasePath,
@@ -3412,7 +3432,8 @@ namespace SCPBrowser
                 classification.ExcludedCellTypes,
                 classification.PriorWeights,
                 markerOptions: classification.MarkerOptions,
-                storedOnly: storedOnly);
+                storedOnly: storedOnly,
+                appendRuns: appendRuns);
             // Another project opened while the cells were classified: nothing of this one is written into it.
             if (!IsCurrent(session))
                 return ClassificationRequest.Superseded;
@@ -3422,7 +3443,9 @@ namespace SCPBrowser
 
             if (!made && !showNoLabels)
             {
-                PeptideTicTab.ShowNotClassified(proteomicsData.RawFileNames.Count);
+                PeptideTicTab.ShowNotClassified(MainControlTab.IsTranscriptomicDatabaseLoaded()
+                    ? proteomicsData.RawFileNames.Count(run => _dataFilterService?.StoredExclusions?.ContainsKey(run) != true)
+                    : 0);
                 return ClassificationRequest.NoLabels;
             }
             await ShowPredictionsAsync(session, predictions, MainControlTab.GetCellTypeColorMap(), selectCellTypeMode);
@@ -3434,13 +3457,13 @@ namespace SCPBrowser
         /// offer. With <paramref name="selectCellTypeMode"/> the Explorer turns to Cell Type colouring once the cells have
         /// classes.
         /// </summary>
-        private async Task AutoRunCellTypeClassificationAsync(bool selectCellTypeMode = true, bool storedOnly = false)
+        private async Task AutoRunCellTypeClassificationAsync(bool selectCellTypeMode = true, bool storedOnly = false, bool replaceStored = false)
         {
             var session = _session;
             try
             {
                 // A background pass: no wait screen, and nothing said when there is no data, import or label.
-                await RequestClassificationAsync(session, new SilentProgressReporter(), selectCellTypeMode, showNoLabels: false, storedOnly);
+                await RequestClassificationAsync(session, new SilentProgressReporter(), selectCellTypeMode, showNoLabels: false, storedOnly, replaceStored);
             }
             catch (Exception ex)
             {
@@ -3553,7 +3576,7 @@ namespace SCPBrowser
         /// (<see cref="ProjectSession.MarkerLabelsStale"/>) are the cells classified on the current panels first; when that
         /// stores nothing (no class left to score) nothing is shown.
         /// </summary>
-        private async Task<bool> ShowStoredMarkerLabelsAsync(bool selectCellTypeMode)
+        private async Task<bool> ShowStoredMarkerLabelsAsync(bool selectCellTypeMode, bool refresh = false)
         {
             var session = _session;
             if (session == null || MainControlTab.LoadedData == null) return false;
@@ -3563,7 +3586,7 @@ namespace SCPBrowser
 
             var markers = MarkersOnLoadedData(session.ReferenceDatabasePath);
             bool current = await markers.StoredLabelsMatchCurrentInputAsync();
-            if (session.MarkerLabelsStale)
+            if (refresh && session.MarkerLabelsStale)
             {
                 if (!IsCurrent(session)) return false;
                 bool classified = (await markers.ClassifyAndStoreAsync()).Count > 0;
@@ -3632,10 +3655,10 @@ namespace SCPBrowser
             PeptideTicTab.SetCellTypePredictions(predictions, colorMap, selectCellTypeMode);
 
             // How many cells of the project have no call, for the header; the marker classes leave the excluded runs out.
-            bool markers = predictions?.Values.FirstOrDefault()?.ScorerMethod == MarkerClassificationService.MarkerScorerMethod;
-            var excluded = markers ? _dataFilterService?.StoredExclusions : null;
+            var excluded = _dataFilterService?.StoredExclusions;
             PeptideTicTab.ShowNotClassified(predictions is not { Count: > 0 } && !MainControlTab.IsTranscriptomicDatabaseLoaded() ? 0
-                : ClassificationData?.RawFileNames.Count(run => predictions?.ContainsKey(run) != true && excluded?.ContainsKey(run) != true) ?? 0);
+                : ClassificationData?.RawFileNames.Count(run => predictions?.GetValueOrDefault(run)?.TopCellType == null
+                    && excluded?.ContainsKey(run) != true) ?? 0);
         }
 
         /// <summary>
@@ -3931,8 +3954,8 @@ namespace SCPBrowser
                 {
                     LoadingOverlay.Hide();
                     var answer = MessageBox.Show(
-                        $"The project holds {held.Count} cell type calls. {ClassifierMethods.MadeOtherwiseSentence(held.Values)}.\n\n" +
-                        "Reclassifying replaces them, and calls will change. The present calls are kept in the project: " +
+                        $"The project holds {held.Values.Count(call => call.TopCellType != null)} cell type calls. {ClassifierMethods.MadeOtherwiseSentence(held.Values)}.\n\n" +
+                        "Reclassifying calculates a new set. The present calls are kept in the project: " +
                         "Utils, Earlier Cell Type Calls compares them with the new ones and brings them back.\n\nReclassify all cells now?",
                         "Reclassify All Cells", MessageBoxButton.YesNo, MessageBoxImage.Question);
                     if (answer != MessageBoxResult.Yes || !IsCurrent(session))
@@ -3977,7 +4000,7 @@ namespace SCPBrowser
 
                 var kept = await earlierCalls.ListAsync();
                 if (kept.Count > keptBefore)
-                    message += $"\n\n{kept[0].Difference} calls changed. The earlier calls are kept (Utils, Earlier Cell Type Calls).";
+                    message += $"\n\n{kept[0].Difference} cell type labels changed. The earlier calls are kept (Utils, Earlier Cell Type Calls).";
 
                 MessageBox.Show(message, "Reclassification Complete", MessageBoxButton.OK, MessageBoxImage.Information);
             }

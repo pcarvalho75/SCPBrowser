@@ -60,6 +60,75 @@ public sealed class OpeningOnlyReadsTests(ITestOutputHelper output) : IDisposabl
         command.ExecuteNonQuery();
     }
 
+    [Fact]
+    public async Task AnImportOnlyFillsTheMissingCallsOfItsOwnRuns()
+    {
+        var (project, data) = await MissingImportLabelTests.ClassifiedProjectAsync(ClassifierMethods.Profile);
+        string older = data.RawFileNames[0], newer = data.RawFileNames[^1];
+        Execute(project, $"DELETE FROM raw_file_cell_type_classifications WHERE raw_file_id IN " +
+            $"(SELECT raw_file_id FROM raw_files WHERE raw_file_name IN ('{older}', '{newer}'))");
+        var before = MissingImportLabelTests.StoredRows(project);
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(project);
+
+        var calls = await manager.GetOrComputePredictionsAsync(data, project, importId: 1, appendRuns: new HashSet<string> { newer });
+        var after = MissingImportLabelTests.StoredRows(project);
+        Assert.DoesNotContain(older, calls.Keys);
+        Assert.Contains(newer, calls.Keys);
+        Assert.DoesNotContain(older, after.Keys);
+        Assert.Contains(newer, after.Keys);
+        Assert.All(before, row => Assert.Equal(row.Value, after[row.Key]));
+        SqlitePools.Release(project);
+    }
+
+    [Fact]
+    public async Task OpeningProfileCallsIgnoresUnusedPriorsAndCannotReplaceACall()
+    {
+        var (project, data) = await MissingImportLabelTests.ClassifiedProjectAsync(ClassifierMethods.Profile);
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(project);
+        await manager.GetOrComputePredictionsAsync(data, project, importId: 1, forceRecompute: true, priorWeights: new() { ["A"] = 0.5 });
+        var before = Everything(project).Lines;
+
+        var calls = await manager.GetOrComputePredictionsAsync(data, project, importId: 1,
+            forceRecompute: true, priorWeights: new() { ["A"] = 0.7 }, storedOnly: true);
+        Assert.NotEmpty(calls);
+        Assert.All(calls.Values, call => Assert.Null(call.MadeOtherwise));
+        Assert.True(before.SequenceEqual(Everything(project).Lines), "An opening request replaced a stored classification.");
+
+        data.ProteinQuantMatrix["P0003"][data.RawFileNames[5]] *= 1.5;
+        var changed = await manager.GetOrComputePredictionsAsync(data, project, importId: 1, storedOnly: true);
+        Assert.Equal("from other protein values, or another reference, than the project has now",
+            Assert.Single(changed.Values.Where(call => call.MadeOtherwise != null)).MadeOtherwise);
+        SqlitePools.Release(project);
+    }
+
+    [Fact]
+    public async Task RestoringACallSetRequiresAnExistingSetAndCommitsItsMethodWithItsCalls()
+    {
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
+        var classifications = new CellTypeClassificationService(project);
+        var calls = await classifications.LoadCellTypeClassificationsAsync();
+        Assert.NotEmpty(calls);
+        await classifications.ReplaceCellTypeClassificationsAsync(calls, ClassifierMethods.Standard, null);
+        await classifications.ReplaceCellTypeClassificationsAsync(calls, ClassifierMethods.QScore, null);
+        var history = new EarlierCallsService(project);
+        long standard = (await history.ListAsync()).Single(set => set.Method == ClassifierMethods.Standard).Id;
+
+        // Model a failure to save the restored method after selecting a set. Neither the live rows nor history can move.
+        Execute(project, """
+            CREATE TRIGGER fail_restored_method BEFORE INSERT ON project_settings
+            WHEN NEW.setting_key = 'classification_method' AND NEW.setting_value = 'Standard'
+            BEGIN SELECT RAISE(ABORT, 'test setting failure'); END;
+            """);
+        var before = Everything(project).Lines;
+        await Assert.ThrowsAsync<SqliteException>(() => history.RestoreAsync(standard));
+        Assert.True(before.SequenceEqual(Everything(project).Lines), "The failed method write changed the live or earlier calls.");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => history.RestoreAsync(long.MaxValue));
+        Assert.True(before.SequenceEqual(Everything(project).Lines), "A stale set ID changed the live or earlier calls.");
+        SqlitePools.Release(project);
+    }
+
     /// <summary>
     /// Every row of every table, as "table column=value ..." lines. With <paramref name="earlier"/>, only the columns that
     /// state had: an open may add columns to an older file, never change a value.

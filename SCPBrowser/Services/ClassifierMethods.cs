@@ -58,7 +58,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public static string WhyOtherwise(CellTypePredictionResult result)
         {
-            if (result == null) return null;
+            if (result?.TopCellType == null) return null;
             string calculation = IsEarlierCalculation(result) ? $"with an earlier calculation of the {Normalize(result.ScorerMethod, "")} method" : null;
             return calculation == null || result.MadeOtherwise == null ? calculation ?? result.MadeOtherwise : $"{calculation}, {result.MadeOtherwise}";
         }
@@ -70,7 +70,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public static string StoredCallsNote(IEnumerable<CellTypePredictionResult> results, int notClassified = 0)
         {
-            var calls = (results ?? Enumerable.Empty<CellTypePredictionResult>()).Where(r => r != null).ToList();
+            var calls = (results ?? Enumerable.Empty<CellTypePredictionResult>()).Where(r => r?.TopCellType != null).ToList();
             string otherwise = MadeOtherwiseSentence(calls);
             bool markers = calls.Count > 0 && string.Equals(calls[0].ScorerMethod, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase);
             string action = markers ? "Classify cells (Project Browser, Marker Classes)" : "Reclassify All Cells";

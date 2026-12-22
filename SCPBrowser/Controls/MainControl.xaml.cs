@@ -632,7 +632,8 @@ namespace SCPBrowser
             HashSet<string> excludedCellTypes = null,
             Dictionary<string, double> priorWeights = null,
             IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null,
-            bool storedOnly = false)
+            bool storedOnly = false,
+            IReadOnlySet<string> appendRuns = null)
         {
             // Stored predictions served without a recompute also write a line; the detail says whether one was asked for.
             Dictionary<string, CellTypePredictionResult> predictions;
@@ -651,7 +652,8 @@ namespace SCPBrowser
                     markerOptions,
                     // Every run the open loaded: the stored labels of an import whose file is missing are kept.
                     loadedRuns: _loadedData?.RawFileNames,
-                    storedOnly: storedOnly);
+                    storedOnly: storedOnly,
+                    appendRuns: appendRuns);
                 perf.Detail += $" labelled={predictions?.Count ?? 0}";
             }
 

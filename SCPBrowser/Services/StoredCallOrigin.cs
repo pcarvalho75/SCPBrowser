@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace SCPBrowser.Services
@@ -62,6 +65,42 @@ namespace SCPBrowser.Services
 
         /// <summary>For the calls of the marker classes when their input is no longer the project's.</summary>
         public const string OtherMarkerInput = "from other marker classes, settings, cells or protein values than the project has now";
+
+        internal static string RecordedPriors(string parameters)
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(parameters ?? "{}");
+                return json.RootElement.ValueKind == JsonValueKind.Object
+                    && json.RootElement.TryGetProperty("prior_weights", out var weights)
+                    && weights.ValueKind == JsonValueKind.Object ? weights.GetRawText() : null;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        /// <summary>Profile never applied priors. Compare old runs with the unused metadata their fingerprint includes.</summary>
+        internal static string WithRecordedProfilePriors(string current, string recordedPriors)
+        {
+            if (recordedPriors == null) return current;
+            using var json = JsonDocument.Parse(current);
+            using var stream = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            {
+                writer.WriteStartObject();
+                foreach (var property in json.RootElement.EnumerateObject())
+                {
+                    if (property.NameEquals("prior_weights"))
+                    {
+                        writer.WritePropertyName(property.Name);
+                        writer.WriteRawValue(recordedPriors);
+                    }
+                    else
+                        property.WriteTo(writer);
+                }
+                writer.WriteEndObject();
+            }
+            return Encoding.UTF8.GetString(stream.ToArray());
+        }
 
         /// <summary>The settings two parameter texts differ in, as the user knows them, in the order they are stored in.</summary>
         private static List<string> Differences(string stored, string now)

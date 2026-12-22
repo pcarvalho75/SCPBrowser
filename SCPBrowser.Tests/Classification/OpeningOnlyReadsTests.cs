@@ -82,6 +82,27 @@ public sealed class OpeningOnlyReadsTests(ITestOutputHelper output) : IDisposabl
     }
 
     [Fact]
+    public async Task AnImportClassifiesItsRunsWhenNoEarlierRunIsLoaded()
+    {
+        var (project, data) = await MissingImportLabelTests.ClassifiedProjectAsync(ClassifierMethods.Profile);
+        string newer = data.RawFileNames[^1];
+        Execute(project, "DELETE FROM raw_file_cell_type_classifications WHERE raw_file_id IN " +
+            $"(SELECT raw_file_id FROM raw_files WHERE raw_file_name = '{newer}')");
+        var before = MissingImportLabelTests.StoredRows(project);
+        var imported = new DataFilterService().SubsetRuns(data, [newer]);
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(project);
+
+        var calls = await manager.GetOrComputePredictionsAsync(imported, project, importId: 1,
+            loadedRuns: imported.RawFileNames, appendRuns: new HashSet<string> { newer });
+        var after = MissingImportLabelTests.StoredRows(project);
+        Assert.Contains(newer, calls.Keys);
+        Assert.Equal(before.Count + 1, after.Count);
+        Assert.All(before, row => Assert.Equal(row.Value, after[row.Key]));
+        SqlitePools.Release(project);
+    }
+
+    [Fact]
     public async Task OpeningProfileCallsIgnoresUnusedPriorsAndCannotReplaceACall()
     {
         var (project, data) = await MissingImportLabelTests.ClassifiedProjectAsync(ClassifierMethods.Profile);

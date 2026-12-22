@@ -1172,8 +1172,9 @@ namespace SCPBrowser
                         selectedRuns is { Count: 0 }
                             ? "No run is selected in the Explorer, so there is nothing to map. Tick a class in its legend and try again."
                             : selectedRuns != null
-                            ? $"None of the {selectedRuns.Count} selected runs contributed any proteins, so there is " +
-                              "nothing to map. Widen the Explorer selection or relax the filters and try again."
+                            ? (selectedRuns.Count == 1 ? "The selected run contributed no proteins. "
+                                : $"None of the {selectedRuns.Count} selected runs contributed any proteins. ") +
+                              "Widen the Explorer selection or relax the filters and try again."
                             : "The current filters leave no proteins to map. Relax the protein-count cutoff or the " +
                               "plate filter and try again.",
                         "BioTessera", MessageBoxButton.OK, MessageBoxImage.Information);

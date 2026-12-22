@@ -77,14 +77,14 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                         <Border.ToolTip>
                             <ToolTip>
                                 <TextBlock TextWrapping="Wrap" MaxWidth="300">
-                                    <Bold>Total Raw Files</Bold>
+                                    <Bold>Total Runs</Bold>
                                     <LineBreak/>
-                                    Total number of MS raw files across all plates, every run as imported. Each raw file represents one sample or well.
+                                    Counts all imported runs across all plates. Each run represents one sample or well.
                                 </TextBlock>
                             </ToolTip>
                         </Border.ToolTip>
                         <StackPanel>
-                            <TextBlock Text="Total Runs" 
+                            <TextBlock Text="Total Runs"
                                        FontSize="11" 
                                        Foreground="#64748b"/>
                             <TextBlock x:Name="TotalRawFilesText" 
@@ -232,7 +232,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                             Margin="0,0,0,10">
                         <StackPanel>
                             <TextBlock x:Name="RawFilesHeaderText"
-                                       Text="Select a plate to view its runs" 
+                                       Text="Select a plate to view its runs"
                                        FontSize="14" 
                                        FontWeight="SemiBold"
                                        Margin="0,0,0,5"/>
@@ -367,7 +367,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                 </DataGridTextColumn>
 
                                 <!-- Raw File Name -->
-                                <DataGridTextColumn Header="Run Name" 
+                                <DataGridTextColumn Header="Run Name"
                                                     Binding="{Binding RawFileName}" 
                                                     Width="*"
                                                     MinWidth="150">

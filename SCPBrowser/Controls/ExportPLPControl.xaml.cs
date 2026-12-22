@@ -1196,13 +1196,13 @@ namespace SCPBrowser
 
             if (Cutoffs is { } cutoffs)
             {
-                sb.AppendLine(ReportLine("Min protein groups", cutoffs.Minimum.ToString(inv)));
-                sb.AppendLine(ReportLine("Max protein groups", cutoffs.MaximumText));
+                sb.AppendLine(ReportLine("Min. proteins per cell", cutoffs.Minimum.ToString(inv)));
+                sb.AppendLine(ReportLine("Max. proteins per cell", cutoffs.MaximumText));
             }
             else if (db != null)
             {
-                sb.AppendLine(ReportLine("Min protein groups", await ReadSettingAsync(db, "ProteinCutoff")));
-                sb.AppendLine(ReportLine("Max protein groups", await ReadSettingAsync(db, "UpperProteinCutoff")));
+                sb.AppendLine(ReportLine("Min. proteins per cell", await ReadSettingAsync(db, "ProteinCutoff")));
+                sb.AppendLine(ReportLine("Max. proteins per cell", await ReadSettingAsync(db, "UpperProteinCutoff")));
             }
 
             sb.AppendLine(ReportLine("Biological conditions kept", DescribeSet(_checkedBioConditions)));

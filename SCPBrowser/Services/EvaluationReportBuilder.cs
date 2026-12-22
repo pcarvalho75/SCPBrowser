@@ -8,7 +8,7 @@ namespace SCPBrowser.Services
 {
     /// <summary>
     /// Renders a <see cref="ClassifierEvaluationService.Report"/> as a self-contained HTML page with inline SVG
-    /// figures — no external CSS, JS, fonts or libraries, so it opens anywhere and prints to PDF for a manuscript.
+    /// figures: no external CSS, JS, fonts or libraries, so it opens anywhere and prints to PDF for a manuscript.
     ///
     /// Figure conventions (deliberate, not cosmetic):
     ///  - Confusion matrix uses ONE sequential hue (light→dark = low→high), never a rainbow, and is row-normalised
@@ -27,9 +27,9 @@ namespace SCPBrowser.Services
             "#3987e5", "#2a78d6", "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"
         };
 
-        private const string S1 = "#2a78d6";   // categorical slot 1 — blue
-        private const string S2 = "#1baf7a";   // slot 2 — aqua
-        private const string S3 = "#eda100";   // slot 3 — yellow
+        private const string S1 = "#2a78d6";   // categorical slot 1: blue
+        private const string S2 = "#1baf7a";   // slot 2: aqua
+        private const string S3 = "#eda100";   // slot 3: yellow
         private const string Critical = "#d03b3b";
         private const string Good = "#0ca30c";
 
@@ -58,9 +58,9 @@ namespace SCPBrowser.Services
             return $@"<!doctype html>
 <html lang=""en""><head><meta charset=""utf-8"">
 <meta name=""viewport"" content=""width=device-width, initial-scale=1"">
-<title>Classifier cross-validation — {TextEscape.Markup(dataset ?? "SCPBrowser")}</title>
+<title>Classifier cross-validation: {TextEscape.Markup(dataset ?? "SCPBrowser")}</title>
 <style>
-  /* Fixed white-background light theme — exported for white-page manuscripts (no dark variant). */
+  /* Fixed white-background light theme: exported for white-page manuscripts (no dark variant). */
   :root {{
     color-scheme: light;
     --surface-1: #ffffff; --plane: #ffffff;
@@ -98,7 +98,7 @@ namespace SCPBrowser.Services
   table {{ border-collapse: collapse; font-size: 12.5px; }}
   text {{ font-family: inherit; }}
 </style></head><body><div class=""wrap"">
-<h1>Cell-type classification — cross-validated benchmark</h1>
+<h1>Cell-type classification: cross-validated benchmark</h1>
 <p class=""sub"">{TextEscape.Markup(dataset ?? "")}{(dataset == null ? "" : " · ")}{SearchEngineInSubtitle(searchEngines)}{r.TotalCells} cells · {r.Labels.Count} classes ·
 scorer: {TextEscape.Markup(r.ScorerName)}</p>";
         }
@@ -109,7 +109,7 @@ scorer: {TextEscape.Markup(r.ScorerName)}</p>";
 
         private static string HeroStats(ClassifierEvaluationService.Report r)
         {
-            string ci = $"95% CI {Pct(r.SinglePassCiLow, 1)}–{Pct(r.SinglePassCiHigh, 1)}";
+            string ci = $"95% CI {Pct(r.SinglePassCiLow, 1)} to {Pct(r.SinglePassCiHigh, 1)}";
             var sb = new StringBuilder(@"<div class=""tiles"">");
             if (r.UnclassifiedTotal > 0)
             {
@@ -126,7 +126,7 @@ scorer: {TextEscape.Markup(r.ScorerName)}</p>";
             sb.Append(Tile("Single CV pass", Pct(r.SinglePassAccuracy, 2), $"{r.SinglePassCorrect}/{r.SinglePassTotal} · {ci}"));
             if (r.LoocvAccuracy.HasValue)
                 sb.Append(Tile("Leave-one-out", Pct(r.LoocvAccuracy.Value, 2),
-                    $"{r.LoocvCorrect}/{r.LoocvTotal} · 95% CI {Pct(r.LoocvCiLow, 1)}–{Pct(r.LoocvCiHigh, 1)}"));
+                    $"{r.LoocvCorrect}/{r.LoocvTotal} · 95% CI {Pct(r.LoocvCiLow, 1)} to {Pct(r.LoocvCiHigh, 1)}"));
             if (r.LoocvUnclassified.Count > 0)
                 sb.Append(Tile("Leave-one-out over eligible", Pct(r.LoocvAccuracyOverEligible ?? 0, 2),
                     $"{r.LoocvCorrect}/{r.LoocvTotal + r.LoocvUnclassified.Count} · {r.LoocvUnclassified.Count} cells got no call"));
@@ -155,7 +155,7 @@ scorer: {TextEscape.Markup(r.ScorerName)}</p>";
         private static string Summary(ClassifierEvaluationService.Report r)
         {
             // Where do the errors concentrate? Name the dominant off-diagonal confusion, if any.
-            string errStory = "no cells were misclassified";
+            string errStory = "No cell was misclassified";
             if (r.Confusion != null)
             {
                 (int i, int j, int v) worst = (-1, -1, 0);
@@ -168,7 +168,7 @@ scorer: {TextEscape.Markup(r.ScorerName)}</p>";
                             if (r.Confusion[i, j] > worst.v) worst = (i, j, r.Confusion[i, j]);
                         }
                 if (totalErr > 0)
-                    errStory = $"the errors are dominated by <strong>{TextEscape.Markup(r.Labels[worst.i])} → {TextEscape.Markup(r.Labels[worst.j])}</strong> " +
+                    errStory = $"When it does err, the errors are dominated by <strong>{TextEscape.Markup(r.Labels[worst.i])} → {TextEscape.Markup(r.Labels[worst.j])}</strong> " +
                                $"({worst.v} of {totalErr} misclassifications)";
             }
 
@@ -187,7 +187,7 @@ scorer: {TextEscape.Markup(r.ScorerName)}</p>";
             return $@"<div class=""explain"">
 <strong>In brief.</strong> Across {r.Labels.Count} conditions and {r.TotalCells} cells, the classifier reaches {headline},
 with a balanced accuracy of {Pct(r.BalancedAccuracy, 1)}. Every cell is scored against reference profiles built only from
-<em>other</em> cells, so these are held-out results, not a fit to the same data. When it does err, {errStory}.
+<em>other</em> cells, so these are held-out results, not a fit to the same data. {errStory}.
 Read on for the per-class breakdown, how much each scoring channel contributes, how much reference data the method needs,
 and how stable each call is to the proteins measured.</div>
 <div style=""height:16px""></div>";
@@ -202,7 +202,7 @@ and how stable each call is to the proteins measured.</div>
             int w = padL + n * cell + 24, h = padT + n * cell + 46;
 
             var sb = new StringBuilder();
-            sb.Append(@"<div class=""fig""><h2>Confusion matrix <span class=""why"">— which conditions get mistaken for which</span></h2>");
+            sb.Append(@"<div class=""fig""><h2>Confusion matrix <span class=""why"">which conditions get mistaken for which</span></h2>");
             sb.Append(@"<p class=""cap"" style=""margin:0 0 10px"">Each row is one true condition's cells; each column is the classifier's call. Colour shows the fraction of that row landing in each column (light→dark = low→high, i.e. recall), and the number is the raw prediction count. A clean diagonal means every condition is recovered; off-diagonal colour marks conditions the classifier confuses.</p>");
             sb.Append($@"<div class=""scroll""><svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
 
@@ -251,7 +251,8 @@ and how stable each call is to the proteins measured.</div>
 
         private static string PerClassFigure(ClassifierEvaluationService.Report r)
         {
-            var cls = r.PerClass;
+            // A condition with no judged cell (its only cell is held out of its own reference) has no bars.
+            var cls = r.PerClass?.Where(c => c.Support > 0).ToList();
             if (cls == null || cls.Count == 0) return "";
 
             const int rowH = 26, groupGap = 16, padL = 108, padT = 8, barMax = 620;
@@ -259,7 +260,7 @@ and how stable each call is to the proteins measured.</div>
             int w = padL + barMax + 70;
 
             var sb = new StringBuilder();
-            sb.Append(@"<div class=""fig""><h2>Per-class performance <span class=""why"">— is any single condition weaker than the headline?</span></h2>");
+            sb.Append(@"<div class=""fig""><h2>Per-class performance <span class=""why"">is any single condition weaker than the headline?</span></h2>");
             sb.Append(@"<p class=""cap"" style=""margin:0 0 4px"">Precision = of the cells called this condition, how many truly were it. Recall = of this condition's true cells, how many were found. F1 = their harmonic mean (a single balance of the two).</p>");
             sb.Append($@"<div class=""legend"">
 <span><i style=""background:{S1}""></i>Precision</span>
@@ -300,7 +301,7 @@ and how stable each call is to the proteins measured.</div>
             return sb.ToString();
         }
 
-        // ---- Channel contribution — the "feature strength" figure ------------------------------------------------
+        // ---- Channel contribution: the "feature strength" figure ------------------------------------------------
 
         private static string ChannelFigure(ClassifierEvaluationService.Report r)
         {
@@ -313,11 +314,10 @@ and how stable each call is to the proteins measured.</div>
             double uniform = 1.0 / Math.Max(2, r.Labels.Count);
 
             var sb = new StringBuilder();
-            sb.Append(@"<div class=""fig""><h2>Scoring-channel contribution <span class=""why"">— does every metric earn its place?</span></h2>");
-            string fusionNote = r.IsQuantitativeScorer
-                ? "the channels are combined by reliability-weighted log-pooling, so a low-spread channel is down-weighted rather than diluting the decision"
-                : "the channels are combined by an unweighted mean, so a low-spread channel still takes a full share of the combined score and dilutes the decision";
-            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">Each metric's accuracy on its own, and its <em>spread</em> — the gap between the highest and lowest class probability it produces. A spread near zero means the channel emits nearly the same value for every class: it cannot discriminate. Here {fusionNote}. Chance = {Pct(uniform, 0)}.</p>");
+            sb.Append(@"<div class=""fig""><h2>Scoring-channel contribution <span class=""why"">does every metric earn its place?</span></h2>");
+            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">{(r.IsQuantitativeScorer
+                ? "Each metric's accuracy on its own. In QScore each channel is scaled to the same spread over the classes and all four are added with equal weight (as logarithms of probabilities), so a channel counts as much as any other in every cell where it tells the classes apart at all."
+                : "Each metric's accuracy on its own, and its <em>spread</em>: the gap between the highest and lowest class probability it produces. A spread near zero means the channel emits nearly the same value for every class: it cannot discriminate. Here the channels are combined by an unweighted mean, so a low-spread channel still takes a full share of the combined score and dilutes the decision.")} Chance = {Pct(uniform, 0)}.</p>");
             sb.Append($@"<div class=""scroll""><svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
 
             for (int t = 0; t <= 4; t++)
@@ -336,9 +336,10 @@ and how stable each call is to the proteins measured.</div>
                 bool dead = s.MeanSpread < 0.01;
                 sb.Append($@"<text x=""{padL - 12}"" y=""{y + 21}"" text-anchor=""end"" font-size=""12.5"" font-weight=""600"" fill=""var(--text-primary)"">{TextEscape.Markup(s.Name)}</text>");
                 sb.Append(Bar(padL, y, barMax, rowH - 4, s.StandaloneAccuracy, dead ? Critical : S1));
+                // QScore scales every channel to one spread, so the number would say nothing about the channel.
                 string tag = dead
-                    ? $@"<tspan fill=""{Critical}"" font-weight=""600"">inert</tspan> · spread {N4(s.MeanSpread)}"
-                    : $"spread {N3(s.MeanSpread)}";
+                    ? $@"<tspan fill=""{Critical}"" font-weight=""600"">inert</tspan>" + (r.IsQuantitativeScorer ? "" : $" · spread {N4(s.MeanSpread)}")
+                    : r.IsQuantitativeScorer ? "" : $"spread {N3(s.MeanSpread)}";
                 sb.Append($@"<text x=""{padL + barMax + 66}"" y=""{y + 21}"" font-size=""11.5"" fill=""var(--text-secondary)"">{tag}</text>");
                 y += rowH;
             }
@@ -346,8 +347,8 @@ and how stable each call is to the proteins measured.</div>
 
             var deadOnes = stats.Where(s => s.MeanSpread < 0.01).ToList();
             if (deadOnes.Count > 0)
-                sb.Append($@"<p class=""cap"" style=""color:{Critical}"">{TextEscape.Markup(string.Join(", ", deadOnes.Select(d => d.Name)))} is uniform in {deadOnes[0].FlatCells}/{deadOnes[0].TotalCells} cells — it contributes a constant to every class and cannot affect which class wins.</p>");
-            sb.Append(@"<p class=""reads"">How to read: a tall standalone-accuracy bar means the metric classifies well on its own; a near-zero spread means it emits the same value for every class, so it carries no information regardless of its accuracy.</p>");
+                sb.Append($@"<p class=""cap"" style=""color:{Critical}"">{TextEscape.Markup(string.Join("; ", deadOnes.Select(d => $"{d.Name} is uniform in {d.FlatCells} of {d.TotalCells} cells")))}: there it adds the same to every class and cannot affect which class wins.</p>");
+            sb.Append($@"<p class=""reads"">How to read: a tall standalone-accuracy bar means the metric classifies well on its own{(r.IsQuantitativeScorer ? "" : "; a near-zero spread means it emits the same value for every class, so it carries no information regardless of its accuracy")}.</p>");
             sb.Append("</div>");
             return sb.ToString();
         }
@@ -360,14 +361,14 @@ and how stable each call is to the proteins measured.</div>
             if (combos.Count == 0) return "";
             var rows = combos.OrderByDescending(c => c.Accuracy).ToList();
 
-            const int rowH = 22, padL = 300, padT = 8, barMax = 460;
+            const int rowH = 22, padL = 370, padT = 8, barMax = 460;
             int h = padT + rows.Count * rowH + 34;
             int w = padL + barMax + 80;
             double minAcc = Math.Max(0, rows.Min(c => c.Accuracy) - 0.05);
 
             var sb = new StringBuilder();
-            sb.Append(@"<div class=""fig""><h2>Channel-combination ablation <span class=""why"">— which metrics actually carry the decision</span></h2>");
-            sb.Append(@"<p class=""cap"" style=""margin:0 0 10px"">Accuracy of every subset of the four scoring channels, over all predictions. The full set (the shipped scorer) is highlighted. This is diagnostic: the best subset is picked after seeing the answers, so its accuracy is optimistic — but it shows whether any channel is dead weight or actively harmful.</p>");
+            sb.Append(@"<div class=""fig""><h2>Channel-combination ablation <span class=""why"">which metrics actually carry the decision</span></h2>");
+            sb.Append(@"<p class=""cap"" style=""margin:0 0 10px"">Accuracy of every subset of the four scoring channels, over all predictions. The full set (the scorer itself) is highlighted. This is diagnostic: the best subset is picked after seeing the answers, so its accuracy is optimistic, but it shows whether any channel is dead weight or actively harmful.</p>");
             sb.Append($@"<div class=""scroll""><svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
 
             for (int t = 0; t <= 4; t++)
@@ -390,10 +391,7 @@ and how stable each call is to the proteins measured.</div>
                 y += rowH;
             }
             sb.Append("</svg></div>");
-            // The full-set bar reproduces the evaluated scorer's FUSION FORM (log-pooled for the quantitative
-            // engine, arithmetic mean for the shipped one) at equal channel weights. It is not necessarily the
-            // headline accuracy, which may use per-fold calibrated weights, so the caption must not equate them.
-            sb.Append($@"<p class=""reads"">Bars above the full-set (gold) bar are subsets that do at least as well as all four channels together — a hint that a channel may be diluting rather than helping. Bars far below show which metrics can't stand alone. All bars fuse channels the same way the evaluated scorer does, at equal channel weights; the full-set bar therefore need not equal the headline accuracy, which may use calibrated weights. This is a post-hoc diagnostic — subsets are compared after seeing the labels, so treat any winner as a hypothesis, not a result.</p>");
+            sb.Append(@"<p class=""reads"">Bars above the full-set (gold) bar are subsets that do at least as well as all four channels together, a hint that a channel may be diluting rather than helping. Bars far below show which metrics can't stand alone. All bars fuse channels the same way the evaluated scorer does, at equal channel weights, so the full-set bar is the accuracy at the top of this page. This is a post-hoc diagnostic: subsets are compared after seeing the labels, so treat any winner as a hypothesis, not a result.</p>");
             sb.Append("</div>");
             return sb.ToString();
         }
@@ -408,12 +406,13 @@ and how stable each call is to the proteins measured.</div>
 
             double minY = Math.Max(0, pts.Min(p => p.Accuracy) - 0.08), maxY = 1.0;
             int kMin = pts.Min(p => p.ReferenceCellsPerClass), kMax = pts.Max(p => p.ReferenceCellsPerClass);
-            Func<int, double> X = k => padL + (kMax == kMin ? plotW / 2.0 : plotW * (k - kMin) / (double)(kMax - kMin));
+            const int inset = 28;   // so the first point's label stays clear of the axis labels
+            Func<int, double> X = k => padL + (kMax == kMin ? plotW / 2.0 : inset + (plotW - 2 * inset) * (k - kMin) / (double)(kMax - kMin));
             Func<double, double> Y = a => padT + plotH * (1 - (a - minY) / (maxY - minY));
 
             var sb = new StringBuilder();
-            sb.Append(@"<div class=""fig""><h2>Learning curve <span class=""why"">— how much labelled reference data does it need?</span></h2>");
-            sb.Append(@"<p class=""cap"" style=""margin:0 0 10px"">Accuracy as a function of how many reference cells per class the model is built from — i.e. how much labelled data the classifier actually needs.</p>");
+            sb.Append(@"<div class=""fig""><h2>Learning curve <span class=""why"">how much labelled reference data does it need?</span></h2>");
+            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">Accuracy as a function of how many reference cells per class the model is built from, i.e. how much labelled data the classifier actually needs. {r.LearningCurveRepeats} random draws of each size.</p>");
             sb.Append($@"<div class=""scroll""><svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
 
             for (int t = 0; t <= 4; t++)
@@ -451,8 +450,8 @@ and how stable each call is to the proteins measured.</div>
             int maxC = Math.Max(1, counts.Max());
 
             var sb = new StringBuilder();
-            sb.Append(@"<div class=""fig""><h2>Uncertainty <span class=""why"">— how stable is each call to the proteins measured?</span></h2>");
-            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">Each cell was re-classified many times using random halves of its measured proteins. The bar shows how many cells fell in each agreement band — a cell at 100% received the same call from every subset. Mean agreement {Pct(vals.Average(), 1)}; {vals.Count(v => v >= 0.999)} of {vals.Count} cells fully stable.</p>");
+            sb.Append(@"<div class=""fig""><h2>Uncertainty <span class=""why"">how stable is each call to the proteins measured?</span></h2>");
+            sb.Append($@"<p class=""cap"" style=""margin:0 0 10px"">Each cell was re-classified {r.SubsetRepeats} times using random subsets of {Pct(r.SubsetFraction, 0)} of its measured proteins. The bar shows how many cells fell in each agreement band: a cell at 100% received the same call from every subset. Mean agreement {Pct(vals.Average(), 1)}; {vals.Count(v => v >= 0.999)} of {vals.Count} cells fully stable.</p>");
             sb.Append($@"<div class=""scroll""><svg viewBox=""0 0 {w} {h}"" width=""{w}"" height=""{h}"" role=""img"">");
 
             int bw = plotW / bins;
@@ -465,7 +464,7 @@ and how stable each call is to the proteins measured.</div>
                     sb.Append($@"<rect x=""{x + 2}"" y=""{yTop}"" width=""{bw - 4}"" height=""{bh}"" rx=""4"" fill=""{S1}""/>");
                     sb.Append($@"<text x=""{x + bw / 2}"" y=""{yTop - 5}"" text-anchor=""middle"" font-size=""11"" fill=""var(--text-secondary)"">{counts[i]}</text>");
                 }
-                sb.Append($@"<text x=""{x + bw / 2}"" y=""{padT + plotH + 16}"" text-anchor=""middle"" font-size=""10.5"" fill=""var(--text-muted)"">{i * 10}–{(i + 1) * 10}</text>");
+                sb.Append($@"<text x=""{x + bw / 2}"" y=""{padT + plotH + 16}"" text-anchor=""middle"" font-size=""10.5"" fill=""var(--text-muted)"">{i * 10} to {(i + 1) * 10}</text>");
             }
             sb.Append($@"<line x1=""{padL}"" y1=""{padT + plotH}"" x2=""{padL + plotW}"" y2=""{padT + plotH}"" stroke=""var(--rule)"" stroke-width=""1""/>");
             sb.Append($@"<text x=""{padL + plotW / 2}"" y=""{h - 8}"" text-anchor=""middle"" font-size=""12"" fill=""var(--text-secondary)"">agreement across protein subsets (%)</text>");
@@ -476,23 +475,29 @@ and how stable each call is to the proteins measured.</div>
         private static string MethodsNote(ClassifierEvaluationService.Report r)
         {
             var sb = new StringBuilder(@"<div class=""note""><strong>Method.</strong> ");
-            sb.Append($"Stratified {r.RepeatAccuracies.Count}× repeated cross-validation over {r.TotalCells} cells in {r.Labels.Count} classes. ");
+            sb.Append(r.DescribeSplit() is string split ? $"Cross-validation with {split}, over " : $"{TextEscape.Markup(r.StressDescription ?? "Held-out scoring")}, over ");
+            sb.Append($"{r.TotalCells} cells in {r.Labels.Count} classes. ");
             sb.Append("Each fold rebuilds the reference profiles from its <em>training</em> cells only, so no cell is ever scored against a reference it helped define. ");
             sb.Append("Training labels are the ground-truth conditions, so the label spaces coincide by construction. ");
-            sb.Append("Confidence intervals are Wilson score intervals on independent cells from a single pass — not on the repeats, which re-score the same cells and would understate uncertainty. ");
+            sb.Append("Confidence intervals are Wilson score intervals on independent cells from a single pass, not on the repeats, which re-score the same cells and would understate uncertainty. ");
             if (r.RepeatAccuracies.Count > 1)
                 sb.Append($"Across-repeat spread (fold-partition variability, not sampling uncertainty) was {Pct(r.FoldPartitionSd, 2)}. ");
-            sb.Append($"Scored without key markers, priors or cell-type exclusions, i.e. the unaided classifier. Scorer: {TextEscape.Markup(r.ScorerName)}.");
+            sb.Append($"Scored without key markers, priors or cell-type exclusions, i.e. the unaided classifier. Scorer: {TextEscape.Markup(r.ScorerName)}");
+            sb.Append(r.ChannelWeights.Length > 0 ? $", its four channels at {TextEscape.Markup(r.ChannelWeights)} weight, as the program uses for your cells." : ".");
+            if (r.DescribeLearnedWeights() is string learned)
+                sb.Append($"<br><strong>With learned channel weights.</strong> {TextEscape.Markup(learned)}");
+            if (r.DescribeCellsWithoutTheirClass() is string alone)
+                sb.Append($"<br><strong>Left out.</strong> {TextEscape.Markup(alone)}");
             foreach (var wn in r.Warnings) sb.Append($"<br><strong>Warning.</strong> {TextEscape.Markup(wn)}");
             sb.Append("</div>");
             return sb.ToString();
         }
 
-        private static string Pct(double v, int dp) => (v * 100).ToString("F" + dp, CultureInfo.InvariantCulture) + "%";
+        private static string Pct(double v, int decimals) => ClassifierEvaluationService.Pct(v, decimals);
 
         // Every non-integer number that reaches the markup must be written with an invariant decimal point.
         // In SVG path data a comma IS the coordinate separator, so a locale that formats 240.5 as "240,5"
-        // does not fail — it silently redraws the curve from different-but-plausible coordinates.
+        // does not fail: it silently redraws the curve from different-but-plausible coordinates.
         private static string N(double v) => v.ToString("F1", CultureInfo.InvariantCulture);
         private static string N3(double v) => v.ToString("F3", CultureInfo.InvariantCulture);
         private static string N4(double v) => v.ToString("F4", CultureInfo.InvariantCulture);

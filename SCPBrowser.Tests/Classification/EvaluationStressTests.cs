@@ -18,7 +18,6 @@ public class EvaluationStressTests
         LearningCurveSizes = [],
         RunSubsetStability = false,
         UseQuantitativeScorer = quantitative,
-        CalibrateQuantWeights = false,
     };
 
     private static Dictionary<string, double> Cell(int genes) =>

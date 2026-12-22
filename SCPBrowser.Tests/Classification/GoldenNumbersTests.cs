@@ -11,7 +11,8 @@ namespace SCPBrowser.Tests.Classification;
 /// Golden numbers for classification on GroundTruth2 (90 cells, 5 classes), computed by the app's own evaluation
 /// harness, so a change that moves any of them is seen at once. Each scorer is checked twice: the leave-one-out count,
 /// and a fingerprint of every cell's call and top probability in one stratified five-fold pass (seed 42), which catches
-/// a change that moves scores without moving the count. Nothing is persisted: the harness builds every reference in
+/// a change that moves scores without moving the count (the folds are drawn from the runs in name order since 2026-12-21,
+/// which changed both fingerprints and no score of a given fold). Nothing is persisted: the harness builds every reference in
 /// memory. When a fingerprint differs, the test output lists every cell so the change can be inspected.
 /// </summary>
 public class GoldenNumbersTests(ITestOutputHelper output)
@@ -38,7 +39,7 @@ public class GoldenNumbersTests(ITestOutputHelper output)
         Assert.Equal(90, report.TotalCells);
         Assert.Equal(90, report.LoocvTotal);
         Assert.Equal(90, report.LoocvCorrect);
-        AssertFingerprint(report, "796E4285FDADCB3C785E79A440B8323EF2E1767839F56EC6EEF15164F640F222");
+        AssertFingerprint(report, "043595A5CA58CB329C84E622C5B1315E5987B77A445365E0258EB9103859389E");
     }
 
     [DataFact]
@@ -51,7 +52,7 @@ public class GoldenNumbersTests(ITestOutputHelper output)
         Assert.Equal(90, report.TotalCells);
         Assert.Equal(90, report.LoocvTotal);
         Assert.Equal(87, report.LoocvCorrect); // frozen from the first run on 2026-12-05
-        AssertFingerprint(report, "3C64D378D16EA2D158A71A4D32777675E509103D152461CCCDFD746DAB9B7560");
+        AssertFingerprint(report, "AEF4078382BB6B5743B606FB991CA491F0755D426232A55A7A7701F8C57D3445");
     }
 
     private void AssertFingerprint(ClassifierEvaluationService.Report report, string expected)

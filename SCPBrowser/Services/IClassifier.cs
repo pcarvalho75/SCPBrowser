@@ -43,8 +43,8 @@ namespace SCPBrowser.Services
 
     /// <summary>
     /// The quantitative redesign, adapted to the shared wire type. It runs at EQUAL channel weights — the live
-    /// configuration, since production has no calibration step and no labels for unknown cells (the calibrated
-    /// variant is benchmark-only). The adapter materialises an ORDERED, best-first Scores dictionary because the
+    /// configuration, since production has no calibration step and no labels for unknown cells (weights learned from
+    /// labels are one named line of the benchmark). The adapter materialises an ORDERED, best-first Scores dictionary because the
     /// confidence-threshold slider reads Scores.First() as the winning class, and recomputes key-marker evidence
     /// (found/missing + adjustment) so the tooltip's ✓/✗ lines survive. The three shipped-only per-class fields
     /// (specificity / hypergeometric p / coverage) have no redesign analogue and are left at neutral defaults;
@@ -60,6 +60,9 @@ namespace SCPBrowser.Services
 
         /// <summary>The weight of each channel in the pooled score, in channel order.</summary>
         public IReadOnlyList<double> ChannelWeights => _scorer.ChannelWeights;
+
+        /// <summary>Other weights than the live, equal ones: only the benchmark's learned-weights line sets them.</summary>
+        internal void SetChannelWeights(IReadOnlyList<double> weights) => _scorer.SetChannelWeights(weights);
 
         public CellTypePredictionResult PredictCellType(
             Dictionary<string, double> abundances,

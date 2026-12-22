@@ -31,6 +31,5 @@ public static class GroundTruth2
         LearningCurveSizes = [],
         RunSubsetStability = false,
         UseQuantitativeScorer = quantitative,
-        CalibrateQuantWeights = false,
     };
 }

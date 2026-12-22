@@ -3,14 +3,15 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace SCPBrowser
 {
     /// <summary>
     /// Builds a reference from a count table (one row per gene, one column per cell) and its cell metadata. The table is
-    /// read row by row, twice: once for its names, and once for its values, each gene going into the profiles as its row is
-    /// read. Only the profiles are held in memory, so a table of any number of cells can be read.
+    /// read row by row, twice, from one open file: once for its names, and once for its values, each gene going into the
+    /// profiles as its row is read. Only the profiles are held in memory, so a table of any number of cells can be read.
     /// </summary>
     public class TranscriptomicTsvParser
     {
@@ -60,8 +61,14 @@ namespace SCPBrowser
                 DetectionScale = SCPBrowser.DetectionScale.Fraction
             };
 
+            if (!File.Exists(expressionMatrixPath))
+                throw new FileNotFoundException("Gene expression matrix file not found", expressionMatrixPath);
+
+            // One open file for both reads. A writer cannot replace the table between its names and its values, which
+            // would bind the new numbers to the old columns.
+            await using var matrix = new FileStream(expressionMatrixPath, FileMode.Open, FileAccess.Read, FileShare.Read);
             progress?.ReportMessage("Reading the names of the count table...");
-            var table = await ReadNamesAsync(expressionMatrixPath);
+            var table = await ReadNamesAsync(matrix);
             NoteRepeats(result, table);
             progress?.ReportProgress($"Found {table.Cells.Count:N0} cells and {table.Rows:N0} rows in matrix");
 
@@ -70,7 +77,7 @@ namespace SCPBrowser
             progress?.ReportProgress($"Loaded metadata for {result.Metadata.Count:N0} cells");
 
             progress?.ReportMessage("Aggregating the count table into cell type profiles...");
-            await BuildProfilesAsync(expressionMatrixPath, table, result, progress);
+            await BuildProfilesAsync(matrix, table, result, progress);
             progress?.ReportProgress($"Created {result.CellTypeProfiles.Count} cell type profiles");
 
             foreach (var note in result.Notes)
@@ -108,13 +115,11 @@ namespace SCPBrowser
         private static string FirstOf(IReadOnlyList<string> items) =>
             string.Join(", ", items.Take(MaxExamples)) + (items.Count > MaxExamples ? $" and {items.Count - MaxExamples} more" : "");
 
-        /// <summary>Reads the header and the first field of every row.</summary>
-        private static async Task<TableNames> ReadNamesAsync(string filePath)
+        /// <summary>Reads the header and the first field of every row. The stream stays open.</summary>
+        private static async Task<TableNames> ReadNamesAsync(Stream stream)
         {
-            if (!File.Exists(filePath))
-                throw new FileNotFoundException("Gene expression matrix file not found", filePath);
-
-            using var reader = new StreamReader(filePath);
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, 1024, leaveOpen: true);
             var headerParts = (await reader.ReadLineAsync() ?? "").Split('\t');
             var table = new TableNames();
             var genes = new HashSet<string>(GeneNameUtility.Comparer);
@@ -207,7 +212,7 @@ namespace SCPBrowser
         /// cell may be listed under two). Each type keeps its genes in the order the rows first give it a value. A type with
         /// no such cell, or with no value in them, gets no profile and is named in the notes.
         /// </summary>
-        private static async Task BuildProfilesAsync(string filePath, TableNames table, ParsedTranscriptomicData result, IProgressReporter progress)
+        private static async Task BuildProfilesAsync(Stream stream, TableNames table, ParsedTranscriptomicData result, IProgressReporter progress)
         {
             // Group the cells the count table holds by cell type. A cell it does not hold was not measured, so counting it
             // would lower every detection share of its type.
@@ -232,7 +237,8 @@ namespace SCPBrowser
             var rowsLeft = new Dictionary<string, int>(table.RowsOfRepeatedGenes, GeneNameUtility.Comparer);
             var cellsOfRepeated = new Dictionary<string, Dictionary<int, double>>(GeneNameUtility.Comparer);
 
-            using var reader = new StreamReader(filePath);
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, 1024, leaveOpen: true);
             await reader.ReadLineAsync();
             for (int row = 2; await reader.ReadLineAsync() is string line; row++)
             {

@@ -1,7 +1,11 @@
+using System.Collections.ObjectModel;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Text;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
@@ -157,6 +161,47 @@ public sealed class DialogLoadTaskTests : IDisposable
         });
 
         Assert.Contains("Error loading parquet file", message);
+    }
+
+    /// <summary>A cell type typed with a space at either end is stored as the words, so "T cell" and "T cell " are one type.</summary>
+    [Fact]
+    public async Task ACellTypeTypedWithASpaceAtEitherEndIsStoredWithoutIt()
+    {
+        (string edited, string stored) = await Sta.RunAsync(async () =>
+        {
+            using var messages = TestMessages.Start();
+            var dialog = new ParquetReferenceLabelDialog(Path.Combine(_folder, "missing.parquet"));
+            try
+            {
+                await Assert.ThrowsAnyAsync<Exception>(() => dialog.Loading);
+                var run = new RunLabelInfo { RunName = "r1", CellTypeLabel = "T cell " };
+                dialog.AllRuns = new ObservableCollection<RunLabelInfo> { run };
+                var column = new DataGridTextColumn { Header = "Cell Type" };
+                var edit = new DataGridCellEditEndingEventArgs(column, new DataGridRow { Item = run },
+                    new TextBox { Text = " T cell " }, DataGridEditAction.Commit);
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                typeof(ParquetReferenceLabelDialog).GetMethod("RunsDataGrid_CellEditEnding", flags)!
+                    .Invoke(dialog, [dialog, edit]);
+                await dialog.Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.ContextIdle);
+                try
+                {
+                    typeof(ParquetReferenceLabelDialog).GetMethod("Build_Click", flags)!
+                        .Invoke(dialog, [dialog, new RoutedEventArgs()]);
+                }
+                catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
+                {
+                    // The map is written before the dialog result, and a window that was not shown has no result to set.
+                }
+                return (run.CellTypeLabel, dialog.RunCellTypeMap["r1"]);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+
+        Assert.Equal("T cell", edited);
+        Assert.Equal("T cell", stored);
     }
 
     private sealed class FailingUniProt : HttpMessageHandler

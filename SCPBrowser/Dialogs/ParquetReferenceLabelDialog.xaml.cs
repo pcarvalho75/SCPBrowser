@@ -275,6 +275,18 @@ namespace SCPBrowser
 
         private void RunsDataGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
         {
+            // The grid writes the box onto the row as this returns, so the box has to say the words without the spaces
+            // before that, or "T cell" and "T cell " become two types.
+            if (e.EditAction == DataGridEditAction.Commit
+                && e.Column.Header.ToString() == "Cell Type"
+                && e.EditingElement is TextBox box
+                && e.Row.Item is RunLabelInfo edited)
+            {
+                string words = box.Text?.Trim() ?? "";
+                box.Text = words;
+                edited.CellTypeLabel = words;
+            }
+
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 // If user typed a new cell type label inline, add it to the ComboBox list
@@ -348,7 +360,7 @@ namespace SCPBrowser
         private void Build_Click(object sender, RoutedEventArgs e)
         {
             // Final validation
-            RunCellTypeMap = AllRuns.ToDictionary(r => r.RunName, r => r.CellTypeLabel);
+            RunCellTypeMap = AllRuns.ToDictionary(r => r.RunName, r => (r.CellTypeLabel ?? "").Trim());
             BuildSuccessful = true;
             DialogResult = true;
         }

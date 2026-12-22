@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using System.Reflection;
 using System.Windows.Controls;
+using Microsoft.Data.Sqlite;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
@@ -138,5 +139,66 @@ public sealed class RecentProjectsTests : IDisposable
         });
 
         Assert.Equal(["listed", "a", "b"], moved);
+    }
+
+    /// <summary>
+    /// Closing starts a new read of a project whose previous read has not finished. The new read still shows the project's
+    /// name, and the folder can be moved once that read has let the file go.
+    /// </summary>
+    [Fact]
+    public async Task AProjectClosedWhileItsRecentEntryIsBeingReadKeepsItsNameAndCanBeMoved()
+    {
+        string project = await ProjectAsync("held", "Held atlas");
+        string shown = "", description = "";
+        bool moved = false;
+
+        await WithWindowAsync(async window =>
+        {
+            Recent(project);
+            using (var held = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(project, pooling: false)))
+            {
+                held.Open();
+                using var command = held.CreateCommand();
+                command.CommandText = "BEGIN EXCLUSIVE";
+                command.ExecuteNonQuery();
+
+                var first = ListAsync(window);
+                await Task.Delay(300);
+                typeof(MainWindow).GetMethod("CloseProject", Private)!.Invoke(window, []);
+                await Task.Delay(200);
+                command.CommandText = "COMMIT";
+                command.ExecuteNonQuery();
+                await first;
+            }
+
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline)
+            {
+                var item = Listed(window)[0];
+                shown = item.Name;
+                description = item.Description ?? "";
+                if (shown == "Held atlas")
+                {
+                    try
+                    {
+                        Directory.Move(Path.Combine(_folder, "held"), Path.Combine(_folder, "held moved"));
+                        moved = true;
+                        break;
+                    }
+                    catch (IOException)
+                    {
+                        await Task.Delay(50);
+                    }
+                }
+                else
+                {
+                    await Task.Delay(50);
+                }
+            }
+        });
+
+        Assert.Equal("Held atlas", shown);
+        Assert.DoesNotContain("could not be read", description);
+        Assert.True(moved);
     }
 }

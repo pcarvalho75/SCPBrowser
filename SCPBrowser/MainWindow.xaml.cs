@@ -220,8 +220,10 @@ namespace SCPBrowser
 
             // Subscribe to ProjectBrowser cascade-delete completion so we can reload data
             ProjectBrowserDialog.ConditionDeleted += ProjectBrowserDialog_ConditionDeleted;
-            // A condition delete holds the window from its backup to its end, so the project cannot change under it.
+            ProjectBrowserDialog.ImportDeleted += ProjectBrowserDialog_ImportDeleted;
+            // Deleting a condition or an import holds the window from its backup to its end, so the project cannot change under it.
             ProjectBrowserDialog.ConditionsBrowser.HoldProjectForChange = HoldProjectForChange;
+            ProjectBrowserDialog.PlateBrowser.HoldProjectForChange = HoldProjectForChange;
 
             // What these views keep of the open project goes with it (MainWindow.Session.cs).
             RegisterProjectReset("Protein Groups", MainControlTab.ResetForProjectSwitch);
@@ -3669,7 +3671,14 @@ namespace SCPBrowser
             }
         }
 
-        private async void ProjectBrowserDialog_ConditionDeleted(object? sender, ConditionDeletedEventArgs e)
+        private async void ProjectBrowserDialog_ConditionDeleted(object? sender, ConditionDeletedEventArgs e) =>
+            await ReloadAfterDeleteAsync("Condition was deleted");
+
+        private async void ProjectBrowserDialog_ImportDeleted(object? sender, EventArgs e) =>
+            await ReloadAfterDeleteAsync("The import was deleted");
+
+        /// <summary>Reads the project again after <paramref name="what"/> from it; a failure is said, with what is already done.</summary>
+        private async Task ReloadAfterDeleteAsync(string what)
         {
             try
             {
@@ -3678,9 +3687,9 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[ProjectBrowserDialog_ConditionDeleted] {ex}");
+                System.Diagnostics.Debug.WriteLine($"[ReloadAfterDelete] {ex}");
                 MessageBox.Show(
-                    $"Condition was deleted but reloading the project data failed:\n\n{ex.Message}\n\nPlease close and re-open the project.",
+                    $"{what} but reloading the project data failed:\n\n{ex.Message}\n\nPlease close and re-open the project.",
                     "Reload Failed",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);

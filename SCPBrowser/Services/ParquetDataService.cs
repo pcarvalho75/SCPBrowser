@@ -364,6 +364,13 @@ namespace SCPBrowser.Services
     }
 
     /// <summary>
+    /// What an import holds in the project, for the question before it is deleted: its runs, their stored quantities, their
+    /// cell-type labels and exclusions, the cellenONE cells linked to them, and the conditions no other run has.
+    /// </summary>
+    public sealed record ImportContents(int ImportId, string FileName, int Runs, int Quantities, int Labels, int Exclusions,
+        int LinkedCells, IReadOnlyList<string> ConditionsLeftEmpty);
+
+    /// <summary>
     /// The project no longer matches what the user saw when the file was picked: the import it was to replace is gone,
     /// or another import names the file it is written under (another window on the same project replaced, removed or
     /// imported meanwhile). Nothing is written.
@@ -384,6 +391,9 @@ namespace SCPBrowser.Services
         public ParquetDataService() : base(null)
         {
         }
+
+        /// <summary>Where the program deletes an import, for the messages that tell the user to.</summary>
+        public const string DeleteImportPlace = "Utils ▸ Project Browser ▸ Plate Data, \"Delete import...\" beside it";
 
         // Lets a test hold a read at its start, on the thread the read runs on, to see which thread that is and whether
         // the caller had its task back by then. Null in the application.
@@ -572,8 +582,8 @@ namespace SCPBrowser.Services
 
                 throw new InvalidOperationException(
                     $"{duplicates.Count} run name(s) are registered more than once in this project: {named}. " +
-                    "This happens when the same search result was imported twice. Remove the duplicate " +
-                    "import before continuing: while it exists, per-run counts and cell-type " +
+                    "This happens when the same search result was imported twice. Delete the duplicate " +
+                    $"import before continuing ({DeleteImportPlace}): while it exists, per-run counts and cell-type " +
                     "classifications cannot be attributed to a single run unambiguously.");
             }
 
@@ -666,12 +676,12 @@ namespace SCPBrowser.Services
         /// added to its runs as <paramref name="loaded"/> (the data as loaded) counts them, for example
         /// "cells.orn: Orion 1.0.0.7, 30 runs, q 1%, 17,582 IDs added by Parallax (included)" or "report.parquet: DIA-NN, 113 runs".
         /// </summary>
-        public async Task<List<string>> DescribeImportsAsync(ProteomicsData? loaded)
+        public async Task<List<(int ImportId, string Text)>> DescribeImportsAsync(ProteomicsData? loaded)
         {
             var records = await GetImportRecordsAsync();
             var runsOfImport = (await GetRawFilesAsync()).GroupBy(run => run.ImportId)
                 .ToDictionary(group => group.Key, group => group.Select(run => run.RawFileName).ToList());
-            var lines = new List<string>();
+            var lines = new List<(int, string)>();
             foreach (var record in records)
             {
                 var runs = runsOfImport.GetValueOrDefault(record.ImportId) ?? [];
@@ -693,7 +703,7 @@ namespace SCPBrowser.Services
                     parts.Add(FormattableString.Invariant($"at least {filters.MinimumPeptides} peptides"));
                 if (record.Engine == SearchEngines.Orion && filters.FiltersFragments)
                     parts.Add(FormattableString.Invariant($"at least {filters.MinimumFragments} {(filters.MinimumFragments == 1 ? "fragment" : "fragments")}"));
-                lines.Add($"{record.FileName}: {string.Join(", ", parts)}");
+                lines.Add((record.ImportId, $"{record.FileName}: {string.Join(", ", parts)}"));
             }
             return lines;
         }
@@ -778,8 +788,8 @@ namespace SCPBrowser.Services
                         $"'{Path.GetFileName(distinctPaths[i])}' and " +
                         $"'{Path.GetFileName(runSourceFile[collisions[0]])}' both contain " +
                         $"{collisions.Count} of the same run(s): {named}. Per-run protein, peptide and " +
-                        "TIC counts cannot be merged across files that share a run. Remove one of the " +
-                        "two imports from the project.");
+                        "TIC counts cannot be merged across files that share a run. Delete one of the " +
+                        $"two imports from the project ({DeleteImportPlace}).");
                 }
 
                 foreach (var rawFile in additionalData.RawFileNames)
@@ -1946,30 +1956,110 @@ namespace SCPBrowser.Services
             return new HashSet<string>(list, StringComparer.Ordinal);
         }
 
-        /// <summary>
-        /// Deletes one specific import by its id. An importer rolling back its own failed write must
-        /// target the row it just created: file_name is not unique in parquet_imports, so undoing by
-        /// name could take out an unrelated import that happens to share the name.
-        /// </summary>
-        public async Task DeleteParquetImportByIdAsync(int importId)
+        /// <summary>The import that registered <paramref name="run"/>, by its file name; null when none did.</summary>
+        public Task<string> GetImportOfRunAsync(string run) => ExecuteScalarAsync<string>(
+            "SELECT i.file_name FROM raw_files rf JOIN parquet_imports i ON i.import_id = rf.import_id WHERE rf.raw_file_name = @run LIMIT 1",
+            cmd => cmd.Parameters.AddWithValue("@run", run));
+
+        /// <summary>What the import holds in the project (<see cref="ImportContents"/>), or null when the project has no such import.</summary>
+        public Task<ImportContents> GetImportContentsAsync(int importId) => WithConnectionAsync(async connection =>
         {
-            await WithConnectionAsync(async connection =>
+            const string Runs = "(SELECT raw_file_id FROM raw_files WHERE import_id = @importId)";
+            async Task<object> Scalar(string sql)
             {
-                using (var transaction = connection.BeginTransaction())
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                command.Parameters.AddWithValue("@importId", importId);
+                return await command.ExecuteScalarAsync();
+            }
+            async Task<int> Count(string table) => await TableExistsAsync(connection, null, table)
+                ? Convert.ToInt32(await Scalar($"SELECT COUNT(*) FROM {table} WHERE raw_file_id IN {Runs}"))
+                : 0;
+
+            if (await Scalar("SELECT file_name FROM parquet_imports WHERE import_id = @importId") is not string file)
+                return null;
+            var emptied = new List<string>();
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = @"SELECT biological_condition FROM raw_files WHERE biological_condition <> ''
+                                        GROUP BY biological_condition HAVING SUM(import_id <> @importId) = 0 ORDER BY biological_condition";
+                command.Parameters.AddWithValue("@importId", importId);
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    emptied.Add(reader.GetString(0));
+            }
+            return new ImportContents(importId, file, await Count("raw_files"), await Count("protein_quant_summary"),
+                await Count("raw_file_cell_type_classifications"), await Count("excluded_runs"), await Count("isolated_cells"), emptied);
+        });
+
+        /// <summary>
+        /// Deletes an import: its record, its runs and every row stored for them (quantities, labels with their scores and
+        /// marker terms, exclusions, k-means labels), in one transaction, and its file in <paramref name="importsFolder"/>
+        /// (null: no file is touched). cellenONE cells linked to its runs stay, unlinked; the plates stay. The file is set
+        /// aside before the commit and put back when anything fails, so the project ends either without the import or as it
+        /// was; a file another import also names stays. Returns false when the file was taken out of the project but could
+        /// not be erased. Throws when the project no longer has the import.
+        /// </summary>
+        public async Task<bool> DeleteImportAsync(int importId, string importsFolder = null)
+        {
+            string file = null, setAside = null;
+            try
+            {
+                await WithConnectionAsync(async connection =>
                 {
+                    using var transaction = connection.BeginTransaction();
                     try
                     {
+                        string name;
+                        using (var command = connection.CreateCommand())
+                        {
+                            command.Transaction = transaction;
+                            command.CommandText = "SELECT file_name FROM parquet_imports WHERE import_id = @importId";
+                            command.Parameters.AddWithValue("@importId", importId);
+                            name = await command.ExecuteScalarAsync() as string
+                                ?? throw new InvalidOperationException("The import is no longer in the project.");
+                        }
+                        bool shared = (await ImportsNamedAsync(connection, transaction, name)).Any(import => import.ImportId != importId);
+
                         await DeleteImportRowsAsync(connection, transaction, importId);
 
+                        // Only the name of the record is used, so no stored path can point outside the folder.
+                        if (importsFolder != null && !shared && Path.GetFileName(name) is { Length: > 0 } safeName)
+                        {
+                            file = Path.Combine(importsFolder, safeName);
+                            if (File.Exists(file))
+                            {
+                                string aside = SearchResultFormat.FreeSiblingPath(file, ".deleted");
+                                File.Move(file, aside);
+                                setAside = aside;
+                            }
+                        }
                         await transaction.CommitAsync();
                     }
                     catch
                     {
-                        await transaction.RollbackAsync();
+                        try { await transaction.RollbackAsync(); } catch { }
                         throw;
                     }
-                }
-            });
+                });
+            }
+            catch
+            {
+                if (setAside != null)
+                    File.Move(setAside, file);
+                throw;
+            }
+            if (setAside == null)
+                return true;
+            try
+            {
+                File.Delete(setAside);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
         private static async Task<bool> ImportExistsAsync(SqliteConnection connection, SqliteTransaction transaction, int importId)

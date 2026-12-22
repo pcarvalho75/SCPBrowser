@@ -174,6 +174,13 @@ where it was when you imported it.</p>
   <li><span class="path">File ▸ Close Project</span>: clears the session; nothing is lost.</li>
 </ul>
 
+<h3 id="delete-import">Deleting an import</h3>
+<p><span class="path">Utils ▸ Project Browser ▸ Plate Data</span> lists the project's imports. <b>Delete import…</b>
+beside one removes it from the project: its runs, their stored quantities, cell-type labels and exclusions, and its
+file in <code>imports/</code>. cellenONE cells linked to those runs stay, without the link, and the plates stay. You are
+asked first, with the counts, and the whole project is copied to a backup folder beside it before anything is
+deleted. Use it for a file imported by mistake or twice, or for an import whose file is gone for good.</p>
+
 <div class="warn"><b>If files are missing</b>
 If an imported file is absent from <code>imports/</code> at open time, SCPBrowser names the missing files (up
 to 15, then how many more) and marks the window title <b>PARTIAL DATA</b>. Every count, figure and export then
@@ -903,7 +910,8 @@ omitted.</div>
 
 <h3>The Import button stays disabled</h3>
 <p>The dialog states the reason beside the button: no file chosen, no runs found in the file, no plate selected,
-runs still missing a plate or a biological condition, or runs already in this project (delete that import first).
+runs still missing a plate or a biological condition, or runs already in this project (delete that import first,
+see <a href="#delete-import">Deleting an import</a>).
 With no plate registered the dialog does not open: register one with
 <span class="path">Import ▸ Import Plate Metadata…</span> first.</p>
 
@@ -914,7 +922,9 @@ With no plate registered the dialog does not open: register one with
 <h3>The window title says PARTIAL DATA</h3>
 <p>Imported files are missing from <code>imports/</code>. Restore them and press <code>F5</code>. Do not
 re-import: an Excel matrix would be added a second time, and a search result would ask to replace its first
-import.</p>
+import. If a file is gone for good, delete its import (<a href="#delete-import">Deleting an import</a>). The title
+also says it when a file does not hold runs the project registered for it, usually because another file with the
+same name took its place in <code>imports/</code>.</p>
 
 <h3>Cell types disappeared after importing a reference</h3>
 <p>Expected: the previous assignments came from the reference you replaced and were discarded. Reclassify.</p>

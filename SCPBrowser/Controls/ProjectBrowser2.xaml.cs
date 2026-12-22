@@ -30,6 +30,9 @@ namespace SCPBrowser
         // Event to bubble post-delete refresh up to MainWindow
         public event EventHandler<ConditionDeletedEventArgs>? ConditionDeleted;
 
+        /// <summary>Raised once the Plate Data tab has deleted an import, so MainWindow reads the project again.</summary>
+        public event EventHandler? ImportDeleted;
+
         // Bubbled up from the Marker Classes tab after a marker-only classification, so MainWindow can unlock + colour the scatter.
         public event EventHandler? MarkerCellsClassified;
 
@@ -100,6 +103,7 @@ namespace SCPBrowser
 
             // Subscribe to condition delete so we can refresh sibling controls and bubble up
             ConditionsBrowser.ConditionDeleted += ConditionsBrowser_ConditionDeleted;
+            PlateBrowser.ImportDeleted += (s, e) => ImportDeleted?.Invoke(this, e);
             ConditionsBrowser.NegativeControlsApplied += (s, e) => NegativeControlsApplied?.Invoke(this, e);
 
             // Bubble the Marker Classes "classified" event up to MainWindow so it can colour the scatter.

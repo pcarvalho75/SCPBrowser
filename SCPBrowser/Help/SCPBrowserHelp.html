@@ -121,7 +121,7 @@ live together and stay linked, so any result can be traced back to the individua
   <tr><th>Stage</th><th>What it produces</th></tr>
   <tr><td>Register a plate (optionally with a cellenONE isolation run)</td><td>Wells, micrographs, isolation metadata</td></tr>
   <tr><td>Import MS quantification</td><td>Per-cell protein/peptide quantities</td></tr>
-  <tr><td>Reconcile cells ↔ runs</td><td>The link between a well and its raw file</td></tr>
+  <tr><td>Reconcile cells ↔ runs</td><td>The link between a well and its run</td></tr>
   <tr><td>Quality control</td><td>The set of cells that enter the analysis</td></tr>
   <tr><td>Import a reference profile</td><td>The classes a cell can be assigned to</td></tr>
   <tr><td>Classify</td><td>A cell type per cell, with a score and margin</td></tr>
@@ -370,7 +370,7 @@ Coverage tab. Optional; everything else works without it.</p>
 <!-- ───────────────────────────── RECONCILE ───────────────────────────── -->
 <h2 id="reconcile">Reconciling cells ↔ runs</h2>
 <p><span class="path">Utils ▸ Reconcile Cells ↔ Runs…</span> links each isolated well to its mass-spectrometry
-raw file. Until this is done the isolation data and the proteomic data exist side by side but are not
+run. Until this is done the isolation data and the proteomic data exist side by side but are not
 connected, so image-based exclusions cannot reach the analysis.</p>
 
 <ol>
@@ -919,10 +919,10 @@ omitted.</div>
 <p><span class="path">Utils ▸ Settings</span></p>
 <table>
   <tr><th>Setting (as captioned on the page)</th><th>Default</th><th>Effect</th></tr>
-  <tr><td>Min. Proteins per Cell</td><td>800</td><td>QC gate for the cells that enter the profile analyses and
+  <tr><td>Min protein groups</td><td>800</td><td>QC gate for the cells that enter the profile analyses and
   exports (the marker-panel classifier reads every run that is not excluded). Saving a new value stores it with the
-  project and refilters the open session at once; "Min protein groups" on the Protein Groups tab is the same
-  cutoff and shows it too.</td></tr>
+  project and refilters the open session at once; the box of the same name on the
+  Protein Groups tab is the same cutoff and shows it too.</td></tr>
   <tr><td>Confidence Threshold (Cell Type Classification)</td><td>10%</td><td>Applies to QScore, Standard and
   marker-panel scores. Profile uses the project's separate margin-percentile threshold, off by default.</td></tr>
 </table>

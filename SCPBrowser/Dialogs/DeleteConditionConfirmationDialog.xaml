@@ -2,7 +2,7 @@
 <Window x:Class="SCPBrowser.DeleteConditionConfirmationDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Confirm Cascade Delete"
+        Title="Delete Condition"
         Height="640" Width="620"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
@@ -19,7 +19,7 @@
 
         <!-- Heading -->
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="Permanent Cascade Delete"
+            <TextBlock Text="Permanently Delete This Condition"
                        FontSize="18"
                        FontWeight="SemiBold"
                        Foreground="#991b1b"/>
@@ -56,7 +56,7 @@
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0" FontSize="12" Margin="0,0,12,4">
-                        <Run Text="Raw files:" Foreground="#7f1d1d"/>
+                        <Run Text="Runs:" Foreground="#7f1d1d"/>
                         <Run x:Name="RawFilesValue" Text="0" FontWeight="SemiBold" Foreground="#7f1d1d"/>
                     </TextBlock>
                     <TextBlock Grid.Row="0" Grid.Column="1" FontSize="12" Margin="0,0,0,4">

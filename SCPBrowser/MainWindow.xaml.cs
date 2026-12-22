@@ -475,7 +475,7 @@ namespace SCPBrowser
 
                 var (parquetPaths, expectedImportCount) = await ResolveAndReportImportsAsync("Opening Project", allImportedFiles);
                 LoadingOverlay.SetProgress(expectedImportCount == 0 ? "No data imported yet. Please import search results."
-                    : parquetPaths.Count > 0 ? $"Loading data from {parquetPaths.Count} file(s)..."
+                    : parquetPaths.Count > 0 ? $"Loading data from {CountText.Of(parquetPaths.Count, "file")}..."
                     : "No data files could be loaded.");
 
                 // Load data into MainControlTab
@@ -659,7 +659,7 @@ namespace SCPBrowser
                 {
                     if (paths.Count > 0)
                     {
-                        LoadingOverlay.SetProgress($"Loading {paths.Count} import(s)...");
+                        LoadingOverlay.SetProgress($"Loading {CountText.Of(paths.Count, "import")}...");
                         ThrowIfLoadFailed(await LoadProjectDataAsync(paths));
                     }
                     else
@@ -1172,7 +1172,7 @@ namespace SCPBrowser
                         selectedRuns is { Count: 0 }
                             ? "No run is selected in the Explorer, so there is nothing to map. Tick a class in its legend and try again."
                             : selectedRuns != null
-                            ? $"None of the {selectedRuns.Count} selected run(s) contributed any proteins, so there is " +
+                            ? $"None of the {selectedRuns.Count} selected runs contributed any proteins, so there is " +
                               "nothing to map. Widen the Explorer selection or relax the filters and try again."
                             : "The current filters leave no proteins to map. Relax the protein-count cutoff or the " +
                               "plate filter and try again.",
@@ -3917,8 +3917,8 @@ namespace SCPBrowser
                 // 3. Push refreshed data through MainControlTab; its existing DataLoaded
                 //    event chain refreshes ScatterPlot, PeptideTic, ProteinMatrix, etc.
                 LoadingOverlay.SetProgress(expectedImportCount > 0
-                    ? $"Reloading data from {parquetPaths.Count} of {expectedImportCount} file(s)..."
-                    : "Reloading data from 0 file(s)...");
+                    ? $"Reloading data from {parquetPaths.Count} of {CountText.Of(expectedImportCount, "file")}..."
+                    : "Reloading data from 0 files...");
                 var load = await LoadProjectDataAsync(parquetPaths, expectedImportCount - parquetPaths.Count);
 
                 // 4. If the user has the Project Browser dialog open, refresh its inner
@@ -4010,9 +4010,9 @@ namespace SCPBrowser
                 int totalMarkers = keyMarkers?.Values.SelectMany(m => m)
                                        .Distinct(StringComparer.OrdinalIgnoreCase).Count() ?? 0;
                 int excludedCount = excludedCellTypes?.Count ?? 0;
-                string excludedNote = excludedCount > 0 ? $"\n{excludedCount} cell type(s) excluded." : "";
+                string excludedNote = excludedCount > 0 ? $"\n{CountText.Of(excludedCount, "cell type")} excluded." : "";
                 string message = applyMarkers
-                    ? $"Reclassification complete!\n\n{predictions.Count} cells reclassified using {totalMarkers} key marker(s).{excludedNote}"
+                    ? $"Reclassification complete!\n\n{predictions.Count} cells reclassified using {CountText.Of(totalMarkers, "key marker")}.{excludedNote}"
                     : $"Baseline reclassification complete!\n\n{predictions.Count} cells reclassified without key marker adjustments.{excludedNote}";
                 
 

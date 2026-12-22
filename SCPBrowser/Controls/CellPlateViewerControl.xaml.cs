@@ -854,7 +854,7 @@ namespace SCPBrowser.Controls
                 int fresh = toExclude.Count(id => !already.Contains(id));
 
                 if (MessageBox.Show(
-                        $"Exclude {toExclude.Count} MS run(s) linked to cells you discarded?\n\n" +
+                        $"Exclude {CountText.Of(toExclude.Count, "MS run")} linked to cells you discarded?\n\n" +
                         $"{fresh} would be newly excluded ({toExclude.Count - fresh} already excluded).\n\n" +
                         "Keep/discard is recorded as an annotation only; excluding the run is what actually removes it " +
                         "from the analysis and the PLP export. You can undo this from the excluded-runs grid, and the " +
@@ -868,7 +868,7 @@ namespace SCPBrowser.Controls
                 RunsExcluded?.Invoke(this, EventArgs.Empty);
 
                 if (ReferenceEquals(run, _currentRun))
-                    InfoText.Text = $"Excluded {fresh} run(s) from discarded cells ({toExclude.Count - fresh} were already excluded).";
+                    InfoText.Text = $"Excluded {CountText.Of(fresh, "run")} from discarded cells ({toExclude.Count - fresh} already excluded).";
             }
             // A failure is told whatever is on screen by now, so it names its plate.
             catch (Exception ex) { InfoText.Text = $"Apply discards of plate \"{run.PlateName}\" failed; no run was excluded: " + ex.Message; }

@@ -89,7 +89,7 @@ public sealed class UnreadSettingsTests : IDisposable
         var seeded = SettingKeys(fresh);
         Assert.Contains("ClassificationConfidenceThreshold", seeded);
         Assert.DoesNotContain(seeded, key => GoKeys.Contains(key));
-        Assert.Contains("Min. proteins per cell", report);    // the report read the project's settings
+        Assert.Contains("Min protein groups", report);    // the report read the project's settings
         Assert.DoesNotContain("GO p-value cutoff", report);
         Assert.DoesNotContain("GO minimum overlap", report);
     }

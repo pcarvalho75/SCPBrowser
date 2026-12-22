@@ -74,7 +74,7 @@ public class ProteinCutoffBoxTests
 
         Assert.Equal((6000, 6000), (box, applied));
         string Line(string label) => report.Split('\n').Single(line => line.StartsWith(label, StringComparison.Ordinal))[label.Length..].Trim();
-        Assert.Equal("6000", Line("Min. proteins per cell"));
-        Assert.Equal("none", Line("Max. proteins per cell"));
+        Assert.Equal("6000", Line("Min protein groups"));
+        Assert.Equal("none", Line("Max protein groups"));
     }
 }

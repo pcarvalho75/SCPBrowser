@@ -293,7 +293,7 @@ namespace SCPBrowser.Controls
                 _barLabels = null;
                 _barValues = null;
                 ProteinChart.Plot.Axes.Left.Label.Text = "Number of Protein Groups";
-                ProteinChart.Plot.Axes.Bottom.Label.Text = "Raw File";
+                ProteinChart.Plot.Axes.Bottom.Label.Text = "Run";
                 ProteinChart.Refresh();
                 return;
             }
@@ -356,8 +356,8 @@ namespace SCPBrowser.Controls
 
             ProteinChart.Plot.Axes.Left.Label.Text = "Number of Protein Groups";
             ProteinChart.Plot.Axes.Bottom.Label.Text = labelled
-                ? "Raw File"
-                : $"Raw File ({_barPositions.Length} runs; hover a bar for its name)";
+                ? "Run"
+                : $"Run ({_barPositions.Length} in all; hover a bar for its name)";
 
             ProteinChart.Plot.Axes.Margins(bottom: 0);
 

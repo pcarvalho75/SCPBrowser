@@ -262,16 +262,8 @@ namespace SCPBrowser
         {
             if (TopNComboBox.SelectedItem is ComboBoxItem item && int.TryParse(item.Content.ToString(), out int topN))
             {
-                try
-                {
-                    Clipboard.SetText(CopyText(_proteinNames, _loadings, _varianceExplained, topN, _proteinInfo));
-                }
-                catch (Exception ex)
-                {
-                    // The clipboard can be held by another program for a moment.
-                    MessageBox.Show($"The loadings could not be copied:\n\n{ex.Message}", "Copy", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (!AppClipboard.TrySetText(CopyText(_proteinNames, _loadings, _varianceExplained, topN, _proteinInfo), "Copy Loadings"))
                     return;
-                }
 
                 MessageBox.Show("Loadings copied to clipboard!", "Copied", MessageBoxButton.OK, MessageBoxImage.Information);
             }

@@ -238,13 +238,13 @@ public class BackgroundRemovalDefaultTests
             Assert.StartsWith("Negative controls: background removal on (", note);
             Assert.Contains("found in at least 50% of blanks and below 2x the max blank level", note);
             Assert.Contains("1,500 of 3,000 measurements removed", note);
-            Assert.Contains("2 blank run(s), whole project", note);
-            Assert.Contains("2 blank run(s) left out of the analyses", note);
+            Assert.Contains("2 blank runs, whole project", note);
+            Assert.Contains("2 blank runs left out of the analyses", note);
             Assert.DoesNotContain("1.500", note);
 
             string header = result.HeaderTag();
             Assert.Equal("background removed (found in at least 50% of blanks and below 2x the max blank level): " +
-                         "1,500 of 3,000 measurements, 2 blank run(s) left out", header);
+                         "1,500 of 3,000 measurements, 2 blank runs left out", header);
         }
         finally
         {
@@ -284,6 +284,6 @@ public class BackgroundRemovalDefaultTests
         leaveOut.Conditions.Add("Blank");
         var leftOut = BackgroundRemovalService.Apply(data, BackgroundRemovalService.BuildPlan(data, leaveOut, null, null));
         Assert.Equal("blank runs left out", leftOut.HeaderTag());
-        Assert.Equal("Negative controls: 2 blank run(s) left out of the analyses", leftOut.ShortNote());
+        Assert.Equal("Negative controls: 2 blank runs left out of the analyses", leftOut.ShortNote());
     }
 }

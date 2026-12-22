@@ -329,13 +329,13 @@ namespace SCPBrowser
             }
         }
 
-        public string FileCountText => FileCount == 1 ? "(1 file)" : $"({FileCount} files)";
+        public string FileCountText => FileCount == 1 ? "(1 run)" : $"({FileCount} runs)";
 
         public string ToolTip
         {
             get
             {
-                var lines = new List<string> { PlateName, $"{FileCount} raw {(FileCount == 1 ? "file" : "files")}: every run imported into this plate, from any report" };
+                var lines = new List<string> { PlateName, $"{FileCount} {(FileCount == 1 ? "run" : "runs")} imported into this plate, from any report" };
 
                 if (PlateInfo != null)
                 {

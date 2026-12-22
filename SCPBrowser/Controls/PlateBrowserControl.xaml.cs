@@ -465,7 +465,7 @@ namespace SCPBrowser
             {
                 // Back to the pane as it is before any plate is chosen, so no stale summary takes the plot's room.
                 IdentificationsPlot.HighlightedKey = null;
-                RawFilesHeaderText.Text = "Select a plate to view raw files";
+                RawFilesHeaderText.Text = "Select a plate to view its runs";
                 PlateDetailsText.Visibility = Visibility.Collapsed;
                 RawFilesGrid.ItemsSource = null;
                 SelectedPlateStatsPanel.Visibility = Visibility.Collapsed;

@@ -65,7 +65,7 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0"
-                                   Text="Min. Proteins per Cell:"
+                                   Text="Min protein groups:"
                                    Style="{StaticResource LabelText}"/>
                         <xctk:IntegerUpDown Grid.Column="1"
                                             x:Name="ProteinCutoffUpDown"
@@ -82,7 +82,7 @@
                     <TextBlock Style="{StaticResource HelpText}"
                                TextWrapping="Wrap"
                                Margin="0,12,0,0"
-                               Text="This is the main QC gate. It is applied before PCA, UMAP, cell type classification and PLP export, so it decides which cells reach every downstream result. 800 suits a high-sensitivity platform; on a less sensitive instrument it will discard most cells and leave a near-empty UMAP, while a value set too low keeps empty wells in the analysis. Saving a new cutoff stores it with the project and refilters the open session at once, so the cells in the plots and exports change with it. It is the same cutoff as 'Min. Proteins G.' on the Protein Groups tab."/>
+                               Text="This is the main QC gate. It is applied before PCA, UMAP, cell type classification and PLP export, so it decides which cells reach every downstream result. 800 suits a high-sensitivity platform; on a less sensitive instrument it will discard most cells and leave a near-empty UMAP, while a value set too low keeps empty wells in the analysis. Saving a new cutoff stores it with the project and refilters the open session at once, so the cells in the plots and exports change with it. It is the same cutoff as 'Min protein groups' on the Protein Groups tab."/>
                 </StackPanel>
             </GroupBox>
 

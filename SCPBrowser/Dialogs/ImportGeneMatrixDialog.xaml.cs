@@ -119,7 +119,7 @@ namespace SCPBrowser
         /// and that the values of their rows were added together.
         /// </summary>
         public static string MergedGenesMessage(IReadOnlyList<string> mergedGenes) =>
-            $"{mergedGenes.Count} gene(s) have more than one row in this matrix. The values of their rows were added "
+            $"{CountText.Of(mergedGenes.Count, "gene")} {CountText.Noun(mergedGenes.Count, "has", "have")} more than one row in this matrix. The values of those rows were added "
             + "together, in each sample's value and in its summed intensity alike:\n\n"
             + string.Join(", ", mergedGenes.Take(20))
             + (mergedGenes.Count > 20 ? $", and {mergedGenes.Count - 20} more." : ".");

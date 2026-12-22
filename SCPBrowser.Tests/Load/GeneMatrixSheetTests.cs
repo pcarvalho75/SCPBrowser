@@ -148,8 +148,8 @@ public sealed class GeneMatrixSheetTests : IDisposable
         SqlitePools.Release(project);
 
         Assert.Empty(messages.Where(m => m.IsProblem));
-        Assert.Equal("Sheet \"Matrix\" · 4 samples · 2 genes · 0 condition(s) auto-detected from file paths · 3 detected values · " +
-                     "2 with nothing detected (blank1, blank2) · 1 column(s) of text not read as samples (Comment).", summary);
+        Assert.Equal("Sheet \"Matrix\" · 4 samples · 2 genes · 0 conditions auto-detected from file paths · 3 detected values · " +
+                     "2 with nothing detected (blank1, blank2) · 1 column of text not read as samples (Comment).", summary);
         Assert.Equal("Detected genes", header);
         Assert.True(written);
         Assert.Equal(new Dictionary<string, int> { ["cell1"] = 2, ["blank1"] = 0, ["blank2"] = 0, ["text"] = 1 }, runs);

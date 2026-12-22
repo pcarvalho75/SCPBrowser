@@ -2776,22 +2776,22 @@ namespace SCPBrowser
             {
                 var counts = ExplorerCounts();
                 int notInReference = NotInReferenceCount();
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({counts.Selected} selected), {counts.WithPredictions} with cell type predictions"
+                baseHeader = $"{XyAxisLabel()} ({fileCount} runs ({counts.Selected} selected), {counts.WithPredictions} with cell type predictions"
                     + (notInReference > 0 ? $", {notInReference} unlike the reference)" : ")");
             }
             else if (options.UseBioConditionColoring && _currentData.BiologicalConditionPerFile.Count > 0)
             {
                 int conditionCount = _currentData.BiologicalConditionPerFile.Values.Where(c => !string.IsNullOrEmpty(c)).Distinct().Count();
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({ExplorerCounts().Selected} selected), {conditionCount} biological conditions)";
+                baseHeader = $"{XyAxisLabel()} ({fileCount} runs ({ExplorerCounts().Selected} selected), {conditionCount} biological conditions)";
             }
             else if (options.UsePlateColoring && options.PlateColorMap != null && options.PlateColorMap.Count > 0)
             {
                 var counts = ExplorerCounts();
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({counts.Selected} selected), {counts.Plates} plates)";
+                baseHeader = $"{XyAxisLabel()} ({fileCount} runs ({counts.Selected} selected), {counts.Plates} plates)";
             }
             else
             {
-                baseHeader = $"{XyAxisLabel()} ({fileCount} files ({ExplorerCounts().Selected} selected))";
+                baseHeader = $"{XyAxisLabel()} ({fileCount} runs ({ExplorerCounts().Selected} selected))";
             }
 
             // Runs the Peptide/TIC view could not place because their total intensity is not a finite number are said,

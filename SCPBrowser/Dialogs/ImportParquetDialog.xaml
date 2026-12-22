@@ -174,7 +174,7 @@
                           Margin="0,8,0,0"
                           SelectionChanged="PlateComboBox_SelectionChanged"
 
-                           ToolTip="Default plate for these raw files - re-point individual runs in the Plate column below"/>
+                           ToolTip="Default plate for these runs - re-point individual runs in the Plate column below"/>
 
                 <!-- "New Plate" removed: plate creation now lives in Import ▸ Plate Metadata -->
                 <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2"
@@ -302,7 +302,7 @@
                                    Width="80"
 
                                    Style="{StaticResource LabelText}"
-                                   ToolTip="Filter raw files by name (use * for wildcards)"/>
+                                   ToolTip="Filter runs by name (use * for wildcards)"/>
 
                         <Grid Grid.Column="1">
                             <TextBox x:Name="FilterTextBox"
@@ -313,7 +313,7 @@
                                      VerticalContentAlignment="Center"
 
                                      TextChanged="FilterTextBox_TextChanged"
-                                     ToolTip="Type to filter by raw file name.
+                                     ToolTip="Type to filter by run name.
     Use * for wildcards (e.g., *_1mo_*)"/>
 
                             <Button x:Name="FilterClearButton"
@@ -418,7 +418,7 @@
                         </DataGrid.ColumnHeaderStyle>
 
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Raw File Name"
+                            <DataGridTextColumn Header="Run Name"
                                                 Binding="{Binding RawFileName}"
 
                                                 Width="*" MinWidth="108"
@@ -574,7 +574,7 @@
 
                                        HorizontalAlignment="Center"
                                        Margin="0,0,0,10"/>
-                            <TextBlock Text="No matching raw files found"
+                            <TextBlock Text="No matching runs found"
 
                                        FontSize="14"
                                        FontWeight="SemiBold"

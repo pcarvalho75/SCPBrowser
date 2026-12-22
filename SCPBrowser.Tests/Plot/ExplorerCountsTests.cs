@@ -8,7 +8,7 @@ using SCPBrowser.Tests.Infrastructure;
 namespace SCPBrowser.Tests.Plot
 {
     /// <summary>
-    /// The Explorer's counts say what they count, inside the data it shows: "N files (S selected), M with cell type
+    /// The Explorer's counts say what they count, inside the data it shows: "N runs (S selected), M with cell type
     /// predictions" counts M among those N files only (predictions of runs the filters left out do not count, so M never
     /// exceeds N), S is the selection the pie adds up to, also after the selection changes in place, the plate count is
     /// that of the plates those files come from, and the Excluded Runs tab lists the runs excluded by hand.
@@ -53,7 +53,7 @@ namespace SCPBrowser.Tests.Plot
 
             var (header, counts, facts) = Sta.Run(() => (Header(control), control.ExplorerCounts(), control.DescribeState().Facts));
 
-            Assert.Contains("(10 files (10 selected), 9 with cell type predictions)", header);
+            Assert.Contains("(10 runs (10 selected), 9 with cell type predictions)", header);
             Assert.Equal(10, counts.Files);
             Assert.Equal(9, counts.WithPredictions);
             // The state dump says the same, so a scenario can check that M never exceeds N.
@@ -80,7 +80,7 @@ namespace SCPBrowser.Tests.Plot
 
             var (header, counts) = Sta.Run(() => (Header(control), control.ExplorerCounts()));
 
-            Assert.Contains("(10 files (10 selected), 2 plates)", header);
+            Assert.Contains("(10 runs (10 selected), 2 plates)", header);
             Assert.Equal(2, counts.Plates);
         }
 
@@ -134,9 +134,9 @@ namespace SCPBrowser.Tests.Plot
             Sta.WaitForIdle();
             var after = Sta.Run(() => (Header(control), PieTotal()));
 
-            Assert.Contains("(10 files (10 selected), 2 biological conditions)", before.Item1);
+            Assert.Contains("(10 runs (10 selected), 2 biological conditions)", before.Item1);
             Assert.Equal(10, before.Item2);
-            Assert.Contains("(10 files (6 selected), 2 biological conditions)", after.Item1);
+            Assert.Contains("(10 runs (6 selected), 2 biological conditions)", after.Item1);
             Assert.Equal(6, after.Item2);
         }
     }

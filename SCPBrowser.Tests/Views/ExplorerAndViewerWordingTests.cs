@@ -228,8 +228,8 @@ public sealed class ExplorerAndViewerWordingTests
     }
 
     [Theory]
-    [InlineData(1, "(1 file)", "1 raw file:")]
-    [InlineData(2, "(2 files)", "2 raw files:")]
+    [InlineData(1, "(1 run)", "1 run imported")]
+    [InlineData(2, "(2 runs)", "2 runs imported")]
     public void OneFileIsOneFile(int files, string caption, string tip)
     {
         var item = new PlateFilterItem { PlateName = "A", FileCount = files };

@@ -117,7 +117,7 @@ namespace SCPBrowser
             // Validate protein cutoff
             if (!ProteinCutoffUpDown.Value.HasValue || ProteinCutoffUpDown.Value.Value < 0)
             {
-                MessageBox.Show("Min. Proteins per Cell must be zero or greater", "Invalid Value",
+                MessageBox.Show("Min protein groups must be zero or greater.", "Invalid Value",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -134,7 +134,7 @@ namespace SCPBrowser
             if (database == null)
             {
                 ProteinCutoffUpDown.Value = _loadedProteinCutoff;
-                ShowStatusMessage("Confidence threshold saved. Min. Proteins per Cell is stored with a project, and no project is open, so that cutoff was not saved.", false);
+                ShowStatusMessage("Confidence threshold saved. Min protein groups is stored with a project, and no project is open, so that cutoff was not saved.", false);
                 SettingsSaved?.Invoke(this, EventArgs.Empty);
                 return;
             }

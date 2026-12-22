@@ -214,7 +214,7 @@ namespace SCPBrowser
             }
 
             // Preview
-            var preview = $"Assign '{selectedLabel}' to {targets.Count} run(s)?";
+            var preview = $"Assign '{selectedLabel}' to {CountText.Of(targets.Count, "run")}?";
             if (targets.Count <= 10)
             {
                 preview += "\n\n" + string.Join("\n", targets.Select(r => $"• {r.RunName}"));
@@ -363,7 +363,7 @@ namespace SCPBrowser
 
             if (unlabeled > 0)
             {
-                ValidationText.Text = $"{unlabeled} run(s) still need a cell type label.";
+                ValidationText.Text = $"{CountText.Of(unlabeled, "run")} still {CountText.Noun(unlabeled, "needs", "need")} a cell type label.";
                 BuildButton.IsEnabled = false;
             }
             else if (tooFew.Count > 0)

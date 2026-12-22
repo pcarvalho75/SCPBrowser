@@ -109,7 +109,7 @@ public sealed class SeveralOrionResultsTests
 
         Assert.False(again.Written);
         Assert.Contains(again.Messages, m => m.Caption == "Duplicate Run Names"
-            && m.Text.StartsWith("3 run(s) in this file are already registered in this project, starting with 'Cell_0", StringComparison.Ordinal));
+            && m.Text.StartsWith("3 runs in this file are already registered in this project, starting with 'Cell_0", StringComparison.Ordinal));
         Assert.Single(await RecordsAsync(project));
     }
 

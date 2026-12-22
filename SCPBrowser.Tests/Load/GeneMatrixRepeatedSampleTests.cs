@@ -37,7 +37,7 @@ public sealed class GeneMatrixRepeatedSampleTests : IDisposable
         var plates = await new PlateService(project).GetPlatesAsync();
         SqlitePools.Release(project);
 
-        Assert.Equal("2 run(s) in this file are already in this project (e.g. c2, c3, in first.xlsx). " +
+        Assert.Equal("2 runs in this file are already in this project (e.g. c2, c3, in first.xlsx). " +
                      "Delete that import first: " + ParquetDataService.DeleteImportPlace + ".", refused.Message);
         Assert.Equal(["c1", "c2", "c3"], runs);
         Assert.Single(plates);

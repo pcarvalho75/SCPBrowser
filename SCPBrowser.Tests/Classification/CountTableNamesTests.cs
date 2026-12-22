@@ -130,6 +130,7 @@ public sealed class CountTableNamesTests : IDisposable
     [InlineData("cell_id\tage\tsex\tbatch\tcell_type")]
     [InlineData("\"CellID\"\t\"Age\"\t\"Sex\"\t\"Batch\"\t\"CellType\"")]
     [InlineData("barcode\tage\tsex\tbatch\tcluster")]
+    [InlineData("cell_id\tage\tsex\tbatch\tcell_type\tgenes\treads")]
     public async Task TheHeaderIsNoCellWhateverItsNames(string header)
     {
         var parsed = await ParseAsync(Matrix(), Metadata(i => $"cell-{i}", header));
@@ -191,8 +192,8 @@ public sealed class CountTableNamesTests : IDisposable
     [Fact]
     public async Task ATableWithoutAReadableValueIsRefusedWithTheValuesItCouldNotRead()
     {
-        string matrix = Write("commas.tsv", "gene	cell-1	cell-2", "VIM	2,5	3,1");
-        string metadata = Write("two.tsv", Header, "cell-1	NA	NA	b1	T", "cell-2	NA	NA	b1	T");
+        string matrix = Write("commas.tsv", "gene\tcell-1\tcell-2", "VIM\t2,5\t3,1");
+        string metadata = Write("two.tsv", Header, "cell-1\tNA\tNA\tb1\tT", "cell-2\tNA\tNA\tb1\tT");
 
         var refused = await Assert.ThrowsAsync<InvalidDataException>(() => ParseAsync(matrix, metadata));
 
@@ -212,6 +213,51 @@ public sealed class CountTableNamesTests : IDisposable
         Assert.Equal(11, parsed.Metadata.Count);
         Assert.Equal(["T", "B"], parsed.CellTypeMetadata.Select(m => m.CellType));
         Assert.Contains(parsed.Notes, note => note.Contains("1 of the 11 cells") && note.Contains("missing-cell"));
+    }
+
+    /// <summary>The same in a file without a header, where the missing cell is the first row and nobody shares its type.</summary>
+    [Fact]
+    public async Task AMissingFirstCellOfAFileWithoutAHeaderIsReportedToo()
+    {
+        string metadata = Write("noheader-missing.tsv", "missing-cell\tNA\tNA\tb1\tOnlyMissing", "cell-1\tNA\tNA\tb1\tT");
+
+        var parsed = await ParseAsync(Matrix(), metadata);
+
+        Assert.Contains(parsed.Notes, note => note.Contains("1 of the 2 cells") && note.Contains("missing-cell"));
+    }
+
+    /// <summary>Ages are compared as numbers when all of them are, whatever the computer's culture; others as text.</summary>
+    [Theory]
+    [InlineData("2", "10", "5", "2-10")]           // "10-5", as text
+    [InlineData("0.5", "12", "1.5", "0.5-12")]
+    [InlineData("P7", "P21", "NA", "P21-P7")]
+    [InlineData("3", "NA", "3", "3")]
+    public async Task TheAgeRangeOfATypeIsInTheOrderOfItsAges(string first, string second, string third, string range)
+    {
+        string metadata = Write("ages.tsv", Header, $"cell-1\t{first}\tNA\tb1\tT", $"cell-2\t{second}\tNA\tb1\tT", $"cell-3\t{third}\tNA\tb1\tT");
+
+        var parsed = await ParseAsync(Matrix(), metadata);
+
+        Assert.Equal(range, parsed.CellTypeMetadata.Single().AgeRange);
+    }
+
+    /// <summary>
+    /// The header R writes, one name shorter than the rows, blank lines and a last line without an end are read as before;
+    /// a gene whose first row gives a type nothing takes its place in that type where a later row gives it a value.
+    /// </summary>
+    [Fact]
+    public async Task TheTableIsReadRowByRowWithTheSameNamesAndOrder()
+    {
+        string matrix = Path.Combine(_folder, "r.tsv");
+        File.WriteAllText(matrix, "\"cell-1\"\t\"cell-2\"\r\n\r\nVIM\t0\t4\r\nACTB\t1\t2\r\nVIM\t3\t\r\nGAPDH\t0\t0");
+        string metadata = Write("r-cells.tsv", Header, "cell-1\tNA\tNA\tb1\tT", "cell-2\tNA\tNA\tb1\tB");
+
+        var parsed = await ParseAsync(matrix, metadata);
+
+        var t = parsed.CellTypeProfiles.Single(p => p.CellType == "T");
+        var b = parsed.CellTypeProfiles.Single(p => p.CellType == "B");
+        Assert.Equal([("ACTB", 1.0), ("VIM", 3.0)], t.MedianExpression.Select(kv => (kv.Key, kv.Value)));
+        Assert.Equal([("VIM", 4.0), ("ACTB", 2.0)], b.MedianExpression.Select(kv => (kv.Key, kv.Value)));
     }
 
     [Fact]

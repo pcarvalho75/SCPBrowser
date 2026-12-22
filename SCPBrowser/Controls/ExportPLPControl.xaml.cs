@@ -858,9 +858,9 @@ namespace SCPBrowser
         /// reachable from the Utils menu, not only from this panel - reproducibility documentation that a reviewer
         /// may ask for should not be hidden inside the PLP export tab.
         /// </summary>
-        public void ExportAnalysisReport() => ExportReportButton_Click(this, new RoutedEventArgs());
+        public Task<bool> ExportAnalysisReportAsync() => ExportReportAsync(ChooseReportPath);
 
-        private async void ExportReportButton_Click(object sender, RoutedEventArgs e) => await ExportReportAsync(ChooseReportPath);
+        private async void ExportReportButton_Click(object sender, RoutedEventArgs e) => await ExportAnalysisReportAsync();
 
         /// <summary>The report file the user names in the Save dialog; null when the dialog is cancelled.</summary>
         private static Task<string> ChooseReportPath()

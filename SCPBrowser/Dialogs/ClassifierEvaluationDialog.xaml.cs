@@ -279,6 +279,8 @@ namespace SCPBrowser
                 Title = "Export evaluation report"
             };
             if (!FilePicker.Show(dlg)) return;
+            string txtPath = System.IO.Path.ChangeExtension(dlg.FileName, ".txt");
+            if (!SecondFile.MayWrite(txtPath)) return;
 
             try
             {
@@ -295,7 +297,6 @@ namespace SCPBrowser
                     numbers.AppendLine();
                     numbers.AppendLine(ClassifierEvaluationService.AnalyzeChannelCombinations(_report));
                 }
-                string txtPath = System.IO.Path.ChangeExtension(dlg.FileName, ".txt");
                 System.IO.File.WriteAllText(txtPath, numbers.ToString(), System.Text.Encoding.UTF8);
 
                 StatusText.Text = "Report exported (HTML + numbers .txt).";

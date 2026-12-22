@@ -248,13 +248,37 @@ namespace SCPBrowser.Models
     }
 
     /// <summary>
-    /// Lightweight model for the Recent Projects sidebar
+    /// One project of the Recent Projects list: listed at once under the name of its folder, then shown as its file says
+    /// (<see cref="Show"/>) once that was read.
     /// </summary>
-    public class RecentProjectItem
+    public class RecentProjectItem : System.ComponentModel.INotifyPropertyChanged
     {
-        public string Path { get; set; } = string.Empty;
-        public string Name { get; set; } = string.Empty;
-        public string Description { get; set; } = string.Empty;
+        public RecentProjectItem(string path)
+        {
+            Path = path;
+            Name = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(path)) is { Length: > 0 } folder ? folder : path;
+        }
+
+        public string Path { get; }
+        public string Name { get; private set; }
+
+        /// <summary>The project's description, or why it could not be read; null for none.</summary>
+        public string? Description { get; private set; }
+
+        /// <summary>True when the project file was not found: moved, deleted, or on a drive that is not connected.</summary>
+        public bool IsMissing { get; private set; }
+
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+        /// <summary>Shows what reading the project gave; an empty <paramref name="name"/> keeps the folder's.</summary>
+        public void Show(string? name, string? description, bool missing)
+        {
+            if (!string.IsNullOrEmpty(name))
+                Name = name;
+            Description = string.IsNullOrEmpty(description) ? null : description;
+            IsMissing = missing;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(string.Empty));   // all of them
+        }
     }
 
     /// <summary>

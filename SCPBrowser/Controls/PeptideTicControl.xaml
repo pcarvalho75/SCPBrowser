@@ -290,7 +290,7 @@
                             <Button Content="Reset" Padding="10,4" Margin="0,0,8,0"
                                             Background="#2A2A40" Foreground="#C0C0D0" BorderBrush="#4A4A60"
                                             Click="DimRedResetButton_Click"
-                                            ToolTip="Reset all settings to defaults"/>
+                                            ToolTip="Sets the defaults of a new project. Nothing changes until you apply."/>
                             <Button Content="Refresh" Padding="10,4" Margin="0,0,8,0"
                                             Background="#2A2A40" Foreground="#C0C0D0" BorderBrush="#4A4A60"
                                             Click="DimRedRefreshButton_Click"

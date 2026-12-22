@@ -95,7 +95,7 @@ namespace SCPBrowser.Services
             var fitZ = fitIdx.Select(Z).ToArray();
 
             // Clamp k to [1, #distinct fit points].
-            int distinct = fitZ.Select(z => string.Join(",", z)).Distinct().Count();
+            int distinct = fitZ.Select(z => string.Join(" ", z.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture)))).Distinct().Count();
             int kEff = Math.Max(1, Math.Min(k, distinct));
 
             // Trivial single cluster.

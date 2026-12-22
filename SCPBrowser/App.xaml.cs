@@ -150,7 +150,19 @@ namespace SCPBrowser
         private void StartScript(string script, string dump, string? startWarning)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            MainWindow window = SCPBrowser.MainWindow.CreateHidden();
+            MainWindow window;
+            try
+            {
+                window = SCPBrowser.MainWindow.CreateHidden();
+            }
+            catch (Exception ex)
+            {
+                // Nobody sees this run: without its dump and an exit it would stay behind unseen for good.
+                TryWriteErrorLog(ex, "script run");
+                Environment.ExitCode = Services.ScriptRunner.ReportNoStart(script, dump, ex);
+                Shutdown(Environment.ExitCode);
+                return;
+            }
 
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(async () =>
             {
@@ -162,7 +174,7 @@ namespace SCPBrowser
                 catch (Exception ex)
                 {
                     TryWriteErrorLog(ex, "script run");
-                    code = 3;
+                    code = Services.ScriptRunner.ExitBrokeOff;
                 }
                 Environment.ExitCode = code;
                 Shutdown(code);

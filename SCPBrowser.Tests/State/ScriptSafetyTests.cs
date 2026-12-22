@@ -171,6 +171,57 @@ public sealed class ScriptSafetyTests : IDisposable
         Assert.Equal("Warning", box.GetProperty("icon").GetString());
     }
 
+    /// <summary>A host that throws where no action runs: when it is prepared, described or closed.</summary>
+    private sealed class BreakingHost(string breaksAt) : IScriptHost
+    {
+        private int _described;
+        public int CloseCalls { get; private set; }
+        private void Break(string at) { if (at == breaksAt) throw new InvalidOperationException($"broken at {at}"); }
+        public void BeginScript() => Break("begin");
+        public Task RunActionAsync(ScriptAction action) => Task.CompletedTask;
+        public IReadOnlyList<ViewState> DescribeViews()
+        {
+            if (++_described == 1) Break("describe");
+            return [new ViewState { View = "Stand-in" }];
+        }
+        public IEnumerable<(string Name, Func<Task<FrameworkElement?>> Show)> Pictures() => [];
+        public void Close() { CloseCalls++; Break("close"); }
+        public string DescribeWork() => "nothing";
+    }
+
+    [Theory]
+    [InlineData("begin", "preparing the window", 0)]
+    [InlineData("describe", "describing the views", 1)]
+    [InlineData("close", "closing", 1)]
+    public async Task ARunThatBreaksOffOutsideAnActionStillWritesItsDump(string breaksAt, string doing, int stepsDone)
+    {
+        var host = new BreakingHost(breaksAt);
+        string script = WriteScript(new { actions = new object[] { new { @do = "open" } } });
+        string dump = Path.Combine(_folder, "broken-" + breaksAt, "state.json");
+
+        int code = await ScriptRunner.RunAsync(host, script, dump, endProcess: _ => Assert.Fail("The run was ended by its time limit."));
+
+        Assert.Equal(ScriptRunner.ExitBrokeOff, code);
+        using var report = JsonDocument.Parse(File.ReadAllText(dump));   // the exception reached the caller and no dump was written, before
+        Assert.Equal(ScriptRunner.ExitBrokeOff, report.RootElement.GetProperty("exitCode").GetInt32());
+        Assert.Contains($"broken at {breaksAt}", report.RootElement.GetProperty("error").GetString());
+        Assert.Equal(doing, report.RootElement.GetProperty("doing").GetString());
+        Assert.Equal(stepsDone, report.RootElement.GetProperty("steps").GetArrayLength());
+        Assert.True(host.CloseCalls > 0);
+    }
+
+    [Fact]
+    public void ARunWhoseWindowCannotBeMadeHasADumpToo()
+    {
+        string dump = Path.Combine(_folder, "nostart", "state.json");
+
+        Assert.Equal(3, ScriptRunner.ReportNoStart(Path.Combine(_folder, "script.json"), dump, new InvalidOperationException("no window")));
+
+        using var report = JsonDocument.Parse(File.ReadAllText(dump));
+        Assert.Equal(3, report.RootElement.GetProperty("exitCode").GetInt32());
+        Assert.Contains("no window", report.RootElement.GetProperty("error").GetString());
+    }
+
     [Fact]
     public async Task InformationMessagesAreRecordedButDoNotFailTheAction()
     {

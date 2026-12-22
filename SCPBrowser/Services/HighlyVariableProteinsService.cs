@@ -41,7 +41,7 @@ namespace SCPBrowser.Services
         /// <summary>Whether this protein is selected as highly variable</summary>
         public bool IsHighlyVariable { get; set; }
 
-        /// <summary>Number of cells where this protein was detected (non-zero/non-missing)</summary>
+        /// <summary>Number of cells that hold a value for this protein (a missing one has no entry in the matrix)</summary>
         public int DetectionCount { get; set; }
 
         /// <summary>Detection rate (fraction of cells with observed values)</summary>
@@ -89,9 +89,16 @@ namespace SCPBrowser.Services
         #region Public Methods
 
         /// <summary>
-        /// The ranking the Explorer's HVP filter uses, computed over <paramref name="cells"/> only: the same parameters as
-        /// the filter pass (a pool of 2000, LOESS span 0.3, detected in at least 5% of the cells and in 20 of them),
-        /// then the <paramref name="count"/> scored proteins with the highest standardised variance, as the Explorer
+        /// The ranking of the Explorer's HVP filter: a pool of 2000, LOESS span 0.3, and only proteins detected in at least
+        /// 5% of the cells and in 20 of them. The one place these are set.
+        /// </summary>
+        public static List<HvpResult> RankForFilter(Dictionary<string, Dictionary<string, double>> proteinMatrix) =>
+            new HighlyVariableProteinsService().FindHighlyVariableProteins(
+                proteinMatrix, nTopProteins: 2000, loessSpan: 0.3, minDetectionRate: 0.05, minAbsoluteDetections: 20);
+
+        /// <summary>
+        /// The ranking the Explorer's HVP filter uses (<see cref="RankForFilter"/>), computed over <paramref name="cells"/>
+        /// only, then the <paramref name="count"/> scored proteins with the highest standardised variance, as the Explorer
         /// takes them. Null when no protein could be scored on these cells (too few cells or proteins), so the caller
         /// keeps the ranking it had rather than an arbitrary selection.
         /// </summary>
@@ -109,8 +116,7 @@ namespace SCPBrowser.Services
                 if (inner.Count > 0)
                     matrix[protein] = inner;
             }
-            var results = new HighlyVariableProteinsService().FindHighlyVariableProteins(
-                matrix, nTopProteins: 2000, loessSpan: 0.3, minDetectionRate: 0.05, minAbsoluteDetections: 20);
+            var results = RankForFilter(matrix);
             if (!results.Any(h => h.IsScored))
                 return null;
             return results.Where(h => h.IsScored)
@@ -160,16 +166,8 @@ namespace SCPBrowser.Services
             if (proteinMatrix == null || proteinMatrix.Count == 0)
                 return new List<HvpResult>();
 
-            int nProteins = proteinMatrix.Count;
             ReportProgress(0);
 
-            // 1. Performance Warning
-            if (nProteins > 5000)
-            {
-
-            }
-
-            // 2. Robust Input Validation
             // Check ALL proteins for negative values (indicates log-transformed data)
             // Create a snapshot to avoid race condition with concurrent modifications
             var proteinMatrixSnapshot = proteinMatrix.ToList();
@@ -245,28 +243,9 @@ namespace SCPBrowser.Services
                 .ThenByDescending(r => r.VarianceStandardized)
                 .ToList();
 
-            int hvpCount = finalResults.Count(r => r.IsHighlyVariable);
-
             ReportProgress(100);
 
             return finalResults;
-        }
-
-        /// <summary>
-        /// Gets the list of highly variable protein IDs, sorted by rank (most variable first).
-        /// </summary>
-        /// <param name="results">Results from FindHighlyVariableProteins</param>
-        /// <returns>List of protein IDs marked as highly variable</returns>
-        public List<string> GetHighlyVariableProteinIds(List<HvpResult> results)
-        {
-            if (results == null)
-                return new List<string>();
-
-            return results
-                .Where(r => r.IsHighlyVariable)
-                .OrderBy(r => r.Rank)
-                .Select(r => r.ProteinId)
-                .ToList();
         }
 
         #endregion

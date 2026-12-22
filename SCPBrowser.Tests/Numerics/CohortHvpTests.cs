@@ -67,8 +67,7 @@ public class CohortHvpTests(ITestOutputHelper output)
     {
         var data = TwoPopulations();
         // As the filter pass ranks and the Explorer then takes the top of it.
-        var results = new HighlyVariableProteinsService().FindHighlyVariableProteins(
-            data.ProteinQuantMatrix, nTopProteins: 2000, loessSpan: 0.3, minDetectionRate: 0.05, minAbsoluteDetections: 20);
+        var results = HighlyVariableProteinsService.RankForFilter(data.ProteinQuantMatrix);
         var explorer = results.Where(h => h.IsScored).OrderByDescending(h => h.VarianceStandardized).Take(HvpCount)
             .Select(h => h.ProteinId).ToHashSet();
 

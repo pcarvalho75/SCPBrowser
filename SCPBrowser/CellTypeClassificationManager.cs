@@ -824,27 +824,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Predicts cell type for a single run
-        /// </summary>
-        public CellTypePredictionResult PredictCellTypeForRun(
-            ProteomicsData proteomicsData, 
-            string runName,
-            Dictionary<string, HashSet<string>> keyMarkers = null,
-            HashSet<string> excludedCellTypes = null,
-            Dictionary<string, double> priorWeights = null)
-        {
-            if (!IsLoaded || _classifier == null)
-                return new CellTypePredictionResult();
-
-            if (proteomicsData == null || string.IsNullOrEmpty(runName))
-                return new CellTypePredictionResult();
-
-            var proteinAbundances = ExtractProteinAbundances(proteomicsData, runName);
-
-            return _classifier.PredictCellType(proteinAbundances, keyMarkers, excludedCellTypes, priorWeights);
-        }
-
-        /// <summary>
         /// Generates a color map for all cell types in the database
         /// </summary>
         public Dictionary<string, System.Windows.Media.Color> GenerateCellTypeColorMap()

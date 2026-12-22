@@ -643,13 +643,16 @@ namespace SCPBrowser
         /// </summary>
         public int CalculationVersion { get; set; }
 
-        /// <summary>Which classifier produced this result ("Standard" / "Quantitative"). Gates method-specific display
-        /// so the redesign — which has no specificity/hypergeometric/coverage — never renders those as fake zeros.</summary>
+        /// <summary>Which classifier produced this result: the stored name of the method, or the marker panels' own. Gates
+        /// method-specific display, so a method without specificity, hypergeometric p and coverage never renders those as
+        /// fake zeros.</summary>
         public string ScorerMethod { get; set; } = "Standard";
 
         /// <summary>
-        /// Softmax probability of the top cell type (0–1). 
-        /// Higher values indicate stronger classification confidence.
+        /// How sure the call is; higher is surer. Standard and QScore: the probability of the top cell type among the
+        /// classes (0 to 1). Profile: the share of the reference's own cells of the class whose margin is smaller
+        /// (<see cref="MarginPercentile"/>), or the raw decision margin when the reference has no such scale. Marker
+        /// panels: the score of the winning panel (0 to 1).
         /// </summary>
         public double Confidence { get; set; }
 

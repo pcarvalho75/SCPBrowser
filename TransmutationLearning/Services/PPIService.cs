@@ -349,16 +349,6 @@ namespace TransmutationLearning.Services
             return Path.Combine(_dataDirectory, "9606.protein.aliases.v12.0.txt");
         }
 
-        /// <summary>
-        /// Check if STRING data files exist in the configured directory
-        /// </summary>
-        public bool DataFilesExist()
-        {
-            if (string.IsNullOrEmpty(_dataDirectory))
-                return false;
-            return File.Exists(GetPhysicalLinksPath()) && File.Exists(GetAliasesPath());
-        }
-
         #endregion
 
         #region Async Download and Load

@@ -27,11 +27,12 @@ public class BackgroundClassificationTests
             await manager.LoadDatabaseAsync(path);
 
             var all = manager.PredictCellTypesForAllRuns(data);
+            var classifier = ClassifierMethods.Create(method, manager.Database);
 
             Assert.Equal(data.RawFileNames, all.Keys);
             foreach (var run in data.RawFileNames)
             {
-                var one = manager.PredictCellTypeForRun(data, run);
+                var one = classifier.PredictCellType(CellTypeClassificationManager.ExtractProteinAbundances(data, run), null, null, null);
                 Assert.Equal(one.TopCellType, all[run].TopCellType);
                 Assert.Equal(one.Confidence, all[run].Confidence);
                 Assert.Equal(one.Scores.Keys, all[run].Scores.Keys);

@@ -104,7 +104,7 @@
                 <DataGridTextColumn x:Name="PeptidesColumn" Header="Peptides" Binding="{Binding PeptideCount, StringFormat=N0}" Width="80" IsReadOnly="True"/>
                 <DataGridTextColumn Header="TIC" Binding="{Binding TicValue, StringFormat=E2}" Width="100" IsReadOnly="True"/>
                 <DataGridTextColumn Header="Proteins" Binding="{Binding ProteinCount, StringFormat=N0}" Width="80" IsReadOnly="True"/>
-                <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" Width="90" IsReadOnly="True"/>
+                <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" SortMemberPath="ContaminantRatio" Width="90" IsReadOnly="True"/>
                 <DataGridTemplateColumn Header="Cell Type" Width="120" IsReadOnly="True" SortMemberPath="CellType">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
@@ -121,7 +121,7 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Classification Score" Binding="{Binding CompositeScore}" Width="70" IsReadOnly="True"/>
+                <DataGridTextColumn Header="Classification Score" Binding="{Binding CompositeScore}" SortMemberPath="Score" Width="70" IsReadOnly="True"/>
             </DataGrid.Columns>
         </DataGrid>
 

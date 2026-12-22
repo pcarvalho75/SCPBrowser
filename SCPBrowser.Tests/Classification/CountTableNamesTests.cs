@@ -1,0 +1,229 @@
+using Microsoft.Data.Sqlite;
+using SCPBrowser.Services;
+using SCPBrowser.Tests.Infrastructure;
+
+namespace SCPBrowser.Tests.Classification;
+
+/// <summary>
+/// The names of a count table and of its cell metadata must meet: a table that gives no usable profile is refused before
+/// the project's reference and labels are touched, a cell the table does not hold is left out of its type and reported,
+/// and a gene or a cell that is written more than once counts once, with its larger value.
+/// </summary>
+public sealed class CountTableNamesTests : IDisposable
+{
+    private const string Header = "CellID\tAge\tSex\tBatch\tCellType";
+    private readonly string _folder = TestData.NewScratchFolder("count-table-names");
+
+    public void Dispose()
+    {
+        SqlitePools.ReleaseFolder(_folder);
+        try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private string Write(string name, params string[] lines)
+    {
+        string path = Path.Combine(_folder, name);
+        File.WriteAllLines(path, lines);
+        return path;
+    }
+
+    /// <summary>Ten cells, cell-1 to cell-10, that all detect both genes.</summary>
+    private string Matrix() => Write("matrix.tsv",
+        "gene\t" + string.Join('\t', Enumerable.Range(1, 10).Select(i => $"cell-{i}")),
+        "VIM\t" + string.Join('\t', Enumerable.Repeat("3", 10)),
+        "ACTB\t" + string.Join('\t', Enumerable.Range(1, 10)));
+
+    /// <summary>The ten cells, the first five of type T and the others of type B, named by <paramref name="name"/>.</summary>
+    private string Metadata(Func<int, string> name, string header = Header) => Write("metadata.tsv",
+        [header, .. Enumerable.Range(1, 10).Select(i => $"{name(i)}\tNA\tNA\tb1\t{(i <= 5 ? "T" : "B")}")]);
+
+    private static Task<ParsedTranscriptomicData> ParseAsync(string matrix, string metadata) =>
+        new TranscriptomicTsvParser().ParseTranscriptomicDataAsync(matrix, metadata);
+
+    private static long Count(string path, string table)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT COUNT(*) FROM {table}";
+        return (long)command.ExecuteScalar()!;
+    }
+
+    /// <summary>A project with a reference of types A and B and one stored label.</summary>
+    private static async Task<string> LabelledProjectAsync()
+    {
+        string path = await TestProjects.CreateWithReferenceAsync(TestProjects.Reference([TestProjects.Gene(0), TestProjects.Gene(1)]));
+        await TestProjects.AddRunsAsync(path, ["run0"], "Profile");
+        await new CellTypeClassificationService(path).SaveCellTypeClassificationsAsync(
+            new() { ["run0"] = new() { TopCellType = "A", Confidence = 0.8, ScorerMethod = "Profile" } }, "Profile");
+        SqlitePools.Release(path);
+        return path;
+    }
+
+    private static (long Profiles, long Types, long Labels) Stored(string path) =>
+        (Count(path, "cell_type_profiles"), Count(path, "cell_type_metadata"), Count(path, "raw_file_cell_type_classifications"));
+
+    [Fact]
+    public async Task WhenNoNameMatchesNothingIsClearedAndBothSpellingsAreShown()
+    {
+        string project = await LabelledProjectAsync();
+        var before = Stored(project);
+
+        var refused = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            TranscriptomicConverterUtility.ConvertTsvToSqliteAsync(Matrix(), Metadata(i => $"cell.{i}"), project));
+        SqlitePools.Release(project);
+
+        Assert.Equal(before, Stored(project));
+        Assert.True(before is { Profiles: > 0, Types: 2, Labels: 1 });
+        Assert.Contains("None of the 10 cells", refused.Message);
+        Assert.Contains("'cell.1', 'cell.2', 'cell.3'", refused.Message);
+        Assert.Contains("'cell-1', 'cell-2', 'cell-3'", refused.Message);
+        Assert.Contains("unchanged", refused.Message);
+    }
+
+    /// <summary>The write itself refuses types that hold no gene, whatever route they come from.</summary>
+    [Fact]
+    public async Task TypesWithoutAGeneAreRefusedByTheWriteBeforeAnythingIsCleared()
+    {
+        string project = await LabelledProjectAsync();
+        var before = Stored(project);
+        var empty = new ParsedTranscriptomicData
+        {
+            CellTypeProfiles = [new() { CellType = "T", CellCount = 5 }],
+            CellTypeMetadata = [new() { CellType = "T", CellCount = 5 }],
+        };
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => new ReferenceDataService().WriteTranscriptomicDataAsync(project, empty));
+        SqlitePools.Release(project);
+
+        Assert.Equal(before, Stored(project));
+    }
+
+    [Fact]
+    public async Task ACellTheTableDoesNotHoldIsLeftOutOfItsTypeAndReported()
+    {
+        // Every second name differs: cell.2, cell.4, cell.6, cell.8, cell.10.
+        var parsed = await ParseAsync(Matrix(), Metadata(i => i % 2 == 0 ? $"cell.{i}" : $"cell-{i}"));
+
+        var t = parsed.CellTypeProfiles.Single(p => p.CellType == "T");
+        var b = parsed.CellTypeProfiles.Single(p => p.CellType == "B");
+        Assert.Equal((3, 2), (t.CellCount, b.CellCount));
+        Assert.Equal(1.0, t.PercentExpressing["VIM"]);   // 3 of 5 before
+        Assert.Equal(1.0, b.PercentExpressing["VIM"]);   // 2 of 5 before
+        Assert.Equal([3, 2], parsed.CellTypeMetadata.Select(m => m.CellCount));
+        string note = Assert.Single(parsed.Notes);
+        Assert.Contains("5 of the 10 cells", note);
+        Assert.Contains("'cell.2', 'cell.4', 'cell.6' and 2 more", note);
+    }
+
+    [Fact]
+    public async Task ATypeWithNoCellInTheTableIsLeftOutAndNamed()
+    {
+        var parsed = await ParseAsync(Matrix(), Metadata(i => i > 5 ? $"other{i}" : $"cell-{i}"));
+
+        Assert.Equal(["T"], parsed.CellTypeProfiles.Select(p => p.CellType));
+        Assert.Equal(["T"], parsed.CellTypeMetadata.Select(m => m.CellType));
+        Assert.Contains(parsed.Notes, n => n.Contains("1 cell type has no value") && n.Contains("'B'"));
+    }
+
+    [Theory]
+    [InlineData("cell_id\tage\tsex\tbatch\tcell_type")]
+    [InlineData("\"CellID\"\t\"Age\"\t\"Sex\"\t\"Batch\"\t\"CellType\"")]
+    [InlineData("barcode\tage\tsex\tbatch\tcluster")]
+    public async Task TheHeaderIsNoCellWhateverItsNames(string header)
+    {
+        var parsed = await ParseAsync(Matrix(), Metadata(i => $"cell-{i}", header));
+
+        Assert.Equal(["T", "B"], parsed.CellTypeProfiles.Select(p => p.CellType));
+        Assert.Equal(10, parsed.Metadata.Count);
+        Assert.Empty(parsed.Notes);
+    }
+
+    [Fact]
+    public async Task AMetadataFileWithoutAHeaderKeepsItsFirstCell()
+    {
+        string metadata = Write("noheader.tsv", "cell-1\tNA\tNA\tb1\tOnly", "cell-2\tNA\tNA\tb1\tT");
+
+        var parsed = await ParseAsync(Matrix(), metadata);
+
+        Assert.Equal(["Only", "T"], parsed.CellTypeProfiles.Select(p => p.CellType));
+    }
+
+    [Fact]
+    public async Task ShortRowsAreCountedAndAFileOfThemIsRefusedWithTheColumnsItNeeds()
+    {
+        string some = Write("some.tsv", Header, "cell-1\tNA\tNA\tb1\tT", "cell-2\tT", "", "cell-3\tT");
+        string all = Write("all.tsv", "CellID\tCellType", "cell-1\tT", "cell-2\tB");
+
+        var parsed = await ParseAsync(Matrix(), some);
+        var refused = await Assert.ThrowsAsync<InvalidDataException>(() => ParseAsync(Matrix(), all));
+
+        Assert.Equal(1, parsed.CellTypeProfiles.Single().CellCount);
+        Assert.Contains("2 rows", Assert.Single(parsed.Notes));
+        Assert.Contains("row 3, 5", parsed.Notes[0]);
+        Assert.Contains(TranscriptomicTsvParser.MetadataColumns, refused.Message);
+    }
+
+    [Theory]
+    [InlineData("VIM", "VIM")]
+    [InlineData("Vim", "VIM")]
+    public async Task AGeneWithTwoRowsCountsOncePerCellWithItsLargerValue(string first, string second)
+    {
+        string matrix = Write("repeats.tsv",
+            "gene\tcell-1\tcell-2\tcell-3\tcell-4",
+            $"{first}\t2\t0\t9\t0",
+            "ACTB\t1\t1\t1\t1",
+            $"{second}\t5\t4\t1\t0");
+        string metadata = Write("four.tsv", [Header, .. Enumerable.Range(1, 4).Select(i => $"cell-{i}\tNA\tNA\tb1\tT")]);
+
+        var parsed = await ParseAsync(matrix, metadata);
+
+        var profile = parsed.CellTypeProfiles.Single();
+        Assert.Equal([first, "ACTB"], profile.MedianExpression.Keys);
+        Assert.Equal(0.75, profile.PercentExpressing["VIM"]);      // 5 values over 4 cells, 1.25, before
+        Assert.Equal(5.0, profile.MedianExpression["VIM"]);        // of 5, 4 and 9
+        Assert.Equal(6.0, profile.MeanExpression["VIM"]);
+        Assert.Contains($"1 gene has more than one row", Assert.Single(parsed.Notes));
+        Assert.Contains($"'{first}'", parsed.Notes[0]);
+    }
+
+    /// <summary>A table saved with decimal commas holds no number: the refusal says so, with the first values.</summary>
+    [Fact]
+    public async Task ATableWithoutAReadableValueIsRefusedWithTheValuesItCouldNotRead()
+    {
+        string matrix = Write("commas.tsv", "gene	cell-1	cell-2", "VIM	2,5	3,1");
+        string metadata = Write("two.tsv", Header, "cell-1	NA	NA	b1	T", "cell-2	NA	NA	b1	T");
+
+        var refused = await Assert.ThrowsAsync<InvalidDataException>(() => ParseAsync(matrix, metadata));
+
+        Assert.Contains("no value above zero", refused.Message);
+        Assert.Contains("2 values", refused.Message);
+        Assert.Contains("'2,5'", refused.Message);
+    }
+
+    [Fact]
+    public async Task AFirstCellMissingFromTheMatrixIsNotMistakenForAHeader()
+    {
+        string metadata = Write("missingfirst.tsv", new[] { Header, "missing-cell\tNA\tNA\tb1\tOnlyMissing" }
+            .Concat(Enumerable.Range(1, 10).Select(i => "cell-" + i + "\tNA\tNA\tb1\t" + (i <= 5 ? "T" : "B"))).ToArray());
+
+        var parsed = await ParseAsync(Matrix(), metadata);
+
+        Assert.Equal(11, parsed.Metadata.Count);
+        Assert.Equal(["T", "B"], parsed.CellTypeMetadata.Select(m => m.CellType));
+        Assert.Contains(parsed.Notes, note => note.Contains("1 of the 11 cells") && note.Contains("missing-cell"));
+    }
+
+    [Fact]
+    public async Task ACellNameOverTwoColumnsCountsOnce()
+    {
+        string matrix = Write("columns.tsv", "gene\tcell-1\tcell-1\tcell-2", "VIM\t2\t8\t3");
+        string metadata = Write("two.tsv", Header, "cell-1\tNA\tNA\tb1\tT", "cell-2\tNA\tNA\tb1\tT");
+
+        var parsed = await ParseAsync(matrix, metadata);
+
+        Assert.Equal(1.0, parsed.CellTypeProfiles.Single().PercentExpressing["VIM"]);
+        Assert.Equal(5.5, parsed.CellTypeProfiles.Single().MedianExpression["VIM"]);
+        Assert.Contains("1 cell name heads more than one column", Assert.Single(parsed.Notes));
+    }
+}

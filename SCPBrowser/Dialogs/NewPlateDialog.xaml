@@ -7,7 +7,7 @@
         WindowStartupLocation="CenterOwner"
         ResizeMode="CanResize"
         MinHeight="400"
-        MinWidth="450"
+        MinWidth="480"
         Background="#f8fafc">
 
     <Window.Resources>
@@ -104,7 +104,8 @@
                                FontSize="20" 
                                FontWeight="Bold"
                                Foreground="#0f172a"/>
-                    <TextBlock Text="Define plate metadata — optionally import a cellenONE isolation run"
+                    <TextBlock Text="Describe the plate. A cellenONE isolation run can be attached to it."
+                               TextWrapping="Wrap"
                                FontSize="12"
                                Foreground="#64748b"
                                Margin="0,5,0,0"/>
@@ -225,29 +226,45 @@
                 BorderThickness="0,1,0,0"
                 Padding="30,15">
             <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
+                <!-- The run attached, on a line of its own: beside the buttons there is no room for a folder name -->
+                <TextBlock x:Name="CellenOneStatusText"
+                           Grid.ColumnSpan="2"
+                           Margin="0,0,0,8"
+                           FontSize="11"
+                           Foreground="#059669"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <Trigger Property="Text" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
                 <!-- Optional cellenONE attach (left) -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="📷 Import cellenONE data..."
-                            x:Name="ImportCellenOneButton"
-                            Click="ImportCellenOne_Click"
-                            Style="{StaticResource SecondaryButton}"
-                            ToolTip="Pick a cellenONE isolation .Run folder to attach its cells/images and auto-fill metadata"/>
-                    <TextBlock x:Name="CellenOneStatusText"
-                               VerticalAlignment="Center"
-                               Margin="12,0,0,0"
-                               FontSize="11"
-                               Foreground="#059669"
-                               TextTrimming="CharacterEllipsis"
-                               MaxWidth="170"/>
-                </StackPanel>
+                <Button Grid.Row="1" Grid.Column="0"
+                        Content="📷 Import cellenONE data..."
+                        x:Name="ImportCellenOneButton"
+                        HorizontalAlignment="Left"
+                        Click="ImportCellenOne_Click"
+                        Style="{StaticResource SecondaryButton}"
+                        ToolTip="Pick a cellenONE isolation .Run folder to attach its cells/images and auto-fill metadata"/>
 
                 <!-- Confirm / cancel (right) -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Content="Create Plate"
                             x:Name="CreateButton"
                             Click="Create_Click"

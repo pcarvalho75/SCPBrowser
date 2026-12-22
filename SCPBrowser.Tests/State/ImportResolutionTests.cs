@@ -115,7 +115,7 @@ public sealed class ImportResolutionTests : IDisposable
                 var imports = new ParquetDataService(project);
                 var importId = await imports.GetMostRecentImportIdAsync();
                 Assert.NotNull(importId);
-                await imports.DeleteParquetImportByIdAsync(importId.Value);
+                await imports.DeleteImportAsync(importId.Value);
                 await Call(window, "RefreshAfterImportAsync");
                 noteAfterRemovingRecord = PartialNote(window);
             }

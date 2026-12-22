@@ -67,15 +67,19 @@ public sealed class ProjectImportsTests : IDisposable
         var (diann, diannData) = await ProjectAsync("diann", await DiannReportAsync(), SearchEngines.DiaNn, ["Cell_01", "Cell_02"]);
 
         Assert.Equal(["cells.orn: Orion 1.0.0.7, 3 runs, q 1%, 1 ID added by Parallax (included)"],
-            await new ParquetDataService(orion).DescribeImportsAsync(orionData));
+            await LinesAsync(orion, orionData));
         Assert.Equal(["cells.orn: Orion 1.0.0.7, 3 runs, q 1%, 1 ID added by Parallax (excluded)"],
-            await new ParquetDataService(excluded).DescribeImportsAsync(excludedData));
-        Assert.Equal(["twin.orn: Orion 1.0.0.7, 3 runs, q 1%"], await new ParquetDataService(plain).DescribeImportsAsync(plainData));
-        Assert.Equal(["report.parquet: DIA-NN, 2 runs"], await new ParquetDataService(diann).DescribeImportsAsync(diannData));
+            await LinesAsync(excluded, excludedData));
+        Assert.Equal(["twin.orn: Orion 1.0.0.7, 3 runs, q 1%"], await LinesAsync(plain, plainData));
+        Assert.Equal(["report.parquet: DIA-NN, 2 runs"], await LinesAsync(diann, diannData));
         // Without the loaded data the Parallax count is not known and not claimed.
-        Assert.Equal(["cells.orn: Orion 1.0.0.7, 3 runs, q 1%"], await new ParquetDataService(orion).DescribeImportsAsync(null));
+        Assert.Equal(["cells.orn: Orion 1.0.0.7, 3 runs, q 1%"], await LinesAsync(orion, null));
         SqlitePools.Release(orion, excluded, plain, diann);
     }
+
+    /// <summary>The lines that describe the project's imports.</summary>
+    private static async Task<string[]> LinesAsync(string project, ProteomicsData? loaded) =>
+        (await new ParquetDataService(project).DescribeImportsAsync(loaded)).Select(import => import.Text).ToArray();
 
     /// <summary>The Plate Data summary of <paramref name="project"/>, its imports' line and a picture of it.</summary>
     private static async Task<(string Imports, bool Shown, string Picture)> PlateDataAsync(string project, ProteomicsData? loaded, string picture)
@@ -84,9 +88,10 @@ public sealed class ProjectImportsTests : IDisposable
         {
             var browser = new PlateBrowserControl { LoadedDataSource = () => loaded };
             await browser.LoadDataAsync(project);
-            var imports = (TextBlock)browser.FindName("ImportsText");
+            var imports = ((ItemsControl)browser.FindName("ImportsList")).Items.Cast<PlateBrowserControl.ImportItem>();
             string path = await Renders.SaveAsync(browser, picture, 900, 600);
-            return (imports.Text, imports.Visibility == Visibility.Visible, path);
+            return (string.Join(Environment.NewLine, imports.Select(import => import.Text)),
+                ((ScrollViewer)browser.FindName("ImportsArea")).Visibility == Visibility.Visible, path);
         });
         SqlitePools.Release(project);
         return seen;
@@ -179,7 +184,7 @@ public sealed class ProjectImportsTests : IDisposable
         {
             "one.orn: Orion 1.0.0.7, 1 run, q 1%, protein q 0.01, at least 1 fragment",
             "off.orn: Orion 1.0.0.7, 1 run, q 1%",
-        }, await service.DescribeImportsAsync(null));
+        }, await LinesAsync(project, null));
         SqlitePools.Release(project);
     }
 
@@ -202,7 +207,7 @@ public sealed class ProjectImportsTests : IDisposable
 
         Assert.Equal(
             ["future.orn: Orion 1.0.0.7, 1 run, q 1%"],
-            await service.DescribeImportsAsync(null));
+            await LinesAsync(project, null));
         SqlitePools.Release(project);
     }
 

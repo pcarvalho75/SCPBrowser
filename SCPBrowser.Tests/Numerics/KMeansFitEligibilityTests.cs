@@ -96,6 +96,11 @@ public class KMeansFitEligibilityTests
         Assert.Equal(12, clusters.Count);
         Assert.All(clusters, id => Assert.Equal(-1, id));
         Assert.Equal(KMeansDisplayedAxes.NoEligibleRuns, status);
+
+        // Drawn again, it still says why.
+        Sta.Run(() => control.UpdateChart(data, clearSelections: false));
+        await Sta.RunAsync(() => control.WhenChartIdleAsync());
+        Assert.Equal(KMeansDisplayedAxes.NoEligibleRuns, Sta.Run(() => ((TextBlock)control.FindName("KMeansStatusLabel")).Text));
     }
 
     private static async Task<PeptideTicControl> ExplorerInKMeansAsync(

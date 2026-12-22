@@ -56,9 +56,9 @@
             <TextBlock Text="px" VerticalAlignment="Center" Margin="4,0,0,0" Foreground="#94a3b8"/>
             <Button x:Name="SaveBoundsButton" Content="Save zones" Margin="10,0,0,0" Padding="10,2" Click="SaveBounds_Click"
                     ToolTip="Save these boundaries to the database for this run (initially parsed from the logfile)"/>
-            <CheckBox x:Name="WithinBoundsCheck" Content="Only cells within bounds" VerticalAlignment="Center" Margin="18,0,0,0"
+            <CheckBox x:Name="WithinBoundsCheck" Content="Only cells up to the farther line" VerticalAlignment="Center" Margin="18,0,0,0"
                       Foreground="#334155" Checked="ZoneFilter_Changed" Unchecked="ZoneFilter_Changed"
-                      ToolTip="Filter the grid to cells whose detected X position lies between the sedimentation and ejection boundaries"/>
+                      ToolTip="Show only cells detected at or before the farther of the two zone lines (the one farther to the right in the image).&#x0a;Cells detected before the nearer line are kept, as real cells sit there too, and so are cells whose position is not known.&#x0a;A run with one line is cut at that line, a run without lines not at all."/>
         </DockPanel>
         <!-- What the run holds and what the last action did or could not do: on a line of its own, so no width hides it. -->
         <TextBlock x:Name="InfoText" Margin="0,0,0,6" Foreground="#64748b" TextWrapping="Wrap"/>

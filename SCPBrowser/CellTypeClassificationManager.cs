@@ -378,8 +378,9 @@ namespace SCPBrowser
                 var served = stored.Where(kv => requestedRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
                 if (storedOnly && (served.Count == 0 || !HoldsReferenceOf(projectDatabasePath)))
                     return served;
-                // Without any of the old runs loaded we cannot confirm these calls belong beside a new pass.
-                if (served.Count == 0 && stored.Count > 0)
+                // Outside a bounded import, without any of the old runs loaded we cannot confirm these calls belong
+                // beside a new pass. An import classifies only its own runs and leaves every earlier call stored.
+                if (appendRuns == null && served.Count == 0 && stored.Count > 0)
                     return served;
                 if (served.Count > 0)
                 {

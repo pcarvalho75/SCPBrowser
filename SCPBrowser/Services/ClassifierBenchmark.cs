@@ -170,7 +170,6 @@ namespace SCPBrowser.Services
             LearningCurveSizes = new List<int>(),
             RunSubsetStability = false,
             UseQuantitativeScorer = scorer == Scorer.QScore,
-            CalibrateQuantWeights = false,
             Candidate = scorer switch
             {
                 Scorer.PerProteinLog => CandidateScorer.PerProteinLog,

@@ -115,7 +115,7 @@ namespace SCPBrowser
             var chosen = _conditions.Where(c => c.IsIncluded).Select(c => c.Name).ToList();
             if (chosen.Count < 2)
             {
-                MessageBox.Show("Select at least two conditions — a classifier needs something to discriminate between.",
+                MessageBox.Show("Select at least two conditions: a classifier needs something to discriminate between.",
                     "Evaluate Classifier", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -154,6 +154,7 @@ namespace SCPBrowser
                 RunSubsetStability = StabilityCheck.IsChecked == true,
                 UseQuantitativeScorer = SelectedScorer == ClassifierMethods.QScore,
                 UseProfileMethod = SelectedScorer == ClassifierMethods.Profile,
+                AlsoWithLearnedWeights = SelectedScorer == ClassifierMethods.QScore,
                 RunPlates = _runPlates,
                 // Learning-curve sizes must stay below the smallest class or it has no test cells left.
                 LearningCurveSizes = new List<int> { 2, 3, 5, 10 }.Where(k => k < smallest).ToList()
@@ -184,9 +185,7 @@ namespace SCPBrowser
                     {
                         sb.AppendLine();
                         sb.AppendLine("──────── PER-CHANNEL CONTRIBUTION ────────");
-                        sb.AppendLine("How much does each scoring metric actually contribute? A channel whose softmax is");
-                        sb.AppendLine("uniform adds a constant to every class: it cannot discriminate, yet still takes a");
-                        sb.AppendLine("full share of the composite.");
+                        sb.AppendLine("How much does each scoring metric actually contribute?");
                         sb.AppendLine();
                         sb.Append(ClassifierEvaluationService.AnalyzeChannels(rep));
                         sb.AppendLine();
@@ -231,7 +230,7 @@ namespace SCPBrowser
                 string html = EvaluationReportBuilder.Build(_report, _datasetName, ProjectSearchEngines);
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
-                // Sibling plain-text numbers report — the full numeric summary + channel diagnostics, for the record.
+                // Sibling plain-text numbers report: the full numeric summary + channel diagnostics, for the record.
                 var numbers = new StringBuilder();
                 numbers.AppendLine(ClassifierEvaluationService.FormatSummary(_report));
                 numbers.AppendLine();

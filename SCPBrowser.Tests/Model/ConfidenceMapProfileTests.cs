@@ -1,4 +1,5 @@
 using SCPBrowser.Services;
+using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Model;
 
@@ -83,4 +84,50 @@ public class ConfidenceMapProfileTests
         Assert.Equal(1.0, result.MarginHigh);
         Assert.Contains("25%", ConfidenceMapBuilder.BuildHtml(result, "test"));
     }
+
+    /// <summary>A held-out pass that fails leaves the figure standing, with the reason and without a word about ticks.</summary>
+    [Fact]
+    public void AFailedHeldOutPassGivesItsReason()
+    {
+        var result = ConfidenceMapBuilder.Compute(Data(), "Quantitative");
+        foreach (var row in result.Rows) row.HeldOutEvaluated = false;
+        result.HeldOutError = "Need at least two cell-type profiles.";
+
+        string svg = ConfidenceMapBuilder.HeatmapStandaloneSvg(result);
+        foreach (string text in new[] { ConfidenceMapBuilder.BuildHtml(result), Texts(svg) })
+        {
+            Assert.Contains("Held-out validation could not be computed for this dataset", text);
+            Assert.Contains("The reason given: Need at least two cell-type profiles.", text);
+        }
+        Assert.DoesNotContain("Red ticks", svg);
+        Assert.DoesNotContain("misclassified", svg);
+    }
+
+    /// <summary>The vector file leaves the page behind, so its title and caption must lie inside the picture.</summary>
+    [Theory]
+    [InlineData("Profile")]
+    [InlineData("Quantitative")]
+    [InlineData("Standard")]
+    public void EveryLineOfTheVectorFileFitsItsWidth(string method)
+    {
+        string svg = ConfidenceMapBuilder.HeatmapStandaloneSvg(ConfidenceMapBuilder.Compute(Data(), method));
+        var root = System.Xml.Linq.XDocument.Parse(svg).Root!;
+        double width = double.Parse(root.Attribute("width")!.Value), height = double.Parse(root.Attribute("height")!.Value);
+        var own = root.Elements().Where(e => e.Name.LocalName == "text").ToList();   // the title, caption and legend
+        Assert.Contains("NOT held-out accuracy", string.Join(" ", own.Select(e => e.Value)));
+        foreach (string font in new[] { "Segoe UI", "Arial" })
+            foreach (var line in own)
+            {
+                double size = double.Parse(line.Attribute("font-size")!.Value);
+                var weight = line.Attribute("font-weight")!.Value == "700" ? System.Windows.FontWeights.Bold : System.Windows.FontWeights.Normal;
+                double drawn = Sta.Run(() => new System.Windows.Media.FormattedText(line.Value, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Windows.FlowDirection.LeftToRight, new System.Windows.Media.Typeface(new System.Windows.Media.FontFamily(font),
+                    System.Windows.FontStyles.Normal, weight, System.Windows.FontStretches.Normal), size, System.Windows.Media.Brushes.Black, 1.0).Width);
+                Assert.InRange(double.Parse(line.Attribute("x")!.Value) + drawn, 0, width);
+                Assert.InRange(double.Parse(line.Attribute("y")!.Value), 1, height - 2);
+            }
+    }
+
+    /// <summary>The words of an SVG, its lines joined.</summary>
+    private static string Texts(string svg) => string.Join(" ", System.Xml.Linq.XDocument.Parse(svg).Descendants().Where(e => e.Name.LocalName == "text").Select(e => e.Value));
 }

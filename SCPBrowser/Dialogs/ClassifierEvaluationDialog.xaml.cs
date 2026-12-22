@@ -18,7 +18,7 @@ namespace SCPBrowser
     /// Two invariants this dialog must never break:
     ///  - It PERSISTS NOTHING. The normal reference-build path calls WriteTranscriptomicDataAsync(clearExistingData:true),
     ///    which wipes the project's reference, and stored classifications are global (not import-scoped). Every fold
-    ///    here builds its reference purely in memory; results escape only through the CSV the user exports.
+    ///    here builds its reference purely in memory; results leave only through the report and the CSV the user exports.
     ///  - It does not touch the scoring engine, so the number it reports is the method the app actually ships.
     /// </summary>
     public partial class ClassifierEvaluationDialog : Window
@@ -42,6 +42,11 @@ namespace SCPBrowser
         private readonly string _datasetName;
         private readonly ObservableCollection<ConditionItem> _conditions = new();
         private ClassifierEvaluationService.Report _report;
+        // Whether _report's run compared the scoring channels; the exported numbers hold what the results box showed.
+        private bool _reportHasChannels;
+        // The benchmark running now, and whether the window has been closed: closing ends the run.
+        private System.Threading.CancellationTokenSource _running;
+        private bool _closed;
         private Dictionary<string, string> _runPlates;
 
         /// <summary>The search engines of the project (Orion or DIA-NN, with versions), for the report's subtitle and the CSV's suggested name.</summary>
@@ -159,6 +164,8 @@ namespace SCPBrowser
                 LearningCurveSizes = new List<int> { 2, 3, 5, 10 }.Where(k => k < smallest).ToList()
             };
 
+            using var running = new System.Threading.CancellationTokenSource();
+            _running = running;
             RunButton.IsEnabled = false;
             SaveCsvButton.IsEnabled = false;
             SaveReportButton.IsEnabled = false;
@@ -170,14 +177,14 @@ namespace SCPBrowser
             Overlay.SetProgress("Preparing cross-validation…");
             Overlay.Show();
 
-            var progress = new Progress<string>(msg => { StatusText.Text = msg; Overlay.SetProgress(msg); });
+            var progress = new Progress<string>(msg => { if (!_closed) { StatusText.Text = msg; Overlay.SetProgress(msg); } });
             try
             {
                 // The Profile method has one channel: there is no contribution to compare.
                 bool wantChannels = ChannelCheck.IsChecked == true && SelectedScorer != ClassifierMethods.Profile;
                 var (report, text) = await System.Threading.Tasks.Task.Run(() =>
                 {
-                    var rep = ClassifierEvaluationService.Run(_data, options, progress);
+                    var rep = ClassifierEvaluationService.Run(_data, options, progress, running.Token);
                     var sb = new StringBuilder();
                     sb.Append(ClassifierEvaluationService.FormatSummary(rep));
                     if (wantChannels)
@@ -194,12 +201,19 @@ namespace SCPBrowser
                     }
                     return (rep, sb.ToString());
                 });
+                if (_closed)
+                    return;
 
                 _report = report;
+                _reportHasChannels = wantChannels;
                 ResultsBox.Text = text;
                 SaveCsvButton.IsEnabled = _report?.PerCell?.Count > 0;
                 SaveReportButton.IsEnabled = _report?.PerCell?.Count > 0;
                 StatusText.Text = "Done.";
+            }
+            catch (OperationCanceledException) when (_closed)
+            {
+                // Ended by the window's close: there is nobody to tell.
             }
             catch (Exception ex)
             {
@@ -208,10 +222,27 @@ namespace SCPBrowser
             }
             finally
             {
+                _running = null;
+                if (!_closed)   // the close has already done this, and the wait cursor may be another window's by now
+                {
+                    Overlay.Hide();
+                    RunButton.IsEnabled = true;
+                    Mouse.OverrideCursor = null;
+                }
+            }
+        }
+
+        /// <summary>Closing ends a running benchmark, and takes down its wait screen and the program's wait cursor at once.</summary>
+        protected override void OnClosed(EventArgs e)
+        {
+            _closed = true;
+            if (_running != null)
+            {
+                _running.Cancel();
                 Overlay.Hide();
-                RunButton.IsEnabled = true;
                 Mouse.OverrideCursor = null;
             }
+            base.OnClosed(e);
         }
 
         /// <summary>Writes a self-contained HTML report (inline SVG figures) and opens it in the default browser.</summary>
@@ -231,13 +262,16 @@ namespace SCPBrowser
                 string html = EvaluationReportBuilder.Build(_report, _datasetName, ProjectSearchEngines);
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
-                // Sibling plain-text numbers report — the full numeric summary + channel diagnostics, for the record.
+                // Sibling plain-text numbers report: what the results box showed (the channels only when they were compared).
                 var numbers = new StringBuilder();
                 numbers.AppendLine(ClassifierEvaluationService.FormatSummary(_report));
-                numbers.AppendLine();
-                numbers.AppendLine(ClassifierEvaluationService.AnalyzeChannels(_report));
-                numbers.AppendLine();
-                numbers.AppendLine(ClassifierEvaluationService.AnalyzeChannelCombinations(_report));
+                if (_reportHasChannels)
+                {
+                    numbers.AppendLine();
+                    numbers.AppendLine(ClassifierEvaluationService.AnalyzeChannels(_report));
+                    numbers.AppendLine();
+                    numbers.AppendLine(ClassifierEvaluationService.AnalyzeChannelCombinations(_report));
+                }
                 string txtPath = System.IO.Path.ChangeExtension(dlg.FileName, ".txt");
                 System.IO.File.WriteAllText(txtPath, numbers.ToString(), System.Text.Encoding.UTF8);
 

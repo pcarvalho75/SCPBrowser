@@ -98,6 +98,9 @@ namespace SCPBrowser
         // Runs left out of the analyses by hand (greyed in Explorer, excluded from PCA/UMAP, kept in the selection so
         // the Selected Points grid can tick them back)
         public HashSet<string>? ExcludedByHandRuns { get; set; }
+
+        /// <summary>The reason the project holds for each of those runs (empty or missing: by hand, before reasons were recorded).</summary>
+        public IReadOnlyDictionary<string, string>? ExclusionReasons { get; set; }
     }
 
     public class PlotSelectionChangedEventArgs : EventArgs
@@ -488,7 +491,7 @@ namespace SCPBrowser
             if (point == null) return;
             Color? moduleColor = ModuleColor(point);
 
-            if (isSelected && _currentOptions?.ExcludedByHandRuns?.Contains(point.RunName) != true)
+            if (!IsGrey(point, isSelected))
             {
                 point.FillColor = moduleColor ?? point.BaseColor;
                 point.StrokeColor = PointLayer.Outline;
@@ -505,6 +508,10 @@ namespace SCPBrowser
             _pointLayer.InvalidateVisual();
             SyncHighlightRing(point);
         }
+
+        /// <summary>Whether a point is drawn grey, and so follows Hide Grey Dots: not selected, or excluded by hand.</summary>
+        private bool IsGrey(DataPoint point, bool isSelected) =>
+            !isSelected || _currentOptions?.ExcludedByHandRuns?.Contains(point.RunName) == true;
 
         public void ApplyModuleScores(IReadOnlyList<ModuleScore>? scores)
         {
@@ -623,7 +630,7 @@ namespace SCPBrowser
             _hideUnselected = hide;
             foreach (var point in _dataPoints)
             {
-                if (point != null && !point.IsSelected)
+                if (point != null && IsGrey(point, point.IsSelected))
                     point.IsHidden = hide;
             }
             _pointLayer.InvalidateVisual();
@@ -1015,7 +1022,7 @@ namespace SCPBrowser
             var selectedPoints = new List<DataPoint>();
             // The lasso is kept as the run names it selected, so it means the same cells in every view.
             bool hasPolygonSelection = _lassoRunNames != null;
-            double cutoffPercent = (_currentOptions?.ContaminantRatioCutoff ?? 1.0) * 100;
+            double cutoff = _currentOptions?.ContaminantRatioCutoff ?? 1.0;
 
             foreach (var point in _dataPoints)
             {
@@ -1029,13 +1036,15 @@ namespace SCPBrowser
                 if (isContaminantExcluded)
                 {
                     point.ExclusionReasons |= ExclusionReason.ContaminantRatio;
-                    details.Add($"Contaminant ratio {point.ContaminantRatio * 100:F1}% > {cutoffPercent:F0}% cutoff");
+                    details.Add(ContaminantExclusionText(point.ContaminantRatio, cutoff));
                 }
                 bool isExcludedByHand = _currentOptions?.ExcludedByHandRuns?.Contains(point.RunName) == true;
                 if (isExcludedByHand)
                 {
                     point.ExclusionReasons |= ExclusionReason.ExcludedByHand;
-                    details.Add("Excluded by hand");
+                    string reason = _currentOptions.ExclusionReasons?.GetValueOrDefault(point.RunName);
+                    details.Add(string.IsNullOrWhiteSpace(reason) || reason == DataFilterService.ExcludedByHandReason
+                        ? "Excluded by hand" : "Excluded: " + reason);
                 }
 
                 // Lasso check
@@ -1099,6 +1108,22 @@ namespace SCPBrowser
 
             // Use centralized gate so events are suppressed during UpdatePlot
             RaiseSelectionChanged(selectedPoints);
+        }
+
+        /// <summary>
+        /// Why a run over the contaminant cutoff is left out: the cutoff as it is set, and the ratio with as many decimals
+        /// (one at least) as keep it above the cutoff it exceeds.
+        /// </summary>
+        private static string ContaminantExclusionText(double ratio, double cutoff)
+        {
+            decimal over = Percent(ratio), limit = Percent(cutoff);
+            int decimals = 1;
+            while (decimals < 8 && (Math.Round(limit, decimals) != limit || Math.Round(over, decimals) <= limit))
+                decimals++;
+            return $"Contaminant ratio {over.ToString("F" + decimals)}% > {limit:0.########}% cutoff";
+
+            // Eight decimals: past the last one a stored ratio means anything in, before the noise of a double.
+            static decimal Percent(double share) => Math.Round((decimal)(double.IsFinite(share) ? Math.Clamp(share, 0, 1000) : 0) * 100, 8);
         }
 
         public void ClearSelection()
@@ -1185,7 +1210,7 @@ namespace SCPBrowser
             double canvasWidth = PlotCanvas.ActualWidth;
             double canvasHeight = PlotCanvas.ActualHeight;
 
-            if (canvasWidth < 100 || canvasHeight < 100)
+            if (canvasWidth <= 100 || canvasHeight < 100) // the axes' margins alone take 100 pixels of width
             {
                 // Not laid out yet (the Explorer tab has not been shown): nothing is drawn, so nothing that works on
                 // the drawn points (k-means, the counts read from them) has run either. See RedrawAfterResize.
@@ -1233,23 +1258,22 @@ namespace SCPBrowser
             // these axes: it is left out of this view, as a run whose TIC is zero or less is, it does not shape the
             // axes, and it is counted so that the header can say so.
             RunsWithoutFiniteTotalIntensity = ticValues.Count(v => !double.IsFinite(v));
-            var axisTicValues = ticValues.Select(v => double.IsFinite(v) ? v : 0).ToList();
+            var drawn = Enumerable.Range(0, rawFiles.Count).Where(i => double.IsFinite(ticValues[i]) && ticValues[i] > 0).ToList();
 
             // No run to place (no total intensity above zero): an empty frame that says why, with no point, so the
             // selection told after it is empty.
-            if (!ticValues.Any(v => double.IsFinite(v) && v > 0))
+            if (drawn.Count == 0)
             {
                 _plotRenderer.DrawMessageFrame(PlotCanvas, canvasWidth, canvasHeight, "No run has a total intensity above zero to place on these axes");
                 return;
             }
 
             _plotRenderer.IsGeneMatrix = data.IsGeneMatrix;
-            _plotRenderer.CalculateAxisRanges(peptideCounts, axisTicValues, options.UseLogLog);
+            _plotRenderer.CalculateAxisRanges(drawn.Select(i => peptideCounts[i]).ToList(), drawn.Select(i => ticValues[i]).ToList(), options.UseLogLog);
             _viewTransform = _plotRenderer.CreateTransform(canvasWidth, canvasHeight);
             _plotRenderer.DrawAxesAndGrid(PlotCanvas, canvasWidth, canvasHeight);
 
-            var placed = rawFiles.Select((run, i) => (run, i)).Where(x => double.IsFinite(ticValues[x.i]) && ticValues[x.i] > 0)
-                .Select(x => new PlacedRun(x.run, 0, 0, _viewTransform.DataToScreen(peptideCounts[x.i], ticValues[x.i])));
+            var placed = drawn.Select(i => new PlacedRun(rawFiles[i], 0, 0, _viewTransform.DataToScreen(peptideCounts[i], ticValues[i])));
             _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, MaxContaminantRatio(rawFiles, data));
             ShowPoints();
         }
@@ -1307,8 +1331,8 @@ namespace SCPBrowser
         /// <paramref name="options"/>, and its condition, plate and cell type. The labels do not depend on the view or
         /// the mode: the selection filters by them (<see cref="UpdateSelectionWithFilters"/>), so a point without one
         /// would pass a filter that leaves it out under another colour. Only the colour a run gets when its mode has none
-        /// for it differs: cornflower blue in an embedding (k-means: neutral until the clusters are stamped), light grey
-        /// in the Peptide/TIC view, where k-means starts from the contaminant colours.
+        /// for it differs: cornflower blue in an embedding, light grey in the Peptide/TIC view. K-means is neutral until
+        /// the clusters are stamped, and stays so for a run without one.
         /// </summary>
         private static PointStyle ResolvePointStyle(string run, PointView view, ScatterPlotOptions options, ProteomicsData data, double maxContaminantRatio)
         {
@@ -1333,7 +1357,7 @@ namespace SCPBrowser
                 style.Colour = ColourOf(style.Condition, options.BioConditionColorMap);
             else if (options.UsePlateColoring && options.PlatePerFile != null)
                 style.Colour = ColourOf(style.Plate, options.PlateColorMap);
-            else if (options.UseKMeansColoring && embedding)
+            else if (options.UseKMeansColoring)
                 // Neutral until ApplyClusterColors stamps the cluster colours. Painting the contaminant
                 // gradient here showed k-means points in the wrong colour scheme until clustering finished.
                 style.Colour = KMeansPendingColour;
@@ -1455,8 +1479,9 @@ namespace SCPBrowser
             Point position = e.GetPosition(PlotCanvas);
             var path = _selectionManager.PolygonPointsScreen;
             bool shortClick = path.Count == 1 && (path[0] - position).Length <= 3;
-            PlotCanvas.ReleaseMouseCapture();
+            // Finished before the mouse is given back: losing it while drawing breaks the lasso off.
             _selectionManager.FinishDrawing();
+            PlotCanvas.ReleaseMouseCapture();
 
             if (_selectionManager.PolygonPointsScreen.Count < 3)
             {
@@ -1469,8 +1494,25 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The mouse went to another window or a dialog in the middle of a lasso: nobody will finish it, so nothing of it
+        /// stays, and the outline of the lasso before it, still in force, comes back.
+        /// </summary>
+        private void PlotCanvas_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (_selectionManager.IsDrawing)
+                BreakOffLasso();
+        }
+
+        private void BreakOffLasso()
+        {
+            _selectionManager.CancelDrawing();
+            RedrawLassoOutline();
+        }
+
+        /// <summary>
         /// A finished outline on screen becomes the lasso: its data coordinates (to redraw it on these axes), the run
-        /// names inside it (what it selects in every view), and the axes it was drawn on.
+        /// names of the dots shown inside it (what it selects in every view; a dot hidden by Hide Grey Dots is not one the
+        /// user drew round), and the axes it was drawn on.
         /// </summary>
         private void CompleteLasso()
         {
@@ -1486,7 +1528,7 @@ namespace SCPBrowser
 
             _selectionManager.StoreDataCoordinates(dataCoordinates);
             _lassoRunNames = new HashSet<string>(
-                _dataPoints.Where(p => _selectionManager.IsPointInSelection(new Point(p.XScreen, p.YScreen)))
+                _dataPoints.Where(p => !p.IsHidden && _selectionManager.IsPointInSelection(new Point(p.XScreen, p.YScreen)))
                            .Select(p => p.RunName),
                 StringComparer.Ordinal);
             _lassoAxesKey = CurrentAxesKey();
@@ -1610,7 +1652,7 @@ namespace SCPBrowser
                         if (!ClassifierMethods.HasStandardMetrics(point.FullPrediction.ScorerMethod))
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
                         else
-                            tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {-Math.Log10(Math.Max(score.HypergeometricPValue, 1e-300)):F1}, Cov: {score.MarkerCoverage:F3}";
+                            tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {score.MinusLog10PValue:F1}, Cov: {score.MarkerCoverage:F3}";
                         
                         // Show markers if defined for this cell type
                         if (score.MarkersFound.Count > 0 || score.MarkersMissing.Count > 0)
@@ -1638,7 +1680,8 @@ namespace SCPBrowser
 
             if (!string.IsNullOrEmpty(point.ExclusionDetail))
             {
-                tooltipText += $"\n\n⚠ Excluded: {point.ExclusionDetail}";
+                string prefix = point.ExclusionDetail.StartsWith("Excluded", StringComparison.Ordinal) ? "" : "Excluded: ";
+                tooltipText += $"\n\n⚠ {prefix}{point.ExclusionDetail}";
             }
 
             if (_moduleScores != null && _currentOptions?.UseUmapView == true)
@@ -1646,20 +1689,20 @@ namespace SCPBrowser
 
             TooltipText.Text = tooltipText;
 
+            // Shown before it is measured, as a collapsed element measures as nothing, and measured afresh: without that it
+            // keeps the size of the text it held before.
+            TooltipBorder.Visibility = Visibility.Visible;
+            TooltipBorder.InvalidateMeasure();
             TooltipBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 
+            // Beside the point, on its right or else on its left, and slid along it to stay inside the plot; one larger than
+            // the plot starts at its top left corner.
+            Size size = TooltipBorder.DesiredSize;
             double tooltipX = point.XScreen + 15;
-            double tooltipY = point.YScreen - 15;
-
-            if (tooltipX + TooltipBorder.DesiredSize.Width > PlotCanvas.ActualWidth)
-                tooltipX = point.XScreen - TooltipBorder.DesiredSize.Width - 15;
-
-            if (tooltipY < 0)
-                tooltipY = point.YScreen + 15;
-
-            Canvas.SetLeft(TooltipBorder, tooltipX);
-            Canvas.SetTop(TooltipBorder, tooltipY);
-            TooltipBorder.Visibility = Visibility.Visible;
+            if (tooltipX + size.Width > PlotCanvas.ActualWidth)
+                tooltipX = point.XScreen - size.Width - 15;
+            Canvas.SetLeft(TooltipBorder, Math.Max(0, Math.Min(tooltipX, PlotCanvas.ActualWidth - size.Width)));
+            Canvas.SetTop(TooltipBorder, Math.Max(0, Math.Min(point.YScreen - 15, PlotCanvas.ActualHeight - size.Height)));
         }
 
         private void ClearHoverEffect()
@@ -1671,8 +1714,8 @@ namespace SCPBrowser
         {
             if (_selectionManager.IsDrawing)
             {
+                BreakOffLasso();
                 PlotCanvas.ReleaseMouseCapture();
-                _selectionManager.CancelDrawing();
             }
 
             ClearHoverEffect();

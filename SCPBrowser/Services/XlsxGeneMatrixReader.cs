@@ -26,6 +26,16 @@ namespace SCPBrowser.Services
 
         /// <summary>Per data row: 0-based sample-column index → intensity. Sparse: only detected (&gt; 0) values.</summary>
         public List<Dictionary<int, double>> Rows { get; } = new();
+
+        /// <summary>
+        /// The text cells that hold no single number, so no intensity was read from them, by 0-based sample-column index:
+        /// how many, and the first (gene and text). A blank cell and a word for "no value" (NA, #N/A) are not among them.
+        /// Read by the first rules, only the numbers with a decimal comma that those left out.
+        /// </summary>
+        public Dictionary<int, (int Count, string Gene, string Text)> Unread { get; } = new();
+
+        internal void AddUnread(int sample, string gene, string text) =>
+            Unread[sample] = Unread.TryGetValue(sample, out var first) ? (first.Count + 1, first.Gene, first.Text) : (1, gene, text);
     }
 
     /// <summary>
@@ -38,8 +48,34 @@ namespace SCPBrowser.Services
     {
         private static readonly XNamespace Ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
-        public static GeneMatrix Read(string path)
+        /// <summary>Words a matrix writes for a value it does not have; such a cell is as blank as an empty one.</summary>
+        private static readonly HashSet<string> NoValue = new(StringComparer.OrdinalIgnoreCase)
         {
+            "NA", "N/A", "#N/A", "NaN", "null", "none", "-",
+        };
+
+        // One or two kinds of separators in groups of three digits: 1,234 and 1.234 are a thousand or one and a bit.
+        private static bool MayBeThousands(string text, char separator)
+        {
+            string digits = text.TrimStart('-', '+');
+            int at = digits.IndexOf(separator);
+            return at is >= 1 and <= 3 && digits.Length == at + 4 && digits.Where((_, i) => i != at).All(char.IsAsciiDigit)
+                && digits.AsSpan(0, at).TrimStart('0').Length > 0;
+        }
+
+        private static bool TryInvariant(string text, out double value) =>
+            double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
+
+        /// <summary>
+        /// Reads the matrix by <paramref name="reading"/>, the current rules when null. A number a cell holds as a number is
+        /// taken as it is. A number held as text (a .tsv or .csv saved again from Excel) may have a decimal point or a decimal
+        /// comma. With both separators, or several commas, it is not guessed: it is counted in
+        /// <see cref="GeneMatrix.Unread"/>. "1,234" could be a thousand or one and a bit; it is the latter only in a matrix
+        /// that also holds a decimal comma no one could take for thousands ("1,5"), and there "1.234" is the one not guessed.
+        /// </summary>
+        public static GeneMatrix Read(string path, GeneMatrixReading? reading = null)
+        {
+            reading ??= GeneMatrixReading.Current;
             if (!File.Exists(path))
                 throw new FileNotFoundException("Excel gene matrix not found", path);
 
@@ -61,6 +97,9 @@ namespace SCPBrowser.Services
                 throw new InvalidDataException("Worksheet has no sheetData.");
 
             bool headerParsed = false;
+            bool decimalCommaSeen = false;
+            // Text cells of the 1,234 and 1.234 shapes, judged once the whole matrix has been read.
+            var undecided = new List<(int Row, int Sample, string Text, double AsDecimal, bool Comma)>();
             foreach (var rowEl in sheetData.Elements(Ns + "row"))
             {
                 // Gather this row's cells by column index (sparse-safe).
@@ -97,22 +136,8 @@ namespace SCPBrowser.Services
                     }
                     else // numeric (t == null or "n")
                     {
-                        if (vEl != null &&
-                            double.TryParse(vEl.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
-                        {
-                            isNum = true;
-                            num = d;
-                            text = vEl.Value;
-                        }
-                    }
-
-                    // Text-encoded numbers (e.g. a .tsv/.csv opened in Excel and saved as text) still count as
-                    // intensities, so an all-text matrix isn't silently read as "nothing detected".
-                    if (!isNum && !string.IsNullOrEmpty(text) &&
-                        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double td))
-                    {
-                        isNum = true;
-                        num = td;
+                        text = vEl?.Value;   // an error cell keeps its text (#N/A)
+                        isNum = text != null && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out num);
                     }
 
                     cells[col] = (text, isNum, num);
@@ -137,13 +162,60 @@ namespace SCPBrowser.Services
                     var values = new Dictionary<int, double>();
                     for (int col = 1; col <= matrix.SampleHeaders.Count; col++)
                     {
-                        if (cells.TryGetValue(col, out var cell) && cell.isNumeric && cell.num > 0)
-                            values[col - 1] = cell.num; // 0-based sample index; blank / non-positive = not detected
+                        if (!cells.TryGetValue(col, out var cell))
+                            continue;
+                        int sample = col - 1; // 0-based sample index; blank / non-positive = not detected
+                        double value = cell.num;
+                        if (!cell.isNumeric)
+                        {
+                            string text = cell.text?.Trim() ?? "";
+                            if (text.Length == 0 || NoValue.Contains(text) || XlsxGeneMatrixParser.IsAnnotation(matrix.SampleHeaders[sample]))
+                                continue;
+                            if (TryInvariant(text, out value))
+                            {
+                                if (reading.TextNumbersWithEitherSeparator && MayBeThousands(text, '.'))
+                                    undecided.Add((matrix.Rows.Count, sample, text, value, Comma: false));
+                            }
+                            else if (!text.Contains('.') && text.Count(ch => ch == ',') == 1 && TryInvariant(text.Replace(',', '.'), out value))
+                            {
+                                if (!reading.TextNumbersWithEitherSeparator)
+                                {
+                                    matrix.AddUnread(sample, gene, text);   // left out then; what a new import would read
+                                    continue;
+                                }
+                                if (MayBeThousands(text, ','))
+                                {
+                                    undecided.Add((matrix.Rows.Count, sample, text, value, Comma: true));
+                                    continue;
+                                }
+                                decimalCommaSeen = true;
+                            }
+                            else
+                            {
+                                if (reading.TextNumbersWithEitherSeparator)
+                                    matrix.AddUnread(sample, gene, text);
+                                continue;
+                            }
+                        }
+                        if (value > 0)
+                            values[sample] = value;
                     }
 
                     matrix.Genes.Add(gene);
                     matrix.Rows.Add(values);
                 }
+            }
+
+            foreach (var (row, sample, text, asDecimal, comma) in undecided)
+            {
+                if (comma == decimalCommaSeen)
+                {
+                    if (asDecimal > 0)
+                        matrix.Rows[row][sample] = asDecimal;
+                    continue;
+                }
+                matrix.Rows[row].Remove(sample);
+                matrix.AddUnread(sample, matrix.Genes[row], text);
             }
 
             return matrix;

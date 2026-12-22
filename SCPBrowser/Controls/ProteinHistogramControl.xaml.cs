@@ -33,6 +33,10 @@ namespace SCPBrowser.Controls
         /// <summary>Grey of a bar the analyses leave out because of a cutoff (protein count or contaminant ratio).</summary>
         public static readonly ScottPlot.Color CutoffExcludedGrey = ScottPlot.Color.FromHex("#9ca3af");
 
+        /// <summary>The legend entry and colour of the runs on no plate, as the identification plots name and draw them.</summary>
+        public const string NoPlateLabel = "No plate";
+        public static readonly ScottPlot.Color NoPlateColour = new(PlotColors.NoPlate.R, PlotColors.NoPlate.G, PlotColors.NoPlate.B);
+
         // Events
         public event EventHandler<string> RunExcludeRequested;
         public event EventHandler<string> RunRestoreRequested;
@@ -384,15 +388,20 @@ namespace SCPBrowser.Controls
         private void BuildPlateLegend(Dictionary<string, int> rawFileToPlateId, Dictionary<int, string> plateIdToName)
         {
             var uniquePlateIds = new HashSet<int>();
+            bool runsWithoutPlate = false;
             if (rawFileToPlateId != null)
             {
                 foreach (var run in _barLabels)
+                {
                     if (rawFileToPlateId.TryGetValue(run, out int id))
                         uniquePlateIds.Add(id);
+                    else
+                        runsWithoutPlate = true;
+                }
             }
 
             ProteinChart.Plot.Legend.ManualItems.Clear();
-            if (plateIdToName == null || uniquePlateIds.Count == 0)
+            if (plateIdToName == null || (uniquePlateIds.Count == 0 && !runsWithoutPlate))
                 return;
 
             foreach (var plateId in uniquePlateIds.OrderBy(id => id))
@@ -405,6 +414,8 @@ namespace SCPBrowser.Controls
                     FillColor = ToScottPlotColor(plateId)
                 });
             }
+            if (runsWithoutPlate)
+                ProteinChart.Plot.Legend.ManualItems.Add(new LegendItem { LabelText = NoPlateLabel, FillColor = NoPlateColour });
 
             ProteinChart.Plot.Legend.IsVisible = true;
             ProteinChart.Plot.Legend.Alignment = Alignment.UpperRight;
@@ -442,12 +453,9 @@ namespace SCPBrowser.Controls
                 }
                 else
                 {
-                    var fillColor = ScottPlot.Color.FromHex("#2563eb");
-                    if (rawFileToPlateId != null && rawFileToPlateId.TryGetValue(rawFileName, out int plateId))
-                    {
-                        fillColor = ToScottPlotColor(plateId);
-                    }
-                    barPlot.Bars[i].FillColor = fillColor;
+                    barPlot.Bars[i].FillColor = rawFileToPlateId == null ? ScottPlot.Color.FromHex("#2563eb")
+                        : rawFileToPlateId.TryGetValue(rawFileName, out int plateId) ? ToScottPlotColor(plateId)
+                        : NoPlateColour;
                 }
             }
         }

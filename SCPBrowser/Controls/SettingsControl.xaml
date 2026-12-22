@@ -95,7 +95,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <Button Grid.Column="0"
+                <Button Grid.Column="0" x:Name="SaveButton"
                         Content="💾 Save Settings" 
                         Click="SaveSettings_Click"
                         Margin="0,0,15,0"/>

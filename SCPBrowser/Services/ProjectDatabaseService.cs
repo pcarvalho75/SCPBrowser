@@ -661,7 +661,7 @@ namespace SCPBrowser.Services
                     // they are cleaned up, and the user needs to know which project is affected.
                     System.Diagnostics.Debug.WriteLine(
                         $"[Migration] raw_files contains {duplicateNames} duplicated raw_file_name value(s); " +
-                        "the uniqueness index was NOT created. Remove the duplicate import to enable it.");
+                        "the uniqueness index was NOT created. Delete the duplicate import to enable it.");
                 }
             }
         }
@@ -1251,6 +1251,26 @@ namespace SCPBrowser.Services
                     {
                         await transaction.RollbackAsync();
                         throw;
+                    }
+                }
+            }
+        }
+
+        /// <summary>The k and the axes the stored k-means clusters were made with (see <see cref="SaveKMeansAssignmentsAsync"/>); null when none are stored.</summary>
+        public async Task<(int K, string Basis)?> LoadKMeansBasisAsync()
+        {
+            await EnsureKMeansClustersTableExistsAsync();
+            using (var connection = new SqliteConnection(ConnectionString))
+            {
+                await connection.OpenAsync();
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = "SELECT k, basis FROM kmeans_clusters LIMIT 1";
+                    using (var reader = await command.ExecuteReaderAsync())
+                    {
+                        if (!await reader.ReadAsync())
+                            return null;
+                        return (reader.IsDBNull(0) ? 0 : reader.GetInt32(0), reader.IsDBNull(1) ? "" : reader.GetString(1));
                     }
                 }
             }

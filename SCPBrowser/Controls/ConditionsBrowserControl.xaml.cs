@@ -1414,36 +1414,13 @@ namespace SCPBrowser
             if (!confirm(condition, databasePath, stats, backupPath, projectSize))
                 return;
 
-            // 1. Backup first. Abort the whole flow if backup fails.
+            // 1 and 2. The backup, then the cascade delete in a transaction, in the project that was backed up.
             DeleteConditionButton.IsEnabled = false;
-            var backupResult = await backupService.CreateProjectBackupAsync(databasePath, backupPath);
-            if (!backupResult.Success)
+            DeleteConditionResult deleteResult = new();
+            string? backedUpTo = await BackedUpDelete.RunAsync(databasePath, backupPath,
+                async () => deleteResult = await parquet.DeleteConditionCascadeAsync(condition), _afterDeleteBackupForTest);
+            if (backedUpTo == null)
             {
-                MessageBox.Show(
-                    $"Backup failed; the delete was NOT performed.\n\n{backupResult.ErrorMessage}",
-                    "Backup Failed",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
-                DeleteConditionButton.IsEnabled = true;
-                return;
-            }
-            if (_afterDeleteBackupForTest != null)
-                await _afterDeleteBackupForTest();
-
-            // 2. Cascade delete in a transaction, in the project that was backed up.
-            DeleteConditionResult deleteResult;
-            try
-            {
-                deleteResult = await parquet.DeleteConditionCascadeAsync(condition);
-            }
-            catch (Exception delEx)
-            {
-                MessageBox.Show(
-                    $"Backup succeeded at:\n{backupResult.BackupPath}\n\n" +
-                    $"But the cascade delete failed and was rolled back:\n{delEx.Message}",
-                    "Delete Failed (Backup OK)",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
                 DeleteConditionButton.IsEnabled = true;
                 return;
             }
@@ -1477,7 +1454,7 @@ namespace SCPBrowser
                 $"  Cell type classifications: {deleteResult.DeletedClassifications:N0}\n" +
                 $"  Run exclusions: {deleteResult.DeletedExclusions:N0}\n" +
                 $"  Orphan imports: {deleteResult.DeletedOrphanImports:N0}\n\n" +
-                $"Backup saved to:\n{backupResult.BackupPath}",
+                $"Backup saved to:\n{backedUpTo}",
                 "Delete Complete",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -1489,7 +1466,7 @@ namespace SCPBrowser
                 {
                     Condition = condition,
                     DeleteResult = deleteResult,
-                    BackupPath = backupResult.BackupPath
+                    BackupPath = backedUpTo
                 });
         }
 

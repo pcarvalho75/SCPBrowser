@@ -1307,6 +1307,9 @@ namespace SCPBrowser
             }
 
             sb.AppendLine(ReportLine("Classifier method", classificationMethod));
+            string earlier = ClassifierMethods.EarlierCalculationNote(selectedRuns.Select(run => _cellTypePredictions?.GetValueOrDefault(run)));
+            if (earlier.Length > 0)
+                sb.AppendLine(ReportLine("Classifier calculation", earlier));
 
             if (Thresholds is ConfidenceThresholds thresholds)
             {

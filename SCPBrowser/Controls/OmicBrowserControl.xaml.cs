@@ -361,7 +361,7 @@ namespace SCPBrowser
 
             // Update summary statistics
             TotalCellTypesText.Text = _transcriptomicData.TotalCellTypes.ToString("N0");
-            TotalCellsText.Text = _transcriptomicData.TotalCells.ToString("N0");
+            TotalCellsText.Text = _transcriptomicData.TotalCellsText;
             TotalGenesText.Text = _transcriptomicData.TotalGenes.ToString("N0");
 
             // Populate cell type list
@@ -474,7 +474,7 @@ namespace SCPBrowser
             statsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             // Cell count stat
-            var cellCountBorder = CreateStatBox("Number of Cells", metadata.CellCount.ToString("N0"), "#2563eb");
+            var cellCountBorder = CreateStatBox("Number of Cells", metadata.CellCountText, "#2563eb");
             Grid.SetColumn(cellCountBorder, 0);
             Grid.SetRow(cellCountBorder, 0);
             statsGrid.Children.Add(cellCountBorder);

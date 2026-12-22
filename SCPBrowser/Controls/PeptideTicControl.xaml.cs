@@ -197,15 +197,21 @@ namespace SCPBrowser
         private async Task SaveLegendKeysAsync(IEnumerable<HashSet<string>> categories)
         {
             if (_databaseService == null) return;
+            // The project and the texts are taken before the first wait: another project opened during one would otherwise
+            // get this one's ticks, or this one the ticks of the other.
+            var database = _databaseService;
+            var texts = new List<KeyValuePair<string, string>>();
             foreach (var ticked in categories.ToList())
             {
                 if (RestoredTickedOf(ticked) != null)
                     continue;
                 var (untickedKey, oldKey) = LegendKeysOf(ticked);
-                await _databaseService.SetSettingAsync(untickedKey, SerializeLegendValues(UntickedOf(ticked)));
+                texts.Add(new(untickedKey, SerializeLegendValues(UntickedOf(ticked))));
                 // The ticked list in the form older versions of the app read.
-                await _databaseService.SetSettingAsync(oldKey, string.Join(",", ticked));
+                texts.Add(new(oldKey, string.Join(",", ticked)));
             }
+            foreach (var (key, text) in texts)
+                await database.SetSettingAsync(key, text);
         }
 
         /// <summary>
@@ -308,12 +314,13 @@ namespace SCPBrowser
             try
             {
                 if (_databaseService == null) return;
+                var database = _databaseService;
+                string hideGrey = (HideGreyDotsCheckBox.IsChecked == true).ToString();
                 await SaveLegendKeysAsync(TickedSets);
                 // Persisted with the checked sets because it belongs to the same decision: together they define
                 // WHICH cells the embedding is built from, so restoring one without the other would reopen the
                 // project showing a different cohort than the user left it in.
-                await _databaseService.SetSettingAsync("HideGreyDots",
-                    (HideGreyDotsCheckBox.IsChecked == true).ToString());
+                await database.SetSettingAsync("HideGreyDots", hideGrey);
             }
             catch (Exception ex)
             {
@@ -328,9 +335,12 @@ namespace SCPBrowser
             {
                 if (_databaseService == null) return;
 
-                await _databaseService.SetSettingAsync("CellTypeColors", ColorMapper.FormatSavedColors(_cellTypeColorMap));
-                await _databaseService.SetSettingAsync("BioConditionColors", ColorMapper.FormatSavedColors(_bioConditionColorMap));
-                await _databaseService.SetSettingAsync("PlateColors", ColorMapper.FormatSavedColors(_plateColorMap));
+                var database = _databaseService;
+                string cellTypes = ColorMapper.FormatSavedColors(_cellTypeColorMap), conditions = ColorMapper.FormatSavedColors(_bioConditionColorMap),
+                    plates = ColorMapper.FormatSavedColors(_plateColorMap);
+                await database.SetSettingAsync("CellTypeColors", cellTypes);
+                await database.SetSettingAsync("BioConditionColors", conditions);
+                await database.SetSettingAsync("PlateColors", plates);
             }
             catch (Exception ex)
             {
@@ -443,10 +453,11 @@ namespace SCPBrowser
         public async Task PersistViewStateAsync()
         {
             if (_databaseService == null) return;
+            var database = _databaseService;
             string vm = (ViewModeComboBox?.SelectedItem as ComboBoxItem)?.Tag?.ToString();
             string cm = CurrentColoringMode();
-            if (!string.IsNullOrEmpty(vm)) await _databaseService.SetSettingAsync("ViewMode", vm);
-            if (!string.IsNullOrEmpty(cm)) await _databaseService.SetSettingAsync("ColorMode", cm);
+            if (!string.IsNullOrEmpty(vm)) await database.SetSettingAsync("ViewMode", vm);
+            if (!string.IsNullOrEmpty(cm)) await database.SetSettingAsync("ColorMode", cm);
         }
 
         /// <summary>
@@ -542,7 +553,11 @@ namespace SCPBrowser
 
         private void ViewModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!_suppressCheckboxEvents) _ = PersistViewStateAsync();
+            if (!_suppressCheckboxEvents)
+            {
+                _ = PersistViewStateAsync();
+                AskForClustersOnNewAxes();
+            }
             if (!_isInitialized)
                 return;
 
@@ -636,10 +651,22 @@ namespace SCPBrowser
         /// </summary>
         public void SetExcludedRuns(HashSet<string> excludedRunNames)
         {
+            _exclusionReasons = null;
             _excludedRunNames = excludedRunNames ?? new HashSet<string>();
             if (_storedPredictions != null && _cellTypePredictions != null)
                 ShowLabels();
         }
+
+        /// <summary>As above, with the reason the project holds for each run, for the tooltip and the Excluded Runs tab.</summary>
+        public void SetExcludedRuns(IReadOnlyDictionary<string, string> storedExclusions)
+        {
+            SetExcludedRuns(storedExclusions == null
+                ? new HashSet<string>()
+                : new HashSet<string>(storedExclusions.Keys, StringComparer.Ordinal));
+            _exclusionReasons = storedExclusions;
+        }
+
+        private IReadOnlyDictionary<string, string> _exclusionReasons;
 
         /// <summary>
         /// Derives the labels shown from three inputs, in this order: the stored labels, the confidence thresholds (a cell
@@ -701,9 +728,16 @@ namespace SCPBrowser
                 // Load any persisted k-means classification so the Selected Points "Cluster" column is populated
                 // on reopen, before the user re-runs k-means.
                 var clusterLabels = await db.LoadKMeansLabelsAsync();
+                var clusterBasis = await db.LoadKMeansBasisAsync();
+                string savedK = await db.GetSettingAsync(KMeansKKey);
                 if (ReferenceEquals(_databaseService, db))
                 {
                     _persistedClusterLabels = clusterLabels;
+                    _clusterBasis = clusterBasis?.Basis ?? "";
+                    // A project from before k was saved has the k its clusters were made with.
+                    ShowK(PersistedNumber.TryRead(savedK, out int k) ? k : clusterBasis?.K ?? DefaultK);
+                    if (CurrentColoringMode() == "KMeans" && !_clusteringAsked)
+                        ShowStoredClusters();
                     if (CurrentColoringMode() == "KMeans")
                         SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
                 }
@@ -870,6 +904,7 @@ namespace SCPBrowser
             _dimRedSettings = ReadSettingsFromUI();
             _hvpCount = _dimRedSettings.HvpCount;
             ApplySettingsToUI(_dimRedSettings);
+            AskForClustersOnNewAxes();
         }
 
         private async void DimRedApplyButton_Click(object sender, RoutedEventArgs e)
@@ -958,20 +993,28 @@ namespace SCPBrowser
         /// <summary>
         /// Forgets everything the Explorer holds of the project that is going, so that none of it reaches the next one:
         /// the lasso and the legend state, the predictions and every colour map with what was drawn from them, the module
-        /// overlay, the three sliders (back where a new project starts, a change still waiting to be applied dropped)
-        /// and the database handle. It is the Explorer's project reset: it runs when another project opens, before that
-        /// project's session exists (a project without data never sends any, so new data alone cannot be the signal),
-        /// and when a project is closed. It applies nothing and redraws nothing; the next project's data does.
+        /// overlay, the three sliders (back where a new project starts, a change still waiting to be applied dropped),
+        /// the view, the colour mode, k, log-log and Hide Grey Dots (back where a new Explorer starts, until the next
+        /// project's own are restored) and the database handle. It is the Explorer's project reset: it runs when another
+        /// project opens, before that project's session exists (a project without data never sends any, so new data alone
+        /// cannot be the signal), and when a project is closed. It applies nothing and redraws nothing; the next project's
+        /// data does.
         /// </summary>
         public void ResetForNewProject()
         {
-            // The database handle first, so that nothing below can write to the project that is going.
+            // The database handle and the data first, so that nothing below can write to the project that is going or draw
+            // it again; a redraw of it still running stops at its next wait.
             _databaseService = null;
+            _currentData = null;
+            _refreshGeneration++;
 
             ScatterPlot.ClearLasso();
             ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             _currentSelectedPoints = null;
+            _excludedRunNames = new HashSet<string>();
+            _exclusionReasons = null;
+            _contaminantRatioExcludedRuns = new HashSet<string>();
             ProteinCoveragePanel.ResetForProjectSwitch();
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
@@ -986,6 +1029,7 @@ namespace SCPBrowser
             _clusterColorsById.Clear();
             _clusterColorMap.Clear();
             _persistedClusterLabels = null;
+            _clusterBasis = "";
             ScatterPlot.ClearClusterColors();
             _plateIdToName.Clear();
             _plateMappingPerFile = null;
@@ -1010,6 +1054,25 @@ namespace SCPBrowser
             ContaminantCutoffSlider.Value = ContaminantCutoffSlider.Maximum;
             _dimRedSettings = DimensionReductionSettings.CreateDefaults();
             ApplySettingsToUI(_dimRedSettings);
+
+            // How it was shown. A k still waiting for its clustering is dropped, and none of this is saved or told as a
+            // user's choice.
+            _kmeansDebounce?.Stop();
+            _clusteringAsked = false;
+            _bioTesseraUsesKMeans = false;
+            ShowK(DefaultK);
+            RestoreHideGreyDots(false);
+            LogLogCheckBox.IsChecked = true;
+            _suppressCheckboxEvents = true;
+            try
+            {
+                SelectComboByTag(ViewModeComboBox, "PeptideTic");
+                ColorModeComboBox.SelectedItem = ColorByBioConditionItem;
+            }
+            finally
+            {
+                _suppressCheckboxEvents = false;
+            }
         }
 
         public void UpdateChart(ProteomicsData data)
@@ -1287,6 +1350,9 @@ namespace SCPBrowser
             // The k selector is only shown in k-means mode.
             KMeansPanel.Visibility = mode == "KMeans" ? Visibility.Visible : Visibility.Collapsed;
             bool usesKMeans = mode == "KMeans";
+            // Choosing K-means asks for a clustering; a mode restored with a project does not, and leaving the mode drops
+            // one not made yet.
+            _clusteringAsked = usesKMeans && !_suppressCheckboxEvents;
             if (_bioTesseraUsesKMeans != usesKMeans)
             {
                 _bioTesseraUsesKMeans = usesKMeans;
@@ -1368,13 +1434,83 @@ namespace SCPBrowser
         }
 
         // ----- k-means clustering (Color-by = "K-means") -----------------------------------------------------------
-        // Clusters are computed on the DISPLAYED axes as a post-render recolor, recomputed on k / view changes but NOT
-        // on checkbox / lasso toggles, so labels stay stable for persistence + export. Fit on non-contaminant cells;
-        // every cell is then assigned to its nearest centroid so all cells carry a label.
-        private int _lastK = 5;
+        // Clusters are computed on the DISPLAYED axes as a post-render recolor, and only when the user asks: K-means chosen,
+        // another k, or, in K-means, other axes (the view, log-log, the embedding's settings). They are stored with the
+        // project then. Every other redraw (a project opening, a filter pass, an exclusion, a legend tick, a lasso)
+        // colours the points by the stored clusters and writes nothing, so labels stay what the user worked with, on
+        // screen, in the grid and in the export. Fit on non-contaminant cells; every cell is then assigned to its nearest
+        // centroid so all cells carry a label.
+        private const int DefaultK = 5;
+        private int _lastK = DefaultK;
+
+        /// <summary>Setting key of the k the user chose.</summary>
+        public const string KMeansKKey = "KMeansK";
+
+        /// <summary>True from the moment the user asks for a clustering until it is on screen; the redraws between do not lose it.</summary>
+        private bool _clusteringAsked;
+
+        /// <summary>The axes and k of the clusters held, as the line beside the k box says them ("UMAP axes, k=5").</summary>
+        private string _clusterBasis = "";
+
+        /// <summary>Shown beside the k box when the project has no clusters and none were asked for.</summary>
+        public const string NoClustersYet = "No clusters yet: change k to make them";
+
+        /// <summary>True while the k box is set from code (a project's k restored), which asks for no clustering.</summary>
+        private bool _settingK;
+
         private Dictionary<int, Color> _clusterColorsById = new Dictionary<int, Color>();
         private Dictionary<string, Color> _clusterColorMap = new Dictionary<string, Color>(); // "Cluster N" → colour, for the pie
         private Dictionary<string, string> _persistedClusterLabels; // run → "Cluster N" loaded from DB (fallback for the grid on reopen)
+
+        /// <summary>Shows <paramref name="k"/> in the k box without asking for a clustering.</summary>
+        private void ShowK(int k)
+        {
+            _lastK = Math.Clamp(k, KValueBox.Minimum ?? 1, KValueBox.Maximum ?? k);
+            _settingK = true;
+            try { KValueBox.Value = _lastK; }
+            finally { _settingK = false; }
+        }
+
+        /// <summary>In K-means, the user changed the axes the clusters are made on: they are made again on the new ones.</summary>
+        private void AskForClustersOnNewAxes()
+        {
+            if (_currentData != null && CurrentColoringMode() == "KMeans")
+                _clusteringAsked = true;
+        }
+
+        /// <summary>
+        /// Makes the clusters again, at the k shown, when K-means is on screen: for a caller that removed the stored ones
+        /// because the data they were made on changed. Ends when they are on screen and stored.
+        /// </summary>
+        public Task ClusterAgainAsync()
+        {
+            AskForClustersOnNewAxes();
+            return _clusteringAsked ? RefreshChartAsync() : Task.CompletedTask;
+        }
+
+        /// <summary>Colours the points by the clusters the project holds; a run without one stays neutral.</summary>
+        private void ShowStoredClusters()
+        {
+            var stored = (_persistedClusterLabels ?? new Dictionary<string, string>())
+                .Select(kv => (Run: kv.Key, Cluster: ParseClusterId(kv.Value))).Where(c => c.Cluster >= 0)
+                .ToDictionary(c => c.Run, c => c.Cluster);
+            var points = ScatterPlot.DataPoints;
+            string none = points.Count > 0 && !KMeansDisplayedAxes.FitMask(points).Contains(true) ? KMeansDisplayedAxes.NoEligibleRuns : NoClustersYet;
+            ShowClusters(stored, stored.Count == 0 ? 0 : stored.Values.Max() + 1, stored.Count == 0 ? none : _clusterBasis);
+        }
+
+        /// <summary>Puts clusters on the points, in the pie, in the grid's Cluster column and beside the k box.</summary>
+        private void ShowClusters(Dictionary<string, int> runToCluster, int clusterCount, string status)
+        {
+            _clusterColorsById = GenerateClusterColorMap(clusterCount);
+            _clusterColorMap = _clusterColorsById.ToDictionary(kv => "Cluster " + (kv.Key + 1), kv => kv.Value);
+            ScatterPlot.ApplyClusterColors(runToCluster, _clusterColorsById);
+            if (_currentSelectedPoints != null && _currentSelectedPoints.Count > 0)
+                SelectedPointsGridPanel.UpdateGrid(BuildSelectedPointsGrid(_currentSelectedPoints));
+            if (KMeansStatusLabel != null)
+                KMeansStatusLabel.Text = status;
+            UpdatePieChart("KMeans");
+        }
 
         private bool _kmeansRunning;
         private bool _kmeansRerunRequested;
@@ -1414,6 +1550,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                _clusteringAsked = false;
                 System.Diagnostics.Debug.WriteLine($"[KMeans] {ex}");
                 if (KMeansStatusLabel != null)
                     KMeansStatusLabel.Text = "k-means failed: " + ex.GetBaseException().Message;
@@ -1429,7 +1566,7 @@ namespace SCPBrowser
         private async System.Threading.Tasks.Task RunKMeansCoreAsync(MainWindow mainWindow)
         {
             var pts = ScatterPlot.DataPoints;
-            if (pts == null || pts.Count == 0) return;
+            if (pts == null || pts.Count == 0 || !_clusteringAsked) return;
             var database = _databaseService;
 
             int k = (KValueBox?.Value is int v && v >= 1) ? v : _lastK;
@@ -1454,38 +1591,35 @@ namespace SCPBrowser
                 () => KMeansClusteringService.Fit(coords, fitMask, k, seed: 42));
             await _kmeansFitGate();
             var result = await fit;
-            if (!ReferenceEquals(database, _databaseService))
+            // Another project, or another colour mode, came meanwhile: these clusters are nobody's any more.
+            if (!ReferenceEquals(database, _databaseService) || !_clusteringAsked)
                 return;
             if (!ReferenceEquals(pts, ScatterPlot.DataPoints)) { _kmeansRerunRequested = true; return; }
+            // Asked again with another k while this one ran: the rerun already requested shows that one.
+            if (KValueBox?.Value is int newest && newest >= 1 && newest != k) { _kmeansRerunRequested = true; return; }
+            _clusteringAsked = false;
 
             var runToCluster = new Dictionary<string, int>();
             for (int i = 0; i < n; i++)
                 if (!string.IsNullOrEmpty(pts[i].RunName))
                     runToCluster[pts[i].RunName] = result.Assignments[i];
 
-            _clusterColorsById = GenerateClusterColorMap(result.K);
-            _clusterColorMap = _clusterColorsById.ToDictionary(kv => "Cluster " + (kv.Key + 1), kv => kv.Value);
-
-            ScatterPlot.ApplyClusterColors(runToCluster, _clusterColorsById);
-
-            // Refresh the cached classification + the Selected Points "Cluster" column to reflect this run.
+            // Held before they are shown, so that the grid's Cluster column and BioTessera read this clustering.
             _persistedClusterLabels = runToCluster.Where(kv => kv.Value >= 0)
                 .ToDictionary(kv => kv.Key, kv => "Cluster " + (kv.Value + 1));
-            if (CurrentColoringMode() == "KMeans")
-                SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
-            if (_currentSelectedPoints != null && _currentSelectedPoints.Count > 0)
-                SelectedPointsGridPanel.UpdateGrid(BuildSelectedPointsGrid(_currentSelectedPoints));
+            _clusterBasis = $"{KMeansDisplayedAxes.Basis(viewMode, logLog)}, k={result.K}";
+            string basis = _clusterBasis;
+            ShowClusters(runToCluster, result.K, result.K == 0 ? KMeansDisplayedAxes.NoEligibleRuns : basis);
+            SelectionChangedForBioTessera?.Invoke(this, EventArgs.Empty);
 
-            string basis = $"{KMeansDisplayedAxes.Basis(viewMode, logLog)}, k={result.K}";
-            if (KMeansStatusLabel != null)
-                KMeansStatusLabel.Text = result.K == 0 ? KMeansDisplayedAxes.NoEligibleRuns : basis;
-
-            UpdatePieChart("KMeans");
-
-            // Persist so the labels survive reopen and can drive the PLP export.
-            if (_databaseService != null)
+            // Persist, with the k asked for, so the labels survive reopen and can drive the PLP export.
+            if (database != null)
             {
-                try { await _databaseService.SaveKMeansAssignmentsAsync(runToCluster, result.K, basis); }
+                try
+                {
+                    await database.SaveKMeansAssignmentsAsync(runToCluster, result.K, basis);
+                    await database.SetSettingAsync(KMeansKKey, PersistedNumber.Write(k));
+                }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[KMeans persist] {ex}"); }
             }
         }
@@ -1553,8 +1687,9 @@ namespace SCPBrowser
 
         private void KValueBox_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
-            if (!_isInitialized || _currentData == null) return;
+            if (!_isInitialized || _settingK || _currentData == null) return;
             if (CurrentColoringMode() != "KMeans") return;
+            _clusteringAsked = true;
 
             // Debounce: coalesce rapid spinner changes into one re-cluster so dialing k doesn't fire a storm of
             // computes / wait overlays.
@@ -1567,7 +1702,8 @@ namespace SCPBrowser
                 _kmeansDebounce.Tick += async (s, ev) =>
                 {
                     _kmeansDebounce.Stop();
-                    await ApplyKMeansAsync();
+                    if (_clusteringAsked)
+                        await ApplyKMeansAsync();
                 };
             }
             _kmeansDebounce.Stop();
@@ -2027,15 +2163,20 @@ namespace SCPBrowser
                 // Only an embedding uses the key markers; a failed read fails this redraw instead of dropping them.
                 if (options.UsePcaView || options.UseUmapView)
                     options.AlwaysKeepProteins = await EmbeddingEngine.KeyMarkerGenesAsync(_databaseService);
-                if (!await PrepareEmbeddingAsync(options, generation))
+                if (IsStaleRefresh(generation) || !await PrepareEmbeddingAsync(options, generation))
                     return;
                 RenderPlot(options);
                 RefreshHeader(options);
 
                 // K-means colours points by cluster computed on the displayed coordinates, so it must run AFTER UpdatePlot
-                // (XData/YData and the per-point selection state now exist).
+                // (XData/YData and the per-point selection state now exist). A clustering is made only when asked for.
                 if (colorMode == "KMeans")
-                    await ApplyKMeansAsync();
+                {
+                    if (_clusteringAsked)
+                        await ApplyKMeansAsync();
+                    else
+                        ShowStoredClusters();
+                }
             }
             catch (Exception ex)
             {
@@ -2151,6 +2292,7 @@ namespace SCPBrowser
             DimRedSettings = _dimRedSettings,
             ContaminantRatioExcludedRuns = _contaminantRatioExcludedRuns,
             ExcludedByHandRuns = _excludedRunNames,
+            ExclusionReasons = _exclusionReasons,
             ContaminantRatioCutoff = _lastAppliedContaminantCutoff
         };
 
@@ -2647,6 +2789,7 @@ namespace SCPBrowser
             if (_hvpUnscored && options.DimRedSettings?.UseHvpFilter == true)
                 baseHeader += "  |  HVP filter inactive: too few cells to score variability, so all proteins are used";
 
+            if (ClassifierMethods.EarlierCalculationNote(_cellTypePredictions?.Values) is { Length: > 0 } earlier) baseHeader += HeaderSeparator + earlier;
             baseHeader += FailureNotes();
 
             // The data themselves were changed before any of the above: say so on every view.
@@ -2657,6 +2800,8 @@ namespace SCPBrowser
 
         private void LogLogCheckBox_Changed(object sender, RoutedEventArgs e)
         {
+            // Log-log and Batch Correction both come here; each redraws the axes the clusters are made on.
+            AskForClustersOnNewAxes();
             if (_currentData != null)
             {
                 RefreshChart();
@@ -2784,6 +2929,9 @@ namespace SCPBrowser
             string viewMode = selectedItem?.Tag?.ToString() ?? "PeptideTic";
             if (_currentData == null || (viewMode != "PCA" && viewMode != "UMAP"))
                 return;
+
+            // The embedding is built again from the cells that remain, so clusters made on the previous axes are made again.
+            AskForClustersOnNewAxes();
 
             // The recompute takes seconds on a real dataset. Await it and hold the checkbox disabled meanwhile,
             // so a second toggle cannot queue an overlapping embedding computation on top of the first.
@@ -2997,6 +3145,8 @@ namespace SCPBrowser
                     {
                         _suppressCheckboxEvents = false;
                     }
+                    // A cleared legend belongs to the project as much as a ticked one (both clears come here).
+                    _ = SaveCheckedStatesAsync();
                 }
 
                 SelectedPointsGridPanel.ClearGrid();
@@ -3043,7 +3193,7 @@ namespace SCPBrowser
             rule.Add(TickedRulePart(_checkedBioConditions, "conditions"));
             rule.Add(TickedRulePart(_checkedPlates, "plates"));
             if (_contaminantRatioExcludedRuns.Count > 0)
-                rule.Add($"contaminant ratio ≤ {_lastAppliedContaminantCutoff * 100:0.#}%");
+                rule.Add($"contaminant ratio ≤ {_lastAppliedContaminantCutoff * 100:0.####}%");
             rule.RemoveAll(part => part == null);
 
             int selected = GetIncludedSelectedPoints().Count;

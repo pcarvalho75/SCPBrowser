@@ -51,16 +51,23 @@ namespace SCPBrowser
                 SelectedPointsGrid.Items.Refresh();
             }
 
-            if (gridData.Count > 0)
-            {
-                SelectionStatusText.Text = $"{gridData.Count} point(s) selected. Click a row to view details. Uncheck to leave the run out of the analyses.";
-            }
-            else
-            {
-                SelectionStatusText.Text = "Click a point or drag to select multiple points. Right-click a point to view details.";
-            }
-
+            UpdateStatusText();
             UpdateClearExclusionsVisibility();
+        }
+
+        /// <summary>
+        /// The number of selected runs as the plot's header, the pie and the line above the grid give it, those the
+        /// analyses take, and how many of the rows listed are not among them: an unticked run stays listed so that it can
+        /// be ticked again.
+        /// </summary>
+        private void UpdateStatusText()
+        {
+            int listed = _currentGridData?.Count ?? 0;
+            int leftOut = _currentGridData?.Count(d => !d.IsIncluded) ?? 0;
+            SelectionStatusText.Text = listed == 0
+                ? "Click a point or drag to select multiple points. Right-click a point to view details."
+                : (leftOut == 0 ? $"{listed} selected {(listed == 1 ? "run" : "runs")}" : $"{listed - leftOut} of {listed} selected {(listed == 1 ? "run" : "runs")}, {leftOut} left out")
+                  + ". Click a row to view details. Uncheck to leave the run out of the analyses.";
         }
 
         public void UpdateSelectionRuleText(string ruleText)
@@ -73,7 +80,7 @@ namespace SCPBrowser
 
             _currentGridData = null;
             SelectedPointsGrid.ItemsSource = null;
-            SelectionStatusText.Text = "Click a point or drag to select multiple points. Right-click a point to view details.";
+            UpdateStatusText();
         }
 
         private void UpdateClearExclusionsVisibility()
@@ -177,6 +184,7 @@ namespace SCPBrowser
                     item.IsIncluded = true;
                 }
                 SelectedPointsGrid.Items.Refresh();
+                UpdateStatusText();
             }
 
             ClearExclusionsButton.Visibility = Visibility.Collapsed;
@@ -187,8 +195,11 @@ namespace SCPBrowser
             if (_currentGridData == null || _currentGridData.Count == 0)
                 return;
 
-            Clipboard.SetText(BuildClipboardText(_currentGridData, _isGeneMatrix));
+            Clipboard.SetText(BuildClipboardText(RowsToCopy(), _isGeneMatrix));
         }
+
+        /// <summary>The rows in the order the grid shows them, sorted as the user sorted it.</summary>
+        private IEnumerable<SelectedPointData> RowsToCopy() => SelectedPointsGrid.Items.OfType<SelectedPointData>();
 
         /// <summary>
         /// The rows as tab-separated text with a header, as Copy puts them on the clipboard: the visible columns plus

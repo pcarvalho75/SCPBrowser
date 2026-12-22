@@ -9,14 +9,14 @@ namespace SCPBrowser.Tests.Classification;
 /// <summary>
 /// The cell-type profiles built from a count table are frozen: every type, gene (in order), median, mean, detection
 /// share and cell count of a seeded synthetic table must stay exactly as they are, whatever the aggregation does
-/// internally. The table includes the awkward cases: a cell listed under two types, a cell listed twice, a metadata
-/// cell missing from the matrix, a cell with no type, decimals and zeros.
+/// internally. The table includes the awkward cases: a cell listed under two types, a cell with no type, decimals and
+/// zeros. A cell listed twice under its own type, or missing from the matrix, changes nothing.
 /// </summary>
 public class CountTableAggregationTests(ITestOutputHelper output)
 {
-    private const string FrozenFingerprint = "EFF704E0E7577A87BD32A0EB89B10EDA5F78BB539EAB96070ED8C37B9121CE3D";
+    private const string FrozenFingerprint = "89E053AF63A2E7258EF408B6B57A984DB0FB4FF05E8D1D934C6AAA4DC2862597";
 
-    private static (string matrix, string metadata) WriteSyntheticTable(string folder, int genes, int cells, int types, int seed)
+    private static (string matrix, string metadata) WriteSyntheticTable(string folder, int genes, int cells, int types, int seed, bool idleRows)
     {
         var rng = new Random(seed);
         string matrix = Path.Combine(folder, "matrix.tsv");
@@ -44,8 +44,11 @@ public class CountTableAggregationTests(ITestOutputHelper output)
             meta.Add($"cell{c:D4}\tNA\tNA\tb{c % 3}\t{type}");
         }
         meta.Add("cell0003\tNA\tNA\tb0\tT01");                    // a cell listed under a second type
-        meta.Add("cell0004\tNA\tNA\tb0\t" + meta[5].Split('\t')[4]); // a cell listed twice under its own type
-        meta.Add("cell9999\tNA\tNA\tb0\tT02");                    // listed, but not in the matrix
+        if (idleRows)
+        {
+            meta.Add("cell0004\tNA\tNA\tb0\t" + meta[5].Split('\t')[4]); // a cell listed twice under its own type
+            meta.Add("cell9999\tNA\tNA\tb0\tT02");                    // listed, but not in the matrix
+        }
         File.WriteAllLines(metadata, meta);
         return (matrix, metadata);
     }
@@ -68,10 +71,12 @@ public class CountTableAggregationTests(ITestOutputHelper output)
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }
 
-    [Fact]
-    public async Task ProfilesOfASyntheticCountTableAreUnchanged()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProfilesOfASyntheticCountTableAreUnchanged(bool idleRows)
     {
-        var (matrix, metadata) = WriteSyntheticTable(TestData.NewScratchFolder("aggregation"), genes: 300, cells: 120, types: 6, seed: 20261205);
+        var (matrix, metadata) = WriteSyntheticTable(TestData.NewScratchFolder("aggregation"), genes: 300, cells: 120, types: 6, seed: 20261205, idleRows);
 
         var parsed = await new TranscriptomicTsvParser().ParseTranscriptomicDataAsync(matrix, metadata);
 

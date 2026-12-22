@@ -18,7 +18,11 @@ namespace SCPBrowser.Services
         // ==================== PROTEOMICS REFERENCE (.pref) ====================
 
         /// <summary>
-        /// Loads a proteomics reference from a .pref file and converts it to TranscriptomicDatabase format
+        /// Loads a proteomics reference from a .pref file and converts it to TranscriptomicDatabase format. Its numbers are
+        /// written with a decimal point and its detections are fractions from 0 to 1; a file with any other text in a value
+        /// (a decimal comma, "n/a") is refused with the first of them named, never read in part or by another rule. An
+        /// empty value is a protein without one in that cell type. The file holds the number of cells of the whole
+        /// reference only, so a cell type's own number is stored as not recorded (0).
         /// </summary>
         public async Task<TranscriptomicDatabase> LoadProteomicsReferenceAsync(string prefFilePath, IProgressReporter progress = null)
         {
@@ -36,13 +40,34 @@ namespace SCPBrowser.Services
             var cellTypes = new List<string>();
             var missingDetectionExamples = new List<string>();
             int missingDetectionCount = 0;
+            var unreadable = new List<string>();    // the first values that are not numbers of this format
+            int unreadableCount = 0;
 
             string currentSection = null;
 
             var lines = await Task.Run(() => File.ReadAllLines(prefFilePath));
 
-            foreach (var line in lines)
+            // The values of one row by cell type; what is no number, or no fraction in the detection section, is noted.
+            Dictionary<string, double> ReadRow(string[] columns, int lineNumber, bool fraction)
             {
+                var row = new Dictionary<string, double>();
+                for (int i = 1; i < columns.Length && i <= cellTypes.Count; i++)
+                {
+                    string text = columns[i].Trim();
+                    if (text.Length == 0)
+                        continue;
+                    if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && double.IsFinite(value)
+                        && (!fraction || value is >= 0 and <= 1))
+                        row[cellTypes[i - 1]] = value;
+                    else if (++unreadableCount <= 5)
+                        unreadable.Add($"line {lineNumber}, {columns[0]} in {cellTypes[i - 1]}: \"{text}\"");
+                }
+                return row;
+            }
+
+            for (int number = 1; number <= lines.Length; number++)
+            {
+                var line = lines[number - 1];
                 if (string.IsNullOrWhiteSpace(line))
                     continue;
 
@@ -71,10 +96,17 @@ namespace SCPBrowser.Services
                 if (columns.Length < 2)
                     continue;
 
-                // Header row
-                if (columns[0] == "Protein" && cellTypes.Count == 0)
+                // Header row; the later section repeats it
+                if (columns[0] == "Protein")
                 {
-                    cellTypes.AddRange(columns.Skip(1));
+                    // Up to the first empty name: a spreadsheet pads its lines with empty columns.
+                    var named = columns.Skip(1).Select(name => name.Trim()).TakeWhile(name => name.Length > 0);
+                    if (cellTypes.Count == 0)
+                        cellTypes.AddRange(named);
+                    else if (currentSection is "EXPRESSION" or "DETECTION" && !named.SequenceEqual(cellTypes))
+                        throw new InvalidDataException(
+                            $"Proteomics reference '{Path.GetFileName(prefFilePath)}': the {currentSection} section (line {number}) lists " +
+                            "other cell types, or in another order, than the first section, so nothing was imported.");
                     continue;
                 }
 
@@ -82,30 +114,17 @@ namespace SCPBrowser.Services
                 var protein = columns[0];
 
                 if (currentSection == "EXPRESSION")
-                {
-                    var exprRow = new Dictionary<string, double>();
-                    for (int i = 1; i < columns.Length && i <= cellTypes.Count; i++)
-                    {
-                        if (double.TryParse(columns[i], NumberStyles.Any, CultureInfo.InvariantCulture, out var value))
-                        {
-                            exprRow[cellTypes[i - 1]] = value;
-                        }
-                    }
-                    expressionMatrix[protein] = exprRow;
-                }
+                    expressionMatrix[protein] = ReadRow(columns, number, fraction: false);
                 else if (currentSection == "DETECTION")
-                {
-                    var detRow = new Dictionary<string, double>();
-                    for (int i = 1; i < columns.Length && i <= cellTypes.Count; i++)
-                    {
-                        if (double.TryParse(columns[i], NumberStyles.Any, CultureInfo.InvariantCulture, out var value))
-                        {
-                            detRow[cellTypes[i - 1]] = value;
-                        }
-                    }
-                    detectionMatrix[protein] = detRow;
-                }
+                    detectionMatrix[protein] = ReadRow(columns, number, fraction: true);
             }
+
+            if (unreadableCount > 0)
+                throw new InvalidDataException(
+                    $"Proteomics reference '{Path.GetFileName(prefFilePath)}' holds {unreadableCount:N0} value(s) that cannot be read: " +
+                    $"{string.Join("; ", unreadable)}{(unreadableCount > unreadable.Count ? "; ..." : "")}. Expression values are " +
+                    "numbers with a decimal point (12.53, not 12,53) and detections are fractions from 0 to 1. A spreadsheet that " +
+                    "writes decimal commas changes such a file when it saves it. Nothing was imported and the existing reference is unchanged.");
 
             progress?.ReportMessage($"Building cell type profiles for {cellTypes.Count} cell types, {expressionMatrix.Count} proteins...");
 
@@ -152,18 +171,10 @@ namespace SCPBrowser.Services
 
                 database.CellTypeProfiles[cellType] = profile;
 
-                // Create metadata
-                int cellCount = 0;
-                if (metadata.TryGetValue("TotalCellsRetained", out var cellCountStr))
-                {
-                    int.TryParse(cellCountStr, out cellCount);
-                    cellCount = cellCount / cellTypes.Count; // Approximate per-type count
-                }
-
                 database.CellTypeMetadata[cellType] = new CellTypeMetadata
                 {
                     CellType = cellType,
-                    CellCount = cellCount,
+                    CellCount = CellTypeMetadata.CellsNotRecorded,
                     GenesExpressed = profile.MedianExpression.Count
                 };
             }
@@ -176,6 +187,10 @@ namespace SCPBrowser.Services
                     $"##SECTION:DETECTION (e.g. {string.Join(", ", missingDetectionExamples)}). Detection fractions " +
                     "cannot be inferred from expression, so nothing was imported and the existing reference is unchanged.");
             }
+
+            if (metadata.TryGetValue("TotalCellsRetained", out var totalCells)
+                && int.TryParse(totalCells, NumberStyles.None, CultureInfo.InvariantCulture, out int total) && total > 0)
+                database.RecordedTotalCells = total;
 
             // Detection was converted to a percentage above. The file does not say how its expression values are
             // scaled, so that scale is judged once here and stored with the reference.
@@ -205,7 +220,8 @@ namespace SCPBrowser.Services
                 CellTypeProfiles = database.CellTypeProfiles.Values.ToList(),
                 CellTypeMetadata = database.CellTypeMetadata.Values.ToList(),
                 ExpressionScale = database.ExpressionScale,
-                DetectionScale = database.DetectionScale
+                DetectionScale = database.DetectionScale,
+                TotalCells = database.RecordedTotalCells,
             };
 
             // Write to database using existing method
@@ -288,6 +304,17 @@ namespace SCPBrowser.Services
             command.Parameters.AddWithValue("@expression", ReferenceScales.ToText(expression));
             command.Parameters.AddWithValue("@detection", ReferenceScales.ToText(detection));
             await command.ExecuteNonQueryAsync();
+
+            // The cells of the whole reference, for one that does not say how many each type has.
+            using var total = connection.CreateCommand();
+            if (parsedData.TotalCells is int cells)
+            {
+                total.CommandText = "INSERT OR REPLACE INTO reference_info (key, value) VALUES ('total_cells', @cells)";
+                total.Parameters.AddWithValue("@cells", PersistedNumber.Write(cells));
+            }
+            else
+                total.CommandText = "DELETE FROM reference_info WHERE key = 'total_cells'";
+            await total.ExecuteNonQueryAsync();
 
             // The runs a reference was built from, so its own scale can be computed from them; a reference given as
             // profiles records none, and must not keep the runs of the reference it replaces.
@@ -376,13 +403,14 @@ namespace SCPBrowser.Services
                 if (Convert.ToInt64(await exists.ExecuteScalarAsync()) > 0)
                 {
                     using var command = connection.CreateCommand();
-                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale', 'source_runs')";
+                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale', 'source_runs', 'total_cells')";
                     using var reader = await command.ExecuteReaderAsync();
                     while (await reader.ReadAsync())
                     {
                         string key = reader.GetString(0);
                         if (key == "expression_scale") expression = reader.GetString(1);
                         else if (key == "detection_scale") detection = reader.GetString(1);
+                        else if (key == "total_cells") database.RecordedTotalCells = PersistedNumber.TryRead(reader.GetString(1), out int cells) ? cells : null;
                         else database.SourceRuns = ReadSourceRuns(reader.GetString(1));
                     }
                 }
@@ -404,8 +432,9 @@ namespace SCPBrowser.Services
             bool clearExistingData = true,
             IProgressReporter progress = null)
         {
-            // A replacement with no cell type would leave the project with no reference: refused before anything is cleared.
-            if (clearExistingData && (parsedData?.CellTypeProfiles == null || parsedData.CellTypeProfiles.Count == 0))
+            // A replacement with no cell type, or with types that hold no gene, would leave the project with no reference:
+            // refused before anything is cleared.
+            if (clearExistingData && (parsedData?.CellTypeProfiles == null || parsedData.CellTypeProfiles.All(p => p.MedianExpression.Count == 0)))
                 throw new InvalidDataException(
                     "The reference holds no cell type profile, so nothing was imported: the project's reference and its " +
                     "cell-type labels are unchanged.");
@@ -715,7 +744,7 @@ namespace SCPBrowser.Services
                 await ReadReferenceScalesAsync(connection, database);
                 database.HeldOutCells = await ReadHeldOutCellsAsync(connection);
 
-                progress?.ReportMessage($"Database loaded: {database.TotalCellTypes} cell types, {database.TotalCells:N0} cells, {database.TotalGenes:N0} features");
+                progress?.ReportMessage($"Database loaded: {database.TotalCellTypes} cell types, {database.CellsText}, {database.TotalGenes:N0} features");
             }
 
                         // Return null if no reference profiles have been imported yet (normal initial state)

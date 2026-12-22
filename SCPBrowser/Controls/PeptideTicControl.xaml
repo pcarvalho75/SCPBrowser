@@ -566,7 +566,7 @@
                         <DataGridTextColumn Header="Peptides" Binding="{Binding PeptideCount, StringFormat=N0}" Width="80"/>
                         <DataGridTextColumn Header="Summed Quantity" Binding="{Binding TicValue, StringFormat=E2}" Width="120"/>
                         <DataGridTextColumn Header="Proteins" Binding="{Binding ProteinCount, StringFormat=N0}" Width="80"/>
-                        <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" Width="110"/>
+                        <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" SortMemberPath="ContaminantRatio" Width="110"/>
                         <DataGridTextColumn Header="Exclusion Reason" Binding="{Binding ExclusionReason}" Width="250"/>
                     </DataGrid.Columns>
                 </DataGrid>

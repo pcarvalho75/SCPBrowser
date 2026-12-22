@@ -193,7 +193,7 @@ Location: SCPBrowser/Controls/OmicBrowserControl.xaml
                                         <TextBlock Grid.Row="1" Grid.Column="1"
                                                    FontSize="11"
                                                    Foreground="#64748b">
-                                            <Run Text="{Binding CellCount, StringFormat='{}{0:N0} cells'}"/>
+                                            <Run Text="{Binding CellsText, Mode=OneWay}"/>
                                             <Run Text="·"/>
                                             <Run Text="{Binding GenesExpressed, StringFormat='{}{0:N0} genes'}"/>
                                         </TextBlock>

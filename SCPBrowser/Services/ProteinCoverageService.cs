@@ -443,8 +443,8 @@ namespace SCPBrowser.Services
                              && await ReportFiltersAsync(path, project) is { } filters)
                         reportFilters[path] = filters;
                 }
-                // A report's key holds the protein filters its import recorded, so the index of a report read with other
-                // filters is read again; a report recorded with none keeps the key it always had.
+                // A report's key holds the cutoffs and the protein filters its import recorded, so the index of a report
+                // read with others is read again; a report recorded with none keeps the key it always had.
                 string CurrentKey(string path) =>
                     orionOptions.TryGetValue(path, out var options) ? ReportKey(path) + ":opts=" + options.ToJson()
                     : reportFilters.TryGetValue(path, out var filters) ? ReportKey(path) + ":opts=" + filters.ToJson()
@@ -512,16 +512,11 @@ namespace SCPBrowser.Services
             string.Equals(Path.GetExtension(path), SearchResultFormat.OrionExtension, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// The options of the project's DIA-NN import of <paramref name="path"/> when they record a protein filter that is on;
-        /// null otherwise (no project, no such import, or every filter off, as in every import made before the filters).
+        /// The options the project's DIA-NN import of <paramref name="path"/> recorded, its q-value cutoffs and its protein
+        /// filters; null with no project, no such import, or one that recorded none (every import made before they were).
         /// </summary>
-        private static async Task<ImportOptions?> ReportFiltersAsync(string path, string? project)
-        {
-            if (string.IsNullOrEmpty(project))
-                return null;
-            var options = await new ParquetDataService(project).StoredOptionsAsync(path, SearchEngines.DiaNn);
-            return ProteinFilterValues.From(options).IsOff ? null : options;
-        }
+        private static async Task<ImportOptions?> ReportFiltersAsync(string path, string? project) =>
+            string.IsNullOrEmpty(project) ? null : await new ParquetDataService(project).StoredOptionsAsync(path, SearchEngines.DiaNn);
 
         private static async Task<ImportOptions> OrionOptionsAsync(string path, double qValueThreshold, double proteinQValueThreshold,
             string? project) =>
@@ -547,7 +542,8 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// Calls <paramref name="onRow"/> with the run, protein group, peptide and precursor quantity of each row of the
-        /// report, in file order, that passes the report reader's q-value test at the thresholds given and names a run, a
+        /// report, in file order, that passes the report reader's q-value test at the cutoffs <paramref name="filters"/>
+        /// record (the thresholds given where they record none, <see cref="ParquetDataService.QCutoffs"/>) and names a run, a
         /// protein group and a peptide, leaving out the rows of the groups the protein filters of <paramref name="filters"/>
         /// remove (as the report reader does). Returns the report's key (<see cref="ReportKey(string, Stream)"/>) as read
         /// through the same handle, which no one can write while the rows are read, with the filters' options when given.
@@ -555,6 +551,7 @@ namespace SCPBrowser.Services
         private static async Task<string> ReadRowsAsync(string parquetPath, double qValueThreshold, double proteinQValueThreshold,
             Action<string, string, string, double> onRow, ImportOptions? filters = null)
         {
+            (qValueThreshold, proteinQValueThreshold) = ParquetDataService.QCutoffs(filters, qValueThreshold, proteinQValueThreshold);
             var excluded = filters == null ? null
                 : await ParquetDataService.ExcludedGroupsAsync(parquetPath, ProteinFilterValues.From(filters), qValueThreshold, proteinQValueThreshold);
             using (Stream fileStream = File.OpenRead(parquetPath))

@@ -7,11 +7,17 @@ using System.Threading.Tasks;
 
 namespace SCPBrowser
 {
-    /// <summary>What a count-table import could not read, for the message shown when it finishes.</summary>
-    public sealed record CountTableImportSummary(int SkippedValues, IReadOnlyList<string> SkippedValueExamples)
+    /// <summary>What a count-table import could not read, left out or joined, for the message shown when it finishes.</summary>
+    public sealed record CountTableImportSummary(int SkippedValues, IReadOnlyList<string> SkippedValueExamples, IReadOnlyList<string> Notes)
     {
-        /// <summary>A plain sentence about the skipped values, or null when every value was read.</summary>
-        public string Describe() => TranscriptomicTsvParser.DescribeSkippedValues(SkippedValues, SkippedValueExamples);
+        /// <summary>The notes and a plain sentence about the skipped values, a paragraph each, or null when all was read as it is.</summary>
+        public string Describe()
+        {
+            var parts = Notes.ToList();
+            if (TranscriptomicTsvParser.DescribeSkippedValues(SkippedValues, SkippedValueExamples) is string skipped)
+                parts.Add(skipped);
+            return parts.Count == 0 ? null : string.Join("\n\n", parts);
+        }
     }
 
     public class TranscriptomicConverterUtility
@@ -62,7 +68,7 @@ namespace SCPBrowser
 
                 progress?.ReportProgress($"Compression ratio: ~{compressionRatio:F1}x smaller than text-based storage");
 
-                return new CountTableImportSummary(parsedData.SkippedValues, parsedData.SkippedValueExamples.ToList());
+                return new CountTableImportSummary(parsedData.SkippedValues, parsedData.SkippedValueExamples.ToList(), parsedData.Notes.ToList());
             });
         }
     }

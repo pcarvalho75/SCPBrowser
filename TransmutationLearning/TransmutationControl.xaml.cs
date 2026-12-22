@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using TransmutationLearning.Services;
 
 namespace TransmutationLearning
@@ -48,8 +49,6 @@ namespace TransmutationLearning
 
         private int _loadRequest;
         private bool _draggingThreshold;
-
-        public event EventHandler DataLoaded;
 
         public TransmutationControl()
         {
@@ -129,16 +128,8 @@ namespace TransmutationLearning
                     var proteomicsData = await new ParquetDataService().LoadParquetFileAsync(parquetPath, ColumnMapping.CreateDiannDefault());
 
                     // ProteinQuantMatrix is Dictionary<protein, Dictionary<run, double>>
-                    return (new TransmutationDataset
-                    {
-                        DataFile = System.IO.Path.GetFileName(parquetPath),
-                        ClassificationFile = System.IO.Path.GetFileName(metadataPath),
-                        ProteinMatrix = proteomicsData.ProteinQuantMatrix,
-                        AllProteins = proteomicsData.ProteinQuantMatrix.Keys.ToList(),
-                        AllRuns = proteomicsData.RawFileNames,
-                        Classifications = classification.Cells,
-                        CellTypes = ClassificationMetadataParser.GetCellTypes(classification.Cells)
-                    }, classification.SkippedRows);
+                    return (TransmutationDataset.Join(System.IO.Path.GetFileName(parquetPath), System.IO.Path.GetFileName(metadataPath),
+                        proteomicsData.ProteinQuantMatrix, proteomicsData.RawFileNames, classification.Cells), classification.SkippedRows);
                 });
 
                 if (request == _loadRequest)
@@ -208,9 +199,8 @@ namespace TransmutationLearning
             // Draw charts after layout pass completes
             Dispatcher.BeginInvoke(new Action(() => RedrawCharts()), System.Windows.Threading.DispatcherPriority.Loaded);
 
-            DataLoaded?.Invoke(this, EventArgs.Empty);
-            StatusText.Text = $"Loaded {Dataset.TotalMatchedRuns:N0} matched runs. " +
-                              $"{Dataset.UnmatchedClassifications} classifications had no proteomic data." +
+            StatusText.Text = $"Loaded {Dataset.TotalMatchedRuns:N0} classified cells." +
+                              (Dataset.UnmatchedClassifications > 0 ? $" {Dataset.UnmatchedClassifications:N0} more in the classification file {(Dataset.UnmatchedClassifications == 1 ? "has" : "have")} no proteomic data and {(Dataset.UnmatchedClassifications == 1 ? "was" : "were")} left out." : "") +
                               (skippedRows > 0 ? $" {skippedRows:N0} {(skippedRows == 1 ? "row" : "rows")} of the classification file had too few columns and {(skippedRows == 1 ? "was" : "were")} left out." : "") +
                               (problem != null ? " " + problem : "");
         }
@@ -540,7 +530,7 @@ namespace TransmutationLearning
                 string sourceText = onlyDistillationMarkers
                     ? $"Showing {_featureResult.AllProteinStats.Count:N0} proteins (from distillation), "
                     : $"Showing {_featureResult.AllProteinStats.Count:N0} proteins, ";
-                ProteinStatsCountText.Text = sourceText + $"{_featureResult.AllProteinStats.Count(p => p.PassesFilter):N0} pass filter";
+                ProteinStatsCountText.Text = sourceText + $"{PassingProteins:N0} pass filter";
             }
             catch (Exception ex)
             {
@@ -558,11 +548,10 @@ namespace TransmutationLearning
         /// <summary>The criteria chosen on the screen. Each choice carries its number in its Tag, written with a decimal point.</summary>
         internal FeatureSelectionCriteria ReadCriteria() => new FeatureSelectionCriteria
         {
-            MaxPValue = ChosenNumber(MaxPValueCombo),
+            MaxQValue = ChosenNumber(MaxQValueCombo),
             MinDetectionRate = ChosenNumber(MinDetectionCombo),
             MinSpecificityDelta = ChosenNumber(MinSpecificityCombo),
-            MinCellFraction = ChosenNumber(MinCellFractionCombo),
-            RequireRobustness = RequireRobustCheckbox.IsChecked == true
+            RequireEnoughCells = RequireEnoughCellsCheckbox.IsChecked == true
         };
 
         private static double ChosenNumber(ComboBox combo) =>
@@ -676,11 +665,16 @@ namespace TransmutationLearning
                 "Markers Applied", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
-        private void SelectAllPassing_Click(object sender, RoutedEventArgs e)
+        internal int PassingProteins => _featureResult?.AllProteinStats.Count(p => p.PassesFilter) ?? 0;
+
+        private void SelectPassing_Click(object sender, RoutedEventArgs e)
         {
             if (_featureResult == null) return;
 
-            _featureService.SelectAllPassing(_featureResult);
+            _featureService.SelectPassing(_featureResult, Dataset.ProteinMatrix);
+            int passing = PassingProteins;
+            ProteinStatsCountText.Text = $"Showing {_featureResult.AllProteinStats.Count:N0} proteins, {passing:N0} pass filter, " +
+                $"{passing - _featureResult.TotalMarkersSelected:N0} of them left out as redundant with a better one";
             ProteinStatsGrid.Items.Refresh();
             UpdateFeatureSelectionSummary();
         }
@@ -790,7 +784,7 @@ namespace TransmutationLearning
             var subtitle = $"Generated from TransmutationLearning • {_featureResult.TotalMarkersSelected} markers • {_featureResult.MarkersByCellType.Count} cell types";
             if (source.DistillationApplied)
             {
-                subtitle += $" • Distilled (sensitivity={source.DistillationSensitivity:F2}, {source.CellsReclassified} reclassified)";
+                subtitle += $" • Distilled (prior influence {source.DistillationSensitivity:F2}, {source.CellsReclassified} cells relabelled)";
             }
             PanelReportSubtitle.Text = subtitle;
 
@@ -888,14 +882,44 @@ namespace TransmutationLearning
 
         private void ExportPanelPng_Click(object sender, RoutedEventArgs e)
         {
-            // TODO: Implement PNG export if needed
-            MessageBox.Show("PNG export not yet implemented.", "Info", MessageBoxButton.OK, MessageBoxImage.Information);
+            var dialog = new SaveFileDialog
+            {
+                Filter = "PNG picture (*.png)|*.png",
+                Title = "Save the panel report as a picture",
+                FileName = FormattableString.Invariant($"panel_report_{DateTime.Now:yyyyMMdd}.png")
+            };
+            if (_featureResult == null || PanelReport.ActualWidth <= 0 || !FilePicker.Show(dialog, Window.GetWindow(this)))
+                return;
+
+            try
+            {
+                SavePicture(PanelReport, dialog.FileName);
+                StatusText.Text = $"Panel report saved to {dialog.FileName}";
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show($"The picture could not be saved: {ex.Message}", "Save PNG", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
-        private void ExportPanelPdf_Click(object sender, RoutedEventArgs e)
+        /// <summary>Writes an element as it is laid out now, on white, with twice as many pixels as on a standard screen.</summary>
+        private static void SavePicture(FrameworkElement element, string path)
         {
-            // Not implementing PDF export per user request
-            MessageBox.Show("PDF export is not available.", "Info", MessageBoxButton.OK, MessageBoxImage.Information);
+            const double scale = 2;
+            var size = new Rect(0, 0, element.ActualWidth, element.ActualHeight);
+            var visual = new DrawingVisual();
+            using (var context = visual.RenderOpen())
+            {
+                context.DrawRectangle(Brushes.White, null, size);
+                context.DrawRectangle(new VisualBrush(element), null, size);
+            }
+            var picture = new RenderTargetBitmap((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale),
+                96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            picture.Render(visual);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(picture));
+            using var stream = System.IO.File.Create(path);
+            encoder.Save(stream);
         }
 
         private ValidationService _validationService = new ValidationService();
@@ -1323,13 +1347,13 @@ namespace TransmutationLearning
 
             // Update hint text for kNN prior influence
             if (e.NewValue < 0.2)
-                SensitivityHintText.Text = "(pure kNN - data only)";
+                SensitivityHintText.Text = "(neighbors only)";
             else if (e.NewValue < 0.5)
-                SensitivityHintText.Text = "(kNN + mild prior)";
+                SensitivityHintText.Text = "(mild prior)";
             else if (e.NewValue < 0.8)
                 SensitivityHintText.Text = "(balanced)";
             else
-                SensitivityHintText.Text = "(prior dominates)";
+                SensitivityHintText.Text = "(strong prior)";
         }
 
         private void DetectionPatternSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1338,17 +1362,17 @@ namespace TransmutationLearning
 
             DetectionWeightValueText.Text = e.NewValue.ToString("F2");
 
-            // Update hint text for detection pattern weight ("Dark Matter" metric)
+            // Update hint text for detection pattern weight
             if (e.NewValue < 0.1)
                 DetectionWeightHintText.Text = "(intensity only)";
             else if (e.NewValue < 0.25)
-                DetectionWeightHintText.Text = "(mild pattern influence)";
+                DetectionWeightHintText.Text = "(mild influence of shared detection)";
             else if (e.NewValue < 0.4)
                 DetectionWeightHintText.Text = "(recommended)";
             else if (e.NewValue < 0.55)
-                DetectionWeightHintText.Text = "(strong pattern influence)";
+                DetectionWeightHintText.Text = "(strong influence of shared detection)";
             else
-                DetectionWeightHintText.Text = "(pattern dominant)";
+                DetectionWeightHintText.Text = "(mostly shared detection)";
         }
 
         #region PPI (Biological Gravity)
@@ -1455,32 +1479,6 @@ namespace TransmutationLearning
             if (!_ppiService.IsLoaded || GetPPIWeight() < 0.01)
                 return null;
             return _ppiService;
-        }
-
-        /// <summary>
-        /// Try to load PPI data if it exists locally (called during initialization)
-        /// </summary>
-        private async Task TryLoadExistingPPIData()
-        {
-            try
-            {
-                string dataDir = !string.IsNullOrEmpty(ParquetPathTextBox?.Text)
-                    ? System.IO.Path.GetDirectoryName(ParquetPathTextBox.Text)
-                    : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TransmutationLearning", "STRING");
-
-                _ppiService.SetDataDirectory(dataDir);
-
-                if (_ppiService.DataFilesExist())
-                {
-                    PPIStatusText.Text = "Loading existing STRING data...";
-                    await _ppiService.LoadDataAsync(null, System.Threading.CancellationToken.None);
-                    UpdatePPIStatus();
-                }
-            }
-            catch
-            {
-                // Silently ignore - PPI is optional
-            }
         }
 
         #endregion
@@ -1697,46 +1695,142 @@ namespace TransmutationLearning
             };
         }
 
-        private void PreviewDistillation_Click(object sender, RoutedEventArgs e)
+        private async void PreviewDistillation_Click(object sender, RoutedEventArgs e) => await PreviewDistillationAsync();
+
+        /// <summary>Counts what the manual distillation would change, by running the same distillation, and changes nothing.</summary>
+        internal async Task PreviewDistillationAsync()
+        {
+            var (labels, basis) = await RunManualDistillationAsync();
+            if (labels == null)
+                return;
+            ReclassifiedCountText.Text = labels.ReclassifiedCount.ToString();
+            ReclassifiedPercentText.Text = $"({labels.ReclassificationPercent:F1}%)";
+            StatusText.Text = $"Preview on {basis}: {labels.ReclassifiedCount:N0} cells would be relabelled. Nothing was changed.";
+        }
+
+        private async void RunDistillation_Click(object sender, RoutedEventArgs e) => await DistilManuallyAsync();
+
+        internal async Task DistilManuallyAsync()
+        {
+            var (labels, basis) = await RunManualDistillationAsync();
+            if (labels == null)
+                return;
+            SetDistillation(labels);
+
+            // Update UI
+            ReclassifiedCountText.Text = DistilledData.ReclassifiedCount.ToString();
+            DistillationTotalText.Text = DistilledData.TotalCells.ToString();
+            ReclassifiedPercentText.Text = $"({DistilledData.ReclassificationPercent:F1}%)";
+            ShowRelabelledCells();
+            DrawDistillationPieCharts();
+
+            // Hide iteration progress panel (if it was shown from a previous smart distillation)
+            IterationProgressPanel.Visibility = Visibility.Collapsed;
+
+            StatusText.Text = $"Distillation finished on {basis}. {DistilledData.ReclassifiedCount:N0} cells relabelled.";
+        }
+
+        /// <summary>
+        /// The manual distillation with the settings on screen, run in the background: its labels and the proteins it compared,
+        /// in words. Null when there is nothing to distil, when it failed, or when the cells changed while it ran.
+        /// </summary>
+        private async Task<(DistilledDataset Labels, string Basis)> RunManualDistillationAsync()
         {
             if (FilteredData == null || FilteredData.TotalRetained == 0)
             {
                 MessageBox.Show("No retained cells available. Please complete confidence filtering first.",
                     "Info", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                return default;
             }
 
             if (Dataset?.ProteinMatrix == null || Dataset.ProteinMatrix.Count == 0)
             {
                 MessageBox.Show("No protein expression data available.",
                     "Info", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                return default;
             }
 
-            var expectedDist = BuildExpectedDistribution();
-            int k = GetKNeighbors();
-            double sensitivity = SensitivitySlider.Value;
-            double minConfidence = GetMinConfidence();
-            int protectionRank = GetProtectionRank();
-            double detectionWeight = GetDetectionPatternWeight();
-            var ppiService = GetPPIServiceIfEnabled();
-            double ppiWeight = GetPPIWeight();
+            var buttons = new[] { RunDistillationButton, RunSmartDistillationButton, PreviewDistillationButton, SkipDistillationButton };
+            try
+            {
+                foreach (var button in buttons)
+                    button.IsEnabled = false;
+                LoadingOverlay.Visibility = Visibility.Visible;
+                LoadingText.Text = "Comparing the cells...";
 
-            var (wouldReclassify, newDistribution) = _distillationService.PreviewKnnDistillation(
-                FilteredData.RetainedCells,
-                Dataset.ProteinMatrix,
-                expectedDist,
-                k,
-                sensitivity,
-                minConfidence,
-                protectionRank,
-                null, // no protein subset
-                detectionWeight,
-                ppiService,
-                ppiWeight);
+                var expectedDist = BuildExpectedDistribution();
+                int k = GetKNeighbors();
+                double sensitivity = SensitivitySlider.Value;
+                double minConfidence = GetMinConfidence();
+                int protectionRank = GetProtectionRank();
+                double detectionWeight = GetDetectionPatternWeight();
+                var ppiService = GetPPIServiceIfEnabled();
+                double ppiWeight = GetPPIWeight();
 
-            ReclassifiedCountText.Text = wouldReclassify.ToString();
-            ReclassifiedPercentText.Text = $"({(wouldReclassify * 100.0 / FilteredData.TotalRetained):F1}%)";
+                // The cells are compared on the selected markers when there are any, otherwise on all proteins. A fold of the
+                // cross-validation chooses its own markers the same way.
+                HashSet<string> markers = null;
+                Func<List<CellClassification>, IEnumerable<string>> chooseAgain = _ => null;
+                if (_featureResult?.SelectedMarkers?.Count > 0)
+                {
+                    markers = _featureResult.SelectedMarkers.Select(m => m.ProteinName).ToHashSet();
+                    var selection = _featureResult;
+                    chooseAgain = training => selection.Retrain(training).Markers;
+                }
+                else if (AutoSelectedMarkers != null)
+                {
+                    markers = AutoSelectedMarkers.Select(m => m.ProteinName).ToHashSet();
+                    var smart = DistilledData;
+                    chooseAgain = training => smart.Retrain(training).AutoSelectedMarkers.Select(m => m.ProteinName);
+                }
+
+                var (cells, dataset) = (FilteredData, Dataset);
+                DistilledDataset Distil(List<CellClassification> training, HashSet<string> proteins) => _distillationService.RunKnnDistillation(
+                    training,
+                    dataset.ProteinMatrix,
+                    expectedDist,
+                    k,
+                    sensitivity,
+                    minConfidence,
+                    protectionRank,
+                    proteins,
+                    detectionWeight,
+                    ppiService,
+                    ppiWeight);
+
+                var labels = await Task.Run(() => Distil(cells.RetainedCells, markers));
+                labels.Retrain = training => Distil(training, chooseAgain(training)?.ToHashSet());
+                if (!ReferenceEquals(cells, FilteredData))
+                {
+                    StatusText.Text = "The distillation was discarded, because the retained cells changed while it ran.";
+                    return default;
+                }
+                return (labels, markers == null ? "all proteins" : $"the {markers.Count:N0} selected markers");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error during distillation: {ex.Message}", "Error",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return default;
+            }
+            finally
+            {
+                foreach (var button in buttons)
+                    button.IsEnabled = true;
+                LoadingOverlay.Visibility = Visibility.Collapsed;
+                LoadingText.Text = "Loading...";
+            }
+        }
+
+        /// <summary>Lists the relabelled cells, and how many went from which type to which.</summary>
+        private void ShowRelabelledCells()
+        {
+            ReclassificationGrid.ItemsSource = DistilledData.ReclassificationHistory
+                .Where(r => r.WasReclassified)
+                .OrderBy(r => r.OriginalLabel)
+                .ThenBy(r => r.DistilledLabel)
+                .ToList();
+            UpdateTransitionSummary();
         }
 
         /// <summary>
@@ -1749,7 +1843,7 @@ namespace TransmutationLearning
         }
 
         /// <summary>
-        /// Gets detection pattern weight from slider (0-0.7, "Dark Matter" metric)
+        /// Gets detection pattern weight from slider (0-0.7)
         /// </summary>
         private double GetDetectionPatternWeight()
         {
@@ -1811,115 +1905,6 @@ namespace TransmutationLearning
             UpdateProtectionHint();
         }
 
-        private async void RunDistillation_Click(object sender, RoutedEventArgs e)
-        {
-            if (FilteredData == null || FilteredData.TotalRetained == 0)
-            {
-                MessageBox.Show("No retained cells available. Please complete confidence filtering first.",
-                    "Info", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            if (Dataset?.ProteinMatrix == null || Dataset.ProteinMatrix.Count == 0)
-            {
-                MessageBox.Show("No protein expression data available.",
-                    "Info", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            try
-            {
-                RunDistillationButton.IsEnabled = false;
-                RunSmartDistillationButton.IsEnabled = false;
-                LoadingOverlay.Visibility = Visibility.Visible;
-                LoadingText.Text = "Computing kNN distillation...";
-
-                var expectedDist = BuildExpectedDistribution();
-                int k = GetKNeighbors();
-                double sensitivity = SensitivitySlider.Value;
-                double minConfidence = GetMinConfidence();
-                int protectionRank = GetProtectionRank();
-                double detectionWeight = GetDetectionPatternWeight();
-                var ppiService = GetPPIServiceIfEnabled();
-                double ppiWeight = GetPPIWeight();
-
-                // Get protein subset for similarity computation
-                // This is especially important when PPI is enabled - computing PPI on all detected
-                // proteins biases toward housekeeping/cytoskeletal proteins with dense interaction networks
-                // Using selected markers (if available) gives more biologically meaningful results
-                HashSet<string> proteinSubset = null;
-                Func<List<CellClassification>, IEnumerable<string>> chooseAgain = _ => null;
-                if (_featureResult?.SelectedMarkers?.Count > 0)
-                {
-                    proteinSubset = new HashSet<string>(_featureResult.SelectedMarkers.Select(m => m.ProteinName));
-                    var selection = _featureResult;
-                    chooseAgain = training => selection.Retrain(training).Markers;
-                }
-                else if (AutoSelectedMarkers != null)
-                {
-                    proteinSubset = new HashSet<string>(AutoSelectedMarkers.Select(m => m.ProteinName));
-                    var smart = DistilledData;
-                    chooseAgain = training => smart.Retrain(training).AutoSelectedMarkers.Select(m => m.ProteinName);
-                }
-
-                var (cells, dataset) = (FilteredData, Dataset);
-                DistilledDataset Distil(List<CellClassification> training, HashSet<string> proteins) => _distillationService.RunKnnDistillation(
-                    training,
-                    dataset.ProteinMatrix,
-                    expectedDist,
-                    k,
-                    sensitivity,
-                    minConfidence,
-                    protectionRank,
-                    proteins,
-                    detectionWeight,
-                    ppiService,
-                    ppiWeight);
-
-                var labels = await Task.Run(() => Distil(cells.RetainedCells, proteinSubset));
-                labels.Retrain = training => Distil(training, chooseAgain(training)?.ToHashSet());
-                if (!ReferenceEquals(cells, FilteredData))
-                    return;
-
-                SetDistillation(labels);
-
-                // Update UI
-                ReclassifiedCountText.Text = DistilledData.ReclassifiedCount.ToString();
-                DistillationTotalText.Text = DistilledData.TotalCells.ToString();
-                ReclassifiedPercentText.Text = $"({DistilledData.ReclassificationPercent:F1}%)";
-
-                // Show reclassification details
-                ReclassificationGrid.ItemsSource = DistilledData.ReclassificationHistory
-                    .Where(r => r.WasReclassified)
-                    .OrderBy(r => r.OriginalLabel)
-                    .ThenBy(r => r.DistilledLabel)
-                    .ToList();
-
-                // Update transition summary
-                UpdateTransitionSummary();
-
-                // Redraw pie charts
-                DrawDistillationPieCharts();
-
-                // Hide iteration progress panel (if it was shown from a previous smart distillation)
-                IterationProgressPanel.Visibility = Visibility.Collapsed;
-
-                StatusText.Text = $"Distillation finished on {(proteinSubset == null ? "all proteins" : $"the {proteinSubset.Count} selected markers")}. {DistilledData.ReclassifiedCount} cells relabelled.";
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error during distillation: {ex.Message}", "Error",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                RunDistillationButton.IsEnabled = true;
-                RunSmartDistillationButton.IsEnabled = true;
-                LoadingOverlay.Visibility = Visibility.Collapsed;
-                LoadingText.Text = "Loading...";
-            }
-        }
-
         private void SkipDistillation_Click(object sender, RoutedEventArgs e)
         {
             // Move to Feature Selection tab without applying distillation
@@ -1957,7 +1942,7 @@ namespace TransmutationLearning
 
                 var result = MessageBox.Show(
                     $"Warning: Your dataset has {cellCount:N0} cells.\n\n" +
-                    $"The distillation algorithm requires computing a pairwise similarity matrix, " +
+                    $"The distillation compares every cell with every other one, " +
                     $"which will use approximately {estimatedGB:F1} GB of RAM.\n\n" +
                     $"This may cause the application to crash or become unresponsive on systems with limited memory.\n\n" +
                     $"Do you want to proceed?",
@@ -2021,8 +2006,8 @@ namespace TransmutationLearning
                 DisplayIterativeResults(result);
 
                 StatusText.Text = result.Converged
-                    ? $"Smart Distillation converged after {result.IterationsRun} iterations. {result.FinalMarkerCount} markers selected."
-                    : $"Smart Distillation ended after {result.IterationsRun} iterations without converging. {result.FinalMarkerCount} markers selected.";
+                    ? $"Smart Distillation converged after {result.IterationsRun} rounds. {result.FinalMarkerCount} markers selected."
+                    : $"Smart Distillation ended after {result.IterationsRun} rounds without converging. {result.FinalMarkerCount} markers selected.";
             }
             catch (Exception ex)
             {
@@ -2063,14 +2048,7 @@ namespace TransmutationLearning
             // Update reclassification details grid
             if (result.FinalLabels != null)
             {
-                ReclassificationGrid.ItemsSource = result.FinalLabels.ReclassificationHistory
-                    .Where(r => r.WasReclassified)
-                    .OrderBy(r => r.OriginalLabel)
-                    .ThenBy(r => r.DistilledLabel)
-                    .ToList();
-
-                // Update transition summary
-                UpdateTransitionSummary();
+                ShowRelabelledCells();
             }
 
             // Redraw pie charts
@@ -2078,8 +2056,8 @@ namespace TransmutationLearning
 
             // Update progress panel to show completion
             IterationStatusText.Text = result.Converged
-                ? $"✓ Converged after {result.IterationsRun} iterations with {result.FinalMarkerCount} markers"
-                : $"Completed {result.IterationsRun} iterations with {result.FinalMarkerCount} markers";
+                ? $"✓ Converged after {result.IterationsRun} rounds with {result.FinalMarkerCount} markers"
+                : $"Ended after {result.IterationsRun} rounds with {result.FinalMarkerCount} markers";
         }
 
         private void UpdateTransitionSummary()

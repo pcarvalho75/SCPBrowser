@@ -287,10 +287,10 @@
       </div>
       <div class="step-content">
         <h3>🎯 Iterative Distillation &amp; Export</h3>
-        <p>Iteratively refine labels through kNN-based distillation using dual-mode similarity
-          (intensity-based cosine + detection pattern Jaccard) with optional PPI-informed biological priors.
-          Cross-validation monitors for overfitting. The final classifier is exported as a proteomics
-          reference for downstream annotation.</p>
+        <p>Refine labels in rounds: each cell takes the type of the cells most like it, judged by how their
+          intensities correlate and by which proteins both detect. A check in every round stops when the labels
+          lose touch with the original ones. The marker panel is exported as a proteomics reference for
+          downstream annotation.</p>
         <span class="step-tag">REFINEMENT &amp; DEPLOYMENT</span>
       </div>
     </div>
@@ -311,23 +311,23 @@
   <div class="features-grid">
     <div class="feature-card">
       <span class="feature-icon">🔀</span>
-      <h3>Dual-Mode Similarity</h3>
-      <p>Combines cosine similarity on shared protein intensities with Jaccard similarity on detection patterns — leveraging the "shared silence" of missing values in SCP data.</p>
+      <h3>Two Similarities in One</h3>
+      <p>Compares two cells by how the intensities of their shared proteins go up and down together, and by which proteins both detect, on the scale of the data at hand.</p>
     </div>
     <div class="feature-card">
-      <span class="feature-icon">🧲</span>
-      <h3>Biological Gravity</h3>
-      <p>Optional PPI-informed similarity using STRING database. Cells expressing interacting proteins are pulled closer together, respecting the physical interactome.</p>
+      <span class="feature-icon">🧪</span>
+      <h3>Cross-Validation of the Whole Procedure</h3>
+      <p>In every fold the labels are distilled and the markers chosen again from the training cells alone, and the held-out cells are compared with their original labels.</p>
     </div>
     <div class="feature-card">
       <span class="feature-icon">🔄</span>
       <h3>Iterative Distillation</h3>
-      <p>Self-adjusting iterative loop: auto-selects markers, refines labels via kNN voting, checks convergence, and uses cross-validation as an early stopping criterion.</p>
+      <p>Chooses markers, lets the nearest neighbors of each cell vote, and repeats both until the labels settle or lose touch with the original ones.</p>
     </div>
     <div class="feature-card">
       <span class="feature-icon">📈</span>
       <h3>Adaptive Marker Selection</h3>
-      <p>Kruskal-Wallis + Benjamini-Hochberg FDR correction with greedy forward selection to remove redundant markers. Auto-relaxes thresholds when too few markers pass.</p>
+      <p>Tests the intensities (Kruskal-Wallis) and how often each type detects a protein (Fisher's exact test), with Benjamini-Hochberg FDR correction, and leaves out redundant markers.</p>
     </div>
     <div class="feature-card">
       <span class="feature-icon">🛡️</span>
@@ -398,10 +398,10 @@
         this risk.</p>
     </div>
     <div class="limitation-card">
-      <h3>⚠️ Centroid-Based Validation Limits</h3>
-      <p>The current cross-validation uses centroid classifiers that assume spherical clusters.
-        Developmental trajectories or complex non-spherical distributions may fail validation even when
-        the underlying classification is biologically meaningful.</p>
+      <h3>⚠️ What the Validation Covers</h3>
+      <p>The cross-validation measures the procedure on the cells at hand, against labels that are predictions
+        themselves. It says nothing about other samples or donors, and cells that pass gradually from one type
+        to another may score low even when their labels make sense.</p>
     </div>
     <div class="limitation-card">
       <h3>⚠️ No Independent Benchmarking Yet</h3>

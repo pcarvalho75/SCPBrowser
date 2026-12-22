@@ -110,40 +110,51 @@ cell-isolation imaging through quality control, cell-type classification and enr
 annotated export.</p>
 <h3 id="whats-new"><b>What's New</b> in 1.0.0.26</h3>
 <p>This release follows a complete review of the code of SCPBrowser and BioTessera. Projects made by earlier versions
-open with the cell types, clusters and exclusions they hold.</p>
+retain their stored cell-type calls, k-means assignments, and run exclusions when opened.</p>
 <p><b>Numbers that change in a project you already have</b></p>
 <ul>
-  <li><b>Contaminant ratio of Orion results.</b> It is now a true share of each run's signal. Version 1.0.0.25 showed it
-      11 to 34 times too small, so the contaminant cutoff removed no contaminated Orion cell. Look at the cutoff
-      again. DIA-NN projects do not change.</li>
-  <li><b>Projects imported before August 2026.</b> Identifications above 1% FDR no longer count in the plate table and
-      the marker classes.</li>
-  <li><b>GO enrichment.</b> Genes marked "no biological data available" are no longer counted as annotated, and the q
-      values rank every eligible term. Some terms of an earlier map can go, and others can appear.</li>
+  <li><b>Contaminant ratio of Orion results.</b> The ratio now uses summed precursor quantities for both the marked
+      contaminants and all protein groups counted in the run. In one test with the bundled contaminant list, the ratio
+      went from 1.2% to 79.9%. Review any saved Orion contaminant cutoff. This fix leaves DIA-NN contaminant ratios
+      unchanged.</li>
+  <li><b>Projects imported before the August 2026 identification-filter update.</b> Plate Data and new marker-panel
+      classifications use the identifications that pass the current 1% FDR filter.</li>
+  <li><b>GO enrichment.</b> Genes annotated only to GO roots, where GO records "no biological data available," are
+      excluded from the enrichment background. An updated ontology can resolve alternate or replaced term IDs. The
+      adjusted p-values now rank eligible terms before filtering them by their overlap with the sample. Regenerating
+      a map can change which terms are reported.</li>
+  <li><b>BioTessera fold changes and tile sizes.</b> Inventory and comparison maps use the same median-centering option.
+      A protein contributes once to a tile's mean fold change, split membership is honored in tile sizes, and a
+      protein without a ratio contributes no fold-change weight.</li>
 </ul>
 <p><b>New</b></p>
 <ul>
-  <li><b>Opening a project only reads.</b> Stored cell types stay until you reclassify; the Explorer says when a
-      classification would come out differently now, and why. The calls you replace are kept under
-      <span class="path">Utils ▸ Earlier Cell Type Calls</span>.</li>
+  <li><b>Stored cell-type calls.</b> Opening, reloading, filtering, and changing views preserve the stored calls.
+      The Explorer flags calls made with different inputs or an earlier calculation and shows how many cells lack
+      a call. Use <span class="path">Utils ▸ Earlier Cell Type Calls</span> to compare or restore an earlier set.</li>
   <li><a href="#protein-filters">Protein filters</a> apply during import, with live counts and histograms you can save
       as PNGs.</li>
   <li><a href="#marker-panel">Marker panels</a> made by TransmutationLearning can be used to classify.</li>
   <li><a href="#delete-import">Delete an import</a> with its runs from the Project Browser.</li>
-  <li>New projects correct plate and depth effects on the measured values, also for proteins that one condition lacks
+  <li>New projects use a 20% minimum detection rate for proteins entering PCA or UMAP. Preprocessing uses measured
+      values before filling missing values. Plate batch correction and depth regression are optional
       (<a href="#dimred">Dimensionality reduction</a>).</li>
-  <li>BioTessera's comparison maps show their fold changes at every depth, and give proteins found in only one condition
-      their own colors. A saved figure opens again as it was, and every chart can be saved.</li>
+  <li>BioTessera comparison maps show fold changes at every depth. With run-level data, proteins detected in only one
+      condition that pass the detection test have their own colors and legend. Saving a figure session preserves the
+      comparison and display settings. Use <b>Save chart</b> to export the current chart.</li>
 </ul>
 <p><b>Corrected</b></p>
 <ul>
-  <li><a href="#validation">Evaluate Classifier</a> judges exactly the classifier that labels your cells. With few cells
-      per type in the reference, its QScore accuracies are lower than before, and right.</li>
-  <li>Conditions, plates and cell types you untick stay out in every view, after a lasso or Select All too, and in the
-      exports.</li>
-  <li>On a display scaled to 125% or more, a click picks the cell under the pointer.</li>
+  <li><a href="#validation">Evaluate Classifier</a> uses the same scoring rules as classification. For QScore, the
+      GroundTruth2 benchmark scores with small reference groups were lower after the evaluation switched to the
+      application's channel weights and reproducible folds.</li>
+  <li>The Explorer applies the same condition, plate, and cell-type selection across views. A lasso respects those
+      filters, and the selected runs are the ones passed to BioTessera and selected-run exports.</li>
+  <li>At display scales such as 125% and 150%, the protein histogram and linked cell viewer use the position under
+      the pointer for run selection and exclusion.</li>
   <li>One damaged cell image is skipped and named; it no longer switches off the doublet check of the whole run.</li>
-  <li>Numbers can be typed as 0,5 or 0.5 on every Windows, and a value a box cannot take is refused with the reason.</li>
+  <li>Decimal setting boxes accept a comma or a point in values such as 0,5 and 0.5. They reject ambiguous thousands
+      separators and explain invalid values.</li>
 </ul>
 
 <!-- ───────────────────────────── OVERVIEW ───────────────────────────── -->

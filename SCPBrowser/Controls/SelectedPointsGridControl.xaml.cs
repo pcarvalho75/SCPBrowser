@@ -204,8 +204,11 @@ namespace SCPBrowser
             if (_currentGridData == null || _currentGridData.Count == 0)
                 return;
 
-            Clipboard.SetText(BuildClipboardText(_currentGridData, _isGeneMatrix));
+            Clipboard.SetText(BuildClipboardText(RowsToCopy(), _isGeneMatrix));
         }
+
+        /// <summary>The rows in the order the grid shows them, sorted as the user sorted it.</summary>
+        private IEnumerable<SelectedPointData> RowsToCopy() => SelectedPointsGrid.Items.OfType<SelectedPointData>();
 
         /// <summary>
         /// The rows as tab-separated text with a header, as Copy puts them on the clipboard: the visible columns plus

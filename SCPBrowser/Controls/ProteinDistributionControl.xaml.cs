@@ -55,26 +55,15 @@ namespace SCPBrowser.Controls
                 return;
             }
 
-            // Build set of unique plate IDs
-            var uniquePlateIds = new HashSet<int>();
-            if (rawFileToPlateId != null)
-            {
-                foreach (var id in rawFileToPlateId.Values)
-                    uniquePlateIds.Add(id);
-            }
-
-            // Group protein counts by plate
-            var plateData = new Dictionary<int, List<int>>();
-            foreach (var kvp in data.ProteinCountPerFile)
-            {
-                int plateId = 0;
-                if (rawFileToPlateId != null)
-                    rawFileToPlateId.TryGetValue(kvp.Key, out plateId);
-
-                if (!plateData.ContainsKey(plateId))
-                    plateData[plateId] = new List<int>();
-                plateData[plateId].Add(kvp.Value);
-            }
+            // The runs of each plate in plate order, then those on no plate (null), which are a curve of their own and not
+            // part of a plate that happens to have the number 0. Without a plate map all runs are one unnamed curve.
+            var plateData = data.ProteinCountPerFile
+                .GroupBy(run => rawFileToPlateId != null && rawFileToPlateId.TryGetValue(run.Key, out int id) ? id : (int?)null, run => run.Value)
+                .OrderBy(plate => plate.Key ?? int.MaxValue)
+                .Select(plate => (PlateId: plate.Key, Counts: plate.ToList(),
+                    Colour: plate.Key is int id ? ToScottPlotColor(id)
+                        : rawFileToPlateId == null ? ScottPlot.Color.FromHex("#2563eb") : ProteinHistogramControl.NoPlateColour))
+                .ToList();
 
             // Compute global bin range
             int globalMin = data.ProteinCountPerFile.Values.Min();
@@ -88,11 +77,8 @@ namespace SCPBrowser.Controls
                 binCenters[i] = binStart + i * _binSize + _binSize / 2.0;
 
             // Draw one curve per plate
-            foreach (var kvp in plateData.OrderBy(x => x.Key))
+            foreach (var (_, counts, color) in plateData)
             {
-                int plateId = kvp.Key;
-                var counts = kvp.Value;
-
                 double[] histogram = new double[binCount];
                 foreach (var count in counts)
                 {
@@ -100,8 +86,6 @@ namespace SCPBrowser.Controls
                     if (binIndex >= 0 && binIndex < binCount)
                         histogram[binIndex]++;
                 }
-
-                var color = ToScottPlotColor(plateId);
 
                 var scatter = DistributionChart.Plot.Add.ScatterLine(binCenters, histogram);
                 scatter.Color = color;
@@ -113,18 +97,16 @@ namespace SCPBrowser.Controls
                 fill.LineWidth = 0;
             }
 
-            // Add plate legend
-            if (plateIdToName != null && uniquePlateIds.Count > 0)
+            // The legend names the curves drawn, as the per-run chart names its bars.
+            DistributionChart.Plot.Legend.ManualItems.Clear();
+            if (plateIdToName != null && rawFileToPlateId != null)
             {
-                DistributionChart.Plot.Legend.ManualItems.Clear();
-
-                foreach (var plateId in uniquePlateIds.OrderBy(id => id))
+                foreach (var (plateId, _, colour) in plateData)
                 {
-                    string plateName = plateIdToName.TryGetValue(plateId, out string name) ? name : $"Plate {plateId}";
                     DistributionChart.Plot.Legend.ManualItems.Add(new LegendItem
                     {
-                        LabelText = plateName,
-                        FillColor = ToScottPlotColor(plateId)
+                        LabelText = plateId is not int id ? ProteinHistogramControl.NoPlateLabel : plateIdToName.TryGetValue(id, out string name) ? name : $"Plate {id}",
+                        FillColor = colour
                     });
                 }
 

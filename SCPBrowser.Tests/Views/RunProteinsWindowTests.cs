@@ -51,9 +51,10 @@ public class RunProteinsWindowTests
         PerPlate = false,
     };
 
-    /// <summary>The CSV row of <paramref name="protein"/> as the window exports it, or null when it writes nothing.</summary>
+    /// <summary>The CSV row of <paramref name="protein"/> as the window exports it with All chosen, or null when it writes nothing.</summary>
     private static string? Exported(RunProteinsWindow window, string protein)
     {
+        ((System.Windows.Controls.RadioButton)typeof(RunProteinsWindow).GetField("_all", Private)!.GetValue(window)!).IsChecked = true;
         string path = Path.Combine(TestData.NewScratchFolder("runproteins"), "proteins.csv");
         if (!window.WriteCsv(path))
             return File.Exists(path) ? "written although refused" : null;

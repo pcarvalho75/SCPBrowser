@@ -640,10 +640,22 @@ namespace SCPBrowser
         /// </summary>
         public void SetExcludedRuns(HashSet<string> excludedRunNames)
         {
+            _exclusionReasons = null;
             _excludedRunNames = excludedRunNames ?? new HashSet<string>();
             if (_storedPredictions != null && _cellTypePredictions != null)
                 ShowLabels();
         }
+
+        /// <summary>As above, with the reason the project holds for each run, for the tooltip and the Excluded Runs tab.</summary>
+        public void SetExcludedRuns(IReadOnlyDictionary<string, string> storedExclusions)
+        {
+            SetExcludedRuns(storedExclusions == null
+                ? new HashSet<string>()
+                : new HashSet<string>(storedExclusions.Keys, StringComparer.Ordinal));
+            _exclusionReasons = storedExclusions;
+        }
+
+        private IReadOnlyDictionary<string, string> _exclusionReasons;
 
         /// <summary>
         /// Derives the labels shown from three inputs, in this order: the stored labels, the confidence thresholds (a cell
@@ -989,6 +1001,9 @@ namespace SCPBrowser
             ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             _currentSelectedPoints = null;
+            _excludedRunNames = new HashSet<string>();
+            _exclusionReasons = null;
+            _contaminantRatioExcludedRuns = new HashSet<string>();
             ProteinCoveragePanel.ResetForProjectSwitch();
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
@@ -2266,6 +2281,7 @@ namespace SCPBrowser
             DimRedSettings = _dimRedSettings,
             ContaminantRatioExcludedRuns = _contaminantRatioExcludedRuns,
             ExcludedByHandRuns = _excludedRunNames,
+            ExclusionReasons = _exclusionReasons,
             ContaminantRatioCutoff = _lastAppliedContaminantCutoff
         };
 
@@ -3166,7 +3182,7 @@ namespace SCPBrowser
             rule.Add(TickedRulePart(_checkedBioConditions, "conditions"));
             rule.Add(TickedRulePart(_checkedPlates, "plates"));
             if (_contaminantRatioExcludedRuns.Count > 0)
-                rule.Add($"contaminant ratio ≤ {_lastAppliedContaminantCutoff * 100:0.#}%");
+                rule.Add($"contaminant ratio ≤ {_lastAppliedContaminantCutoff * 100:0.####}%");
             rule.RemoveAll(part => part == null);
 
             int selected = GetIncludedSelectedPoints().Count;

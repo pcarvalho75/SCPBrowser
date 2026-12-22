@@ -1088,7 +1088,7 @@ namespace SCPBrowser
             // PCA/UMAP will skip excluded runs via ContaminantRatioExcludedRuns in ScatterPlotOptions.
             var dataForExplorer = _dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData;
             PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
-            PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
+            PeptideTicTab.SetExcludedRuns(_dataFilterService.StoredExclusions);
             PeptideTicTab.UpdateChart(dataForExplorer, clearSelections: false);
 
             _bioTesseraNeedsUpdate = true;
@@ -3001,7 +3001,7 @@ namespace SCPBrowser
                 // already given the Explorer this data; this call also clears a selection left from before the load.
                 LoadingOverlay.SetProgress("Building the Explorer...");
                 PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
-                PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
+                PeptideTicTab.SetExcludedRuns(_dataFilterService.StoredExclusions);
                 PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
 
                 // Load raw file ID mapping for exclusion tracking

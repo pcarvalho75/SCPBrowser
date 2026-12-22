@@ -412,6 +412,9 @@
                            FontWeight="SemiBold"
                            TextWrapping="Wrap"
                            Visibility="Collapsed"/>
+                        <Button x:Name="ReclassifyAllButton" Content="Reclassify All Cells" Click="ReclassifyAll_Click" Visibility="Collapsed"
+                                HorizontalAlignment="Left" Padding="8,2" Margin="0,4,0,0" FontWeight="Normal"
+                                ToolTip="Classifies every cell again with the project's method, key markers, weights and exclusions. The present calls are kept (Utils, Earlier Cell Type Calls)."/>
                         <DockPanel x:Name="ModuleScoreLegend" Visibility="Collapsed" Margin="0,4,0,0">
                             <Button DockPanel.Dock="Right" Content="Clear module colors"
                                     Click="ClearModuleScore_Click" Margin="8,0,0,0" Padding="6,2"/>

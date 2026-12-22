@@ -173,6 +173,7 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Replaces the stored classifications with <paramref name="predictions"/> in one transaction: every stored
         /// classification (call, per-class values and marker terms) is deleted except those of <paramref name="keptRuns"/>,
+        /// after a copy of them went to the project's earlier calls when the new ones differ (<see cref="EarlierCallsService"/>),
         /// then the new ones are saved as <see cref="SaveCellTypeClassificationsAsync"/> saves them. If any step fails,
         /// nothing is changed: the previous classifications stay as they were.
         /// </summary>
@@ -220,6 +221,7 @@ namespace SCPBrowser.Services
 
                         if (replace)
                         {
+                            await EarlierCallsService.KeepAsync(connection, keptIds, predictions, scorerMethod ?? "Standard");
                             using var delete = connection.CreateCommand();
                             delete.Transaction = transaction;
                             delete.CommandText = DeleteStatement(keptIds);
@@ -386,6 +388,7 @@ namespace SCPBrowser.Services
                 bool hasMarginPercentile = columns.Contains("margin_percentile");
                 bool hasInputFingerprint = columns.Contains("input_fingerprint");
                 bool hasParameters = columns.Contains("parameters");
+                bool hasTime = columns.Contains("classified_at");
                 var scoreColumns = await ColumnsAsync(connection, ClassScoresTable);
                 bool hasClassScores = scoreColumns.Count > 0;
                 // The passes of a project share a few parameter texts, so each is read once.
@@ -415,6 +418,7 @@ namespace SCPBrowser.Services
                             {(hasMarginPercentile ? ", c.margin_percentile" : ", NULL")}
                             {(hasInputFingerprint ? ", c.input_fingerprint" : ", NULL")}
                             {(hasParameters ? ", c.parameters" : ", NULL")}
+                            {(hasTime ? ", c.classified_at" : ", NULL")}
                         FROM raw_file_cell_type_classifications c
                         JOIN raw_files rf ON c.raw_file_id = rf.raw_file_id";
                     using var reader = await command.ExecuteReaderAsync();
@@ -448,6 +452,9 @@ namespace SCPBrowser.Services
                             MarginPercentile = reader.IsDBNull(13) ? double.NaN : reader.GetDouble(13),
                             InputFingerprint = reader.IsDBNull(14) ? null : reader.GetString(14),
                             CalculationVersion = CalculationOf(reader.IsDBNull(15) ? null : reader.GetString(15)),
+                            Parameters = reader.IsDBNull(15) ? null : reader.GetString(15),
+                            ClassifiedAt = !reader.IsDBNull(16) && DateTime.TryParse(reader.GetString(16), System.Globalization.CultureInfo.InvariantCulture,
+                                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var made) ? made : null,
                             Scores = cellType == null ? new Dictionary<string, CellTypeScore>() : new Dictionary<string, CellTypeScore> { { cellType, topScore } }
                         };
                         runOfId[reader.GetInt64(8)] = run;

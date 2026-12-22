@@ -556,11 +556,25 @@ measurement, and the export and the hover leave it blank. Reopening the project 
 with the result. New results keep the runner-up and margin where available. The diagnostics export (the button beside
 the legend title, tooltip "Export classification diagnostics to TSV") writes one row per cell with every class's
 score.</p>
-<p>When a new version of the program changes how a method calculates its scores, the calls a project already holds are
-kept as they are. The Explorer's header and the hover then say that they were made with an earlier calculation, and the
-diagnostics export writes <code>yes</code> in its <code>EarlierCalculation</code> column. <b>Reclassify All Cells</b>
-replaces them. This applies to calls of the <b>Standard</b> method made before its enrichment p-value was corrected:
-strong enrichments, below about 1e-10, had been lost to rounding.</p>
+<p>Opening a project, reloading its data, filtering or changing the view never classifies a cell: the calls are shown as
+they are stored. When a classification would not make them the same way now, the Explorer's header says how many and why:
+another method, other key markers, prior weights or excluded types, other protein values or another reference, contaminants
+marked since, an earlier calculation of the method, or an earlier program (before August 2026 it read MS1 areas without a 1%
+FDR limit; before 17 December 2026 it did not leave the project's contaminants out). It also says how many cells have no
+call. <b>Reclassify All Cells</b>, beside the header and in the Project Browser, classifies every cell again. Three actions
+classify on their own: an import gives the new runs a call (when the calls already there were made the same way), and a
+change of the contaminants or the negative controls is followed by a new classification.</p>
+<p>The diagnostics export writes <code>yes</code> in its <code>EarlierCalculation</code> column for calls of the
+<b>Standard</b> method made before its enrichment p-value was corrected: strong enrichments, below about 1e-10, had been
+lost to rounding.</p>
+
+<h3>Earlier calls</h3>
+<p>Whenever calls are replaced by other ones, or go because a new reference is imported, the project keeps the earlier
+set whole. <span class="path">Utils ▸ Earlier Cell Type Calls…</span> lists the sets with the date, the method and the
+number of cells whose call differs from the present one. <b>Bring back</b> makes a set the project's calls again (the
+present ones are then kept in its place), <b>Export comparison</b> writes both calls of every cell to a table, and
+<b>Delete</b> removes a set for good. <span class="path">Utils ▸ Clear Cell Type Classifications</span> deletes the
+present calls without keeping them.</p>
 
 <h3>Confidence</h3>
 <ul>
@@ -919,7 +933,7 @@ omitted.</div>
       Excel Gene Matrix… · Search Database (FASTA)… · Omic Profile (Transcriptomic / Proteomic)…</td></tr>
   <tr><th>Utils</th><td>GO Database… · Settings · Cell Plate Viewer… · Reconcile Cells ↔ Runs… ·
       Evaluate Classifier… · Classification Confidence Map… · Project Browser ·
-      Export to PatternLab (PLP)… · Export Analysis Report… · Clear Cell Type Classifications</td></tr>
+      Export to PatternLab (PLP)… · Export Analysis Report… · Earlier Cell Type Calls… · Clear Cell Type Classifications</td></tr>
   <tr><th>Help</th><td>User Guide (<code>F1</code>, including <a href="#protein-filters">Protein filters</a>) · Get Orion / Open Orion · About</td></tr>
 </table>
 

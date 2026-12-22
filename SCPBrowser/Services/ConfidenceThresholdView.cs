@@ -107,6 +107,9 @@ namespace SCPBrowser.Services
             NotInReference = result.NotInReference,
             InputFingerprint = result.InputFingerprint,
             CalculationVersion = result.CalculationVersion,
+            Parameters = result.Parameters,
+            ClassifiedAt = result.ClassifiedAt,
+            MadeOtherwise = result.MadeOtherwise,
             UnlikeReferenceRank = result.UnlikeReferenceRank,
             UnlikeReferenceOf = result.UnlikeReferenceOf,
         };

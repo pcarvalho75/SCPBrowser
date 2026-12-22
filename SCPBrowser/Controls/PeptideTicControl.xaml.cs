@@ -52,6 +52,7 @@ namespace SCPBrowser
         public event EventHandler<double> ContaminantRatioCutoffChanged;
         public event EventHandler ClearAllExclusionsRequested;
         public event EventHandler ExportDiagnosticsRequested;
+        public event EventHandler ReclassifyAllRequested;
         private bool _isLassoActive = false;
         private List<HvpResult> _hvpResults;
         private int _hvpCount = 500;
@@ -1034,6 +1035,7 @@ namespace SCPBrowser
             _plateIdToName.Clear();
             _plateMappingPerFile = null;
             _classificationFailure = null;
+            _notClassified = 0;
             ShowBioTesseraModuleScores(null, null);
 
             // The three sliders. The confidence threshold: no predictions are left, so moving it applies nothing; a
@@ -2461,6 +2463,17 @@ namespace SCPBrowser
             RewriteHeader();
         }
 
+        private int _notClassified;
+
+        /// <summary>The number of the project's cells that have no cell-type call, for the header.</summary>
+        public void ShowNotClassified(int cells)
+        {
+            _notClassified = cells;
+            RewriteHeader();
+        }
+
+        private void ReclassifyAll_Click(object sender, RoutedEventArgs e) => ReclassifyAllRequested?.Invoke(this, EventArgs.Empty);
+
         /// <summary>Header notes for failures outside the embedding: classification and drawing.</summary>
         private string FailureNotes()
         {
@@ -2789,7 +2802,10 @@ namespace SCPBrowser
             if (_hvpUnscored && options.DimRedSettings?.UseHvpFilter == true)
                 baseHeader += "  |  HVP filter inactive: too few cells to score variability, so all proteins are used";
 
-            if (ClassifierMethods.EarlierCalculationNote(_cellTypePredictions?.Values) is { Length: > 0 } earlier) baseHeader += HeaderSeparator + earlier;
+            // What the stored calls are, and the button beside it that makes them again (not over marker labels).
+            string stored = ClassifierMethods.StoredCallsNote(_cellTypePredictions?.Values, _notClassified);
+            if (stored.Length > 0) baseHeader += HeaderSeparator + stored;
+            ReclassifyAllButton.Visibility = stored.Contains("Reclassify All Cells") ? Visibility.Visible : Visibility.Collapsed;
             baseHeader += FailureNotes();
 
             // The data themselves were changed before any of the above: say so on every view.

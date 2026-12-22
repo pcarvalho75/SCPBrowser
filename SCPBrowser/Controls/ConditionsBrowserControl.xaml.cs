@@ -1018,7 +1018,7 @@ namespace SCPBrowser
                 ? $"Applied now: {applied.Describe()}."
                 : _savedSettings.Conditions.Count > 0 ? "Applied now: no change to the analyses." : "";
             NcStatusText.Text = pending
-                ? "These changes are a preview only. Apply and reprocess to use them in every analysis." + (appliedText.Length > 0 ? " " + appliedText : "")
+                ? "These changes are a preview only. Apply and reprocess to use them in every analysis; cell type calls will change with them, and the present ones are kept." + (appliedText.Length > 0 ? " " + appliedText : "")
                 : appliedText;
             NcStatusText.Foreground = new SolidColorBrush(pending ? Color.FromRgb(0xb4, 0x53, 0x09) : Color.FromRgb(0x47, 0x55, 0x69));
         }

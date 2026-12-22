@@ -36,6 +36,7 @@ public sealed class StoredMarkersTests : IDisposable
         // A key marker for class A stored by an earlier session.
         string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
         await new ProjectDatabaseService(project).SaveKeyMarkersAsync("A", [TestProjects.Gene(0)]);
+        await new CellTypeClassificationService(project).DeleteAllCellTypeClassificationsAsync();   // not classified yet
         string export = Path.Combine(_folder, "diagnostics.tsv");
         bool browserHoldsTheProject = true;
 
@@ -47,7 +48,7 @@ public sealed class StoredMarkersTests : IDisposable
                 await ProjectWindow.OpenAsync(window, project);
                 // The classification that runs after a load or an import, with the reference browser never opened.
                 var autoRun = typeof(MainWindow).GetMethod("AutoRunCellTypeClassificationAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                await (Task)autoRun.Invoke(window, [true])!;
+                await (Task)autoRun.Invoke(window, [true, false])!;
 
                 var main = ProjectWindow.Field<MainControl>(window, "MainControlTab");
                 await main.ExportClassificationDiagnosticsAsync(export, main.GetCellTypePredictions(), main.LoadedData!);

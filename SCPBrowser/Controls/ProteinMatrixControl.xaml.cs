@@ -1093,7 +1093,7 @@ namespace SCPBrowser
                 : " | no contaminants marked - contaminant-ratio QC inactive (right-click a row to mark a list)";
             int pending = PendingContaminantChanges();
             if (pending > 0)
-                contaminantInfo += $" | {pending} contaminant change{(pending == 1 ? "" : "s")} not applied (Apply Contaminants)";
+                contaminantInfo += $" | {pending} contaminant change{(pending == 1 ? "" : "s")} not applied (Apply Contaminants; cell type calls will change with them)";
             // What the values are, when the reader says so (an Orion result); a DIA-NN report's line is as before.
             string values = ProteinValues.Caption(_currentData);
             string valuesInfo = values.Length > 0 ? $" | {values}" : "";

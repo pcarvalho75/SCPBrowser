@@ -136,13 +136,17 @@ namespace SCPBrowser
         /// <summary>
         /// True once this session changed the data the cells are classified on (the negative controls, the contaminant
         /// list), until a classification has recomputed them. The project keeps the same mark in its settings, for a
-        /// session that ends before that.
+        /// session that ends before that: the next one shows the stored calls and says that they were made before.
         /// </summary>
         public bool ReclassifyPending { get; set; }
 
+        /// <summary>True from an import to the end of the load that follows it, which classifies the runs without a call.</summary>
+        public bool ClassifyNewRuns { get; set; }
+
         /// <summary>
         /// True while the stored labels of the marker classes come from data this session has changed since; the next time
-        /// they are shown they are classified again first, also those too old to say what they were made from.
+        /// they are shown they are classified again first, also those too old to say what they were made from. A project
+        /// opened again never is: its stored labels are shown as they are.
         /// </summary>
         public bool MarkerLabelsStale { get; set; }
     }

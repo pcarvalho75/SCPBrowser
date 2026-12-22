@@ -42,7 +42,7 @@ namespace SCPBrowser.Services
         /// <summary>
         /// The version of a method's calculation, raised with every change that gives the same cell other numbers. It is
         /// stored with each pass, so a call made by an earlier one is kept, recognised and named as such
-        /// (<see cref="IsEarlierCalculation"/>), never replaced on its own. Standard 2: the enrichment p-value is summed over
+        /// (<see cref="WhyOtherwise"/>), never replaced on its own. Standard 2: the enrichment p-value is summed over
         /// its tail instead of being lost to rounding, and a class without a correlation is not scored.
         /// </summary>
         public static int CalculationVersion(string method) => Normalize(method, null) == Standard ? 2 : 1;
@@ -52,16 +52,48 @@ namespace SCPBrowser.Services
             result != null && result.CalculationVersion > 0 && result.CalculationVersion < CalculationVersion(result.ScorerMethod);
 
         /// <summary>
-        /// What the Explorer's header and the PLP settings file say when any of the calls shown was made by an earlier
-        /// calculation of its method; empty otherwise.
+        /// Why a pass would not make a stored call the same way now, as the end of "1 cell type call was made ...": an earlier
+        /// calculation of its method, or what its reader found (<see cref="CellTypePredictionResult.MadeOtherwise"/>); null
+        /// when nothing says so.
         /// </summary>
-        public static string EarlierCalculationNote(IEnumerable<CellTypePredictionResult> results)
+        public static string WhyOtherwise(CellTypePredictionResult result)
         {
-            var earlier = (results ?? Enumerable.Empty<CellTypePredictionResult>()).Where(IsEarlierCalculation).ToList();
-            return earlier.Count == 0 ? "" :
-                $"{earlier.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)} cell type call{(earlier.Count == 1 ? " was" : "s were")} made with an earlier calculation of the " +
-                $"{Normalize(earlier[0].ScorerMethod, "")} method; Reclassify All Cells updates {(earlier.Count == 1 ? "it" : "them")}";
+            if (result == null) return null;
+            string calculation = IsEarlierCalculation(result) ? $"with an earlier calculation of the {Normalize(result.ScorerMethod, "")} method" : null;
+            return calculation == null || result.MadeOtherwise == null ? calculation ?? result.MadeOtherwise : $"{calculation}, {result.MadeOtherwise}";
         }
+
+        /// <summary>
+        /// What the Explorer's header and the PLP settings file say of the calls shown: how many a pass would not make the
+        /// same way now, and why, and how many cells of the project have none (<paramref name="notClassified"/>), each with
+        /// what the user can do about it. Empty when every cell has a call made as now.
+        /// </summary>
+        public static string StoredCallsNote(IEnumerable<CellTypePredictionResult> results, int notClassified = 0)
+        {
+            var calls = (results ?? Enumerable.Empty<CellTypePredictionResult>()).Where(r => r != null).ToList();
+            string otherwise = MadeOtherwiseSentence(calls);
+            bool markers = calls.Count > 0 && string.Equals(calls[0].ScorerMethod, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase);
+            string action = markers ? "Classify cells (Project Browser, Marker Classes)" : "Reclassify All Cells";
+
+            var notes = new List<string>();
+            if (otherwise.Length > 0)
+                notes.Add($"{otherwise}; {action} updates {(calls.Count(call => WhyOtherwise(call) != null) == 1 ? "it" : "them")}");
+            if (notClassified > 0)
+                notes.Add(calls.Count == 0 ? $"no cell is classified; {action} classifies them"
+                    : $"{Number(notClassified)} cell{(notClassified == 1 ? " is" : "s are")} not classified; {action} classifies {(notClassified == 1 ? "it" : "them")}");
+            return string.Join("  |  ", notes);
+        }
+
+        /// <summary>
+        /// "24 cell type calls were made with other prior weights than the project has now, 3 before ...": the calls a pass
+        /// would not make the same way now, by reason, the most frequent first; empty when there are none.
+        /// </summary>
+        public static string MadeOtherwiseSentence(IEnumerable<CellTypePredictionResult> results) =>
+            string.Join(", ", results.GroupBy(WhyOtherwise).Where(g => g.Key != null)
+                .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
+                .Select((g, i) => Number(g.Count()) + (i > 0 ? "" : g.Count() == 1 ? " cell type call was made" : " cell type calls were made") + " " + g.Key));
+
+        private static string Number(int n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>
         /// Builds the classifier of a method over a reference. Profile and QScore need at least two classes; with fewer

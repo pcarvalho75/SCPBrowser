@@ -256,14 +256,21 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Gets cell type predictions from cache, database, or computes them if needed
+        /// The cell-type calls of the project for the runs of <paramref name="proteomicsData"/>. A stored call is never
+        /// replaced here unless <paramref name="forceRecompute"/> asks for it: calls the project holds are given as they are
+        /// stored, whatever they were made from, and each says why a pass would make it otherwise now
+        /// (<see cref="CellTypePredictionResult.MadeOtherwise"/>). Cells without a call are classified and stored beside them,
+        /// but only with calls of one kind: when the stored ones were made otherwise, the others are left without a call.
         /// </summary>
-        /// <param name="forceRecompute">If true, ignores cached/DB results and recomputes with current key markers</param>
+        /// <param name="forceRecompute">If true, every run is classified again and the new calls replace the stored ones,
+        /// which the project keeps as an earlier set (<see cref="EarlierCallsService"/>)</param>
         /// <param name="excludedCellTypes">Cell types to exclude from classification</param>
         /// <param name="loadedRuns">Every run the open loaded, classified or not (a negative control left out of the
         /// analysis was loaded). A stored label of a project run outside it belongs to an import that was not loaded,
         /// its file missing: that label is neither served nor erased, so it is there again when the file is back. Null:
         /// every stored run counts as loaded.</param>
+        /// <param name="storedOnly">True for an open, a reload or a change of view: nothing is computed and nothing is
+        /// written, and runs without a stored call are left out.</param>
         public async Task<Dictionary<string, CellTypePredictionResult>> GetOrComputePredictionsAsync(
             ProteomicsData proteomicsData,
             string projectDatabasePath,
@@ -274,7 +281,8 @@ namespace SCPBrowser
             HashSet<string> excludedCellTypes = null,
             Dictionary<string, double> priorWeights = null,
             IReadOnlyDictionary<string, Dictionary<string, MarkerDeclaration>> markerOptions = null,
-            IEnumerable<string> loadedRuns = null)
+            IEnumerable<string> loadedRuns = null,
+            bool storedOnly = false)
         {
             if (proteomicsData == null)
                 throw new ArgumentNullException(nameof(proteomicsData));
@@ -322,8 +330,7 @@ namespace SCPBrowser
             var lookupClassifier = ClassifierMethods.WithMarkerOptions(_classifier, markerOptions);
             string parametersNow = ClassificationParameters.ForProfileMethod(
                 lookupClassifier, lookupReference, keyMarkers, excludedCellTypes, priorWeights);
-            // The same settings as an earlier calculation of the method wrote them: its calls are served, and shown as such,
-            // until the user classifies again.
+            // The same settings as an earlier calculation of the method wrote them, for the fingerprints of its calls.
             string ParametersOf(int calculation) => calculation == 0 ? parametersNow : ClassificationParameters.ForProfileMethod(
                 lookupClassifier, lookupReference, keyMarkers, excludedCellTypes, priorWeights, calculation);
 
@@ -357,45 +364,44 @@ namespace SCPBrowser
             if (!HoldsReferenceOf(projectDatabasePath))
                 throw new InvalidOperationException(AnotherProjectsReference + " No cell of this project was classified.");
 
-            // 3. Try to load from database (skip if forcing recompute)
+            // 3. The calls the project holds are given as they are (skip if the user asked to classify again).
+            Dictionary<string, CellTypePredictionResult> held = null;   // those a pass over the runs without a call adds to
             if (!forceRecompute)
             {
                 progressReporter?.ReportMessage("Checking for existing cell type classifications...");
 
-                var cellTypeService = new CellTypeClassificationService(projectDatabasePath);
-                var existingPredictions = await cellTypeService.LoadCellTypeClassificationsAsync();
+                var stored = await new CellTypeClassificationService(projectDatabasePath).LoadCellTypeClassificationsAsync();
                 ThrowIfLookupSuperseded(lookupVersion);
-
-                // Check the method of each result we would serve, even if the first stored row was not loaded, and that
-                // each was made from the input it would be served for. An entirely legacy cohort is served as before.
-                bool matches = existingPredictions.Count > 0 && StoredLabelsCover(existingPredictions.Keys, requestedRuns, loaded)
-                    && requestedRuns.All(run => string.Equals(
-                        Services.ProjectClassificationMethod.StoredRowMethod(existingPredictions[run].ScorerMethod) ?? "Standard",
-                        lookupMethod, StringComparison.OrdinalIgnoreCase))
-                    && await InputsMatchAsync(existingPredictions, requestedRuns, proteomicsData, ParametersOf, lookupReference);
-                ThrowIfLookupSuperseded(lookupVersion);
-                if (matches)
+                var served = stored.Where(kv => requestedRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                if (served.Count == 0 && storedOnly)
+                    return served;
+                if (served.Count > 0)
                 {
-                    var served = existingPredictions.Count == requestedRuns.Count
-                        ? existingPredictions
-                        : existingPredictions.Where(kv => requestedRuns.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+                    bool dataChanged = await new Services.ProjectDatabaseService(projectDatabasePath)
+                        .GetSettingAsync(ClassificationSettingsStore.ReclassifyPendingSetting, null) == "True";
+                    await NameOriginsAsync(served, proteomicsData, ParametersOf, lookupReference, lookupMethod, contaminants.Count, dataChanged);
+                    ThrowIfLookupSuperseded(lookupVersion);
 
                     // The rank a cell unlike the reference is shown with is not stored: it comes from the reference's scale.
                     RankAgainstReference(served, ReferenceScaleOf(lookupReference));
 
-                    _cachedPredictions = served;
-                    _cachedImportId = importId;
-                    _cachedMethod = lookupMethod;
-                    _cachedProjectPath = projectDatabasePath;
-                    _cachedData = original;
-                    _cachedParameters = parametersNow;
-                    _cachedContaminants = contaminantKey;
-                    return _cachedPredictions;
+                    // Runs added since (an import) are classified beside calls that a pass would make again as they are.
+                    var without = proteomicsData.RawFileNames.Where(run => !served.ContainsKey(run)).ToList();
+                    if (storedOnly || without.Count == 0
+                        || served.Values.Any(call => call.InputFingerprint == null || ClassifierMethods.WhyOtherwise(call) != null))
+                    {
+                        _cachedPredictions = served;
+                        _cachedImportId = importId;
+                        _cachedMethod = lookupMethod;
+                        _cachedProjectPath = projectDatabasePath;
+                        _cachedData = original;
+                        _cachedParameters = parametersNow;
+                        _cachedContaminants = contaminantKey;
+                        return _cachedPredictions;
+                    }
+                    held = served;
+                    proteomicsData = OfRuns(proteomicsData, without);
                 }
-            }
-            else
-            {
-
             }
 
             // 4. Need to compute predictions
@@ -448,12 +454,18 @@ namespace SCPBrowser
 
                 var saveCellTypeService = new CellTypeClassificationService(projectDatabasePath);
                 // One replacement: the labels of unloaded runs are retained (if they used another method, the files are
-                // required before switching), every other stored label goes, and if the save fails the previous labels
-                // stay as they were.
+                // required before switching), every other stored label goes to the project's earlier calls, and if the save
+                // fails the previous labels stay as they were.
                 var kept = loaded == null
                     ? new List<string>()
                     : KeptLabels(await saveCellTypeService.GetStoredRunMethodsAsync(), method, proteomicsData.RawFileNames, loaded);
-                await saveCellTypeService.ReplaceCellTypeClassificationsAsync(predictions, method, parameters, kept);
+                // Only a pass the user asked for replaces; any other adds the calls of runs that had none.
+                if (forceRecompute)
+                    await saveCellTypeService.ReplaceCellTypeClassificationsAsync(predictions, method, parameters, kept);
+                else
+                    await saveCellTypeService.SaveCellTypeClassificationsAsync(predictions, method, parameters);
+                foreach (var (run, call) in held ?? new Dictionary<string, CellTypePredictionResult>())
+                    predictions.TryAdd(run, call);
 
                 // 6. Store in cache (keyed to this project + import + method, this data and these parameters) and return
                 _cachedPredictions = predictions;
@@ -503,6 +515,16 @@ namespace SCPBrowser
             };
         }
 
+        /// <summary>The runs <paramref name="runs"/> of <paramref name="data"/> alone, sharing their values with it.</summary>
+        private static ProteomicsData OfRuns(ProteomicsData data, List<string> runs) => new()
+        {
+            RawFileNames = runs,
+            TotalRawFiles = runs.Count,
+            ProteinToGeneMap = data.ProteinToGeneMap,
+            IsGeneMatrix = data.IsGeneMatrix,
+            ProteinQuantMatrix = data.ProteinQuantMatrix,
+        };
+
         private sealed record ReferenceFingerprint(TranscriptomicDatabase Reference, string Digest);
         private ReferenceFingerprint _referenceDigest;
 
@@ -524,10 +546,39 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Whether every stored call to be served for <paramref name="runs"/> was made from the input it would be served
-        /// for: the run's values in <paramref name="data"/>, <paramref name="reference"/> and the parameters, as the
-        /// calculation that made the call writes them (<paramref name="parametersOf"/>).
-        /// A wholly legacy cohort keeps its former behaviour. A mixed cohort is recomputed once the files are back.
+        /// Says on each stored call of <paramref name="served"/> why a pass would make it otherwise now
+        /// (<see cref="CellTypePredictionResult.MadeOtherwise"/>): another method, settings or data, or for a call that carries
+        /// no fingerprint what the program itself has changed since (<see cref="StoredCallOrigin"/>).
+        /// </summary>
+        private async Task NameOriginsAsync(Dictionary<string, CellTypePredictionResult> served, ProteomicsData data,
+            Func<int, string> parametersOf, TranscriptomicDatabase reference, string method, int contaminants, bool dataChanged)
+        {
+            var comparable = new List<string>();
+            foreach (var (run, call) in served)
+            {
+                string made = Services.ProjectClassificationMethod.StoredRowMethod(call.ScorerMethod) ?? "Standard";
+                if (!string.Equals(made, method, StringComparison.OrdinalIgnoreCase))
+                    call.MadeOtherwise = StoredCallOrigin.OtherMethod(made, method);
+                else if (call.InputFingerprint == null)
+                    call.MadeOtherwise = StoredCallOrigin.WithoutFingerprint(call.ClassifiedAt, !data.IsGeneMatrix, contaminants);
+                else
+                    comparable.Add(run);
+            }
+            foreach (var made in comparable.GroupBy(run => served[run].CalculationVersion).ToList())
+            {
+                string parameters = parametersOf(made.Key);
+                var current = await Task.Run(() =>
+                    ClassificationInputs.RunFingerprints(data, made, parameters, ReferenceDigestOf(reference)));
+                foreach (string run in made)
+                    if (!current.TryGetValue(run, out var fingerprint) || !string.Equals(served[run].InputFingerprint, fingerprint, StringComparison.Ordinal))
+                        served[run].MadeOtherwise = StoredCallOrigin.OtherInput(served[run].Parameters, parameters, dataChanged);
+            }
+        }
+
+        /// <summary>
+        /// Whether every call of the memory cache was made from the input it would be given for: the run's values in
+        /// <paramref name="data"/>, <paramref name="reference"/> and the parameters, as the calculation that made the call
+        /// writes them (<paramref name="parametersOf"/>). Calls that carry no fingerprint, all of them, count as matching.
         /// </summary>
         private async Task<bool> InputsMatchAsync(IReadOnlyDictionary<string, CellTypePredictionResult> stored,
             IReadOnlyCollection<string> runs, ProteomicsData data, Func<int, string> parametersOf, TranscriptomicDatabase reference)
@@ -546,22 +597,6 @@ namespace SCPBrowser
                     return false;
             }
             return true;
-        }
-
-        /// <summary>
-        /// Whether the stored labels (<paramref name="storedRuns"/>) can be served for a classification of
-        /// <paramref name="passRuns"/>: every run of the pass has one, and every other stored label is of a run the open
-        /// did not load (outside <paramref name="loadedRuns"/>; with null, every stored run counts as loaded). A stored
-        /// label of a loaded run left out of the pass (a negative control, say) is stale, so the runs are classified
-        /// again and that label goes.
-        /// </summary>
-        public static bool StoredLabelsCover(IEnumerable<string> storedRuns, IEnumerable<string> passRuns,
-            IReadOnlySet<string> loadedRuns)
-        {
-            var stored = storedRuns as IReadOnlySet<string> ?? new HashSet<string>(storedRuns, StringComparer.Ordinal);
-            var pass = new HashSet<string>(passRuns, StringComparer.Ordinal);
-            return pass.All(stored.Contains)
-                && stored.All(run => pass.Contains(run) || (loadedRuns != null && !loadedRuns.Contains(run)));
         }
 
         /// <summary>

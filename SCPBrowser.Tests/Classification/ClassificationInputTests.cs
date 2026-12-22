@@ -5,8 +5,9 @@ using SCPBrowser.Tests.Infrastructure;
 namespace SCPBrowser.Tests.Classification;
 
 /// <summary>
-/// A stored or cached classification is served again only for the input it was made from: the runs, their values,
-/// the reference and the pass's parameters. A call stored before calls carried a fingerprint is served as before.
+/// A stored call is shown as it is and says when it was made from another input than the project's now: the run's values, the
+/// reference, the pass's parameters or, for a call older than fingerprints, what the program has changed since. Only a pass
+/// the user asks for replaces it; runs that have no call get one beside calls made as now.
 /// </summary>
 public sealed class ClassificationInputTests
 {
@@ -79,55 +80,90 @@ public sealed class ClassificationInputTests
     }
 
     [Fact]
-    public async Task AValueChangedInASourceIsNotServedTheStoredLabels()
+    public async Task AValueChangedInASourceIsNamedOnItsRunAlone()
     {
         var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
         string run = all.RawFileNames[5], other = all.RawFileNames[6];
         string before = StoredFingerprint(path, run)!, otherBefore = StoredFingerprint(path, other)!;
+        var stored = MissingImportLabelTests.StoredRows(path);
         var changed = Copy(all);
         changed.ProteinQuantMatrix["P0003"][run] *= 1.5;
 
-        var (classified, _) = await ClassifyAsync(path, changed);
+        var (classified, labels) = await ClassifyAsync(path, changed);
 
-        Assert.True(classified, "the stored labels were served for changed values");
+        Assert.False(classified);
+        Assert.Equal(stored, MissingImportLabelTests.StoredRows(path));
+        Assert.Equal("1 cell type call was made from other protein values, or another reference, than the project has now; Reclassify All Cells updates it",
+            ClassifierMethods.StoredCallsNote(labels.Values));
+        Assert.NotNull(labels[run].MadeOtherwise);
+
+        await ClassifyAsync(path, changed, force: true);
         Assert.NotEqual(before, StoredFingerprint(path, run));
         Assert.Equal(otherBefore, StoredFingerprint(path, other));   // a run whose input is unchanged keeps its fingerprint
     }
 
     [Fact]
-    public async Task ARunRenamedWithTheSameCountIsNotServedTheStoredLabels()
+    public async Task ARunWithoutACallGetsOneBesideTheStoredOnes()
     {
         var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
-        string renamed = all.RawFileNames[^1];
-        var data = Copy(all, run => run == renamed ? "run99" : run);
-        Assert.Equal(Runs, data.RawFileNames.Count);
+        string added = all.RawFileNames[^1];
+        Execute(path, $"DELETE FROM raw_file_cell_type_classifications WHERE raw_file_id = (SELECT raw_file_id FROM raw_files WHERE raw_file_name = '{added}')");
+        var stored = MissingImportLabelTests.StoredRows(path);
 
-        var (classified, labels) = await ClassifyAsync(path, data);
+        // An open leaves it without a call; an import, which the user made, does not.
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
+        var opened = await manager.GetOrComputePredictionsAsync(Copy(all), path, importId: 1, storedOnly: true);
+        Assert.Equal((Runs - 1, stored.Count), (opened.Count, MissingImportLabelTests.StoredRows(path).Count));
 
-        Assert.True(classified, "the stored labels were served for a renamed run");
-        Assert.Contains("run99", labels.Keys);
+        var (classified, labels) = await ClassifyAsync(path, Copy(all));
+        Assert.True(classified);
+        Assert.Equal(Runs, labels.Count);
+        var after = MissingImportLabelTests.StoredRows(path);
+        Assert.Equal(Runs, after.Count);
+        Assert.All(stored, row => Assert.Equal(row.Value, after[row.Key]));
+        Assert.Empty(await new EarlierCallsService(path).ListAsync());
+        SqlitePools.Release(path);
+    }
+
+    /// <summary>The new runs are not classified beside calls a pass would make otherwise: the project would hold two kinds.</summary>
+    [Fact]
+    public async Task ARunWithoutACallStaysWithoutOneBesideCallsMadeOtherwise()
+    {
+        var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
+        Execute(path, $"DELETE FROM raw_file_cell_type_classifications WHERE raw_file_id = (SELECT raw_file_id FROM raw_files WHERE raw_file_name = '{all.RawFileNames[^1]}')");
+        var markers = new Dictionary<string, HashSet<string>> { ["A"] = [TestProjects.Gene(1)] };
+
+        var (classified, labels) = await ClassifyAsync(path, Copy(all), keyMarkers: markers);
+
+        Assert.False(classified);
+        Assert.Equal(Runs - 1, labels.Count);
+        Assert.StartsWith($"{Runs - 1} cell type calls were made with other key markers than the project has now; Reclassify All Cells updates them  |  " +
+                          "1 cell is not classified; Reclassify All Cells classifies it", ClassifierMethods.StoredCallsNote(labels.Values, 1));
     }
 
     [Fact]
-    public async Task OtherParametersAreNotServedTheStoredLabels()
+    public async Task OtherParametersAreNamed()
     {
         var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
-        var markers = new Dictionary<string, HashSet<string>> { ["A"] = [TestProjects.Gene(1)] };
+        var manager = new CellTypeClassificationManager();
+        await manager.LoadDatabaseAsync(path);
 
-        var (classified, _) = await ClassifyAsync(path, Copy(all), keyMarkers: markers);
+        var labels = await manager.GetOrComputePredictionsAsync(Copy(all), path, importId: 1,
+            keyMarkers: new() { ["A"] = [TestProjects.Gene(1)] }, priorWeights: new() { ["A"] = 0.5 }, excludedCellTypes: ["B"]);
 
-        Assert.True(classified, "labels made without key markers were served for a pass with them");
+        Assert.Equal(["with other key markers, prior weights and excluded cell types than the project has now"], labels.Values.Select(l => l.MadeOtherwise).Distinct());
     }
 
     /// <summary>
     /// One partial pass while half the files are missing keeps the other half's labels, made with the earlier settings.
-    /// When the files are back, the full set has a label for every run but from two sets of parameters: it is classified
-    /// again, not served, and afterwards every label carries one set.
+    /// When the files are back, every run has a label but half of them another set of parameters: those say so, and a pass the
+    /// user asks for gives every label one set.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task LabelsOfTwoPassesWithOtherSettingsAreNotServedTogetherWhenTheFilesReturn(bool initialCallsAreLegacy)
+    public async Task LabelsOfTwoPassesWithOtherSettingsAreToldApartWhenTheFilesReturn(bool initialCallsAreLegacy)
     {
         var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
         if (initialCallsAreLegacy)
@@ -140,9 +176,14 @@ public sealed class ClassificationInputTests
         await ClassifyAsync(path, halfData, keyMarkers: markers, loadedRuns: half, force: true);
         Assert.Equal(2, Parameters(path).Count);
 
-        var (classified, _) = await ClassifyAsync(path, Copy(all), keyMarkers: markers, loadedRuns: all.RawFileNames);
+        var (classified, labels) = await ClassifyAsync(path, Copy(all), keyMarkers: markers, loadedRuns: all.RawFileNames);
 
-        Assert.True(classified, "labels of two passes with other settings were served together");
+        Assert.False(classified);
+        Assert.Equal(2, Parameters(path).Count);
+        // A call that carries no fingerprint says only what is certain: here nothing.
+        Assert.Equal(initialCallsAreLegacy ? 0 : Runs / 2, labels.Values.Count(call => call.MadeOtherwise != null));
+
+        await ClassifyAsync(path, Copy(all), keyMarkers: markers, loadedRuns: all.RawFileNames, force: true);
         Assert.Single(Parameters(path));
     }
 
@@ -156,6 +197,28 @@ public sealed class ClassificationInputTests
 
         Assert.False(classified, "a project stored before fingerprints was classified again");
         Assert.Equal(Runs, labels.Count);
+        Assert.All(labels.Values, call => Assert.Null(call.MadeOtherwise));
+
+        // What the program changed since is certain where it applies: the contaminants, and for older calls the FDR limit.
+        var db = new ProjectDatabaseService(path);
+        await db.EnsureProteinContaminantsTableExistsAsync();
+        await db.SaveContaminantsAsync(["P0001", "P0002"]);
+        labels = (await ClassifyAsync(path, Copy(all))).Labels;
+        Assert.Equal($"{Runs} cell type calls were made before the program left the project's 2 contaminant protein groups out; Reclassify All Cells updates them",
+            ClassifierMethods.StoredCallsNote(labels.Values));
+        Execute(path, "UPDATE raw_file_cell_type_classifications SET classified_at = '2026-03-04T19:34:42.0000000Z'");
+        labels = (await ClassifyAsync(path, Copy(all))).Labels;
+        Assert.Equal(["before the program kept identifications to 1% FDR, read precursor quantities and left the project's 2 contaminant protein groups out"],
+            labels.Values.Select(call => call.MadeOtherwise).Distinct());
+    }
+
+    private static void Execute(string path, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 
     private static void MakeLegacy(string path)
@@ -170,7 +233,7 @@ public sealed class ClassificationInputTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TheMemoryCacheServesOnlyTheDataAndParametersItWasMadeFrom(bool changeInPlace)
+    public async Task TheMemoryCacheIsGivenOnlyForTheDataAndParametersItWasMadeFrom(bool changeInPlace)
     {
         var (path, all) = await MissingImportLabelTests.ClassifiedProjectAsync("Standard");
         var manager = new CellTypeClassificationManager();
@@ -182,7 +245,8 @@ public sealed class ClassificationInputTests
         var afterChange = await ClassifyAsync(path, changed, manager);
 
         Assert.Same(first.Labels, again.Labels);
-        Assert.True(afterChange.Classified, "the cached labels were served for changed values");
+        Assert.NotSame(first.Labels, afterChange.Labels);
+        Assert.NotNull(afterChange.Labels[all.RawFileNames[0]].MadeOtherwise);
     }
 
     [Fact]

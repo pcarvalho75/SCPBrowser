@@ -263,10 +263,12 @@ namespace SCPBrowser.Services
         /// </summary>
         /// <summary>
         /// Deletes the stored cell-type labels (the calls, their class scores and their marker terms), on the connection's
-        /// transaction. A table the file does not have is skipped.
+        /// transaction, once they are kept as an earlier set (<see cref="EarlierCallsService"/>). A table the file does not
+        /// have is skipped.
         /// </summary>
         private static async Task DeleteStoredClassificationsAsync(SqliteConnection connection)
         {
+            await EarlierCallsService.KeepAsync(connection, Array.Empty<long>(), null, null);
             foreach (string table in new[]
             {
                 CellTypeClassificationService.ClassScoresTable,

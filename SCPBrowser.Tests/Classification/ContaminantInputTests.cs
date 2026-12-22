@@ -104,19 +104,22 @@ public sealed class ContaminantInputTests
     }
 
     [Fact]
-    public async Task ApplyingAnotherListMeansTheStoredLabelsAreNotServed()
+    public async Task AfterAnotherListTheStoredLabelsSayTheyWereMadeBeforeIt()
     {
         var (path, data) = await ProjectAsync();
         await ClassifyAsync(path, data, force: true);
         Assert.False((await ClassifyAsync(path, data)).Classified, "the same input was not served");
 
         await ApplyAsync(path, Contaminants);
+        await new ProjectDatabaseService(path).SetSettingAsync(ClassificationSettingsStore.ReclassifyPendingSetting, "True");
 
-        Assert.True((await ClassifyAsync(path, data)).Classified, "labels made with another contaminant list were served");
+        var (classified, labels) = await ClassifyAsync(path, data);
+        Assert.False(classified);
+        Assert.All(labels.Values, call => Assert.Equal("before the project's contaminants or negative controls were changed", call.MadeOtherwise));
     }
 
     [Fact]
-    public async Task ApplyingAnotherListMeansTheCachedLabelsAreNotServed()
+    public async Task AfterAnotherListTheCachedLabelsAreNotGivenAsCurrent()
     {
         var (path, data) = await ProjectAsync();
         var manager = new CellTypeClassificationManager();
@@ -125,7 +128,7 @@ public sealed class ContaminantInputTests
 
         await ApplyAsync(path, Contaminants);
 
-        Assert.True((await ClassifyAsync(path, data, manager)).Classified, "labels cached with another contaminant list were served");
+        Assert.All((await ClassifyAsync(path, data, manager)).Labels.Values, call => Assert.NotNull(call.MadeOtherwise));
     }
 
     [Fact]

@@ -82,6 +82,7 @@ public class ClassifiedLabelsTests
         Assert.False(EmbeddingEngine.IsClassifiedLabel(""));
         Assert.False(EmbeddingEngine.IsClassifiedLabel("Undetermined"));
         Assert.False(EmbeddingEngine.IsClassifiedLabel("unassigned"));
+        Assert.False(EmbeddingEngine.IsClassifiedLabel("Ambiguous"));
         Assert.False(DimensionReductionSettings.CreateDefaults().ClassifiedLabelsOnly);
         Assert.True(DimensionReductionSettings.NewProjectDefaults().ClassifiedLabelsOnly);
         Assert.True(DimensionReductionSettings.NewProjectDefaults().Clone().ClassifiedLabelsOnly);

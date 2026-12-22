@@ -72,8 +72,9 @@ namespace SCPBrowser.Models
 
         /// <summary>
         /// Read only classified labels where the embedding reads cell-type labels, the guided embedding's class columns
-        /// and the label purity: a cell called Undetermined (below the confidence threshold) or Unassigned (no class
-        /// claims it) is left unlabelled there, not taken as a class of its own that pulls those cells together. Off
+        /// and the label purity: a cell called Undetermined (below the confidence threshold), Unassigned (no class
+        /// claims it) or Ambiguous (two marker panels tie) is left unlabelled there, not taken as a class of its own that
+        /// pulls those cells together. Off
         /// for a project saved without this key; new projects start with it on (<see cref="NewProjectDefaults"/>).
         /// </summary>
         public bool ClassifiedLabelsOnly { get; set; } = false;

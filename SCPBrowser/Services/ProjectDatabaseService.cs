@@ -747,6 +747,29 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// Why the file at <paramref name="path"/> is not a project this program can open, for the user, or null when it is
+        /// one. The file is opened read-only and not changed: every step of an open that adds tables comes after this.
+        /// </summary>
+        public static async Task<string?> RefusalAsync(string path)
+        {
+            if (!System.IO.File.Exists(path))
+                return $"The project file was not found:\n\n{path}";
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionStringFor(path, SqliteOpenMode.ReadOnly, pooling: false));
+                await connection.OpenAsync();
+                using var command = connection.CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('project_info', 'raw_files', 'plates')";
+                if (Convert.ToInt64(await command.ExecuteScalarAsync()) == 3)
+                    return null;
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 26)   // SQLITE_NOTADB
+            {
+            }
+            return $"This file is not an SCPBrowser project:\n\n{path}\n\nNothing in it was changed. A project is the file project.db in the project's folder.";
+        }
+
+        /// <summary>
         /// Ensures the excluded_runs table exists (for existing databases created before this feature)
         /// </summary>
         public async Task EnsureExcludedRunsTableExistsAsync()

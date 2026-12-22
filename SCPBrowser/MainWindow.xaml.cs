@@ -365,6 +365,15 @@ namespace SCPBrowser
                 // Allow UI to render the overlay
                 await Task.Delay(50);
 
+                // Another program's database, or no file: refused before the open project is let go and before any step
+                // below adds this program's tables to the file.
+                if (await ProjectDatabaseService.RefusalAsync(projectDbPath) is string refusal)
+                {
+                    LoadingOverlay.Hide();
+                    MessageBox.Show(refusal, "Not a Project", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
                 // Detach the previous project's handlers BEFORE its services are replaced below.
                 // PlateFilterControl and MainControlTab are XAML-declared singletons that survive a project
                 // switch and no open path calls CloseProject(), so without this the delegates accumulate and

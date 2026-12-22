@@ -122,6 +122,29 @@ namespace SCPBrowser.Tests.Plot
             Assert.Contains(svg.Descendants(Svg + "ellipse"), e => e.Attribute("stroke")?.Value == "#E8590C");
         }
 
+        /// <summary>
+        /// The plot is drawn again 100 ms after a resize. A figure made before that is drawn for the width the plot has
+        /// then: cut at that width, the plot drawn before lost the right end of its axis.
+        /// </summary>
+        [Fact]
+        public void AFigureMadeRightAfterThePlotGotNarrower_HoldsTheWholeAxis()
+        {
+            string svgText = Sta.Run(() =>
+            {
+                var plot = Scene();
+                plot.Measure(new Size(700, 600));
+                plot.Arrange(new Rect(0, 0, 700, 600));
+                plot.UpdateLayout();
+                return plot.BuildExportSvg()!;
+            });
+
+            var svg = XDocument.Parse(svgText).Root!;
+            double width = double.Parse(svg.Descendants(Svg + "clipPath").Single().Element(Svg + "rect")!.Attribute("width")!.Value, CultureInfo.InvariantCulture);
+            double axisEnd = svg.Descendants(Svg + "line").Max(l => double.Parse(l.Attribute("x2")!.Value, CultureInfo.InvariantCulture));
+            Assert.Equal(700, width);
+            Assert.InRange(axisEnd, width - 40, width);
+        }
+
         [Fact]
         public void Svg_OfAViewDrawnAsAFrame_WritesTheFrameAndItsMessage()
         {

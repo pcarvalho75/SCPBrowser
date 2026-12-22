@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using SCPBrowser.Services;
 
 namespace SCPBrowser
@@ -61,6 +62,109 @@ namespace SCPBrowser
                 _exclusionChange.Release();
                 Interlocked.Decrement(ref _exclusionChangesRunning);
             }
+        }
+
+        private async void MainControlTab_RunExcludeRequested(object? sender, string rawFileName)
+        {
+            if (!_hasOpenProject) return;
+            try
+            {
+                await ChangeExclusionsAsync((filters, database) => filters.ExcludeRunAsync(database, rawFileName));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MainControlTab_RunExcludeRequested] {ex}");
+                MessageBox.Show($"Error excluding run:\n\n{ex.Message}", "Error",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private async void MainControlTab_RunRestoreRequested(object? sender, string rawFileName)
+        {
+            if (!_hasOpenProject) return;
+            try
+            {
+                await ChangeExclusionsAsync((filters, database) => filters.RestoreRunAsync(database, rawFileName));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MainControlTab_RunRestoreRequested] {ex}");
+                MessageBox.Show($"Error restoring run:\n\n{ex.Message}", "Error",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private async void MainControlTab_ClearExclusionsRequested(object? sender, EventArgs e)
+        {
+            if (!_hasOpenProject) return;
+            try
+            {
+                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database, (e as ClearExclusionsEventArgs)?.OnlyReason));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MainControlTab_ClearExclusionsRequested] {ex}");
+                MessageBox.Show($"Error clearing exclusions:\n\n{ex.Message}", "Error",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private async void PeptideTicTab_RunInclusionChanged(object? sender, RunInclusionChangedEventArgs e)
+        {
+            try
+            {
+                if (e.IsIncluded)
+                    await ChangeExclusionsAsync((filters, database) => filters.RestoreRunAsync(database, e.RunName));
+                else
+                    await ChangeExclusionsAsync((filters, database) => filters.ExcludeRunAsync(database, e.RunName));
+            }
+            catch (Exception ex)
+            {
+
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    MessageBox.Show($"Error updating run exclusion:\n\n{ex.Message}", "Error",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                });
+            }
+        }
+
+        private async void PeptideTicTab_ClearAllExclusionsRequested(object? sender, EventArgs e)
+        {
+            try
+            {
+                string? onlyReason = (e as ClearExclusionsEventArgs)?.OnlyReason;
+                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database, onlyReason));
+
+                // Only now is it true that nothing is excluded. Telling the grid here - rather than letting it
+                // assume - means a failed delete can never leave the UI showing every run as included while the
+                // database still has exclusions. When only some were cleared, the filter pass has given the grid the rest.
+                if (onlyReason == null)
+                    PeptideTicTab.ConfirmExclusionsCleared();
+            }
+            catch (Exception ex)
+            {
+
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    MessageBox.Show($"Error clearing exclusions:\n\n{ex.Message}\n\n" +
+                        "The exclusions were NOT cleared and are still in effect.", "Error",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                });
+            }
+        }
+
+        /// <summary>
+        /// Takes up the runs the Cell Plate Viewer of <paramref name="viewerProject"/> excluded: the viewer wrote them to the
+        /// project itself, so they are read again and count at once.
+        /// </summary>
+        private async Task TakeViewerExclusionsAsync(string viewerProject)
+        {
+            if (!string.Equals(viewerProject, _currentProjectPath, StringComparison.OrdinalIgnoreCase)) return;
+            await ReportingFailuresAsync(
+                "The discarded cells are stored in the project, but the analyses on screen still include them. " +
+                "File, Reload Project Data takes them out.",
+                () => ChangeExclusionsAsync((filters, database) => filters.ReloadExclusionsAsync(database)));
         }
     }
 }

@@ -1759,6 +1759,7 @@ namespace SCPBrowser
         /// </summary>
         private FrameworkElement BuildExportFigure(bool drawPlot)
         {
+            DrawAtTheSizeShown();
             int width = (int)PlotCanvas.ActualWidth;
             int height = (int)PlotCanvas.ActualHeight;
             if (width <= 0 || height <= 0)
@@ -2005,17 +2006,32 @@ namespace SCPBrowser
                 {
                     Interval = TimeSpan.FromMilliseconds(100)
                 };
-                _resizeDebounce.Tick += (_, _) =>
-                {
-                    _resizeDebounce.Stop();
-                    bool sameAsDrawn = Math.Abs(PlotCanvas.ActualWidth - _drawnSize.Width) <= 2.0
-                                    && Math.Abs(PlotCanvas.ActualHeight - _drawnSize.Height) <= 2.0;
-                    if (!sameAsDrawn || _drawSkippedForSize)
-                        RedrawAfterResize();
-                };
+                _resizeDebounce.Tick += (_, _) => EndResizeWait();
             }
             _resizeDebounce.Stop();
             _resizeDebounce.Start();
+        }
+
+        /// <summary>Ends the wait for a settled size: the plot is drawn again when it was drawn for another size.</summary>
+        private void EndResizeWait()
+        {
+            _resizeDebounce.Stop();
+            bool sameAsDrawn = Math.Abs(PlotCanvas.ActualWidth - _drawnSize.Width) <= 2.0
+                            && Math.Abs(PlotCanvas.ActualHeight - _drawnSize.Height) <= 2.0;
+            if (!sameAsDrawn || _drawSkippedForSize)
+                RedrawAfterResize();
+        }
+
+        /// <summary>
+        /// Before a picture is made of the plot: a change of size still to be laid out, or still in the wait of
+        /// <see cref="PlotCanvas_SizeChanged"/>, is drawn now. The picture is cut at the size of the canvas, so a plot
+        /// drawn for a wider one would lose its right end, the last tick of the axis first.
+        /// </summary>
+        private void DrawAtTheSizeShown()
+        {
+            PlotCanvas.UpdateLayout();
+            if (_resizeDebounce?.IsEnabled == true)
+                EndResizeWait();
         }
 
         /// <summary>

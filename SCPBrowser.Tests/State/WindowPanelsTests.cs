@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using BioTessera.GO;
+using Microsoft.Data.Sqlite;
 using SCPBrowser.Controls;
 using SCPBrowser.Models;
 using SCPBrowser.Services;
@@ -92,6 +94,39 @@ public sealed class WindowPanelsTests : IDisposable
             if (File.Exists(System.IO.Path.Combine(folder.FullName, "SCPBrowser", "images", "logo.png")))
                 return System.IO.Path.Combine(folder.FullName, "SCPBrowser", "images", "logo.png");
         throw new FileNotFoundException("logo.png");
+    }
+
+    /// <summary>A GO database another program holds is there: the notice gives that reason and asks for no setup.</summary>
+    [Fact]
+    public async Task ABusyGoDatabaseIsSaidToBeBusyNotMissing()
+    {
+        string database = System.IO.Path.Combine(_folder, "go.db");
+        using (var go = new GoDatabase(database))
+        {
+            go.InsertGoTerm(8150, "biological_process", 0, false);
+            go.InsertSpecies(9606, "Homo sapiens");
+        }
+        Environment.SetEnvironmentVariable("BIOTESSERA_GO_DB", database);
+        var (noticeBefore, title, message, tip) = await Sta.RunAsync(() =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            bool before = Part<Border>(window, "GoStatusPanel").Visibility == Visibility.Visible;
+            using var other = new SqliteConnection($"Data Source={database};Pooling=False");
+            other.Open();
+            using var hold = other.CreateCommand();
+            hold.CommandText = "BEGIN EXCLUSIVE";
+            hold.ExecuteNonQuery();
+            Call(window, "CheckGoStatus");
+            var seen = (before, Part<TextBlock>(window, "GoStatusTitle").Text, Part<TextBlock>(window, "GoStatusMessage").Text,
+                Part<TabItem>(window, "BioTesseraTabItem").ToolTip as string);
+            window.Close();
+            return Task.FromResult(seen);
+        });
+
+        Assert.False(noticeBefore);
+        Assert.Equal("The Gene Ontology database could not be opened", title);
+        Assert.StartsWith("Another program is using the GO database.", message);
+        Assert.Equal($"{title}. {message}", tip);
     }
 
     /// <summary>The welcome screen at the window's smallest size, with the notice on the GO database: all of it can be reached.</summary>

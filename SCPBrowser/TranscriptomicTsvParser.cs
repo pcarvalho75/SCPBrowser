@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -423,7 +423,8 @@ namespace SCPBrowser
 
         /// <summary>
         /// True when the first row of the metadata is its header: its first field is no cell of the count table, and either
-        /// it says "CellID" or its cell type (then the column's name) is no other row's.
+        /// it says "CellID" or the other fields have recognizable column names. A missing cell with a unique type is data,
+        /// not a header.
         /// </summary>
         private static bool StartsWithHeader(string[] lines, CellLookup cellLookup)
         {
@@ -432,8 +433,10 @@ namespace SCPBrowser
             var first = lines[0].Split('\t').Select(field => field.Trim('"')).ToArray();
             if (cellLookup.GetCellId(first[0]) != 0)
                 return false;
-            return lines[0].Contains("CellID", StringComparison.OrdinalIgnoreCase)
-                || (first.Length >= 5 && !lines.Skip(1).Any(line => line.Split('\t') is { Length: >= 5 } parts && parts[4].Trim('"') == first[4]));
+            if (lines[0].Contains("CellID", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return first.Length >= 5 && first.Skip(1).All(label => label.ToLowerInvariant() is "age" or "sex" or "batch"
+                or "celltype" or "cell_type" or "cluster");
         }
 
         private async Task<List<CellMetadata>> ParseCellMetadataAsync(

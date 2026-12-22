@@ -202,6 +202,19 @@ public sealed class CountTableNamesTests : IDisposable
     }
 
     [Fact]
+    public async Task AFirstCellMissingFromTheMatrixIsNotMistakenForAHeader()
+    {
+        string metadata = Write("missingfirst.tsv", new[] { Header, "missing-cell\tNA\tNA\tb1\tOnlyMissing" }
+            .Concat(Enumerable.Range(1, 10).Select(i => "cell-" + i + "\tNA\tNA\tb1\t" + (i <= 5 ? "T" : "B"))).ToArray());
+
+        var parsed = await ParseAsync(Matrix(), metadata);
+
+        Assert.Equal(11, parsed.Metadata.Count);
+        Assert.Equal(["T", "B"], parsed.CellTypeMetadata.Select(m => m.CellType));
+        Assert.Contains(parsed.Notes, note => note.Contains("1 of the 11 cells") && note.Contains("missing-cell"));
+    }
+
+    [Fact]
     public async Task ACellNameOverTwoColumnsCountsOnce()
     {
         string matrix = Write("columns.tsv", "gene\tcell-1\tcell-1\tcell-2", "VIM\t2\t8\t3");

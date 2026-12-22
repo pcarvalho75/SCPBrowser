@@ -1,0 +1,21 @@
+<Window x:Class="SCPBrowser.AboutDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="About SCP Browser"
+        Width="460" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="#f8fafc">
+    <StackPanel Margin="24">
+        <TextBlock Text="SCP Browser" FontSize="18" FontWeight="SemiBold" Foreground="#0f172a"/>
+        <TextBlock x:Name="VersionText" FontSize="12" Foreground="#475569" Margin="0,2,0,12"/>
+        <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="#334155"
+                   Text="Single Cell Proteomics Analysis Platform: a tool for analyzing Orion and DIA-NN search results from single-cell proteomics experiments."/>
+        <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#475569" Margin="0,12,0,0"
+                   Text="SCP Browser uses libraries made by others. Their licenses and copyrights are in the third-party notices."/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+            <Button x:Name="NoticesButton" Content="Third-Party Notices" Padding="14,6" Margin="0,0,8,0" Click="Notices_Click"/>
+            <Button x:Name="CloseButton" Content="Close" Padding="20,6" IsCancel="True" IsDefault="True"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

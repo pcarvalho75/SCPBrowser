@@ -2469,13 +2469,7 @@ namespace SCPBrowser
 
         private void About_Click(object sender, RoutedEventArgs e)
         {
-            MessageBox.Show(
-                "SCP Browser - Single Cell Proteomics Analysis Platform\n\n" +
-                $"Version {ProgramName.VersionWithBuild}\n" +
-                "A tool for analyzing Orion and DIA-NN search results from single-cell proteomics experiments.",
-                "About SCP Browser",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            new AboutDialog { Owner = this }.ShowDialog();
         }
 
         private void ConfigureGoDatabase_Click(object sender, RoutedEventArgs e)

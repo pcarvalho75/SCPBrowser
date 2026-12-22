@@ -65,18 +65,27 @@ namespace SCPBrowser.Services
             return Task.Run(() => ImportCoreAsync(parquet, projectDirectory, sourcePath, data, importRuns, plateId));
         }
 
+        /// <summary>
+        /// <paramref name="fileName"/>, or the first of "name_1", "name_2" and so on that no file of the imports folder has and
+        /// no import of the project names: a file may be gone from the folder while its import is still in the project, and
+        /// its name stays taken.
+        /// </summary>
+        public static async Task<string> FreeImportNameAsync(ParquetDataService parquet, string importsDir, string fileName)
+        {
+            var namedByImports = new HashSet<string>(await parquet.GetAllImportedParquetFilesAsync(), StringComparer.OrdinalIgnoreCase);
+            string name = fileName;
+            for (int i = 1; File.Exists(Path.Combine(importsDir, name)) || namedByImports.Contains(name); i++)
+                name = $"{Path.GetFileNameWithoutExtension(fileName)}_{i}{Path.GetExtension(fileName)}";
+            return name;
+        }
+
         private static async Task<int> ImportCoreAsync(ParquetDataService parquet, string projectDirectory, string sourcePath,
             ProteomicsData data, List<RawFileInfo> runs, int? plateId)
         {
             string importsDir = Path.Combine(projectDirectory, "imports");
             Directory.CreateDirectory(importsDir);
-            // A file of an import may be gone from the folder while the import is still in the project: its name stays taken.
-            var namedByImports = new HashSet<string>(await parquet.GetAllImportedParquetFilesAsync(), StringComparer.OrdinalIgnoreCase);
             string baseName = Path.GetFileNameWithoutExtension(sourcePath);
-            string destName = baseName + ".xlsx";
-            int dedupe = 1;
-            while (File.Exists(Path.Combine(importsDir, destName)) || namedByImports.Contains(destName))
-                destName = $"{baseName}_{dedupe++}.xlsx";
+            string destName = await FreeImportNameAsync(parquet, importsDir, baseName + ".xlsx");
             string destPath = Path.Combine(importsDir, destName);
             File.Copy(sourcePath, destPath);
 

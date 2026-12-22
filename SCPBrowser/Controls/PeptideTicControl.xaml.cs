@@ -2898,6 +2898,9 @@ namespace SCPBrowser
             if (_currentData == null || (viewMode != "PCA" && viewMode != "UMAP"))
                 return;
 
+            // The embedding is built again from the cells that remain, so clusters made on the previous axes are made again.
+            AskForClustersOnNewAxes();
+
             // The recompute takes seconds on a real dataset. Await it and hold the checkbox disabled meanwhile,
             // so a second toggle cannot queue an overlapping embedding computation on top of the first.
             if (_hideGreyRecomputing) return;

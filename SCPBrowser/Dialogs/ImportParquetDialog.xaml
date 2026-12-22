@@ -13,6 +13,16 @@
 
     <Window.Resources>
 
+        <Style x:Key="RunCount" TargetType="TextBlock">
+            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+        </Style>
+        <!-- A count made with filter values that have changed since -->
+        <Style x:Key="PendingCount" TargetType="TextBlock" BasedOn="{StaticResource RunCount}">
+            <Setter Property="Opacity" Value="0.35"/>
+        </Style>
+
         <Style x:Key="LabelText" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="#334155"/>
@@ -601,39 +611,19 @@
                             </DataGridTextColumn>
 
 
-                            <DataGridTextColumn Header="Peptides"
+                            <DataGridTextColumn x:Name="PeptidesColumn"
+                                                Header="Peptides"
                                                 Binding="{Binding PeptideCount, StringFormat=N0}"
-
                                                 Width="85"
-                                                IsReadOnly="True">
-                                <DataGridTextColumn.ElementStyle>
+                                                IsReadOnly="True"
+                                                ElementStyle="{StaticResource RunCount}"/>
 
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Padding" Value="8,0"/>
-                                        <Setter Property="VerticalAlignment" Value="Center"/>
-
-                                        <Setter Property="TextAlignment" Value="Right"/>
-                                    </Style>
-                                </DataGridTextColumn.ElementStyle>
-
-                            </DataGridTextColumn>
-
-                            <DataGridTextColumn Header="Total Ion Current"
+                            <DataGridTextColumn x:Name="SignalColumn"
+                                                Header="Total Ion Current"
                                                 Binding="{Binding TotalIonCurrent, StringFormat=E2}"
-
                                                 Width="130"
-                                                IsReadOnly="True">
-
-                                <DataGridTextColumn.ElementStyle>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Padding" Value="8,0"/>
-
-                                        <Setter Property="VerticalAlignment" Value="Center"/>
-                                        <Setter Property="TextAlignment" Value="Right"/>
-                                    </Style>
-
-                                </DataGridTextColumn.ElementStyle>
-                            </DataGridTextColumn>
+                                                IsReadOnly="True"
+                                                ElementStyle="{StaticResource RunCount}"/>
 
                             <!-- Shown for an Orion result that records which identifications Parallax added -->
                             <DataGridTextColumn x:Name="ParallaxColumn"
@@ -686,16 +676,17 @@
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Grid.Row="4"
-                               Margin="0,8,0,0"
-
-                               FontSize="10"
+                    <StackPanel Grid.Row="4" Margin="0,8,0,0">
+                    <TextBlock x:Name="RecountNote" FontSize="11" Foreground="#92400e" Visibility="Collapsed" Margin="0,0,0,4"
+                               Text="The dimmed columns are from the filter values before; they are being counted with the new ones."/>
+                    <TextBlock FontSize="10"
                                Foreground="#64748b"
                                FontStyle="Italic">
                         <Run Text="💡 Tip:"/>
 
                         <Run Text="Double-click a Biological Condition cell to edit it directly, or use Batch Assign to set multiple files at once. Runs from a different plate can be re-pointed in the Plate column."/>
                     </TextBlock>
+                    </StackPanel>
                 </Grid>
             </TabItem>
             <TabItem x:Name="ProteinFiltersTab" Header="Protein filters">

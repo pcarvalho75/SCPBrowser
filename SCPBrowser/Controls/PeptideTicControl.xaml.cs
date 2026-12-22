@@ -1616,7 +1616,7 @@ namespace SCPBrowser
 
         /// <summary>Honest base-scatter label: gene-matrix (.xlsx) imports have no peptide dimension, so the axis shows
         /// proteins/genes and summed intensity rather than peptides/TIC.</summary>
-        private string XyAxisLabel() => (_currentData?.IsGeneMatrix == true) ? "Proteins vs Total Intensity" : "Peptides vs TIC";
+        private string XyAxisLabel() => $"{(_currentData?.IsGeneMatrix == true ? "Proteins" : "Peptides")} vs {SummedSignal.Name(_currentData?.IsGeneMatrix == true)}";
 
         private void UpdatePieChart(string coloringMode)
         {

@@ -203,7 +203,7 @@ namespace SCPBrowser
 
             var columns = new List<string> { "Run Name", "Included", "Condition" };
             if (!isGeneMatrix) columns.Add("Peptides");
-            columns.AddRange(new[] { "TIC", "Proteins", "Contaminant Ratio (%)", "Cell Type", "Cluster", "Classification Score" });
+            columns.AddRange(new[] { Services.SummedSignal.ShortName, "Proteins", "Contaminant Ratio (%)", "Cell Type", "Cluster", "Classification Score" });
 
             var sb = new StringBuilder();
             sb.Append(string.Join("\t", columns)).Append("\r\n");

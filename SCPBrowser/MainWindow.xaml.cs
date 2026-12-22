@@ -2218,7 +2218,7 @@ namespace SCPBrowser
 
                 if (!await ExportPLPControl.OpenAsync())
                 {
-                    MessageBox.Show("No data loaded. Import omic data first.", "Export",
+                    MessageBox.Show(ExportPLPControl.NoDataReason, "Export",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }

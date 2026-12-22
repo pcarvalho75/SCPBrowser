@@ -311,7 +311,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                             Margin="0,0,0,5"
                                             BorderBrush="#e2e8f0"
                                             BorderThickness="1"
-                                            ToolTip="Proteins (protein groups) identified in the project's runs after the FDR filter, each counted once however many runs saw it. After removal: the project's proteins still identified in some other condition's runs.">
+                                            ToolTip="Proteins (protein groups) identified in the project's runs, in the data as loaded, each counted once however many runs saw it. After removal: the project's proteins still identified in some other condition's runs.">
                                         <StackPanel>
                                             <TextBlock Text="Proteins After Removal" FontSize="11" Foreground="#64748b"/>
                                             <TextBlock x:Name="StatProteinsAfterText" Text="0"
@@ -442,7 +442,7 @@ Location: SCPBrowser/Controls/ConditionsBrowserControl.xaml
                                         <CheckBox x:Name="RemovalEnabledCheckBox" Style="{StaticResource NcCheckBox}" FontWeight="SemiBold"
                                                   Content="Remove the background from every run"
                                                   Checked="NcOption_Changed" Unchecked="NcOption_Changed"
-                                                  ToolTip="Applied after loading and the 1% FDR filter, before every analysis; the data as loaded is never changed, and unticking this restores it"/>
+                                                  ToolTip="Applied to the data as loaded, before every filter and analysis; the data as loaded is never changed, and unticking this restores it"/>
                                         <StackPanel x:Name="RulesPanel" Margin="18,2,0,0">
                                             <StackPanel Orientation="Horizontal" Margin="0,2">
                                                 <CheckBox x:Name="FrequencyCheckBox" Style="{StaticResource NcCheckBox}" Margin="0"

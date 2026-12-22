@@ -122,6 +122,7 @@ namespace SCPBrowser
         private readonly SessionViewSync _sessionSync;
         private Func<Task<ExportPanelContent>> _content;
         private Task<bool> _rebuild = Task.FromResult(false);
+        private string? _contentError;   // why the content could not be read at the last build; null when it was read
         private bool _rebuildAgain;
         private int _generation;
 
@@ -140,6 +141,11 @@ namespace SCPBrowser
 
         /// <summary>True when the session followed changed since the panel was last built.</summary>
         public bool IsBehindSession => _sessionSync.IsBehind || IsRebuilding;
+
+        /// <summary>Why the panel has no data to export, for a message: none is loaded, or it could not be read.</summary>
+        public string NoDataReason => _contentError == null
+            ? "No data loaded. Import omic data first."
+            : $"The project's data for the export could not be read:\n\n{_contentError}\n\nNothing is missing from the project; try again.";
 
         /// <summary>True while the panel is being built again.</summary>
         public bool IsRebuilding => !_rebuild.IsCompleted;
@@ -191,6 +197,7 @@ namespace SCPBrowser
         private void StartBinding()
         {
             _generation++;
+            _contentError = null;
             _rebuild = Task.FromResult(false);
             _rebuildAgain = false;
         }
@@ -232,6 +239,7 @@ namespace SCPBrowser
                 ExportButton.IsEnabled = false;
                 StatusText.Text = "Updating to the project's current data...";
                 ExportPanelContent content;
+                string? error = null;
                 try
                 {
                     content = await _content();
@@ -240,9 +248,11 @@ namespace SCPBrowser
                 {
                     Debug.WriteLine($"[ExportPLPControl] rebuild: {ex}");
                     content = null;
+                    error = ex.Message;
                 }
                 if (generation != _generation)
                     return false;   // the project went while its content was read
+                _contentError = error;
                 hasData = content != null;
                 if (hasData)
                     Initialize(content);
@@ -258,7 +268,7 @@ namespace SCPBrowser
                     ClassBreakdownList.ItemsSource = null;
                     NoClassesText.Visibility = Visibility.Visible;
                     ExportButton.IsEnabled = false;
-                    StatusText.Text = "No data loaded. Import omic data first.";
+                    StatusText.Text = NoDataReason;
                 }
             }
             while (_rebuildAgain && generation == _generation);
@@ -778,7 +788,7 @@ namespace SCPBrowser
                 // Reload items such as saved cluster labels that do not advance a session version.
                 if (!await RebuildNowAsync() || !await WhenUpToDateAsync())
                 {
-                    MessageBox.Show("The export panel has no data to export. Import omic data first.", "Export",
+                    MessageBox.Show(NoDataReason, "Export",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return false;
                 }
@@ -924,7 +934,7 @@ namespace SCPBrowser
         {
             if (!await RebuildNowAsync() || !await WhenUpToDateAsync() || !_isInitialized || _data == null)
             {
-                MessageBox.Show("Load a project with omic data before writing an analysis report.",
+                MessageBox.Show(_contentError != null ? NoDataReason : "Load a project with omic data before writing an analysis report.",
                     "Analysis Report", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
@@ -979,7 +989,7 @@ namespace SCPBrowser
         /// The blanks, the rules and their effect, as applied to the data this report describes (the settings saved and
         /// applied on the last load; changes previewed in the Conditions tab but not applied are not in effect).
         /// </summary>
-        private static void AppendNegativeControls(StringBuilder sb, BackgroundRemovalResult? applied, CultureInfo inv)
+        private static void AppendNegativeControls(StringBuilder sb, BackgroundRemovalResult? applied, ProteomicsData data, CultureInfo inv)
         {
             if (applied == null)
             {
@@ -1024,8 +1034,9 @@ namespace SCPBrowser
             sb.AppendLine(ReportLine("Measurements removed", $"{removed.ToString(inv)} of {applied.MeasurementsTotal.ToString(inv)} protein measurements{byRule}"));
             sb.AppendLine(ReportLine("Proteins with no measurement left", applied.ProteinsRemovedEverywhere.ToString(inv)));
             sb.AppendLine();
-            sb.AppendLine("    Applied after loading and the 1% FDR filter and before every filter and analysis; the peptides");
-            sb.AppendLine("    seen only under a removed protein are removed with it. The imported data are not changed.");
+            sb.AppendLine($"    Applied to {IdentificationFilterText.AsLoaded(data)},");
+            sb.AppendLine("    before every filter and analysis" + (data?.IsGeneMatrix == true ? "."
+                : "; the peptides seen only under a removed protein are removed with it.") + " The imported data are not changed.");
         }
 
         /// <summary>
@@ -1214,7 +1225,7 @@ namespace SCPBrowser
             sb.AppendLine();
             sb.AppendLine("Negative controls (background removal)");
             sb.AppendLine("--------------------------------------");
-            AppendNegativeControls(sb, _backgroundRemoval, inv);
+            AppendNegativeControls(sb, _backgroundRemoval, _data, inv);
 
             // --- Dimensionality reduction ---
             sb.AppendLine();

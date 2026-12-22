@@ -224,7 +224,10 @@ namespace SCPBrowser
                 PlateListBox.SelectedItem = _plates.FirstOrDefault(p => p.PlateId == selected.Value);
         }
 
-        /// <summary>Manually excluded runs (excluded_runs); empty if the table cannot be read.</summary>
+        /// <summary>Raised with a sentence for the user when the tab shows less than it should, such as after a failed read.</summary>
+        public event EventHandler<string>? ProblemFound;
+
+        /// <summary>The excluded runs (excluded_runs); empty, and said (<see cref="ProblemFound"/>), if the table cannot be read.</summary>
         private async Task<HashSet<string>> GetExcludedRunNamesAsync()
         {
             try
@@ -233,7 +236,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[PlateBrowserControl] Could not read excluded runs: {ex.Message}");
+                ProblemFound?.Invoke(this, $"The runs excluded from the analyses could not be read ({ex.Message.TrimEnd('.')}): the plot of the Plate Data tab counts them as included.");
                 return new HashSet<string>();
             }
         }
@@ -386,6 +389,10 @@ namespace SCPBrowser
             ProteinsAfterRemovalColumn.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
             PeptidesAfterRemovalColumn.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
             AnalysisNoteColumn.Visibility = applied != null && applied.Plan.BlankRuns.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            bool geneMatrix = LoadedDataSource?.Invoke()?.IsGeneMatrix == true;
+            SignalColumn.Header = SummedSignal.ColumnName(geneMatrix);
+            SelectedPlateSignalLabel.Text = SummedSignal.Name(geneMatrix) + ": ";
 
             // Bind to DataGrid
             RawFilesGrid.ItemsSource = rawFiles;

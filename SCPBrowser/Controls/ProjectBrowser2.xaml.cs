@@ -105,7 +105,32 @@ namespace SCPBrowser
             MarkerClassesBrowser.CellsClassified += (s, e) => MarkerCellsClassified?.Invoke(this, e);
 
             _sessionSync = new SessionViewSync(this, SessionChange.Data, StartReload);
+
+            OmicBrowser.ProblemFound += (_, problem) => ShowNotice(problem);
+            PlateBrowser.ProblemFound += (_, problem) => ShowNotice(problem);
+            ConditionsBrowser.ProblemFound += (_, problem) => ShowNotice(problem);
         }
+
+        /// <summary>
+        /// Says under the browser's title what it could not read or store. What is on screen is then not what the project
+        /// holds, so it is never left to a log. Kept until the user closes it or the tabs are loaded again.
+        /// </summary>
+        private void ShowNotice(string problem)
+        {
+            var lines = NoticeText.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (!lines.Contains(problem))
+                lines.Add(problem);
+            NoticeText.Text = string.Join("\n", lines);
+            NoticeBar.Visibility = Visibility.Visible;
+        }
+
+        private void ClearNotice()
+        {
+            NoticeText.Text = string.Empty;
+            NoticeBar.Visibility = Visibility.Collapsed;
+        }
+
+        private void NoticeCloseButton_Click(object sender, RoutedEventArgs e) => ClearNotice();
 
         // The browser follows the open project's session: after a filter pass (a cutoff, a plate, a run excluded by hand)
         // its Plate Data and Conditions tabs read their runs and the runs excluded by hand again, at once if it is open,
@@ -166,6 +191,8 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[ProjectBrowser2] load failed: {ex}");
+                if (binding == _binding)
+                    ShowNotice($"The browser could not be brought up to date ({ex.Message.TrimEnd('.')}). It still shows what it read before; close it and open it again to retry.");
             }
         }
 
@@ -242,7 +269,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[OmicBrowser_KeyMarkersChanged] {ex}");
+                ShowNotice(OmicBrowserControl.NotStored($"The key markers of {e.CellType}", ex));
             }
         }
 
@@ -260,7 +287,7 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[OmicBrowser_PriorWeightsChanged] {ex}");
+                ShowNotice(OmicBrowserControl.NotStored($"The prior weight of {e.CellType}", ex));
             }
         }
 
@@ -290,6 +317,7 @@ namespace SCPBrowser
             _databasePath = null;
             _projectDbService = null;
             _omicChanged = false;
+            ClearNotice();
             // Each tab forgets the project too: a tab the next project cannot fill (no reference, a failed read) would
             // otherwise go on showing, and storing edits of, the one before.
             OmicBrowser.ResetForProjectSwitch();
@@ -401,6 +429,7 @@ namespace SCPBrowser
         {
             var mainWindow = Window.GetWindow(this) as MainWindow;
             bool completed = false;
+            ClearNotice();
 
             try
             {
@@ -445,7 +474,12 @@ namespace SCPBrowser
                         return;   // another project was bound while the method was read
                     OmicBrowser.SetSelectedClassificationMethod(method);
                 }
-                catch { /* leave the selector at its default */ }
+                catch (Exception ex)
+                {
+                    // The selector stays on the default (ResetForProjectSwitch), never on another project's method.
+                    if (binding == _binding)
+                        ShowNotice($"The project's classification method could not be read ({ex.Message.TrimEnd('.')}): the Omic Data tab shows the default one. Check it before reclassifying.");
+                }
 
 
                 if (mainWindow != null)

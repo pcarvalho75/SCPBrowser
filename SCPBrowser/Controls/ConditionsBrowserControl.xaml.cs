@@ -117,6 +117,9 @@ namespace SCPBrowser
         /// </summary>
         public event EventHandler? NegativeControlsApplied;
 
+        /// <summary>Raised with a sentence for the user when the tab shows less than it should, such as after a failed read.</summary>
+        public event EventHandler<string>? ProblemFound;
+
         /// <summary>
         /// The data as loaded for analysis, for the box plot's per-run values (the database's per-run counts can predate
         /// the FDR filter). Set by the host.
@@ -298,7 +301,8 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[ConditionsBrowserControl] Could not read excluded runs: {ex.Message}");
+                ProblemFound?.Invoke(this, $"The runs excluded from the analyses could not be read ({ex.Message.TrimEnd('.')}): the Conditions tab counts them as included, " +
+                    "and an excluded blank counts in the preview of the background.");
                 excludedRuns = new HashSet<string>();
             }
             _excludedRuns = new HashSet<string>(excludedRuns, StringComparer.Ordinal);
@@ -736,8 +740,8 @@ namespace SCPBrowser
                 ? $"{condition}: {rows.Count:N0} proteins lost if removed"
                 : $"{condition}: {rows.Count:N0} proteins kept after removal";
             string subtitle = lost
-                ? "Identified only in this condition's runs (data as loaded, after the FDR filter), so deleting the condition removes them from the project."
-                : "Identified in at least one run outside this condition (data as loaded, after the FDR filter), so they stay in the project if it is deleted. Runs in condition 0 means the condition never identified it.";
+                ? $"Identified only in this condition's runs, in {IdentificationFilterText.AsLoaded(data)}, so deleting the condition removes them from the project."
+                : $"Identified in at least one run outside this condition, in {IdentificationFilterText.AsLoaded(data)}, so they stay in the project if it is deleted. Runs in condition 0 means the condition never identified it.";
             var dialog = new ProteinListDialog(title, subtitle, rows, idHeader: data.IsGeneMatrix ? "Gene" : "Protein")
             {
                 Owner = Window.GetWindow(this)

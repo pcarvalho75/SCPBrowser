@@ -9,6 +9,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:SCPBrowser"
+             xmlns:services="clr-namespace:SCPBrowser.Services"
              mc:Ignorable="d"
              d:DesignHeight="600" d:DesignWidth="900"
              Background="White">
@@ -270,8 +271,8 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                     <Run Text="Distinct Peptides: " Foreground="#64748b"/>
                                     <Run x:Name="SelectedPlatePeptidesText" Text="0" FontWeight="SemiBold"/>
                                 </TextBlock>
-                                <TextBlock FontSize="11">
-                                    <Run Text="Total TIC: " Foreground="#64748b"/>
+                                <TextBlock FontSize="11" ToolTip="{x:Static services:SummedSignal.Explanation}">
+                                    <Run x:Name="SelectedPlateSignalLabel" Text="Summed Precursor Quantity: " Foreground="#64748b"/>
                                     <Run x:Name="SelectedPlateTICText" Text="0" FontWeight="SemiBold" Foreground="#10b981"/>
                                 </TextBlock>
                             </StackPanel>
@@ -326,8 +327,9 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                   EnableColumnVirtualization="True"
                                   ScrollViewer.IsDeferredScrollingEnabled="True"
                                   ScrollViewer.CanContentScroll="True">
-                            <DataGrid.ColumnHeaderStyle>
-                                <Style TargetType="DataGridColumnHeader">
+                            <DataGrid.Resources>
+                                <!-- Every header; a column with a tooltip of its own builds on it -->
+                                <Style x:Key="PlateRunsHeader" TargetType="DataGridColumnHeader">
                                     <Setter Property="Background" Value="#f1f5f9"/>
                                     <Setter Property="Foreground" Value="#334155"/>
                                     <Setter Property="FontWeight" Value="SemiBold"/>
@@ -335,6 +337,9 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                     <Setter Property="BorderThickness" Value="0,0,0,1"/>
                                     <Setter Property="BorderBrush" Value="#cbd5e1"/>
                                 </Style>
+                            </DataGrid.Resources>
+                            <DataGrid.ColumnHeaderStyle>
+                                <StaticResource ResourceKey="PlateRunsHeader"/>
                             </DataGrid.ColumnHeaderStyle>
                             <DataGrid.Columns>
                                 <!-- Raw File ID -->
@@ -405,10 +410,16 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
 
-                                <!-- Total Ion Current -->
-                                <DataGridTextColumn Header="Total Ion Current" 
+                                <!-- The run's summed signal; its header is named for the kind of data (SummedSignal) -->
+                                <DataGridTextColumn x:Name="SignalColumn"
+                                                    Header="{x:Static services:SummedSignal.ShortName}"
                                                     Binding="{Binding TotalIonCurrent, StringFormat=N0}" 
-                                                    Width="140">
+                                                    Width="150">
+                                    <DataGridTextColumn.HeaderStyle>
+                                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource PlateRunsHeader}">
+                                            <Setter Property="ToolTip" Value="{x:Static services:SummedSignal.Explanation}"/>
+                                        </Style>
+                                    </DataGridTextColumn.HeaderStyle>
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Padding" Value="8"/>
@@ -425,7 +436,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                                     Width="130"
                                                     Visibility="Collapsed">
                                     <DataGridTextColumn.HeaderStyle>
-                                        <Style TargetType="DataGridColumnHeader">
+                                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource PlateRunsHeader}">
                                             <Setter Property="ToolTip" Value="Protein groups left in the run after the negative-control background removal applied to the analyses"/>
                                         </Style>
                                     </DataGridTextColumn.HeaderStyle>
@@ -445,7 +456,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                                     Width="130"
                                                     Visibility="Collapsed">
                                     <DataGridTextColumn.HeaderStyle>
-                                        <Style TargetType="DataGridColumnHeader">
+                                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource PlateRunsHeader}">
                                             <Setter Property="ToolTip" Value="Peptides left in the run after the negative-control background removal (peptides seen only under a removed protein go with it)"/>
                                         </Style>
                                     </DataGridTextColumn.HeaderStyle>
@@ -465,7 +476,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                                     Width="150"
                                                     Visibility="Collapsed">
                                     <DataGridTextColumn.HeaderStyle>
-                                        <Style TargetType="DataGridColumnHeader">
+                                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource PlateRunsHeader}">
                                             <Setter Property="ToolTip" Value="Blank runs of a negative-control condition are left out of the cell analyses unless that option is unticked"/>
                                         </Style>
                                     </DataGridTextColumn.HeaderStyle>

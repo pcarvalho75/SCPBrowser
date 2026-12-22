@@ -173,7 +173,7 @@ namespace SCPBrowser.Tests.Plot
 
                 var lines = text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
                 var header = lines[0].Split('\t');
-                Assert.Equal(new[] { "Run Name", "Included", "Condition", "Peptides", "TIC", "Proteins",
+                Assert.Equal(new[] { "Run Name", "Included", "Condition", "Peptides", "Summed Quantity", "Proteins",
                     "Contaminant Ratio (%)", "Cell Type", "Cluster", "Classification Score" }, header);
                 Assert.Equal(3, lines.Length);
 

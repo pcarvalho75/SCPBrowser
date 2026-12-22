@@ -120,6 +120,13 @@ namespace SCPBrowser
         /// <summary>Completes when every change of the excluded cell types or of the apply flag made so far is stored.</summary>
         public Task SettingsSaved => _settingsSaves;
 
+        /// <summary>Raised with a sentence for the user when a change made here could not be stored in the project.</summary>
+        public event EventHandler<string> ProblemFound;
+
+        /// <summary>The sentence for a change that is on screen but not in the project.</summary>
+        internal static string NotStored(string change, Exception error) =>
+            $"{change} could not be stored in the project ({error.Message.TrimEnd('.')}). It is used until the project is closed; make it again to store it.";
+
         /// <summary>Stores a settings change after the ones before it, so the project ends with the last one.</summary>
         private void SaveSetting(Func<string, Task> save)
         {
@@ -128,7 +135,10 @@ namespace SCPBrowser
             _settingsSaves = _settingsSaves.ContinueWith(async _ =>
             {
                 try { await save(path); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[OmicBrowser] settings not stored: {ex.Message}"); }
+                catch (Exception ex)
+                {
+                    await Dispatcher.InvokeAsync(() => ProblemFound?.Invoke(this, NotStored("This change of the classification settings", ex)));
+                }
             }, TaskScheduler.Default).Unwrap();
         }
 

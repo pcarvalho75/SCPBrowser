@@ -261,7 +261,7 @@ namespace SCPBrowser
 
             // The Y value of a run is the sum of DIA-NN's Precursor.Quantity over its passing precursors
             // (ParquetDataService, ColumnMapping.DefaultQuantityColumn): neither a total ion current nor an MS1 area.
-            string yBase = IsGeneMatrix ? "Total Intensity" : "Summed Precursor Quantity";
+            string yBase = Services.SummedSignal.Name(IsGeneMatrix);
             var yLabel = new TextBlock
             {
                 Text = _useLogLog ? $"{yBase} [Log Scale]" : yBase,

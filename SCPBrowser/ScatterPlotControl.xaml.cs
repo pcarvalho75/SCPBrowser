@@ -1564,11 +1564,11 @@ namespace SCPBrowser
             string tooltipText = (_currentData?.IsGeneMatrix == true)
                 ? $"{point.RunName}\n" +
                   $"Proteins: {point.ProteinCount:N0}\n" +
-                  $"Total Intensity: {point.TicValue:E2}\n" +
+                  $"{SummedSignal.GeneMatrixName}: {point.TicValue:E2}\n" +
                   $"Contaminant Ratio: {point.ContaminantRatio * 100:F2}%"
                 : $"{point.RunName}\n" +
                   $"Peptides: {point.PeptideCount:N0}\n" +
-                  $"TIC: {point.TicValue:E2}\n" +
+                  $"{SummedSignal.PrecursorName}: {point.TicValue:E2}\n" +
                   $"Protein Groups: {point.ProteinCount:N0}\n" +
                   $"Contaminant Ratio: {point.ContaminantRatio * 100:F2}%";
 

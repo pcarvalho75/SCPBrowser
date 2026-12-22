@@ -401,7 +401,7 @@ part.</p>
       Every match is listed for confirmation first.</li>
   <li><b>Load list…</b> accepts a plain one-per-line accession list or a FASTA, so the official cRAP file can
       be used directly.</li>
-  <li>Multi-select rows, or filter with the search box and use <b>Select All Visible</b>.</li>
+  <li>Multi-select rows, or filter with the search box and use <b>Mark all shown</b>.</li>
 </ul>
 <div class="note"><b>Nothing is excluded until you apply</b>
 Marking a protein only tags it. The contaminant ratio and any exclusion take effect when you press
@@ -471,8 +471,8 @@ and <b>Analysis</b> columns next to the original ones, which stay as loaded.</p>
 <p><b>Choosing k:</b> sort the Blank Proteins table by <b>Cell / blank</b>. Proteins near 1 are background in those
 cells; proteins at 10 or more are cell signal. Pick k where the column splits.</p>
 <p><b>Apply and reprocess</b> saves the settings and rebuilds every analysis from the data already in memory (no
-file is read again). Removal runs after loading and the 1% FDR filter, before every filter and analysis: the
-peptides seen only under a removed protein are removed with it, and each run's total ion current drops by the
+file is read again). Removal runs on the data as loaded, before every filter and analysis: the
+peptides seen only under a removed protein are removed with it, and each run's summed precursor quantity drops by the
 signal removed. The imported data never change: switching the removal off restores them, and the plot's
 <b>Raw</b> view always shows the counts as loaded. Closing the Project Browser with changes not applied asks
 whether to apply or discard them.</p>
@@ -850,7 +850,7 @@ rather than a shared decomposition, so hiding cells there is purely cosmetic and
 
 <div class="ok"><b>The choice is remembered</b>
 <b>Hide Grey Dots</b> is saved with the project alongside the legend's checked sets, because together they define
-which cells the embedding is built from. The view mode (Peptides vs TIC, PCA or UMAP) and the Color-by mode are
+which cells the embedding is built from. The view mode (Peptides vs Quantity, PCA or UMAP) and the Color-by mode are
 saved too. Reopening the project restores the same cohort and the same view, so a figure you come back to is the
 one you left.</div>
 

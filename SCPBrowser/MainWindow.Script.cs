@@ -117,7 +117,6 @@ namespace SCPBrowser
                     await ReclassifyFromBrowserAsync(new ReclassifyRequestedEventArgs
                     {
                         ApplyKeyMarkers = true,
-                        PriorWeights = ProjectBrowserDialog.GetPriorWeights(),
                         ClassificationMethod = await ProjectClassificationMethodAsync(),
                     });
                     break;

@@ -282,7 +282,7 @@ namespace SCPBrowser.Controls
                 return;
             }
 
-            ProteinChart.Plot.Clear();
+            EmptyPlot();
             _barPlot = null;
             _lowerOverlay = _upperOverlay = null;
             _lowerLine = _upperLine = null;
@@ -292,7 +292,6 @@ namespace SCPBrowser.Controls
                 _barPositions = null;
                 _barLabels = null;
                 _barValues = null;
-                ProteinChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(Array.Empty<Tick>());
                 ProteinChart.Plot.Axes.Left.Label.Text = "Number of Protein Groups";
                 ProteinChart.Plot.Axes.Bottom.Label.Text = "Raw File";
                 ProteinChart.Refresh();
@@ -475,8 +474,21 @@ namespace SCPBrowser.Controls
             _contaminantExcludedRuns = new HashSet<string>();
             _contaminantCutoff = 1.0;
             ClearExclusionsButton.Visibility = Visibility.Collapsed;
-            ProteinChart.Plot.Clear();
+            EmptyPlot();
             ProteinChart.Refresh();
         }
+
+        /// <summary>Takes everything drawn from the data off the plot: the bars and lines, and the plate and run names Plot.Clear leaves.</summary>
+        private void EmptyPlot()
+        {
+            ProteinChart.Plot.Clear();
+            ProteinChart.Plot.Legend.ManualItems.Clear();
+            ProteinChart.Plot.Legend.IsVisible = false;
+            ProteinChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(Array.Empty<Tick>());
+        }
+
+        /// <summary>Whether the analyses leave this run out, as its bar shows: excluded, outside the protein cutoffs, or over the contaminant-ratio cutoff.</summary>
+        public bool IsLeftOut(string run, int proteinGroups) =>
+            _excludedRuns.Contains(run) || proteinGroups < _currentCutoff || proteinGroups > _currentUpperCutoff || _contaminantExcludedRuns.Contains(run);
     }
 }

@@ -411,9 +411,9 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Restores the view mode (Peptides vs TIC / PCA / UMAP) and the Color-by mode saved with the project.
+        /// Restores the view mode (Peptides vs Quantity / PCA / UMAP) and the Color-by mode saved with the project.
         ///
-        /// Without this the Explorer always reopened on Peptides vs TIC coloured by biological condition, so a
+        /// Without this the Explorer always reopened on Peptides vs Quantity coloured by biological condition, so a
         /// project saved showing a UMAP came back looking like a completely different analysis and the user had
         /// to rebuild the view by hand every session.
         /// </summary>
@@ -1863,7 +1863,7 @@ namespace SCPBrowser
 
         /// <summary>Honest base-scatter label: gene-matrix (.xlsx) imports have no peptide dimension, so the axis shows
         /// proteins/genes and summed intensity rather than peptides/TIC.</summary>
-        private string XyAxisLabel() => (_currentData?.IsGeneMatrix == true) ? "Proteins vs Total Intensity" : "Peptides vs TIC";
+        private string XyAxisLabel() => $"{(_currentData?.IsGeneMatrix == true ? "Proteins" : "Peptides")} vs {SummedSignal.Name(_currentData?.IsGeneMatrix == true)}";
 
         private void UpdatePieChart(string coloringMode)
         {

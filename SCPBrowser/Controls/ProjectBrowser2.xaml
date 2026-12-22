@@ -16,6 +16,7 @@ Location: SCPBrowser/Controls/ProjectBrowser2.xaml
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -41,8 +42,19 @@ Location: SCPBrowser/Controls/ProjectBrowser2.xaml
             </Grid>
         </Border>
 
+        <!-- What a tab could not read or store, in the words of the tab that found it (ShowNotice) -->
+        <Border Grid.Row="1" x:Name="NoticeBar" Background="#fef2f2" BorderBrush="#fecaca" BorderThickness="0,0,0,1"
+                Padding="15,8" Visibility="Collapsed">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="✕" Click="NoticeCloseButton_Click" ToolTip="Hide this message"
+                        Background="Transparent" Foreground="#991b1b" BorderThickness="0" Padding="8,2" FontSize="12"
+                        Cursor="Hand" VerticalAlignment="Top"/>
+                <TextBlock x:Name="NoticeText" FontSize="12" Foreground="#991b1b" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
         <!-- Main TabControl with Child Controls -->
-        <TabControl Grid.Row="1" 
+        <TabControl Grid.Row="2" 
                     x:Name="MainTabControl"
                     Margin="0">
 

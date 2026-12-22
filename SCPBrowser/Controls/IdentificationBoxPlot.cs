@@ -11,7 +11,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace SCPBrowser
 {
@@ -87,21 +86,11 @@ namespace SCPBrowser
         public bool IsHollow { get; init; }
     }
 
-    public class IdentificationBoxPlot : FrameworkElement
+    public class IdentificationBoxPlot : RunFigure
     {
         // Faint horizontal gridlines only, no frame; every box has one color.
-        private static readonly Color WhiteColor = Color.FromRgb(0xFF, 0xFF, 0xFF);
-        private static readonly Color WarmColor = Color.FromRgb(0xF7, 0xF6, 0xF3);
-        private static readonly Color GridOnWhite = Color.FromRgb(0xEC, 0xEC, 0xEC);
-        private static readonly Color GridOnWarm = Color.FromRgb(0xE6, 0xE3, 0xDC);
-        private static readonly Color TickTextColor = Color.FromRgb(0x6E, 0x6E, 0x6E);
-        private static readonly Color TitleTextColor = Color.FromRgb(0x33, 0x33, 0x33);
-        private static readonly Color HeaderTextColor = Color.FromRgb(0x5C, 0x5C, 0x5C);
         private static readonly Color CountTextColor = Color.FromRgb(0x80, 0x80, 0x80);
         private static readonly Color LabelTextColor = Color.FromRgb(0x3F, 0x3F, 0x3F);
-        private static readonly Color ExcludedColor = Color.FromRgb(0x9A, 0x9A, 0x9A);
-        private static readonly Typeface UiFace = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        private static readonly Typeface UiFaceSemiBold = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
         private const double BoxOutlineThickness = 1.5;
         private const double MedianThickness = 3.2;
@@ -128,30 +117,11 @@ namespace SCPBrowser
 
         public IdentificationBoxPlot()
         {
-            ClipToBounds = true;
             SnapsToDevicePixels = true;
-            AddVisualChild(_hoverLayer);
         }
-
-        // The hover ring and label are drawn in this child visual over the figure, so moving the mouse redraws only
-        // them; the figure itself (every box and dot) is drawn again only when its data, style or size change.
-        private readonly DrawingVisual _hoverLayer = new();
 
         // The layout of the figure on screen as last drawn, which the hover layer draws against.
         private Layout? _screenLayout;
-
-        protected override int VisualChildrenCount => 1;
-
-        protected override Visual GetVisualChild(int index) =>
-            index == 0 ? _hoverLayer : throw new ArgumentOutOfRangeException(nameof(index));
-
-        /// <summary>Draws the hover layer for the dot or box under the mouse (nothing when there is none).</summary>
-        private void RedrawHover()
-        {
-            using var dc = _hoverLayer.RenderOpen();
-            if (_screenLayout != null)
-                DrawHover(dc, _screenLayout);
-        }
 
         /// <summary>Raised with the category key when a box or its slot is clicked.</summary>
         public event EventHandler<string>? CategoryClicked;
@@ -173,30 +143,8 @@ namespace SCPBrowser
             }
         }
 
-        private BoxPlotStyle _style = new();
-        /// <summary>How the plot looks (background, points, fills, labels); the panel passes the user's saved style.</summary>
-        public BoxPlotStyle Style { get => _style; set { _style = value ?? new BoxPlotStyle(); InvalidateVisual(); } }
-
-        private string _groupTitle = string.Empty;
-        /// <summary>Small grey header centred above the boxes, naming what the categories are.</summary>
-        public string GroupTitle { get => _groupTitle; set { _groupTitle = value ?? string.Empty; InvalidateVisual(); } }
-
-        private string _yAxisTitle = string.Empty;
-        public string YAxisTitle { get => _yAxisTitle; set { _yAxisTitle = value ?? string.Empty; InvalidateVisual(); } }
-
-        private string _valueUnit = string.Empty;
-        /// <summary>Unit after a value in the hover label, such as "protein groups".</summary>
-        public string ValueUnit { get => _valueUnit; set { _valueUnit = value ?? string.Empty; InvalidateVisual(); } }
-
         private IReadOnlyList<BoxPlotLegendEntry> _legend = Array.Empty<BoxPlotLegendEntry>();
         public IReadOnlyList<BoxPlotLegendEntry> Legend { get => _legend; set { _legend = value ?? Array.Empty<BoxPlotLegendEntry>(); InvalidateVisual(); } }
-
-        private string? _highlightedKey;
-        /// <summary>When set, every other category is muted so this one stands out.</summary>
-        public string? HighlightedKey { get => _highlightedKey; set { _highlightedKey = value; InvalidateVisual(); } }
-
-        private string _emptyMessage = "No runs to plot.";
-        public string EmptyMessage { get => _emptyMessage; set { _emptyMessage = value ?? string.Empty; InvalidateVisual(); } }
 
         // ------------------------------------------------------------------------------------------------------------
         // Geometry that depends on the data only (statistics and jitter), computed once per data set
@@ -405,16 +353,16 @@ namespace SCPBrowser
         private Layout ComputeLayout(Size size, double pixelsPerDip, bool forExport)
         {
             var layout = new Layout { Width = size.Width, Height = size.Height, PixelsPerDip = pixelsPerDip, ForExport = forExport };
-            layout.Background = _style.Background == PlotBackground.Warm ? WarmColor : WhiteColor;
+            layout.Background = Style.Background == PlotBackground.Warm ? WarmColor : WhiteColor;
             int categoryCount = Math.Max(1, _categories.Count);
             int perCategory = BoxesPerCategory;
 
             // A short plot (a small window) gives the group title's row to the boxes, unless a legend needs it.
             // Saved figures are always tall enough to keep it.
             bool shortPlot = size.Height < 210;
-            layout.ShowHeader = _legend.Count > 0 || (_groupTitle.Length > 0 && !shortPlot);
+            layout.ShowHeader = _legend.Count > 0 || (GroupTitle.Length > 0 && !shortPlot);
             double headerHeight = layout.ShowHeader ? 18 : 0;
-            double countHeight = _style.ShowCounts ? 16 : 0;
+            double countHeight = Style.ShowCounts ? 16 : 0;
             double plotTop = PadTop + headerHeight + countHeight + 6;
 
             // Tick labels decide how much room the axis needs, and the ticks depend on the plot height; one estimate
@@ -459,13 +407,13 @@ namespace SCPBrowser
             // Automatic dots shrink and fade as boxes fill up, so a plate of 280 runs still reads as a distribution
             // with its box visible; the style can fix either.
             double autoRadius = _maxRunsPerBox <= 15 ? 3.9 : _maxRunsPerBox <= 40 ? 3.4 : _maxRunsPerBox <= 120 ? 2.9 : _maxRunsPerBox <= 300 ? 2.5 : 2.1;
-            layout.DotRadius = _style.PointSize > 0 ? _style.PointSize / 2 : autoRadius;
-            layout.DotOpacity = _style.PointOpacity > 0 ? _style.PointOpacity
+            layout.DotRadius = Style.PointSize > 0 ? Style.PointSize / 2 : autoRadius;
+            layout.DotOpacity = Style.PointOpacity > 0 ? Style.PointOpacity
                 : _maxRunsPerBox <= 40 ? 1.0 : _maxRunsPerBox <= 120 ? 0.75 : 0.6;
             // A thin edge in the background color keeps overlapping dots apart. A transparent figure has no background
             // color, and white edges would show as rings on a dark slide.
             layout.DotEdges = _maxRunsPerBox > 40 && layout.DotRadius >= 1.8
-                && !(forExport && _style.Background == PlotBackground.Transparent);
+                && !(forExport && Style.Background == PlotBackground.Transparent);
             return layout;
         }
 
@@ -477,28 +425,6 @@ namespace SCPBrowser
         /// </summary>
         private static double DenseSpread(double boxWidth, double plotHeight) =>
             Math.Min(boxWidth * 0.66, Math.Max(boxWidth * 0.35, plotHeight * 0.2));
-
-        /// <summary>
-        /// The y-axis title, never abbreviated: at 12.5 px if it fits along the plot (it may run past the plot area into
-        /// the header and label rows, nothing else sits in that band), else in a smaller font down to 10 px, else
-        /// wrapped onto as many lines as it needs at 10 px.
-        /// </summary>
-        private FormattedText? FitYAxisTitle(double plotHeight, double height, double pixelsPerDip)
-        {
-            if (_yAxisTitle.Length == 0)
-                return null;
-            double room = Math.Max(40, Math.Max(plotHeight + 30, height - 16));
-            foreach (double fontSize in new[] { 12.5, 12.0, 11.5, 11.0, 10.5, 10.0 })
-            {
-                var text = MakeText(_yAxisTitle, fontSize, TitleTextColor, pixelsPerDip);
-                if (text.Width <= room)
-                    return text;
-            }
-            var wrapped = MakeText(_yAxisTitle, 10.0, TitleTextColor, pixelsPerDip);
-            wrapped.MaxTextWidth = room; // no MaxLineCount and no trimming: every word stays
-            wrapped.TextAlignment = TextAlignment.Center;
-            return wrapped;
-        }
 
         /// <summary>
         /// The control height that leaves the given height inside the axes (the plot area) at the current width, with
@@ -514,8 +440,8 @@ namespace SCPBrowser
             double provisionalSlot = (width - (PadLeft + YTitleBand + 44) - PadRight) / _categories.Count;
             bool rotate = provisionalSlot < 64 && _categories.Count > 1;
             double labelBand = rotate ? RotatedLabelBand() : UprightLabelBand(provisionalSlot, pixelsPerDip);
-            bool header = _legend.Count > 0 || _groupTitle.Length > 0; // a plot this tall keeps its header row
-            return PadTop + (header ? 18 : 0) + (_style.ShowCounts ? 16 : 0) + 6 + plotArea + labelBand + PadBottom;
+            bool header = _legend.Count > 0 || GroupTitle.Length > 0; // a plot this tall keeps its header row
+            return PadTop + (header ? 18 : 0) + (Style.ShowCounts ? 16 : 0) + 6 + plotArea + labelBand + PadBottom;
         }
 
         /// <summary>Height of the upright category labels: one line, or two when a label has to wrap.</summary>
@@ -545,7 +471,7 @@ namespace SCPBrowser
         {
             double min = double.IsInfinity(_dataMin) ? 0 : _dataMin;
             double max = double.IsInfinity(_dataMax) ? 1 : _dataMax;
-            if (_style.YFromZero)
+            if (Style.YFromZero)
                 min = Math.Min(0, min);
             if (max <= min)
             {
@@ -556,7 +482,7 @@ namespace SCPBrowser
             // ggplot2-style 5% expansion so no dot sits on the edge. Counts never go below zero, so the lower edge only
             // dips under zero far enough to show dots at zero whole.
             double range = max - min;
-            layout.YMin = min - range * (_style.YFromZero ? 0.03 : 0.05);
+            layout.YMin = min - range * (Style.YFromZero ? 0.03 : 0.05);
             layout.YMax = max + range * 0.05;
 
             // Gridlines about 50 px apart (the reference figure is sparse: 500, 1000): the nice step nearest (on a log
@@ -574,27 +500,12 @@ namespace SCPBrowser
             layout.GroupThousands = layout.Ticks.Count > 0 && layout.Ticks.Max() >= 10000;
         }
 
-        /// <summary>The 1, 2, 2.5 or 5 x 10^k step closest (on a log scale) to the rough step, never below 1.</summary>
-        private static double NiceStep(double rough)
-        {
-            if (rough <= 0 || double.IsNaN(rough)) return 1;
-            double magnitude = Math.Pow(10, Math.Floor(Math.Log10(rough)));
-            double best = magnitude;
-            foreach (double nice in new[] { 1.0, 2.0, 2.5, 5.0, 10.0 })
-                if (Math.Abs(Math.Log(nice * magnitude / rough)) < Math.Abs(Math.Log(best / rough)))
-                    best = nice * magnitude;
-            return Math.Max(1, best);
-        }
+        /// <summary>The whole step (<see cref="FigureLayout.WholeSteps"/>) closest to the rough step on a log scale.</summary>
+        private static double NiceStep(double rough) =>
+            FigureLayout.WholeSteps(rough).MinBy(step => Math.Abs(Math.Log(step / rough)));
 
         private static string FormatTick(Layout layout, double value) =>
             value.ToString(layout.GroupThousands ? "N0" : "0", NumberCulture(layout.ForExport));
-
-        /// <summary>
-        /// The culture of the numbers drawn: the user's on screen; invariant in a saved or copied figure, which is read
-        /// by others, so 10000 reads "10,000" and never "10.000" (ten, to an English reader).
-        /// </summary>
-        internal static CultureInfo NumberCulture(bool forExport) =>
-            forExport ? CultureInfo.InvariantCulture : CultureInfo.CurrentCulture;
 
         private static double YToScreen(Layout layout, double value) =>
             layout.Plot.Bottom - (value - layout.YMin) / (layout.YMax - layout.YMin) * layout.Plot.Height;
@@ -610,21 +521,13 @@ namespace SCPBrowser
         // Drawing
         // ------------------------------------------------------------------------------------------------------------
 
-        protected override void OnRender(DrawingContext dc)
-        {
-            _screenLayout = null;
-            if (ActualWidth > 0 && ActualHeight > 0)
-                Draw(dc, new Size(ActualWidth, ActualHeight), VisualTreeHelper.GetDpi(this).PixelsPerDip, forExport: false);
-            RedrawHover();
-        }
-
         /// <summary>
         /// Size of a saved figure, from the content alone: room for the axis plus about 200 units per category (165 past
         /// four categories, wider when split by plate), at most 1400, and 420 to 600 tall. The screen plot fills its pane, but a figure of
         /// two plates should not come out as a 1000-unit banner, and the same data saves at the same size whatever the
         /// window.
         /// </summary>
-        public Size ExportSize
+        public override Size ExportSize
         {
             get
             {
@@ -633,59 +536,29 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>
-        /// Renders the figure at ExportSize into a bitmap of the given DPI, in the current style (a transparent
-        /// background stays transparent). No hover label and no muting of the categories that are not selected.
-        /// </summary>
-        public BitmapSource RenderToBitmap(double dpi)
-        {
-            var size = ExportSize;
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
-                Draw(dc, size, dpi / 96.0, forExport: true);
-
-            var bitmap = new RenderTargetBitmap(
-                (int)Math.Ceiling(size.Width * dpi / 96.0), (int)Math.Ceiling(size.Height * dpi / 96.0),
-                dpi, dpi, PixelFormats.Pbgra32);
-            bitmap.Render(visual);
-            bitmap.Freeze();
-            return bitmap;
-        }
-
-        /// <summary>The same figure as RenderToBitmap, as SVG (vector, text as outlines; 1 unit = 1/96 inch).</summary>
-        public string RenderToSvg() => DrawingSvgWriter.Write(RenderToDrawing(), ExportSize);
-
-        /// <summary>The figure as saved, at ExportSize, as a drawing (1 unit = 1/96 inch).</summary>
-        public DrawingGroup RenderToDrawing()
-        {
-            var drawing = new DrawingGroup();
-            using (var dc = drawing.Open())
-                Draw(dc, ExportSize, 1.0, forExport: true);
-            return drawing;
-        }
-
-        private void Draw(DrawingContext dc, Size size, double pixelsPerDip, bool forExport)
+        private protected override void Draw(DrawingContext dc, Size size, double pixelsPerDip, bool forExport)
         {
             if (!forExport)
             {
+                _screenLayout = null;
                 _dotHits.Clear();
                 _boxHits.Clear();
                 _slotHits.Clear();
                 _boxColumns.Clear();
             }
+            if (size.Width <= 0 || size.Height <= 0)
+                return;
 
             DrawBackground(dc, size, forExport);
 
             if (_categories.Count == 0)
             {
-                var message = MakeText(_emptyMessage, 12, CountTextColor, pixelsPerDip, maxWidth: Math.Max(40, size.Width - 40));
-                message.TextAlignment = TextAlignment.Center;
-                dc.DrawText(message, new Point(20, (size.Height - message.Height) / 2));
+                DrawEmptyMessage(dc, size, pixelsPerDip);
                 return;
             }
 
             var layout = ComputeLayout(size, pixelsPerDip, forExport);
-            bool muting = !forExport && _highlightedKey != null && _categories.Any(c => c.Key == _highlightedKey);
+            bool muting = !forExport && HighlightedKey != null && _categories.Any(c => c.Key == HighlightedKey);
 
             if (!forExport)
             {
@@ -701,15 +574,15 @@ namespace SCPBrowser
             }
 
             DrawGridAndTicks(dc, layout);
-            DrawYAxisTitle(dc, layout);
+            DrawYAxisTitle(dc, layout.YTitle, PadLeft + layout.YTitleBand / 2 - 2, layout.Plot, layout.Height);
             DrawHeaderAndLegend(dc, layout);
 
             foreach (var box in _boxes)
             {
-                bool muted = muting && box.Category.Key != _highlightedKey;
+                bool muted = muting && box.Category.Key != HighlightedKey;
                 if (muted) dc.PushOpacity(MutedOpacity);
                 DrawBox(dc, layout, box, recordHits: !forExport);
-                if (_style.ShowCounts)
+                if (Style.ShowCounts)
                     DrawCount(dc, layout, box);
                 if (muted) dc.Pop();
             }
@@ -717,8 +590,8 @@ namespace SCPBrowser
             for (int c = 0; c < _categories.Count; c++)
             {
                 var category = _categories[c];
-                bool muted = muting && category.Key != _highlightedKey;
-                bool highlighted = muting && category.Key == _highlightedKey;
+                bool muted = muting && category.Key != HighlightedKey;
+                bool highlighted = muting && category.Key == HighlightedKey;
                 if (muted) dc.PushOpacity(0.5);
                 DrawCategoryLabel(dc, layout, c, category, highlighted);
                 if (muted) dc.Pop();
@@ -730,51 +603,18 @@ namespace SCPBrowser
 
         }
 
-        private void DrawBackground(DrawingContext dc, Size size, bool forExport)
-        {
-            var rect = new Rect(0, 0, size.Width, size.Height);
-            switch (_style.Background)
-            {
-                case PlotBackground.Warm:
-                    var warm = Frozen(new SolidColorBrush(WarmColor));
-                    if (forExport) dc.DrawRectangle(warm, null, rect);
-                    else dc.DrawRoundedRectangle(warm, null, rect, 6, 6);
-                    break;
-                case PlotBackground.Transparent when forExport:
-                    break; // nothing: the saved image keeps an alpha channel
-                default:
-                    // White, and Transparent on screen: the pane behind the plot is white. Drawing it also keeps the
-                    // whole area hit-testable for hover and clicks.
-                    dc.DrawRectangle(Brushes.White, null, rect);
-                    break;
-            }
-        }
-
         private void DrawGridAndTicks(DrawingContext dc, Layout layout)
         {
-            var gridPen = Frozen(new Pen(Frozen(new SolidColorBrush(_style.Background == PlotBackground.Warm ? GridOnWarm : GridOnWhite)), 1));
+            var gridPen = GridPen;
             foreach (var tick in layout.Ticks)
             {
                 double y = Math.Round(YToScreen(layout, tick)) + 0.5;
-                if (_style.ShowGridlines)
+                if (Style.ShowGridlines)
                     dc.DrawLine(gridPen, new Point(layout.Plot.Left, y), new Point(layout.Plot.Right, y));
 
                 var text = MakeText(FormatTick(layout, tick), 11, TickTextColor, layout.PixelsPerDip);
                 dc.DrawText(text, new Point(layout.Plot.Left - 8 - text.Width, y - text.Height / 2));
             }
-        }
-
-        private void DrawYAxisTitle(DrawingContext dc, Layout layout)
-        {
-            if (layout.YTitle is not { } text)
-                return;
-            // A wrapped title is centred inside its MaxTextWidth, which starts at the origin.
-            double length = text.MaxTextWidth > 0 ? text.MaxTextWidth : text.Width;
-            double cx = PadLeft + layout.YTitleBand / 2 - 2;
-            double cy = Math.Clamp(layout.Plot.Top + layout.Plot.Height / 2, 4 + length / 2, Math.Max(4 + length / 2, layout.Height - 4 - length / 2));
-            dc.PushTransform(new RotateTransform(-90, cx, cy));
-            dc.DrawText(text, new Point(cx - length / 2, cy - text.Height / 2));
-            dc.Pop();
         }
 
         private void DrawHeaderAndLegend(DrawingContext dc, Layout layout)
@@ -797,24 +637,21 @@ namespace SCPBrowser
                 {
                     var color = entry.IsRing ? ExcludedColor : entry.Color;
                     if (entry.IsRing)
-                        dc.DrawEllipse(null, Frozen(new Pen(Frozen(new SolidColorBrush(color)), 1.3)), new Point(x, y), 3.6, 3.6);
+                        dc.DrawEllipse(null, Frozen(new Pen(Brush(color), 1.3)), new Point(x, y), 3.6, 3.6);
                     else if (entry.IsHollow)
-                        dc.DrawEllipse(null, Frozen(new Pen(Frozen(new SolidColorBrush(color)), 1.6)), new Point(x, y), 3.6, 3.6);
+                        dc.DrawEllipse(null, Frozen(new Pen(Brush(color), 1.6)), new Point(x, y), 3.6, 3.6);
                     else
-                        dc.DrawEllipse(Frozen(new SolidColorBrush(color)), null, new Point(x, y), 4.2, 4.2);
+                        dc.DrawEllipse(Brush(color), null, new Point(x, y), 4.2, 4.2);
                     dc.DrawText(text, new Point(x + 8, y - text.Height / 2));
                     x += 12 + text.Width + 12;
                 }
             }
 
-            if (_groupTitle.Length > 0 && layout.ShowHeader)
+            if (GroupTitle.Length > 0 && layout.ShowHeader)
             {
-                var title = MakeText(_groupTitle, 12, HeaderTextColor, layout.PixelsPerDip, semiBold: true);
-                double center = layout.Plot.Left + layout.Plot.Width / 2;
-                double legendLeft = right - legendWidth;
-                // Keep the header centred over the boxes unless the legend needs that space.
-                if (legendItems.Count > 0 && center + title.Width / 2 > legendLeft - 12)
-                    center = Math.Max(layout.Plot.Left + title.Width / 2, (layout.Plot.Left + legendLeft - 12) / 2);
+                var title = MakeText(GroupTitle, 12, HeaderTextColor, layout.PixelsPerDip, semiBold: true);
+                double center = FigureLayout.TitleCentre(layout.Plot.Left, layout.Plot.Width, title.Width,
+                    legendItems.Count > 0 ? right - legendWidth : null);
                 dc.DrawText(title, new Point(center - title.Width / 2, layout.HeaderBaseline));
             }
         }
@@ -825,7 +662,7 @@ namespace SCPBrowser
             var runs = box.Box.Runs;
             for (int i = 0; i < runs.Count; i++)
             {
-                switch (_style.Points)
+                switch (Style.Points)
                 {
                     case PlotPoints.None:
                         yield break;
@@ -852,7 +689,7 @@ namespace SCPBrowser
             if (box.Stats is { } stats)
             {
                 double yQ1 = YToScreen(layout, stats.Q1), yQ3 = YToScreen(layout, stats.Q3);
-                double fillOpacity = Math.Clamp(_style.BoxFillOpacity * box.Box.FillScale, 0, 1);
+                double fillOpacity = Math.Clamp(Style.BoxFillOpacity * box.Box.FillScale, 0, 1);
                 if (fillOpacity > 0)
                 {
                     var fill = Frozen(new SolidColorBrush(Color.FromArgb((byte)(fillOpacity * 255), color.R, color.G, color.B)));
@@ -869,8 +706,8 @@ namespace SCPBrowser
             // 2. The dots: included runs solid, excluded runs as grey rings drawn last so a dense box does not hide them.
             if (visible.Count > 0)
             {
-                var ringPen = Frozen(new Pen(Frozen(new SolidColorBrush(ExcludedColor)), 1.3));
-                var edgePen = layout.DotEdges ? Frozen(new Pen(Frozen(new SolidColorBrush(layout.Background)), 0.6)) : null;
+                var ringPen = Frozen(new Pen(Brush(ExcludedColor), 1.3));
+                var edgePen = layout.DotEdges ? Frozen(new Pen(Brush(layout.Background), 0.6)) : null;
                 bool fade = layout.DotOpacity < 1.0;
                 if (fade) dc.PushOpacity(layout.DotOpacity);
                 foreach (bool excludedPass in new[] { false, true })
@@ -886,7 +723,7 @@ namespace SCPBrowser
                         else if (run.IsHollow)
                             // Filled with the background so the dots behind do not show through the ring (none on a
                             // transparent figure, which has no background color).
-                            dc.DrawEllipse(layout.ForExport && _style.Background == PlotBackground.Transparent ? null : Brush(layout.Background),
+                            dc.DrawEllipse(layout.ForExport && Style.Background == PlotBackground.Transparent ? null : Brush(layout.Background),
                                 Frozen(new Pen(Brush(run.Color), 1.6)), center,
                                 Math.Max(1.5, layout.DotRadius - 0.3), Math.Max(1.5, layout.DotRadius - 0.3));
                         else
@@ -902,13 +739,13 @@ namespace SCPBrowser
             //    thin lines get a halo of the background color; a transparent figure has no color to give them.
             if (box.Stats is { } topStats)
             {
-                bool halo = visible.Count > 15 && !(layout.ForExport && _style.Background == PlotBackground.Transparent);
+                bool halo = visible.Count > 15 && !(layout.ForExport && Style.Background == PlotBackground.Transparent);
                 DrawBoxStructure(dc, layout, cx, half, color, topStats, halo ? layout.Background : (Color?)null);
             }
         }
 
         /// <summary>Whiskers, IQR outline and median of one box.</summary>
-        private static void DrawBoxStructure(DrawingContext dc, Layout layout, double cx, double half, Color color, BoxStats stats, Color? halo)
+        private void DrawBoxStructure(DrawingContext dc, Layout layout, double cx, double half, Color color, BoxStats stats, Color? halo)
         {
             double yQ1 = YToScreen(layout, stats.Q1), yQ3 = YToScreen(layout, stats.Q3);
             double yMedian = YToScreen(layout, stats.Median);
@@ -917,13 +754,13 @@ namespace SCPBrowser
 
             if (halo is { } haloColor)
             {
-                var haloBrush = Frozen(new SolidColorBrush(Color.FromArgb(0xE6, haloColor.R, haloColor.G, haloColor.B)));
+                var haloBrush = Brush(Color.FromArgb(0xE6, haloColor.R, haloColor.G, haloColor.B));
                 dc.DrawLine(FlatPen(haloBrush, WhiskerThickness + 2), new Point(cx, yQ3), new Point(cx, yHigh));
                 dc.DrawLine(FlatPen(haloBrush, WhiskerThickness + 2), new Point(cx, yQ1), new Point(cx, yLow));
                 dc.DrawLine(FlatPen(haloBrush, MedianThickness + 2.4), new Point(cx - half - 1, yMedian), new Point(cx + half + 1, yMedian));
             }
 
-            var stroke = Frozen(new SolidColorBrush(color));
+            var stroke = Brush(color);
             dc.DrawLine(FlatPen(stroke, WhiskerThickness), new Point(cx, yQ3), new Point(cx, yHigh));
             dc.DrawLine(FlatPen(stroke, WhiskerThickness), new Point(cx, yQ1), new Point(cx, yLow));
             dc.DrawRectangle(null, Frozen(new Pen(stroke, BoxOutlineThickness)), boxRect);
@@ -967,21 +804,23 @@ namespace SCPBrowser
             }
         }
 
-        private void DrawHover(DrawingContext dc, Layout layout)
+        private protected override void DrawHover(DrawingContext dc)
         {
+            if (_screenLayout is not { } layout)
+                return;
             if (_hoverRun != null)
             {
                 var hit = _dotHits.FirstOrDefault(h => ReferenceEquals(h.Run, _hoverRun));
                 if (hit.Run == null)
                     return;
-                var outline = Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromRgb(0x1F, 0x29, 0x37))), 1.4));
+                var outline = Frozen(new Pen(Brush(HoverColor), 1.4));
                 dc.DrawEllipse(Brushes.White, null, hit.Center, hit.Radius + 2.6, hit.Radius + 2.6);
                 if (_hoverRun.IsExcluded || _hoverRun.IsHollow)
                     dc.DrawEllipse(null, outline, hit.Center, hit.Radius + 0.6, hit.Radius + 0.6);
                 else
                     dc.DrawEllipse(Brush(_hoverRun.Color), outline, hit.Center, hit.Radius + 0.6, hit.Radius + 0.6);
 
-                string value = $"{_hoverRun.ValueText ?? _hoverRun.Value.ToString("N0", CultureInfo.CurrentCulture)} {_valueUnit}".Trim();
+                string value = $"{_hoverRun.ValueText ?? _hoverRun.Value.ToString("N0", CultureInfo.CurrentCulture)} {ValueUnit}".Trim();
                 var parts = new List<string> { value };
                 if (_hoverRun.Detail.Length > 0) parts.Add(_hoverRun.Detail);
                 if (_hoverRun.IsExcluded) parts.Add("excluded");
@@ -995,7 +834,7 @@ namespace SCPBrowser
                 string title = _hoverBox.Category.Boxes.Count > 1
                     ? $"{_hoverBox.Category.Label} · {_hoverBox.Box.Label}"
                     : _hoverBox.Category.Label;
-                string body = $"n={stats.N}  ·  median {stats.Median:N0}  ·  IQR {stats.Q1:N0}–{stats.Q3:N0}";
+                string body = $"n={stats.N}  ·  median {stats.Median:N0}  ·  IQR {stats.Q1:N0} to {stats.Q3:N0}";
                 DrawCallout(dc, layout, anchor, 0, Shorten(title, 64), body);
             }
         }
@@ -1014,7 +853,7 @@ namespace SCPBrowser
             double y = Math.Clamp(anchor.Y - height / 2, 4, Math.Max(4, layout.Height - height - 4));
 
             var rect = new Rect(x, y, width, height);
-            dc.DrawRoundedRectangle(Frozen(new SolidColorBrush(Color.FromArgb(0xF0, 0x1F, 0x29, 0x37))), null, rect, 5, 5);
+            dc.DrawRoundedRectangle(Brush(Color.FromArgb(0xF0, 0x1F, 0x29, 0x37)), null, rect, 5, 5);
             dc.DrawText(titleText, new Point(x + 9, y + 6));
             dc.DrawText(bodyText, new Point(x + 9, y + 6 + titleText.Height));
         }
@@ -1085,42 +924,6 @@ namespace SCPBrowser
             var slot = _slotHits.FirstOrDefault(h => h.Area.Contains(p)).Category;
             if (slot != null)
                 CategoryClicked?.Invoke(this, slot.Key);
-        }
-
-        // ------------------------------------------------------------------------------------------------------------
-        // Helpers
-        // ------------------------------------------------------------------------------------------------------------
-
-        private readonly Dictionary<Color, SolidColorBrush> _brushCache = new();
-
-        private SolidColorBrush Brush(Color color)
-        {
-            if (!_brushCache.TryGetValue(color, out var brush))
-            {
-                brush = Frozen(new SolidColorBrush(color));
-                _brushCache[color] = brush;
-            }
-            return brush;
-        }
-
-        private static T Frozen<T>(T freezable) where T : Freezable
-        {
-            freezable.Freeze();
-            return freezable;
-        }
-
-        private static FormattedText MakeText(string text, double size, Color color, double pixelsPerDip,
-            double maxWidth = 0, int maxLines = 1, bool semiBold = false)
-        {
-            var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                semiBold ? UiFaceSemiBold : UiFace, size, Frozen(new SolidColorBrush(color)), pixelsPerDip);
-            if (maxWidth > 0)
-            {
-                formatted.MaxTextWidth = maxWidth;
-                formatted.MaxLineCount = maxLines;
-                formatted.Trimming = TextTrimming.CharacterEllipsis;
-            }
-            return formatted;
         }
     }
 }

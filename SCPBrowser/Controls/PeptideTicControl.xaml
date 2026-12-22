@@ -32,7 +32,7 @@
           SelectionChanged="ViewModeComboBox_SelectionChanged"
           ToolTip="Select visualization mode"
           Margin="0,0,4,0">
-                <ComboBoxItem x:Name="PeptideTicViewItem" Content="Peptides vs TIC" Tag="PeptideTic"/>
+                <ComboBoxItem x:Name="PeptideTicViewItem" Content="Peptides vs Quantity" Tag="PeptideTic"/>
                 <ComboBoxItem x:Name="PcaViewItem" Content="PCA" Tag="PCA" Visibility="Collapsed"/>
                 <ComboBoxItem Content="UMAP" Tag="UMAP"/>
             </ComboBox>
@@ -406,7 +406,7 @@
                 <GroupBox.Header>
                     <StackPanel x:Name="PlotHeaderPanel" Orientation="Vertical">
                         <TextBlock x:Name="PlotGroupBoxHeader"
-                           Text="Peptides vs TIC"
+                           Text="Peptides vs Summed Precursor Quantity"
                            TextWrapping="Wrap"
                            FontWeight="SemiBold"/>
                         <TextBlock x:Name="BatchCorrectionWarningText"
@@ -567,7 +567,7 @@
                         <DataGridTextColumn Header="Run Name" Binding="{Binding RunName}" Width="*"/>
                         <DataGridTextColumn Header="Condition" Binding="{Binding BiologicalCondition}" Width="120"/>
                         <DataGridTextColumn Header="Peptides" Binding="{Binding PeptideCount, StringFormat=N0}" Width="80"/>
-                        <DataGridTextColumn Header="TIC" Binding="{Binding TicValue, StringFormat=E2}" Width="100"/>
+                        <DataGridTextColumn Header="Summed Precursor Quantity" Binding="{Binding TicValue, StringFormat=E2}" Width="170"/>
                         <DataGridTextColumn Header="Proteins" Binding="{Binding ProteinCount, StringFormat=N0}" Width="80"/>
                         <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" SortMemberPath="ContaminantRatio" Width="110"/>
                         <DataGridTextColumn Header="Exclusion Reason" Binding="{Binding ExclusionReason}" Width="250"/>

@@ -148,6 +148,7 @@ Location: SCPBrowser/Controls/OmicBrowserControl.xaml
                                FontWeight="SemiBold"
                                Margin="5,5,5,10"/>
                     <ListBox x:Name="CellTypeListBox"
+                             HorizontalContentAlignment="Stretch"
                              SelectionChanged="CellTypeListBox_SelectionChanged"
                              BorderThickness="0"
                              Background="Transparent"

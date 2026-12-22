@@ -102,7 +102,7 @@
                 <DataGridTextColumn Header="Run Name" Binding="{Binding RunName}" Width="*" IsReadOnly="True"/>
                 <DataGridTextColumn Header="Condition" Binding="{Binding BiologicalCondition}" Width="120" IsReadOnly="True"/>
                 <DataGridTextColumn x:Name="PeptidesColumn" Header="Peptides" Binding="{Binding PeptideCount, StringFormat=N0}" Width="80" IsReadOnly="True"/>
-                <DataGridTextColumn Header="TIC" Binding="{Binding TicValue, StringFormat=E2}" Width="100" IsReadOnly="True"/>
+                <DataGridTextColumn Header="Summed Precursor Quantity" Binding="{Binding TicValue, StringFormat=E2}" Width="170" IsReadOnly="True"/>
                 <DataGridTextColumn Header="Proteins" Binding="{Binding ProteinCount, StringFormat=N0}" Width="80" IsReadOnly="True"/>
                 <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" SortMemberPath="ContaminantRatio" Width="90" IsReadOnly="True"/>
                 <DataGridTemplateColumn Header="Cell Type" Width="120" IsReadOnly="True" SortMemberPath="CellType">

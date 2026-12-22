@@ -85,6 +85,8 @@ namespace SCPBrowser
             _dataService = new ParquetDataService();
             _cellTypeClassificationManager = new CellTypeClassificationManager();
 
+            ProteinDistribution.IsLeftOut = ProteinHistogram.IsLeftOut;
+
             // The lower limit goes as far as the Settings page lets it be set
             ProteinCutoffControl.Maximum = DataFilterService.NoUpperProteinCutoff;
 

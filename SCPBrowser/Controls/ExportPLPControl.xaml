@@ -73,7 +73,7 @@ Location: SCPBrowser/Controls/ExportPLPControl.xaml
                             <TextBlock Foreground="#4b7bb5" FontSize="12" Cursor="Hand"
                                        MouseLeftButtonUp="PatternLabLink_Click"
                                        TextDecorations="Underline">
-                                http://patternlabforproteomics.org
+                                https://patternlabforproteomics.org
                             </TextBlock>
                         </StackPanel>
                     </Grid>

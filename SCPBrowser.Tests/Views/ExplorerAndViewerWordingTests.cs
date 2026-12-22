@@ -165,7 +165,7 @@ public sealed class ExplorerAndViewerWordingTests
     }
 
     [Theory]
-    [InlineData(false, "Peptides vs TIC")]
+    [InlineData(false, "Peptides vs Summed Precursor Quantity")]
     [InlineData(true, "Proteins vs Total Intensity")]
     public void TheListAndTheHeaderNameTheViewAlike(bool geneMatrix, string name)
     {

@@ -212,7 +212,7 @@ namespace SCPBrowser.Services
         /// <summary>What a scorer's confidence in its call is, so that every report and export names it as what it is.</summary>
         public enum ConfidenceMeasure
         {
-            /// <summary>The call's share among the classes (QScore, Standard): a probability, from 0 to 1.</summary>
+            /// <summary>The call's share among the classes (QScore, Standard), from 0 to 1: relative, not a calibrated probability.</summary>
             Probability,
             /// <summary>The Profile method's decision margin: how far the call's correlation leads the runner-up's. Not a probability.</summary>
             DecisionMargin,
@@ -225,7 +225,7 @@ namespace SCPBrowser.Services
         {
             ConfidenceMeasure.DecisionMargin => "decision_margin",
             ConfidenceMeasure.AssignmentScore => "top_assignment_score",
-            _ => "top_probability",
+            _ => "top_assignment_share",
         };
 
         /// <summary>The name of a confidence measure in a sentence.</summary>

@@ -43,7 +43,9 @@ namespace SCPBrowser.Services
         /// The version of a method's calculation, raised with every change that gives the same cell other numbers. It is
         /// stored with each pass, so a call made by an earlier one is kept, recognised and named as such
         /// (<see cref="IsEarlierCalculation"/>), never replaced on its own. Standard 2: the enrichment p-value is summed over
-        /// its tail instead of being lost to rounding, and a class without a correlation is not scored.
+        /// its tail instead of being lost to rounding, a class without a correlation is not scored, and a call among one class has
+        /// no confidence. QScore got the last two rules too but keeps its version: they concern only values that are all equal
+        /// and calls among one class, and raising it would mark every stored QScore call as earlier.
         /// </summary>
         public static int CalculationVersion(string method) => Normalize(method, null) == Standard ? 2 : 1;
 
@@ -100,7 +102,7 @@ namespace SCPBrowser.Services
         /// runner-up has no margin, so a percentile stored from the old 0 does not put it on the scale.
         /// </summary>
         public static bool ConfidenceThresholdAppliesTo(CellTypePredictionResult result) =>
-            result != null && !HasNoMargin(result)
+            result != null && !HasNoMargin(result) && !HasNoConfidence(result)
             && (ConfidenceThresholdApplies(result.ScorerMethod) || !double.IsNaN(result.MarginPercentile));
 
         /// <summary>
@@ -139,6 +141,8 @@ namespace SCPBrowser.Services
         public static string DescribeConfidence(CellTypePredictionResult result)
         {
             if (result == null) return "";
+            if (HasNoConfidence(result))
+                return "no confidence: only one class could be scored";
             if (ConfidenceThresholdApplies(result.ScorerMethod))
                 return DescribeConfidence(result.ScorerMethod, result.Confidence) + (IsEarlierCalculation(result) ? " (earlier calculation)" : "");
 
@@ -170,6 +174,13 @@ namespace SCPBrowser.Services
             double margin = double.IsNaN(result.DecisionMargin) ? result.Confidence : result.DecisionMargin;
             return (result.Scores?.Count ?? 0) < 2 && (double.IsNaN(margin) || margin == 0);
         }
+
+        /// <summary>
+        /// True for a call whose confidence is a share among the classes when only one class could be scored: its share is
+        /// always 1, so the classifier stores none (NaN).
+        /// </summary>
+        public static bool HasNoConfidence(CellTypePredictionResult result) =>
+            result?.TopCellType != null && ConfidenceThresholdApplies(result.ScorerMethod) && double.IsNaN(result.Confidence);
 
         /// <summary>
         /// The classifier a pass uses with the user's marker strengths and directions (by cell type and gene, as the

@@ -320,7 +320,8 @@ namespace SCPBrowser
                 Scores = orderedResults,
                 TopCellType = topEntry.Key,
                 TopScore = topEntry.Value,
-                Confidence = topEntry.Value.CompositeScore  // Already a probability (0–1)
+                // The share of one class alone is always 1 and says nothing: such a call has no confidence.
+                Confidence = results.Count < 2 ? double.NaN : topEntry.Value.CompositeScore
             };
         }
 

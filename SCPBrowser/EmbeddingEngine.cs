@@ -835,7 +835,7 @@ namespace SCPBrowser
                             if (batchOnly.Success)
                             {
                                 matrix = batchOnly.CorrectedData;
-                                _batchCorrectionWarning = "Batch correction: biological condition is confounded with plate, corrected for plate only; condition differences that align with plates may be removed.";
+                                _batchCorrectionWarning = $"Batch correction: {WhyPlateOnly(result)}, corrected for plate only; condition differences that align with plates may be removed.";
                             }
                             else
                             {
@@ -938,9 +938,10 @@ namespace SCPBrowser
                 }
                 else if (covariate != null)
                 {
+                    var refused = result;
                     result = combat.CorrectObservedInPlace(matrix, observed, batchLabels);
                     _batchCorrectionWarning = result.Success
-                        ? "Batch correction: biological condition is confounded with plate, corrected for plate only; condition differences that align with plates may be removed."
+                        ? $"Batch correction: {WhyPlateOnly(refused)}, corrected for plate only; condition differences that align with plates may be removed."
                         : "Batch correction failed (" + result.ErrorMessage + "), showing uncorrected data.";
                 }
                 else
@@ -965,6 +966,9 @@ namespace SCPBrowser
                         if (!observed[i, j]) matrix[i, j] = fill;
                 }
             }
+
+            private static string WhyPlateOnly(ComBatService.ComBatResult refused) => refused.ErrorMessage == ComBatService.TooFewCells
+                ? "too few cells to protect the biological condition" : "biological condition is confounded with plate";
 
             // The log2 quantities of every run of the cohort over the rows given, a run listed twice in both of its places.
             private static List<double>[] MeasuredLog2(IEnumerable<Dictionary<string, double>> rows, Dictionary<string, int> rowOfRun, int[] nextRowOfRun)

@@ -133,6 +133,8 @@ namespace SCPBrowser.Services
                 ("margin_percentile", "REAL"),
                 // What the call was made from (ClassificationInputs); NULL on rows saved before it was stored.
                 ("input_fingerprint", "TEXT"),
+                // The older columns that hold no NULL: which of them the call has no value for ("confidence,composite_score").
+                ("missing_values", "TEXT"),
             })
             {
                 if (columns.Contains(name)) continue;
@@ -232,9 +234,9 @@ namespace SCPBrowser.Services
                             insertCmd.CommandText = @"
                                 INSERT OR REPLACE INTO raw_file_cell_type_classifications
                                 (raw_file_id, predicted_cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue, confidence, scorer_method, classified_at,
-                                 marker_coverage, key_marker_adjustment, prior_adjustment, parameters, decision_margin, margin_percentile, input_fingerprint)
+                                 marker_coverage, key_marker_adjustment, prior_adjustment, parameters, decision_margin, margin_percentile, input_fingerprint, missing_values)
                                 VALUES (@rawFileId, @cellType, @compositeScore, @spearman, @specificity, @pvalue, @confidence, @scorerMethod, @timestamp,
-                                 @coverage, @markerAdjustment, @priorAdjustment, @parameters, @decisionMargin, @marginPercentile, @inputFingerprint)";
+                                 @coverage, @markerAdjustment, @priorAdjustment, @parameters, @decisionMargin, @marginPercentile, @inputFingerprint, @missing)";
 
                             using var clearScores = connection.CreateCommand();
                             clearScores.CommandText = $"DELETE FROM {ClassScoresTable} WHERE raw_file_id = @rawFileId";
@@ -278,12 +280,21 @@ namespace SCPBrowser.Services
                                 string cellType = prediction.TopCellType ?? "";
                                 double compositeScore = 0.0, spearman = 0.0, specificity = 0.0, pvalue = 1.0;
 
+                                // These columns hold no NULL: a missing value is stored as its neutral one and named in missing_values.
+                                var missing = new List<string>();
+                                double Known(string column, double value, double neutral)
+                                {
+                                    if (!double.IsNaN(value)) return value;
+                                    missing.Add(column);
+                                    return neutral;
+                                }
+                                double confidence = Known("confidence", prediction.Confidence, 0.0);
                                 if (prediction.TopScore != null)
                                 {
-                                    compositeScore = double.IsNaN(prediction.TopScore.CompositeScore) ? 0.0 : prediction.TopScore.CompositeScore;
-                                    spearman = double.IsNaN(prediction.TopScore.SpearmanCorrelation) ? 0.0 : prediction.TopScore.SpearmanCorrelation;
-                                    specificity = double.IsNaN(prediction.TopScore.SpecificityScore) ? 0.0 : prediction.TopScore.SpecificityScore;
-                                    pvalue = double.IsNaN(prediction.TopScore.HypergeometricPValue) ? 1.0 : prediction.TopScore.HypergeometricPValue;
+                                    compositeScore = Known("composite_score", prediction.TopScore.CompositeScore, 0.0);
+                                    spearman = Known("spearman_correlation", prediction.TopScore.SpearmanCorrelation, 0.0);
+                                    specificity = Known("specificity_score", prediction.TopScore.SpecificityScore, 0.0);
+                                    pvalue = Known("hypergeometric_pvalue", prediction.TopScore.HypergeometricPValue, 1.0);
                                 }
 
                                 insertCmd.Parameters.Clear();
@@ -293,7 +304,8 @@ namespace SCPBrowser.Services
                                 insertCmd.Parameters.AddWithValue("@spearman", spearman);
                                 insertCmd.Parameters.AddWithValue("@specificity", specificity);
                                 insertCmd.Parameters.AddWithValue("@pvalue", pvalue);
-                                insertCmd.Parameters.AddWithValue("@confidence", double.IsNaN(prediction.Confidence) ? 0.0 : prediction.Confidence);
+                                insertCmd.Parameters.AddWithValue("@confidence", confidence);
+                                insertCmd.Parameters.AddWithValue("@missing", missing.Count == 0 ? DBNull.Value : string.Join(",", missing));
                                 insertCmd.Parameters.AddWithValue("@scorerMethod", scorerMethod ?? "Standard");
                                 insertCmd.Parameters.AddWithValue("@timestamp", DateTime.UtcNow.ToString("o"));
                                 insertCmd.Parameters.AddWithValue("@coverage", DbValue(computed, StoredValues.Coverage, prediction.TopScore?.MarkerCoverage ?? double.NaN));
@@ -386,6 +398,7 @@ namespace SCPBrowser.Services
                 bool hasMarginPercentile = columns.Contains("margin_percentile");
                 bool hasInputFingerprint = columns.Contains("input_fingerprint");
                 bool hasParameters = columns.Contains("parameters");
+                bool hasMissingValues = columns.Contains("missing_values");
                 var scoreColumns = await ColumnsAsync(connection, ClassScoresTable);
                 bool hasClassScores = scoreColumns.Count > 0;
                 // The passes of a project share a few parameter texts, so each is read once.
@@ -415,6 +428,7 @@ namespace SCPBrowser.Services
                             {(hasMarginPercentile ? ", c.margin_percentile" : ", NULL")}
                             {(hasInputFingerprint ? ", c.input_fingerprint" : ", NULL")}
                             {(hasParameters ? ", c.parameters" : ", NULL")}
+                            {(hasMissingValues ? ", c.missing_values" : ", NULL")}
                         FROM raw_file_cell_type_classifications c
                         JOIN raw_files rf ON c.raw_file_id = rf.raw_file_id";
                     using var reader = await command.ExecuteReaderAsync();
@@ -424,12 +438,14 @@ namespace SCPBrowser.Services
                         if (predictions.ContainsKey(run)) continue;
                         string? cellType = reader.GetString(1);
                         if (cellType.Length == 0) cellType = null;   // a run stored without a call
+                        string[] missing = reader.IsDBNull(16) ? [] : reader.GetString(16).Split(',');
+                        double Stored(int i, string column) => missing.Contains(column) ? double.NaN : reader.GetDouble(i);
                         var topScore = new CellTypeScore
                         {
-                            CompositeScore = reader.GetDouble(2),
-                            SpearmanCorrelation = reader.GetDouble(3),
-                            SpecificityScore = reader.GetDouble(4),
-                            HypergeometricPValue = reader.GetDouble(5),
+                            CompositeScore = Stored(2, "composite_score"),
+                            SpearmanCorrelation = Stored(3, "spearman_correlation"),
+                            SpecificityScore = Stored(4, "specificity_score"),
+                            HypergeometricPValue = Stored(5, "hypergeometric_pvalue"),
                         };
                         if (hasCallValues)
                         {
@@ -442,7 +458,7 @@ namespace SCPBrowser.Services
                         {
                             TopCellType = cellType,
                             TopScore = cellType == null ? null : topScore,
-                            Confidence = reader.GetDouble(6),
+                            Confidence = Stored(6, "confidence"),
                             ScorerMethod = reader.IsDBNull(7) ? "Standard" : reader.GetString(7),
                             DecisionMargin = reader.IsDBNull(12) ? double.NaN : reader.GetDouble(12),
                             MarginPercentile = reader.IsDBNull(13) ? double.NaN : reader.GetDouble(13),

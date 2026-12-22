@@ -34,7 +34,7 @@ public sealed class ConfidenceMeasureTests
         var header = CsvHeader(report);
 
         Assert.Equal(ConfidenceMeasure.DecisionMargin, report.Measure);
-        Assert.DoesNotContain("top_probability", header);
+        Assert.DoesNotContain("top_assignment_share", header);
         Assert.Equal(["decision_margin", "top_assignment_score"], header[6..8]);
         Assert.NotEmpty(report.PerCell);
         foreach (var cell in report.PerCell)
@@ -55,7 +55,7 @@ public sealed class ConfidenceMeasureTests
         var header = CsvHeader(report);
 
         Assert.Equal(ConfidenceMeasure.Probability, report.Measure);
-        Assert.Equal("top_probability", header[6]);
+        Assert.Equal("top_assignment_share", header[6]);
         Assert.DoesNotContain("decision_margin", header);
         Assert.All(report.PerCell, cell => Assert.InRange(cell.Confidence, 0.0, 1.0));
     }

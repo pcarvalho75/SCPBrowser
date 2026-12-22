@@ -96,6 +96,34 @@ public class MeasuredStepsTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// One protein, or one cell on each plate, leaves nothing to estimate a correction from: both ways of correcting refuse
+    /// and the data stay as they are. They used to report success with NaN, or with every value replaced by a mean.
+    /// </summary>
+    [Fact]
+    public void ACorrectionWithNothingToEstimateItFromIsRefused()
+    {
+        var oneProtein = new double[8, 1];
+        for (int i = 0; i < 8; i++) oneProtein[i, 0] = 10 + i % 3 + 2 * (i % 2);
+        var oneCellPerPlate = new double[,] { { 1, 5 }, { 4, 2 } };
+        foreach (var (data, plates, reason) in new[]
+        {
+            (oneProtein, Enumerable.Range(0, 8).Select(i => i % 2).ToList(), "at least two proteins"),
+            (oneCellPerPlate, new List<int> { 1, 2 }, "too few cells")
+        })
+        {
+            var before = (double[,])data.Clone();
+            var measured = new bool[data.GetLength(0), data.GetLength(1)];
+            for (int i = 0; i < data.GetLength(0); i++) for (int j = 0; j < data.GetLength(1); j++) measured[i, j] = true;
+            foreach (var result in new[] { new ComBatService().Apply(data, plates), new ComBatService().CorrectObservedInPlace(data, measured, plates) })
+            {
+                Assert.False(result.Success);
+                Assert.Contains(reason, result.ErrorMessage);
+                Assert.Equal(before, data);
+            }
+        }
+    }
+
+    /// <summary>
     /// Every protein rises with the depth of its cell and is measured in a part of the cells. Regressed on the measured
     /// values the trend is gone and the header's number falls with it; fitted after filling most of it stayed.
     /// </summary>

@@ -41,7 +41,9 @@ public sealed class CellImageAnalysisTests : IDisposable
         var (project, warnings) = await ImportAsync([OneCell, TwoCells, OneCell, CutShort], Image());
 
         Assert.Equal(new Dictionary<int, int?> { [1] = 1, [2] = 2, [3] = 1, [4] = null }, Counts(project));
-        Assert.Equal("1 cell image(s) could not be read, so those cells were not checked for doublets: drop 4.", Assert.Single(warnings));
+        Assert.Equal(2, warnings.Count);
+        Assert.Equal("1 cell image(s) could not be read, so those cells were not checked for doublets: drop 4.", warnings[0]);
+        Assert.StartsWith("1 cell image(s) could not be measured (drop 4: ", warnings[1]);
     }
 
     [Fact]

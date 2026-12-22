@@ -75,7 +75,11 @@ namespace SCPBrowser.Services
             int? profiled = null;
             try
             {
-                profiled = await new CellPhenotypeService(projectDbPath).AnalyzeRunAsync(cellenOneRunId, progress, ct, images);
+                var phenotype = await new CellPhenotypeService(projectDbPath).AnalyzeRunAsync(cellenOneRunId, progress, ct, images);
+                if (phenotype != null && phenotype.Failed < images.Cells.Count)
+                    profiled = phenotype.Profiled;
+                if (phenotype is { Failed: > 0 })
+                    problems.Add($"{phenotype.Failed} cell image(s) could not be measured ({phenotype.FirstFailure}), so those cells keep the phenotype features they had.");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

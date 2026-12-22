@@ -163,6 +163,41 @@ namespace SCPBrowser.Services
     public static class MarkerEvidence
     {
         /// <summary>
+        /// Two class profiles side by side, as the second look compares them: every gene either holds, in a fixed order (by
+        /// name), and its percentile in each, a gene a profile lacks at its bottom. The one place that says whether the
+        /// reference agrees with a declared marker, for the classification and for the marker check of the reference browser.
+        /// </summary>
+        public sealed class ProfilePair
+        {
+            internal string[] Genes { get; }
+            internal Dictionary<string, int> Index { get; }
+            internal double[] InA { get; }
+            internal double[] InB { get; }
+
+            public ProfilePair(IReadOnlyDictionary<string, double> profileA, IReadOnlyDictionary<string, double> profileB)
+            {
+                Genes = profileA.Keys.Concat(profileB.Keys).Distinct(GeneNameUtility.Comparer)
+                                .OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ThenBy(g => g, StringComparer.Ordinal)
+                                .ToArray();
+                Index = new Dictionary<string, int>(Genes.Length, GeneNameUtility.Comparer);
+                for (int i = 0; i < Genes.Length; i++) Index[Genes[i]] = i;
+                InA = Percentiles(Genes, profileA);
+                InB = Percentiles(Genes, profileB);
+            }
+
+            /// <summary>Whether a marker expected in <paramref name="direction"/> in its class is so by these percentiles; a tie is not.</summary>
+            internal static bool Agrees(MarkerDirection direction, double inItsClass, double inTheOther) =>
+                direction == MarkerDirection.High ? inItsClass > inTheOther : inItsClass < inTheOther;
+
+            /// <summary>
+            /// Whether a marker declared for the first class counts when the second is the other leading class: one of the
+            /// profiles holds the gene, and the reference agrees with its direction.
+            /// </summary>
+            public bool Counts(string gene, MarkerDirection direction) =>
+                gene != null && Index.TryGetValue(gene, out int i) && Agrees(direction, InA[i], InB[i]);
+        }
+
+        /// <summary>
         /// The second look for one cell, from its profile result. Null when fewer than two classes were scored.
         /// <paramref name="abundances"/> is the cell as the shared extraction gives it (the same the classifier scored).
         /// </summary>
@@ -183,15 +218,12 @@ namespace SCPBrowser.Services
             var cell = GeneNameUtility.ToCellAbundances(abundances) ?? new Dictionary<string, double>(GeneNameUtility.Comparer);
             var shares = MarginShares(cell, profileA, profileB);
 
-            // Percentiles of the genes either leading profile holds, in each profile (a gene a profile lacks at its
-            // bottom), and of the genes the cell detects, in the cell. Genes in a fixed order (by name).
-            var genes = profileA.Keys.Concat(profileB.Keys).Distinct(GeneNameUtility.Comparer)
-                                .OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ThenBy(g => g, StringComparer.Ordinal)
-                                .ToArray();
-            var index = new Dictionary<string, int>(genes.Length, GeneNameUtility.Comparer);
-            for (int i = 0; i < genes.Length; i++) index[genes[i]] = i;
-            double[] pa = Percentiles(genes, profileA);
-            double[] pb = Percentiles(genes, profileB);
+            // Percentiles of the genes either leading profile holds, in each profile, and of the genes the cell detects, in
+            // the cell.
+            var pair = new ProfilePair(profileA, profileB);
+            var genes = pair.Genes;
+            var index = pair.Index;
+            double[] pa = pair.InA, pb = pair.InB;
             var detected = cell.Where(kv => kv.Value > 0).Select(kv => kv.Key).ToArray();
             double[] pcDetected = Percentiles(detected, cell);
             var cellPercentile = new Dictionary<string, double>(detected.Length, GeneNameUtility.Comparer);
@@ -222,7 +254,7 @@ namespace SCPBrowser.Services
                 }
 
                 double own = forB ? pb[i] : pa[i], other = forB ? pa[i] : pb[i];
-                bool agrees = marker.Direction == MarkerDirection.High ? own > other : own < other;
+                bool agrees = ProfilePair.Agrees(marker.Direction, own, other);
                 MarkerOutcome result2 = !agrees ? MarkerOutcome.ReferenceDisagrees
                     : double.IsNaN(inCell) ? MarkerOutcome.NotDetected
                     : MarkerOutcome.Counted;
@@ -357,7 +389,7 @@ namespace SCPBrowser.Services
         /// The percentile of each gene's value among the genes, (rank - 1/2) / count, ties sharing their average rank; a
         /// value that is missing, zero, negative or NaN ranks below every value above zero.
         /// </summary>
-        private static double[] Percentiles(IReadOnlyList<string> genes, IReadOnlyDictionary<string, double> values)
+        internal static double[] Percentiles(IReadOnlyList<string> genes, IReadOnlyDictionary<string, double> values)
         {
             var v = new double[genes.Count];
             for (int i = 0; i < genes.Count; i++)

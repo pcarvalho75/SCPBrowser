@@ -645,7 +645,9 @@ has not been opened in the session.</p>
 <p>Under the marker count, each key marker is checked against the loaded reference: its level and detection in every
 class, and a red flag when the reference does not place it highest in the class you declared it for (lowest, for
 "expected low"), or does not hold it. For example, on the GroundTruth2 reference VIM for R67 reads "highest of 5",
-while VIM declared for H1975 is flagged because the reference places it highest in R67.</p>
+while VIM declared for H1975 is flagged because the reference places it highest in R67. With the Profile method, a line
+below names the classes against which that method will not count the marker: it compares the place of the gene among the
+genes of each class, not the level, so a marker that reads "highest" can still be set aside against some of them.</p>
 <p>For QScore and Standard, key markers and priors act as multiplicative adjustments on the scores: they bias the
 ranking and can change the call.</p>
 

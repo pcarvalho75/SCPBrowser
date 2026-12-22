@@ -34,8 +34,8 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// Gives each protein the terms of its gene in <paramref name="taxonId"/>, none when the species has no such gene.
-        /// Each protein gets a new list, so a map being built from the earlier terms keeps reading those. A database that
-        /// cannot be read throws, and the proteins keep the terms they had.
+        /// Each protein gets a new list, so a map being built from the earlier terms keeps reading those. A database that is
+        /// not there or cannot be read throws, and the proteins keep the terms they had: it is not a species without terms.
         /// </summary>
         public void ResolveGoTerms(IReadOnlyList<Protein> proteins, int taxonId)
         {
@@ -60,7 +60,7 @@ namespace SCPBrowser.Services
         {
             string path = PatternLabPaths.GoDatabasePath;
             if (!File.Exists(path))
-                return new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+                throw new FileNotFoundException($"The GO database was not found at {path}. Set it up with Utils ▸ GO Database.", path);
             using var database = new GoDatabase(path);
             return database.GetAllGeneAnnotations(taxonId);
         }

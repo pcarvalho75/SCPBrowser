@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="PCA Loadings - Top Contributing Proteins"
         Height="650" Width="850"
+        MinHeight="420" MinWidth="600"
         WindowStartupLocation="CenterOwner"
         Background="#f8fafc">
 

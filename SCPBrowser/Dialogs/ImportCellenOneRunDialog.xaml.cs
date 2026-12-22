@@ -152,7 +152,7 @@ namespace SCPBrowser
             return true;
         }
 
-        private void Browse_Click(object sender, RoutedEventArgs e)
+        private async void Browse_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new Microsoft.Win32.OpenFolderDialog
             {
@@ -161,12 +161,24 @@ namespace SCPBrowser
             if (!FilePicker.Show(dlg))
                 return;
 
-            string folder = dlg.FolderName;
+            await PickRunAsync(dlg.FolderName);
+        }
+
+        /// <summary>
+        /// Reads the picked run folder, off the screen's thread, and shows what it holds. The dialog waits meanwhile; one
+        /// closed during the read shows nothing. A folder that is no run, and a failure, are said here.
+        /// </summary>
+        private async Task PickRunAsync(string folder)
+        {
+            BrowseButton.IsEnabled = PlateComboBox.IsEnabled = ImportButton.IsEnabled = false;
+            Mouse.OverrideCursor = Cursors.Wait;
             try
             {
-                Mouse.OverrideCursor = Cursors.Wait;
-
-                if (!CellenOneParser.IsIsolationRun(folder))
+                var run = await Task.Run(() => CellenOneParser.IsIsolationRun(folder) ? CellenOneParser.ParseRun(folder) : null);
+                Mouse.OverrideCursor = null;
+                if (_closed)
+                    return;
+                if (run == null)
                 {
                     ClearRun();
                     MessageBox.Show(
@@ -177,7 +189,6 @@ namespace SCPBrowser
                     return;
                 }
 
-                var run = CellenOneParser.ParseRun(folder);
                 if (run.Cells.Count == 0)
                 {
                     ClearRun();
@@ -203,16 +214,27 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                Mouse.OverrideCursor = null;
+                if (_closed)
+                    return;
                 ClearRun();
                 MessageBox.Show($"Failed to read cellenONE run:\n\n{ex.Message}", "Import error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
-                Mouse.OverrideCursor = null;
+                BrowseButton.IsEnabled = PlateComboBox.IsEnabled = true;
                 UpdateWarning();
                 Validate();
             }
+        }
+
+        private bool _closed;
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _closed = true;
+            base.OnClosed(e);
         }
 
         private void ClearRun()

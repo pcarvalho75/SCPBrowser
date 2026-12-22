@@ -98,9 +98,15 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
+                // Nothing of a file picked before stays under this one's name, and nothing can be imported.
+                _parsedData = null;
+                _selectedFilePath = null;
+                _rawFiles.Clear();
+                FilePathTextBox.Text = string.Empty;
+                SummaryText.Text = string.Empty;
+                ImportButton.IsEnabled = false;
                 MessageBox.Show($"Could not read the Excel matrix:\n\n{ex.Message}", "Import",
                     MessageBoxButton.OK, MessageBoxImage.Error);
-                ImportButton.IsEnabled = false;
             }
             finally { Mouse.OverrideCursor = null; }
         }

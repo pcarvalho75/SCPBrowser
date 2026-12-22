@@ -37,6 +37,8 @@ namespace SCPBrowser
             await _exclusionChange.WaitAsync();
             try
             {
+                if (!ReferenceEquals(filters, _dataFilterService))
+                    return; // the project was closed or switched while an earlier change ran: nothing is written into it
                 await write(filters, database);
                 if (!ReferenceEquals(filters, _dataFilterService))
                     return; // the project was closed or switched while the table was written

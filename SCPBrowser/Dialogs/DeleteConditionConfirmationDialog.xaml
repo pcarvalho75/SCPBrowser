@@ -141,6 +141,7 @@
                     Foreground="#334155"
                     BorderThickness="0"
                     Cursor="Hand"
+                    IsCancel="True"
                     Click="CancelButton_Click"/>
             <Button x:Name="DeleteButton"
                     Content="Backup and Delete"

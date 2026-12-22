@@ -156,11 +156,14 @@ namespace SCPBrowser.Services
         /// <param name="data">Data matrix [Samples x Features]; only measured entries are read. Left unchanged: the
         /// result holds a corrected copy (see <see cref="CorrectObservedInPlace"/> for the same correction without it).</param>
         /// <param name="observed">True where the entry was measured, same shape as <paramref name="data"/>.</param>
-        public ComBatResult ApplyOnObserved(double[,] data, bool[,] observed, List<int> batchLabels, List<int> biologicalCovariates = null)
+        /// <param name="referencePerFeature">Protect the covariate of a feature that the first covariate level lacks, by
+        /// taking another level as its reference. Off is the earlier rule: such a feature comes back unchanged.</param>
+        public ComBatResult ApplyOnObserved(double[,] data, bool[,] observed, List<int> batchLabels, List<int> biologicalCovariates = null,
+            bool referencePerFeature = false)
         {
             if (data == null || observed == null)
                 return Fail("Data cannot be null.");
-            return CorrectObservedInPlace((double[,])data.Clone(), observed, batchLabels, biologicalCovariates);
+            return CorrectObservedInPlace((double[,])data.Clone(), observed, batchLabels, biologicalCovariates, referencePerFeature);
         }
 
         /// <summary>
@@ -170,7 +173,8 @@ namespace SCPBrowser.Services
         /// unless the correction succeeds, so a caller may retry with other covariates after a failure. Each feature
         /// keeps its standardised values only where it was measured, grouped by batch.
         /// </summary>
-        public ComBatResult CorrectObservedInPlace(double[,] data, bool[,] observed, List<int> batchLabels, List<int> biologicalCovariates = null)
+        public ComBatResult CorrectObservedInPlace(double[,] data, bool[,] observed, List<int> batchLabels, List<int> biologicalCovariates = null,
+            bool referencePerFeature = false)
         {
             if (data == null || observed == null)
                 return Fail("Data cannot be null.");
@@ -216,7 +220,7 @@ namespace SCPBrowser.Services
 
             // Step 2 per feature, on its measured samples: regression, grand mean, pooled variance, standardised data.
             var fits = new FeatureFit[nFeatures];
-            Parallel.For(0, nFeatures, f => fits[f] = FitMeasured(data, observed, f, x, p, batchOf, nBatches, nPerBatch));
+            Parallel.For(0, nFeatures, f => fits[f] = FitMeasured(data, observed, f, x, p, batchOf, nBatches, nPerBatch, referencePerFeature));
 
             // Step 3: batch means and variances of the standardised measured values.
             var gammaHat = new double[nBatches, nFeatures];
@@ -307,7 +311,7 @@ namespace SCPBrowser.Services
 
         // Null when the feature cannot be corrected: measured in fewer than two batches, or a rank-deficient design.
         private static FeatureFit FitMeasured(double[,] data, bool[,] observed, int f, double[,] x, int p, int[] batchOf,
-            int nBatches, int[] nPerBatch)
+            int nBatches, int[] nPerBatch, bool referencePerFeature)
         {
             int nSamples = data.GetLength(0);
             var rows = new List<int>();
@@ -323,6 +327,11 @@ namespace SCPBrowser.Services
             var batchColumns = columns.Where(c => c < nBatches).ToList();
             if (batchColumns.Count < 2)
                 return null;
+            // The design has no column for the first covariate level, the reference. When no measured sample is of that level
+            // the columns of the others add up to those of the batches: one of them is the reference of this feature then.
+            if (referencePerFeature && columns.Count > batchColumns.Count
+                && rows.All(s => columns.Any(c => c >= nBatches && x[s, c] != 0)))
+                columns.RemoveAt(batchColumns.Count);
 
             var xf = Matrix<double>.Build.Dense(rows.Count, columns.Count);
             var y = Vector<double>.Build.Dense(rows.Count);

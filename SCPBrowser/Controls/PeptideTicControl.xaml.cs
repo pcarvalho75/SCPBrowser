@@ -776,6 +776,7 @@ namespace SCPBrowser
             ZScaleCheckBox.IsChecked = s.ZScoreScale;
             ObservedScalingCheckBox.IsChecked = s.ScaleOnObservedValues;
             ObservedCombatCheckBox.IsChecked = s.CombatOnObservedValues;
+            MeasuredStepsCheckBox.IsChecked = s.AllStepsOnMeasuredValues;
             FastPcaCheckBox.IsChecked = s.FastPca;
             foreach (var box in SettingsBoxes)
                 box.Box.Text = SettingsBox.Write(box.Get(s));
@@ -912,6 +913,7 @@ namespace SCPBrowser
             s.ZScoreScale = ZScaleCheckBox.IsChecked == true;
             s.ScaleOnObservedValues = ObservedScalingCheckBox.IsChecked == true;
             s.CombatOnObservedValues = ObservedCombatCheckBox.IsChecked == true;
+            s.AllStepsOnMeasuredValues = MeasuredStepsCheckBox.IsChecked == true;
             s.FastPca = FastPcaCheckBox.IsChecked == true;
             s.Normalization = (Models.CellNormalization)ReadComboTag(NormalizationComboBox, (int)s.Normalization);
             s.MissingValues = (Models.MissingValueMode)ReadComboTag(MissingValuesComboBox, (int)s.MissingValues);
@@ -2845,10 +2847,12 @@ namespace SCPBrowser
                 if (rescued > 0)
                     baseHeader += $"  |  {rescued:N0} key-marker protein group{(rescued == 1 ? "" : "s")} kept below the floor";
                 if (ScatterPlot.DepthRegressed)
-                    baseHeader += "  |  depth regressed";
+                    baseHeader += options.DimRedSettings?.AllStepsOnMeasuredValues == true ? "  |  depth regressed on measured values" : "  |  depth regressed after filling";
                 int smoothK = ScatterPlot.SmoothingApplied;
+                // By the earlier rule the z-scores on measured values put every other smoothed value back to 0.
+                bool smoothedMeasuredOnly = options.DimRedSettings is { AllStepsOnMeasuredValues: false, ZScoreScale: true, ScaleOnObservedValues: true };
                 if (smoothK > 0)
-                    baseHeader += $"  |  kNN-smoothed (k={smoothK})";
+                    baseHeader += smoothedMeasuredOnly ? $"  |  kNN-smoothed (k={smoothK}), measured values only" : $"  |  kNN-smoothed (k={smoothK})";
                 if (options.DimRedSettings?.ZScoreScale == true)
                     baseHeader += options.DimRedSettings.ScaleOnObservedValues ? "  |  z-scored on measured values" : "  |  z-scored with missing values filled";
                 if (ScatterPlot.BatchesCorrected > 0 && options.DimRedSettings != null)

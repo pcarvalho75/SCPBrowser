@@ -16,6 +16,7 @@ internal static class SettingsComparison
             || Math.Abs(settings.ClipMaxValue - other.ClipMaxValue) > 1e-9
             || settings.ScaleOnObservedValues != other.ScaleOnObservedValues
             || settings.CombatOnObservedValues != other.CombatOnObservedValues
+            || settings.AllStepsOnMeasuredValues != other.AllStepsOnMeasuredValues
             || settings.ClassifiedLabelsOnly != other.ClassifiedLabelsOnly
             || settings.FastPca != other.FastPca
             || settings.NumPcaComponents != other.NumPcaComponents

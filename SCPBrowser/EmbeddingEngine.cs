@@ -543,8 +543,10 @@ namespace SCPBrowser
 
             /// <summary>
             /// Builds the preprocessed matrix for dimensionality reduction.
-            /// Pipeline: select proteins (HVP or all) → log2 transform → ComBat → z-score scaling → clip
-            /// (<see cref="ZScoreColumns"/>; on measured values only when the settings say so).
+            /// Pipeline: select proteins (HVP or all) → per-cell normalisation and log2 → depth regression → ComBat → kNN
+            /// smoothing → z-score scaling → clip (<see cref="ZScoreColumns"/>). With
+            /// <see cref="DimensionReductionSettings.AllStepsOnMeasuredValues"/> every step reads measured values and the
+            /// missing ones are filled after depth regression; without it they are filled first.
             /// </summary>
             private double[,] BuildPreprocessedMatrix(
                 ProteomicsData data,
@@ -685,6 +687,11 @@ namespace SCPBrowser
                 }
                 var proteinRows = proteins.Select(pr => data.ProteinQuantMatrix[pr]).ToArray();
 
+                // The proteins a cell's total or median is taken over: all of the cell's, or by the earlier rule those picked
+                // above, which with the variable-protein filter are the ones that differ between populations.
+                bool allOnMeasured = settings?.AllStepsOnMeasuredValues == true;
+                IEnumerable<Dictionary<string, double>> scaleRows = allOnMeasured ? data.ProteinQuantMatrix.Values : proteinRows;
+
                 // Optional per-cell scaling BEFORE the log: equalises how much material each cell contributed, so
                 // that input amount / cell size / depth does not masquerade as biology in the embedding.
                 var cellScale = new double[nSamples];
@@ -692,8 +699,8 @@ namespace SCPBrowser
                 if (settings?.Normalization == Models.CellNormalization.TotalIntensity)
                 {
                     var totals = new double[nSamples];
-                    for (int j = 0; j < nProteins; j++)
-                        foreach (var (run, v) in proteinRows[j])
+                    foreach (var row in scaleRows)
+                        foreach (var (run, v) in row)
                             if (v > 0 && rowOfRun.TryGetValue(run, out int first))
                                 for (int i = first; i >= 0; i = nextRowOfRun[i])
                                     totals[i] += v;
@@ -717,16 +724,19 @@ namespace SCPBrowser
                 // single-cell choice: it removes the per-cell offset without letting undetected proteins vote.
                 if (settings?.Normalization == Models.CellNormalization.MedianCentre)
                 {
+                    List<double>[] whole = allOnMeasured ? MeasuredLog2(scaleRows, rowOfRun, nextRowOfRun) : null;
                     for (int i = 0; i < nSamples; i++)
                     {
-                        var vals = new List<double>(nProteins);
-                        for (int j = 0; j < nProteins; j++) if (observed[i, j]) vals.Add(matrix[i, j]);
+                        var vals = whole?[i] ?? new List<double>(nProteins);
+                        if (whole == null)
+                            for (int j = 0; j < nProteins; j++) if (observed[i, j]) vals.Add(matrix[i, j]);
                         if (vals.Count == 0) continue;
                         vals.Sort();
                         double median = vals.Count % 2 == 1
                             ? vals[vals.Count / 2]
                             : (vals[vals.Count / 2 - 1] + vals[vals.Count / 2]) / 2.0;
                         for (int j = 0; j < nProteins; j++) if (observed[i, j]) matrix[i, j] -= median;
+                        if (whole != null) whole[i] = null;     // read once; let it go
                     }
                 }
 
@@ -742,17 +752,9 @@ namespace SCPBrowser
                 if (nSamples > 0 && nProteins > 0)
                     _missingRate = (double)missingCount / (nSamples * nProteins);
 
-                if (settings?.MissingValues == Models.MissingValueMode.ProteinMean)
-                {
-                    for (int j = 0; j < nProteins; j++)
-                    {
-                        double sum = 0; int n = 0;
-                        for (int i = 0; i < nSamples; i++) if (observed[i, j]) { sum += matrix[i, j]; n++; }
-                        if (n == 0) continue;                    // never observed: leave at 0 for every cell
-                        double mean = sum / n;
-                        for (int i = 0; i < nSamples; i++) if (!observed[i, j]) matrix[i, j] = mean;
-                    }
-                }
+                // With every step on measured values this waits until depth is regressed out.
+                if (settings?.MissingValues == Models.MissingValueMode.ProteinMean && !allOnMeasured)
+                    FillWithProteinMeans(matrix, observed);
 
                 // Regress out sequencing depth (proteins quantified per cell). Depth is the dominant nuisance
                 // axis in single-cell proteomics: it routinely lands in the leading principal components, and
@@ -773,12 +775,14 @@ namespace SCPBrowser
                     // differ in depth, so one global slope also absorbs part of the plate effect; ComBat then removes
                     // the plate means again and the two corrections fight, re-creating a depth axis. Centring depth
                     // inside each plate leaves between-plate differences to ComBat, which is built for them.
+                    int[] groups = null;
                     var plateOf = _currentOptions?.BatchLabelPerFile;
                     if (_currentOptions?.ApplyBatchCorrection == true && plateOf != null)
                     {
                         var labels = rawFiles.Select(rf => plateOf.TryGetValue(rf, out int pid) ? pid : 0).ToArray();
                         if (labels.Distinct().Count() >= 2)
                         {
+                            groups = labels;
                             foreach (var grp in Enumerable.Range(0, nSamples).GroupBy(i => labels[i]))
                             {
                                 double m = grp.Average(i => depth[i]);
@@ -793,7 +797,9 @@ namespace SCPBrowser
                     {
                         var x = new double[nSamples];
                         for (int i = 0; i < nSamples; i++) x[i] = depth[i] - dMean;
-                        for (int j = 0; j < nProteins; j++)
+                        if (allOnMeasured)
+                            RegressMeasured(matrix, observed, x, groups);
+                        for (int j = 0; j < nProteins && !allOnMeasured; j++)
                         {
                             double dot = 0;
                             for (int i = 0; i < nSamples; i++) dot += x[i] * matrix[i, j];
@@ -803,6 +809,8 @@ namespace SCPBrowser
                         _depthRegressed = true;
                     }
                 }
+                if (settings?.MissingValues == Models.MissingValueMode.ProteinMean && allOnMeasured)
+                    FillWithProteinMeans(matrix, observed);
 
                 // Apply batch correction if enabled. ComBat removes plate (batch) effects; we pass the biological
                 // condition as a covariate so real condition differences are preserved, and fall back to plate-only
@@ -818,7 +826,7 @@ namespace SCPBrowser
                     if (batchLabels.Distinct().Count() >= 2 && settings?.CombatOnObservedValues == true)
                     {
                         // Estimated and applied on the measured values; the missing ones are filled afterwards.
-                        CorrectMeasuredBatches(matrix, observed, batchLabels, BuildConditionCovariate(rawFiles, out string notProtected), notProtected, settings.MissingValues);
+                        CorrectMeasuredBatches(matrix, observed, batchLabels, BuildConditionCovariate(rawFiles, out string notProtected), notProtected, settings.MissingValues, allOnMeasured);
                     }
                     else if (batchLabels.Distinct().Count() >= 2)
                     {
@@ -912,6 +920,9 @@ namespace SCPBrowser
                                 for (int c = 0; c < nProteins; c++) next[i, c] += wij * matrix[j, c];
                             }
                         matrix = next;
+                        // A value averaged over a cell that measured the protein is one the z-scores have to keep.
+                        if (allOnMeasured)
+                            observed = SpreadMeasured(observed, w);
                     }
                     _smoothingApplied = k;
                 }
@@ -932,11 +943,11 @@ namespace SCPBrowser
             /// is no condition to protect.
             /// </summary>
             private void CorrectMeasuredBatches(double[,] matrix, bool[,] observed, List<int> batchLabels, List<int> covariate,
-                string notProtected, Models.MissingValueMode missingValues)
+                string notProtected, Models.MissingValueMode missingValues, bool referencePerProtein)
             {
                 var combat = new ComBatService();
                 var result = covariate != null
-                    ? combat.CorrectObservedInPlace(matrix, observed, batchLabels, covariate)
+                    ? combat.CorrectObservedInPlace(matrix, observed, batchLabels, covariate, referencePerProtein)
                     : combat.CorrectObservedInPlace(matrix, observed, batchLabels);
                 if (result.Success)
                 {
@@ -959,7 +970,7 @@ namespace SCPBrowser
                 _batchesCorrected = batchLabels.Distinct().Count();
                 if (result.FeaturesNotCorrected > 0)
                     _batchCorrectionWarning = (_batchCorrectionWarning == null ? "" : _batchCorrectionWarning + " ") +
-                        $"Batch correction: {result.FeaturesNotCorrected} protein(s) measured in only one plate, or whose cells cannot separate condition from plate, were left uncorrected.";
+                        $"Batch correction: {result.FeaturesNotCorrected} protein(s) measured in only one plate, {(covariate == null || referencePerProtein ? "" : "absent from the first cell's condition, ")}or whose cells cannot separate condition from plate, were left uncorrected.";
 
                 int nSamples = matrix.GetLength(0), nProteins = matrix.GetLength(1);
                 for (int j = 0; j < nProteins; j++)
@@ -972,6 +983,89 @@ namespace SCPBrowser
                     for (int i = 0; i < nSamples; i++)
                         if (!observed[i, j]) matrix[i, j] = fill;
                 }
+            }
+
+            // The log2 quantities of every run of the cohort over the rows given, a run listed twice in both of its places.
+            private static List<double>[] MeasuredLog2(IEnumerable<Dictionary<string, double>> rows, Dictionary<string, int> rowOfRun, int[] nextRowOfRun)
+            {
+                var values = new List<double>[nextRowOfRun.Length];
+                for (int i = 0; i < values.Length; i++) values[i] = new List<double>();
+                foreach (var row in rows)
+                    foreach (var (run, v) in row)
+                        if (v > 0 && rowOfRun.TryGetValue(run, out int first))
+                        {
+                            double log2 = Math.Log2(v + 1);
+                            for (int i = first; i >= 0; i = nextRowOfRun[i]) values[i].Add(log2);
+                        }
+                return values;
+            }
+
+            // Every missing entry becomes the mean of the protein's measured ones; a protein never measured stays at 0.
+            private static void FillWithProteinMeans(double[,] matrix, bool[,] observed)
+            {
+                int nSamples = matrix.GetLength(0), nProteins = matrix.GetLength(1);
+                for (int j = 0; j < nProteins; j++)
+                {
+                    double sum = 0; int n = 0;
+                    for (int i = 0; i < nSamples; i++) if (observed[i, j]) { sum += matrix[i, j]; n++; }
+                    if (n == 0) continue;
+                    double mean = sum / n;
+                    for (int i = 0; i < nSamples; i++) if (!observed[i, j]) matrix[i, j] = mean;
+                }
+            }
+
+            /// <summary>
+            /// Removes from each protein its own linear trend with <paramref name="x"/> (depth, centred), fitted on the cells
+            /// where the protein was measured and taken out of those alone, so the fit is not flattened by filled values.
+            /// With <paramref name="groups"/> (the plate of each cell, when batch correction follows) the slope is the one
+            /// within the plates, and the offsets between plates stay for the batch correction. A protein measured at one
+            /// depth only has no trend to remove.
+            /// </summary>
+            private static void RegressMeasured(double[,] matrix, bool[,] observed, double[] x, int[] groups)
+            {
+                int nSamples = matrix.GetLength(0), nProteins = matrix.GetLength(1);
+                var group = new int[nSamples];
+                int nGroups = 1;
+                if (groups != null)
+                {
+                    var distinct = groups.Distinct().ToList();
+                    nGroups = distinct.Count;
+                    for (int i = 0; i < nSamples; i++) group[i] = distinct.IndexOf(groups[i]);
+                }
+                var n = new int[nGroups];
+                var sumX = new double[nGroups];
+                var sumY = new double[nGroups];
+                for (int j = 0; j < nProteins; j++)
+                {
+                    Array.Clear(n); Array.Clear(sumX); Array.Clear(sumY);
+                    for (int i = 0; i < nSamples; i++)
+                        if (observed[i, j]) { n[group[i]]++; sumX[group[i]] += x[i]; sumY[group[i]] += matrix[i, j]; }
+                    double sxx = 0, sxy = 0;
+                    for (int i = 0; i < nSamples; i++)
+                        if (observed[i, j])
+                        {
+                            int g = group[i];
+                            double dx = x[i] - sumX[g] / n[g];
+                            sxx += dx * dx;
+                            sxy += dx * (matrix[i, j] - sumY[g] / n[g]);
+                        }
+                    if (sxx <= 1e-12) continue;
+                    double slope = sxy / sxx;
+                    for (int i = 0; i < nSamples; i++)
+                        if (observed[i, j]) matrix[i, j] -= slope * x[i];
+                }
+            }
+
+            // True where a cell or one of the cells it was averaged with (a weight above 0) measured the protein.
+            private static bool[,] SpreadMeasured(bool[,] observed, double[,] weights)
+            {
+                int nSamples = observed.GetLength(0), nProteins = observed.GetLength(1);
+                var spread = new bool[nSamples, nProteins];
+                for (int i = 0; i < nSamples; i++)
+                    for (int s = 0; s < nSamples; s++)
+                        if (weights[i, s] != 0)
+                            for (int j = 0; j < nProteins; j++) spread[i, j] |= observed[s, j];
+                return spread;
             }
 
             /// <summary>

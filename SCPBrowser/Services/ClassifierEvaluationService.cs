@@ -1382,8 +1382,6 @@ namespace SCPBrowser.Services
             public int FlatCells { get; set; }
             public int TotalCells { get; set; }
             public double StandaloneAccuracy { get; set; }
-            /// <summary>Uniform in essentially every cell: contributes a constant and cannot move the argmax.</summary>
-            public bool IsInert => MeanSpread < 0.01;
         }
 
         /// <summary>

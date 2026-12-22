@@ -20,7 +20,6 @@ namespace TransmutationLearning
 
         // Computed properties
         public double MaxScore => Scores.Count > 0 ? Scores.Values.Max() : 0;
-        public bool IsPruned => PrunedLabels == "NA" || string.IsNullOrEmpty(PrunedLabels);
 
         // Ranking data for Distillation
         public List<(string CellType, double Score)> RankedScores { get; private set; } = new List<(string, double)>();
@@ -842,8 +841,6 @@ namespace TransmutationLearning
         public double MedianSpecificityDelta => SelectedMarkers.Count > 0
             ? StatisticsHelper.Median(SelectedMarkers.Select(m => m.SpecificityDelta))
             : 0;
-
-        public DateTime GeneratedAt { get; set; } = DateTime.Now;
     }
 
     #endregion

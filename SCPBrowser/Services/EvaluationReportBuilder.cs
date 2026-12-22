@@ -31,7 +31,6 @@ namespace SCPBrowser.Services
         private const string S2 = "#1baf7a";   // slot 2: aqua
         private const string S3 = "#eda100";   // slot 3: yellow
         private const string Critical = "#d03b3b";
-        private const string Good = "#0ca30c";
 
         /// <param name="searchEngines">The search engines of the project (Orion or DIA-NN, with versions), named in the subtitle; none when null.</param>
         public static string Build(ClassifierEvaluationService.Report r, string datasetName = null, string searchEngines = null)

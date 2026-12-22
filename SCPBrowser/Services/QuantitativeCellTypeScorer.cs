@@ -60,45 +60,10 @@ namespace SCPBrowser.Services
         /// <summary>True when percent_expressing was stored 0..100 (proteomic) rather than 0..1 (TSV parser).</summary>
         public bool PercentIsHundredScale { get; }
 
-        /// <summary>Overrides the calibrated channel weights (used by the inner-CV calibration in the harness).</summary>
+        /// <summary>Sets the channel weights (the evaluation learns them from training cells by an inner cross-validation).</summary>
         public void SetChannelWeights(IReadOnlyList<double> w)
         {
             for (int i = 0; i < 4 && i < w.Count; i++) _channelWeight[i] = Math.Max(0, w[i]);
-        }
-
-        /// <summary>
-        /// Learns each channel's voice from TRAINING cells only (leak-free: never call with test cells).
-        /// weight = max(0, acc - chance) / (1 - chance) — a channel at chance is silenced, a perfect channel gets 1.
-        /// This is what stops a weak channel from vetoing a strong one under the product fusion.
-        /// </summary>
-        public void Calibrate(IEnumerable<(Dictionary<string, double> abundances, string trueClass)> trainCells)
-        {
-            var cells = trainCells?.ToList();
-            if (cells == null || cells.Count == 0) return;
-
-            for (int i = 0; i < 4; i++) _channelWeight[i] = 1;   // score with equal voice while measuring
-
-            var correct = new int[4];
-            int n = 0;
-            foreach (var (ab, truth) in cells)
-            {
-                if (ab == null || ab.Count == 0) continue;
-                n++;
-                var r = Score(ab);
-                for (int m = 0; m < 4; m++)
-                {
-                    var best = r.Channels.OrderByDescending(kv => kv.Value[m]).First().Key;
-                    if (string.Equals(best, truth, StringComparison.OrdinalIgnoreCase)) correct[m]++;
-                }
-            }
-            if (n == 0) return;
-
-            double chance = 1.0 / _classes.Count;
-            for (int m = 0; m < 4; m++)
-            {
-                double acc = (double)correct[m] / n;
-                _channelWeight[m] = Math.Max(0.0, (acc - chance) / (1.0 - chance));
-            }
         }
 
         /// <param name="signatureSize">Top-M genes per class by signature weight.</param>

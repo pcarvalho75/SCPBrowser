@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace SCPBrowser.Services
 {
-    /// <summary>The median and the median absolute deviation, by one rule for the whole program.</summary>
+    /// <summary>The median, the median absolute deviation and the standard deviation of a sample, by one rule for the whole program.</summary>
     public static class RobustStats
     {
         /// <summary>What a median absolute deviation is multiplied by to estimate a standard deviation of normal data.</summary>
@@ -29,6 +29,13 @@ namespace SCPBrowser.Services
         {
             double median = Median(values, ofNone);
             return Median(values.Select(v => Math.Abs(v - median)), ofNone);
+        }
+
+        /// <summary>The standard deviation of a sample (n - 1); 0 for one value.</summary>
+        public static double SampleDeviation(IReadOnlyCollection<double> values)
+        {
+            double mean = values.Average();
+            return Math.Sqrt(values.Sum(v => (v - mean) * (v - mean)) / Math.Max(1, values.Count - 1));
         }
     }
 }

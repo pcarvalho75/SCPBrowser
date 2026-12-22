@@ -402,7 +402,7 @@ namespace SCPBrowser
             state.ColourMapHash = Models.ViewState.ColourHash(PlateColorSource?.Invoke(), plateNames);
             foreach (var run in listed)
                 if (!string.IsNullOrEmpty(run.RawFileName) && run.PlateId is int id)
-                    state.PlateOfRun[run.RawFileName] = plateNames.TryGetValue(id, out var name) ? name : $"Plate {id}";
+                    state.PlateOfRun[run.RawFileName] = PlateNames.Of(id, plateNames);
             return state;
         }
 

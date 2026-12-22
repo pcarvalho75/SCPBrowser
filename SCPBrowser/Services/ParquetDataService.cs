@@ -443,17 +443,14 @@ namespace SCPBrowser.Services
         /// </summary>
         public static string DescribeQValueFilter(double? precursorCutoff, double? proteinGroupCutoff)
         {
-            static string Number(double v) => v.ToString("0.####", CultureInfo.InvariantCulture);
-            static string Percent(double v) => (v * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%";
-
             if (precursorCutoff is double both && proteinGroupCutoff is double pg && both == pg)
-                return $"{Percent(both)} FDR: precursor and protein-group q-values at or below {Number(both)}";
+                return $"{LimitText.Percent(both)} FDR: precursor and protein-group q-values at or below {LimitText.Number(both)}";
             if (precursorCutoff is double q && proteinGroupCutoff is double g)
-                return $"precursor q-value at or below {Number(q)} and protein-group q-value at or below {Number(g)}";
+                return $"precursor q-value at or below {LimitText.Number(q)} and protein-group q-value at or below {LimitText.Number(g)}";
             if (precursorCutoff is double onlyQ)
-                return $"{Percent(onlyQ)} FDR: precursor q-value at or below {Number(onlyQ)} (no protein-group q-value in the report)";
+                return $"{LimitText.Percent(onlyQ)} FDR: precursor q-value at or below {LimitText.Number(onlyQ)} (no protein-group q-value in the report)";
             if (proteinGroupCutoff is double onlyG)
-                return $"{Percent(onlyG)} FDR: protein-group q-value at or below {Number(onlyG)} (no precursor q-value in the report)";
+                return $"{LimitText.Percent(onlyG)} FDR: protein-group q-value at or below {LimitText.Number(onlyG)} (no precursor q-value in the report)";
             return "no q-value filter (the report has no q-value column)";
         }
 
@@ -594,7 +591,7 @@ namespace SCPBrowser.Services
                 };
                 var options = ReadImportOptions(record);
                 if (options?.SearchQLimit is double q)
-                    parts.Add("q " + (q * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%");
+                    parts.Add("q " + LimitText.Percent(q));
                 if (loaded?.DescribeParallax(runs) is { Length: > 0 } parallax)
                     parts.Add(parallax);
 

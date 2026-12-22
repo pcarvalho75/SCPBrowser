@@ -262,10 +262,8 @@ namespace SCPBrowser.Services
         /// </summary>
         public static string DescribeFilter(double searchLimit, double precursorLimit, double proteinGroupLimit)
         {
-            static string Number(double v) => v.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
-            static string Percent(double v) => (v * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
-            string precursor = precursorLimit < searchLimit ? $", precursor q at or below {Number(precursorLimit)}" : "";
-            return $"Orion identifications at the search's {Percent(searchLimit)} FDR{precursor}; protein-group q at or below {Number(proteinGroupLimit)}";
+            string precursor = precursorLimit < searchLimit ? $", precursor q at or below {LimitText.Number(precursorLimit)}" : "";
+            return $"Orion identifications at the search's {LimitText.Percent(searchLimit)} FDR{precursor}; protein-group q at or below {LimitText.Number(proteinGroupLimit)}";
         }
 
         /// <summary>

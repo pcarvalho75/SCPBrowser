@@ -296,14 +296,11 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// A cell-type label that names a class: not empty, not Undetermined (below the confidence threshold) and not
-        /// Unassigned (no class claims the cell). The guided embedding and the label purity read labels through this when
+        /// A cell-type label that names a class: not empty and no outcome (Undetermined, Unassigned or Ambiguous, see
+        /// <see cref="ClassificationOutcome"/>). The guided embedding and the label purity read labels through this when
         /// <see cref="DimensionReductionSettings.ClassifiedLabelsOnly"/> is on.
         /// </summary>
-        public static bool IsClassifiedLabel(string label) =>
-            !string.IsNullOrEmpty(label)
-            && !string.Equals(label, ConfidenceThresholdView.Undetermined, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(label, CellTypePredictionResult.Unassigned, StringComparison.OrdinalIgnoreCase);
+        public static bool IsClassifiedLabel(string label) => !string.IsNullOrEmpty(label) && !ClassificationOutcome.IsOutcome(label);
 
         // The label a reader of cell types takes for a cell: every non-empty label, or with ClassifiedLabelsOnly only a
         // classified one; null leaves the cell unlabelled.
@@ -731,10 +728,7 @@ namespace SCPBrowser
                         if (whole == null)
                             for (int j = 0; j < nProteins; j++) if (observed[i, j]) vals.Add(matrix[i, j]);
                         if (vals.Count == 0) continue;
-                        vals.Sort();
-                        double median = vals.Count % 2 == 1
-                            ? vals[vals.Count / 2]
-                            : (vals[vals.Count / 2 - 1] + vals[vals.Count / 2]) / 2.0;
+                        double median = RobustStats.Median(vals);
                         for (int j = 0; j < nProteins; j++) if (observed[i, j]) matrix[i, j] -= median;
                         if (whole != null) whole[i] = null;     // read once; let it go
                     }

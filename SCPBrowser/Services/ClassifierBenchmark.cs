@@ -231,8 +231,7 @@ namespace SCPBrowser.Services
         {
             var values = accuracies.Where(v => !double.IsNaN(v)).ToList();
             if (values.Count < 2) return double.NaN;
-            double mean = values.Average();
-            return Math.Sqrt(values.Sum(v => (v - mean) * (v - mean)) / (values.Count - 1)) / Math.Sqrt(values.Count);
+            return RobustStats.SampleDeviation(values) / Math.Sqrt(values.Count);
         }
 
         /// <summary>Binomial standard error of an accuracy over independent cells, in points.</summary>

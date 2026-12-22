@@ -36,6 +36,21 @@ namespace SCPBrowser
             );
         }
 
+        /// <summary>Colour <paramref name="index"/> of <paramref name="count"/> spread evenly round the colour wheel from red, all of one saturation and value.</summary>
+        public static Color EvenHue(int index, int count, double saturation, double value) =>
+            HsvToRgb((double)index / count * 360.0, saturation, value);
+
+        /// <summary>The colour as SVG, CSS and the tooltips write it: "#RRGGBB".</summary>
+        public static string Hex(Color colour) => $"#{colour.R:X2}{colour.G:X2}{colour.B:X2}";
+
+        /// <summary>A brush of one colour that no longer changes, so that it can be shared and drawn faster.</summary>
+        public static SolidColorBrush FrozenBrush(Color colour)
+        {
+            var brush = new SolidColorBrush(colour);
+            brush.Freeze();
+            return brush;
+        }
+
         /// <summary>
         /// Gets a Viridis-inspired color based on a normalized value (0-1)
         /// </summary>

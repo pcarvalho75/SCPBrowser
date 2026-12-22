@@ -339,12 +339,8 @@ namespace SCPBrowser
                     if (values.Count == 0)
                         continue;
                     double mean = values.Average();
-                    values.Sort();
                     // Median (more robust than mean for expression data)
-                    double median = values.Count % 2 == 0
-                        ? (values[values.Count / 2 - 1] + values[values.Count / 2]) / 2.0
-                        : values[values.Count / 2];
-                    profiles[t].MedianExpression[gene] = median;
+                    profiles[t].MedianExpression[gene] = Services.RobustStats.Median(values);
                     profiles[t].MeanExpression[gene] = mean;
                     // The share of the type's cells that express the gene
                     profiles[t].PercentExpressing[gene] = (double)values.Count / profiles[t].CellCount;

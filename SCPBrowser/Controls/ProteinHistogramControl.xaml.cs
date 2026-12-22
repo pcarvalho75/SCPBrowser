@@ -112,8 +112,7 @@ namespace SCPBrowser.Controls
             if (_cachedRawFileToPlateId != null)
                 foreach (string run in counts.Keys)
                     if (_cachedRawFileToPlateId.TryGetValue(run, out int plateId))
-                        state.PlateOfRun[run] = _cachedPlateIdToName != null && _cachedPlateIdToName.TryGetValue(plateId, out string name)
-                            ? name : $"Plate {plateId}";
+                        state.PlateOfRun[run] = Services.PlateNames.Of(plateId, _cachedPlateIdToName);
             return state;
         }
 
@@ -405,7 +404,7 @@ namespace SCPBrowser.Controls
 
             foreach (var plateId in uniquePlateIds.OrderBy(id => id))
             {
-                string plateName = plateIdToName.TryGetValue(plateId, out string name) ? name : $"Plate {plateId}";
+                string plateName = Services.PlateNames.Of(plateId, plateIdToName);
 
                 ProteinChart.Plot.Legend.ManualItems.Add(new LegendItem
                 {

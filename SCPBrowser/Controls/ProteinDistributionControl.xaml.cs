@@ -142,7 +142,7 @@ namespace SCPBrowser.Controls
                 {
                     DistributionChart.Plot.Legend.ManualItems.Add(new LegendItem
                     {
-                        LabelText = plateId is not int id ? ProteinHistogramControl.NoPlateLabel : plateIdToName.TryGetValue(id, out string name) ? name : $"Plate {id}",
+                        LabelText = plateId is not int id ? ProteinHistogramControl.NoPlateLabel : Services.PlateNames.Of(id, plateIdToName),
                         FillColor = colour
                     });
                 }

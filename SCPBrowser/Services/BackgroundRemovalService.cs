@@ -216,7 +216,7 @@ namespace SCPBrowser.Services
         {
             var rules = new List<string>();
             if (s.UseFrequency)
-                rules.Add(string.Format(culture, "found in at least {0}% of blanks", (s.MinFraction * 100).ToString("0.##", culture)));
+                rules.Add(string.Format(culture, "found in at least {0} of blanks", LimitText.Percent(s.MinFraction, culture)));
             if (s.UseIntensity)
                 rules.Add(string.Format(culture, "below {0}x the {1} blank level", s.IntensityFactor.ToString("0.##", culture),
                     s.BlankLevel == BlankLevelStatistic.Max ? "max" : "median"));

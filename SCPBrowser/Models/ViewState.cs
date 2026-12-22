@@ -94,7 +94,7 @@ namespace SCPBrowser.Models
                 return string.Empty;
             ulong hash = Fnv.Start;
             foreach (var (key, colour) in entries)
-                hash = Fnv.Add(hash, $"{key}=#{colour.R:X2}{colour.G:X2}{colour.B:X2}");
+                hash = Fnv.Add(hash, $"{key}={ColorMapper.Hex(colour)}");
             return $"n={entries.Count} #{hash:x16}";
         }
 
@@ -103,7 +103,7 @@ namespace SCPBrowser.Models
             map == null
                 ? string.Empty
                 : ColourHash(map.Select(kv => new KeyValuePair<string, Color>(
-                    plateNames != null && plateNames.TryGetValue(kv.Key, out var name) ? name : $"Plate {kv.Key}", kv.Value)));
+                    Services.PlateNames.Of(kv.Key, plateNames), kv.Value)));
 
         // 64-bit FNV-1a over UTF-8, with a separator byte after each item so that ("ab","c") and ("a","bc") differ.
         private static class Fnv

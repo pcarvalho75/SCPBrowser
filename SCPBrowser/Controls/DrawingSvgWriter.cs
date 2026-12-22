@@ -154,12 +154,13 @@ namespace SCPBrowser
 
         private static string Alpha(string attribute, double alpha) => alpha < 0.999 ? $" {attribute}=\"{N(alpha)}\"" : string.Empty;
 
-        private static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+        private static string Hex(Color c) => ColorMapper.Hex(c);
 
         private static string Matrix(Matrix m) => $"matrix({N(m.M11)} {N(m.M12)} {N(m.M21)} {N(m.M22)} {N(m.OffsetX)} {N(m.OffsetY)})";
 
         private static string P(Point p) => N(p.X) + "," + N(p.Y);
 
-        private static string N(double v) => Math.Round(v, 3).ToString("0.###", Inv);
+        /// <summary>A length or an opacity as both SVG writers of the program write it: at most three decimals.</summary>
+        internal static string N(double v) => Math.Round(v, 3).ToString("0.###", Inv);
     }
 }

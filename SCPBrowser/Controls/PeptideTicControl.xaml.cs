@@ -635,13 +635,6 @@ namespace SCPBrowser
                     _plateIdToName[kvp.Key] = kvp.Value;
         }
 
-        /// <summary>
-        /// Name shown for a plate id: its registered name, or "Plate {id}" when the id has none (the rule the
-        /// histogram legend uses).
-        /// </summary>
-        public static string PlateDisplayName(int plateId, IReadOnlyDictionary<int, string> plateIdToName) =>
-            plateIdToName != null && plateIdToName.TryGetValue(plateId, out var name) ? name : $"Plate {plateId}";
-
         public void SetContaminantRatioExcludedRuns(HashSet<string> excludedRuns)
         {
             _contaminantRatioExcludedRuns = excludedRuns ?? new HashSet<string>();
@@ -1937,8 +1930,7 @@ namespace SCPBrowser
             _bioConditionColorMap = new Dictionary<string, Color>();
             for (int i = 0; i < uniqueConditions.Count; i++)
             {
-                double hue = (double)i / uniqueConditions.Count * 360.0;
-                _bioConditionColorMap[uniqueConditions[i]] = ColorMapper.HsvToRgb(hue, 0.7, 0.9);
+                _bioConditionColorMap[uniqueConditions[i]] = ColorMapper.EvenHue(i, uniqueConditions.Count, 0.7, 0.9);
             }
             return _bioConditionColorMap;
         }
@@ -1960,7 +1952,7 @@ namespace SCPBrowser
             for (int i = 0; i < uniquePlateIds.Count; i++)
             {
                 int plateId = uniquePlateIds[i];
-                string plateName = PlateDisplayName(plateId, _plateIdToName);
+                string plateName = PlateNames.Of(plateId, _plateIdToName);
                 colorMap[plateName] = PlateFilterControl.PlateColorPalette[i % PlateFilterControl.PlateColorPalette.Length];
             }
 
@@ -2639,7 +2631,7 @@ namespace SCPBrowser
             // colour map's key order put runs on the wrong plate whenever the two orders differed ("Plate 8" and
             // "Plate 10" sort one way by id and the other way by name).
             foreach (var kvp in _plateMappingPerFile)
-                platePerFile[kvp.Key] = PlateDisplayName(kvp.Value, _plateIdToName);
+                platePerFile[kvp.Key] = PlateNames.Of(kvp.Value, _plateIdToName);
 
             return platePerFile;
         }

@@ -492,7 +492,9 @@ cleaned data would switch the contaminant cutoff off).</p>
   <li>a <code>.pref</code> proteomic reference. Its numbers use a decimal point; a file whose numbers were changed (a
       spreadsheet set to decimal commas does that when it saves the file) is refused, with the first such values named.
       The file gives the cells of the whole reference, not of each type, so each type reads "not recorded",</li>
-  <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.</li>
+  <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.
+      A file this project has imported is read with the filters of that import, so the reference holds only proteins the
+      cells can have; any other file is read without protein filters.</li>
 </ul>
 
 <div class="warn"><b>Importing a reference replaces the previous one</b>

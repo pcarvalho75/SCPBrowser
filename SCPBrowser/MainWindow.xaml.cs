@@ -2604,7 +2604,7 @@ namespace SCPBrowser
 
         private async Task ImportOmicProfile_FromParquet(string parquetFilePath)
         {
-            var dialog = new ParquetReferenceLabelDialog(parquetFilePath)
+            var dialog = new ParquetReferenceLabelDialog(parquetFilePath, _currentProjectPath)
             {
                 Owner = this
             };

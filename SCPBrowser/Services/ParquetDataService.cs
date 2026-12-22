@@ -931,6 +931,29 @@ namespace SCPBrowser.Services
                 });
 
         /// <summary>
+        /// A result read for a reference profile. A file whose contents this project imported, whatever its name or folder
+        /// now, is read as that import read it (its protein filters, its q-value cutoffs, its choice about Parallax's
+        /// identifications), so that the reference holds what the cells it will classify can have; the import is named in
+        /// the answer. Any other file is read as a new one: no filter, this service's cutoffs.
+        /// </summary>
+        public async Task<(ProteomicsData Data, string ReadAsImport)> LoadForReferenceAsync(string path, string engine)
+        {
+            ParquetImportInfo import = null;
+            if (!string.IsNullOrEmpty(DatabasePath) && File.Exists(DatabasePath))
+            {
+                string hash = await Task.Run(() => CalculateFileHash(path));
+                import = (await GetImportRecordsAsync()).LastOrDefault(record =>
+                    record.Engine == engine && string.Equals(record.FileHash, hash, StringComparison.OrdinalIgnoreCase));
+            }
+            var options = ImportOptions.FromJson(import?.ImportOptionsJson);
+            var data = engine == SearchEngines.Orion
+                ? await OrionResultReader.ReadAsync(path, options)
+                : await Task.Run(() => ParquetReadLimit.ReportAsync(() =>
+                    ReadParquetFileAsync(path, ColumnMapping.CreateDiannDefault(), options, keepFilter: false)));
+            return (data, import?.FileName);
+        }
+
+        /// <summary>
         /// Reads a picked file for the import dialog, as the import will read it: an Orion result or a DIA-NN report (as
         /// <paramref name="engine"/> says) with <paramref name="options"/>, the protein filters included, whatever this
         /// service's project records. The data carries the file's protein groups as recorded for the filters

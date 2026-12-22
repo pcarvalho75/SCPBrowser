@@ -84,7 +84,10 @@ namespace SCPBrowser
 
         public event PropertyChangedEventHandler PropertyChanged;
 
-        public ParquetReferenceLabelDialog(string parquetFilePath)
+        /// <param name="projectDbPath">
+        /// The project the reference is for: a file it has imported is read as it was imported. Null for none.
+        /// </param>
+        public ParquetReferenceLabelDialog(string parquetFilePath, string projectDbPath = null)
         {
             InitializeComponent();
             DataContext = this;
@@ -93,7 +96,7 @@ namespace SCPBrowser
             FilteredRuns = new ObservableCollection<RunLabelInfo>();
             CellTypeLabels = new ObservableCollection<string>();
 
-            Loading = LoadParquetAsync(parquetFilePath);
+            Loading = LoadParquetAsync(parquetFilePath, projectDbPath);
         }
 
         /// <summary>
@@ -102,23 +105,22 @@ namespace SCPBrowser
         /// </summary>
         public Task Loading { get; }
 
-        private async Task LoadParquetAsync(string filePath)
+        private async Task LoadParquetAsync(string filePath, string projectDbPath)
         {
             try
             {
-                var parquetService = new ParquetDataService();
-                var mapping = ColumnMapping.CreateDiannDefault();
-
                 // An Orion result or a DIA-NN report, as the detector says (each read by its own reader); any other file is
                 // refused with what it is.
                 var format = await System.Threading.Tasks.Task.Run(() => SearchResultFormat.Detect(filePath));
                 if (format.Refusal != null)
                     throw new System.IO.InvalidDataException(format.Refusal);
-                LoadedData = await parquetService.LoadParquetFileAsync(filePath, mapping);
+                string readAsImport;
+                (LoadedData, readAsImport) = await new ParquetDataService(projectDbPath).LoadForReferenceAsync(filePath, format.Engine);
 
-                FileInfoText.Text = $"{System.IO.Path.GetFileName(filePath)}  —  " +
+                FileInfoText.Text = $"{System.IO.Path.GetFileName(filePath)}: " +
                                     $"{LoadedData.RawFileNames.Count} runs, " +
-                                    $"{LoadedData.TotalProteinGroups:N0} proteins";
+                                    $"{LoadedData.TotalProteinGroups:N0} proteins" +
+                                    (readAsImport == null ? "" : $", read with the filters of this project's import {readAsImport}");
 
                 AllRuns.Clear();
                 foreach (var runName in LoadedData.RawFileNames.OrderBy(x => x))

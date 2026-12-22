@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Windows;
 using System.Windows.Controls;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
@@ -102,18 +103,26 @@ public sealed class MissingDataFilesTests : IDisposable
                 await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
                 await MapAsync();
                 shown = Proteins();
+                StampMap(tab);
                 typeof(MainWindow).GetMethod("CloseProject", Private)!.Invoke(window, []);
                 afterClose = Proteins();
+                AssertMapBlank(tab);
 
                 await LoadProject.OpenAsync(window, project);
                 await ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab").WhenChartIdleAsync();
                 await MapAsync();
                 shownAgain = Proteins();
+                StampMap(tab);
                 var filters = LoadProject.Filters(window);
                 filters.ProteinCutoff = 5000;           // no run has as many proteins
                 await filters.ApplyFiltersAsync(ProjectWindow.Field<ParquetDataService>(window, "_parquetService"));
                 await MapAsync();
                 afterFilters = Proteins();
+                AssertMapBlank(tab);
+
+                StampMap(tab);
+                typeof(MainWindow).GetMethod("ShowNoProjectData", Private)!.Invoke(window, []);
+                AssertMapBlank(tab);
             }
             finally
             {
@@ -123,5 +132,23 @@ public sealed class MissingDataFilesTests : IDisposable
 
         Assert.Equal((LoadProject.Genes, 0), (shown, afterClose));
         Assert.Equal((LoadProject.Genes, 0), (shownAgain, afterFilters));
+    }
+
+    /// <summary>Puts a tile and the figure legend on the BioTessera viewer, as a map that was already drawn.</summary>
+    private static void StampMap(object tab)
+    {
+        var viewer = (FrameworkElement)tab.GetType().GetProperty("Viewer")!.GetValue(tab)!;
+        var canvas = (Canvas)viewer.FindName("canvas")!;
+        canvas.Children.Add(new System.Windows.Shapes.Rectangle { Width = 8, Height = 8 });
+        ((FrameworkElement)viewer.FindName("figureKey")!).Visibility = Visibility.Visible;
+    }
+
+    /// <summary>The drawn tiles and the figure legend are gone, so the previous map cannot stay or be exported.</summary>
+    private static void AssertMapBlank(object tab)
+    {
+        var viewer = (FrameworkElement)tab.GetType().GetProperty("Viewer")!.GetValue(tab)!;
+        var canvas = (Canvas)viewer.FindName("canvas")!;
+        Assert.Empty(canvas.Children);
+        Assert.Equal(Visibility.Collapsed, ((FrameworkElement)viewer.FindName("figureKey")!).Visibility);
     }
 }

@@ -20,7 +20,7 @@ namespace SCPBrowser.Tests.State;
 public sealed class FailureReportTests : IDisposable
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-    private const string LoseQuantities = "ALTER TABLE protein_quant_summary RENAME TO protein_quant_summary_gone";
+    private const string LoseAnnotations = "ALTER TABLE protein_annotations RENAME TO protein_annotations_gone";
     private const string LoseImports = "ALTER TABLE parquet_imports RENAME TO parquet_imports_gone";
     private const string LoseExclusions = "ALTER TABLE excluded_runs RENAME TO excluded_runs_gone";
     private readonly string _folder = TestData.NewScratchFolder("failures");
@@ -116,7 +116,7 @@ public sealed class FailureReportTests : IDisposable
         await new MarkerClassificationService(project).SaveClassAsync(new MarkerClass { Name = "Alpha", Genes = [TestProjects.Gene(0)] });
         SqlitePools.Release(project);
 
-        var messages = await MessagesOfAsync(project, LoseQuantities, window =>
+        var messages = await MessagesOfAsync(project, LoseAnnotations, window =>
         {
             // The list the data were filtered with is another one than the list in use: what a new contaminant leaves.
             LoadProject.Filters(window).OriginalData!.ContaminantIds = new(StringComparer.OrdinalIgnoreCase) { "P0000" };
@@ -126,7 +126,7 @@ public sealed class FailureReportTests : IDisposable
 
         var message = Assert.Single(messages);
         Assert.True(message.IsProblem);
-        Assert.Contains("protein_quant_summary", message.Text);
+        Assert.Contains("protein_annotations", message.Text);
     }
 
     [Fact]

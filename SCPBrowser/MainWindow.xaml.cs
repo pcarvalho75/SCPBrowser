@@ -1100,7 +1100,10 @@ namespace SCPBrowser
             _bioTesseraNeedsUpdate = true;
         }
 
-        /// <summary>Takes the proteins out of the BioTessera tab, so that it holds no map of other data than the data shown.</summary>
+        /// <summary>
+        /// Takes the proteins out of the BioTessera tab, which blanks its map with them, so that it holds nothing of other
+        /// data than the data shown.
+        /// </summary>
         private void ClearBioTesseraMap() => BioTesseraTab.LoadProteins(new List<Protein>());
 
         private async Task UpdateBioTesseraTabAsync()
@@ -2875,7 +2878,7 @@ namespace SCPBrowser
             _dataFilterService?.ClearData();
             PeptideTicTab.UpdateChart(null);
             PeptideTicTab.ShowBioTesseraModuleScores(null, null);
-            BioTesseraTab.LoadProteins(new List<Protein>());
+            ClearBioTesseraMap();
             _bioTesseraNeedsUpdate = true;
         }
 

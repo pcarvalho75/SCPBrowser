@@ -1512,6 +1512,7 @@ namespace SCPBrowser
             ReconcileCellsMenuItem.IsEnabled = false;
             ExportAnalysisReportMenuItem.IsEnabled = false;
             ExportPLPControl.Visibility = Visibility.Collapsed;
+            SettingsDialog.Visibility = Visibility.Collapsed;   // it shows this project's settings, over the welcome screen
 
             PlateFilterControl.Visibility = Visibility.Collapsed;
             PipelineStatusStrip.Visibility = Visibility.Collapsed;
@@ -2094,6 +2095,9 @@ namespace SCPBrowser
             }
 
             await OpenReconcileDialogAsync();
+            // A Cell Plate Viewer left open shows the links as they are now.
+            if (_cellPlateViewerWindow?.Content is Controls.CellPlateViewerControl viewer)
+                await viewer.ReloadRunAsync();
         }
 
         /// <summary>
@@ -2183,6 +2187,16 @@ namespace SCPBrowser
             base.OnClosing(e);
         }
 
+        /// <summary>
+        /// Brings a full-window panel (Settings, the Project Browser, the export panel) in front of the others, so that the
+        /// one just asked for is never hidden behind one still open; closing it shows that one again, as it was.
+        /// </summary>
+        private void BringPanelToFront(UIElement panel)
+        {
+            foreach (var other in new UIElement[] { SettingsDialog, ProjectBrowserDialog, ExportPLPControl })
+                Panel.SetZIndex(other, ReferenceEquals(other, panel) ? 2 : 1);
+        }
+
         private void Settings_Click(object sender, RoutedEventArgs e)
         {
             // Subscribe once. Changing the QC gate in Settings must re-filter the session the user is looking at,
@@ -2192,6 +2206,7 @@ namespace SCPBrowser
                 SettingsDialog.ProteinCutoffSaved += Settings_ProteinCutoffSaved;
                 _settingsCutoffHooked = true;
             }
+            BringPanelToFront(SettingsDialog);
             SettingsDialog.Visibility = Visibility.Visible;
         }
 
@@ -2216,6 +2231,7 @@ namespace SCPBrowser
                 if (!_hasOpenProject)
                     return;
 
+                BringPanelToFront(ProjectBrowserDialog);
                 await ProjectBrowserDialog.ShowWithDatabaseAsync(_projectReferenceDatabasePath);
             }
             catch (Exception ex)
@@ -2248,6 +2264,7 @@ namespace SCPBrowser
                 if (!_hasOpenProject)
                     return;
 
+                BringPanelToFront(ExportPLPControl);
                 if (!await ExportPLPControl.OpenAsync())
                 {
                     MessageBox.Show("No data loaded. Import omic data first.", "Export",

@@ -435,6 +435,9 @@ namespace SCPBrowser.Controls
             ReviewPanel.Visibility = Visibility.Collapsed;
         }
 
+        /// <summary>Reads the run shown again, after its links were changed elsewhere; does nothing when none is shown.</summary>
+        public Task ReloadRunAsync() => _currentRun == null ? Task.CompletedTask : LoadRunAsync(_currentRun);
+
         private async void ReconcileButton_Click(object sender, RoutedEventArgs e)
         {
             if (_projectDbPath == null || _currentRun == null) return;

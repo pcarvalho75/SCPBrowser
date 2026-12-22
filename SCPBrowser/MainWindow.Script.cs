@@ -147,12 +147,14 @@ namespace SCPBrowser
                 case "openprojectbrowser":
                     // Utils > Project Browser.
                     NeedProject();
+                    BringPanelToFront(ProjectBrowserDialog);
                     await ProjectBrowserDialog.ShowWithDatabaseAsync(_projectReferenceDatabasePath);
                     break;
 
                 case "openexportpanel":
                     // Utils > Export to PatternLab (PLP).
                     NeedProject();
+                    BringPanelToFront(ExportPLPControl);
                     if (!await ExportPLPControl.OpenAsync())
                         throw new ScriptException("The export panel has no data.");
                     break;

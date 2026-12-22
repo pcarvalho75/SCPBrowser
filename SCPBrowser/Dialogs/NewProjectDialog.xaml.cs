@@ -59,19 +59,18 @@ namespace SCPBrowser
             ValidateInputs();
         }
 
-        private void Description_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
-        {
-            ValidateInputs();
-        }
-
         private void ValidateInputs()
         {
             bool isValid = !string.IsNullOrWhiteSpace(ProjectNameTextBox.Text) &&
-                          !string.IsNullOrWhiteSpace(ProjectLocationTextBox.Text) &&
-                          !string.IsNullOrWhiteSpace(DescriptionTextBox.Text);
+                          !string.IsNullOrWhiteSpace(ProjectLocationTextBox.Text);
 
             CreateButton.IsEnabled = isValid && !_creating;
         }
+
+        /// <summary>What is wrong with a project's name (a character no file name may have), in a sentence, or null.</summary>
+        public static string NameProblem(string name) => name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            ? "Project name contains invalid characters. Please use only letters, numbers, and basic punctuation."
+            : null;
 
         /// <summary>Turns the fields, Browse and Create on or off.</summary>
         private void SetEditing(bool enabled)
@@ -127,12 +126,10 @@ namespace SCPBrowser
                 ProjectLocation = ProjectLocationTextBox.Text.Trim();
                 ProjectDescription = DescriptionTextBox.Text.Trim();
 
-                // Validate project name doesn't contain invalid characters
-                char[] invalidChars = Path.GetInvalidFileNameChars();
-                if (ProjectName.IndexOfAny(invalidChars) >= 0)
+                if (NameProblem(ProjectName) is string problem)
                 {
                     MessageBox.Show(
-                        "Project name contains invalid characters. Please use only letters, numbers, and basic punctuation.",
+                        problem,
                         "Invalid Project Name",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);

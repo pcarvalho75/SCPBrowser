@@ -91,6 +91,17 @@ namespace SCPBrowser
 
         private async void RunCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            // Another run would drop the choices not applied: asked first, and a No goes back to the run shown.
+            if (_shown is { } shown)
+            {
+                if (ReferenceEquals(RunCombo.SelectedItem, shown.Run))
+                    return;
+                if (!MayDropChoices("Show the other run"))
+                {
+                    RunCombo.SelectedItem = shown.Run;
+                    return;
+                }
+            }
             _runLoad = LoadSelectedRunAsync();
             await _runLoad;
         }
@@ -151,15 +162,62 @@ namespace SCPBrowser
                 // The stored link as it was made; only a raw file the user then picks makes the row manual.
                 row.SetMatch(c.RawFileId != null && nameById.TryGetValue(c.RawFileId.Value, out var n) ? n : None,
                     c.LinkMethod ?? "", c.LinkConfidence?.ToString("F2", CultureInfo.InvariantCulture) ?? "");
+                row.StoredRawFileName = row.RawFileName;
+                row.PropertyChanged += (_, change) =>
+                {
+                    if (change.PropertyName == nameof(ReconRow.RawFileName) && !_filling)
+                        MarkRepeatedRuns();
+                };
                 Rows.Add(row);
             }
             _shown = new LoadedRun(run, cells, raws, idByName);
+            MarkRepeatedRuns();
             UpdateActions();
 
             InfoText.Text = raws.Count == 0
                 // Nothing to link to: the plate exists but its search results have not been imported yet.
                 ? $"Plate \"{run.PlateName}\" has no MS runs yet: import its search results before reconciling ({cells.Count} cells waiting)."
                 : $"{cells.Count} cells · {raws.Count} MS runs on plate \"{run.PlateName}\"";
+        }
+
+        // True while the matcher fills the rows, which are then looked at once, at the end.
+        private bool _filling;
+
+        /// <summary>True when a row shows another MS run than the project stores: a choice, or a suggestion, not applied yet.</summary>
+        public bool HasUnsavedChoices => _shown != null && Rows.Any(row => row.RawFileName != row.StoredRawFileName);
+
+        /// <summary>Asks before choices not applied are dropped; true when there are none, or the user lets them go.</summary>
+        private bool MayDropChoices(string what)
+        {
+            int unsaved = _shown == null ? 0 : Rows.Count(row => row.RawFileName != row.StoredRawFileName);
+            return unsaved == 0 || MessageBox.Show(
+                $"{unsaved} {(unsaved == 1 ? "link was" : "links were")} changed and not applied.\n\n{what} and drop {(unsaved == 1 ? "it" : "them")}?",
+                "Links Not Applied", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        }
+
+        /// <summary>
+        /// Marks the rows whose MS run is chosen for a cell of another well too, and returns those runs. One MS run is one
+        /// injection, of one well: linked to two cells it would give both the same proteome, and discarding either would
+        /// exclude it. Cells dispensed into the same well were injected together, so they may share its run.
+        /// </summary>
+        private List<string> MarkRepeatedRuns()
+        {
+            var repeated = Rows.Where(row => row.RawFileName != None)
+                .GroupBy(row => row.RawFileName, StringComparer.Ordinal)
+                .Where(g => g.Count() > 1 && !(g.First().Well.Length > 0 && g.All(row =>
+                    string.Equals(row.Well.Trim(), g.First().Well.Trim(), StringComparison.OrdinalIgnoreCase))))
+                .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+            foreach (var row in Rows)
+                row.IsRepeated = repeated.Contains(row.RawFileName);
+            return repeated.Order(StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>Closing, by whichever way, asks before it drops choices that were not applied.</summary>
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            if (!_saving && !MayDropChoices("Close"))
+                e.Cancel = true;
+            base.OnClosing(e);
         }
 
         /// <summary>
@@ -210,18 +268,32 @@ namespace SCPBrowser
         public void SuggestMatches()
         {
             if (_shown is not { Cells.Count: > 0 } shown || _saving) return;
+            int byHand = Rows.Count(row => row.RawFileName != row.StoredRawFileName && row.Method == CellRunReconciliationService.ManualMethod);
+            if (byHand > 0 && MessageBox.Show(
+                    $"{byHand} {(byHand == 1 ? "link" : "links")} chosen by hand {(byHand == 1 ? "is" : "are")} not applied yet.\n\nReplace {(byHand == 1 ? "it" : "them")} with the suggestions?",
+                    "Links Not Applied", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
             bool byName = StrategyCombo.SelectedIndex == 0;
             var suggestions = byName
                 ? CellRunReconciliationService.SuggestByName(shown.Cells, shown.Raws, null)
                 : CellRunReconciliationService.SuggestByOrdinal(shown.Cells, shown.Raws);
 
             var byCell = suggestions.ToDictionary(s => s.CellId);
-            foreach (var row in Rows)
+            _filling = true;
+            try
             {
-                if (!byCell.TryGetValue(row.CellId, out var s)) continue;
-                row.SetMatch(s.RawFileName ?? None, s.Method,
-                    s.Confidence is > 0 ? s.Confidence.Value.ToString("F2", CultureInfo.InvariantCulture) : "");
+                foreach (var row in Rows)
+                {
+                    if (!byCell.TryGetValue(row.CellId, out var s)) continue;
+                    row.SetMatch(s.RawFileName ?? None, s.Method,
+                        s.Confidence is > 0 ? s.Confidence.Value.ToString("F2", CultureInfo.InvariantCulture) : "");
+                }
             }
+            finally
+            {
+                _filling = false;
+            }
+            MarkRepeatedRuns();
 
             int matched = suggestions.Count(s => s.RawFileId != null);
             InfoText.Text = $"Suggested {matched} matches ({(byName ? "name" : "order")}). Review/edit any row, then Apply.";
@@ -241,11 +313,22 @@ namespace SCPBrowser
 
         /// <summary>
         /// Stores the rows' links for the run they show and reads them back. Does nothing while a run is being read. A row
-        /// with no method is a manual link and is stored with no confidence.
+        /// with no method is a manual link and is stored with no confidence. Refused, with the runs named, while a run is
+        /// chosen for cells of two wells (<see cref="MarkRepeatedRuns"/>).
         /// </summary>
         public async Task ApplyAsync()
         {
             if (_recon == null || _shown is not { } shown || _saving) return;
+            if (MarkRepeatedRuns() is { Count: > 0 } repeated)
+            {
+                InfoText.Text = "Nothing was applied: an MS run is chosen for more than one cell (the rows in red).";
+                MessageBox.Show(
+                    "Each MS run can be linked to the cell or cells of one well. Chosen for more than one:\n\n" +
+                    string.Join("\n", repeated.Take(10)) + (repeated.Count > 10 ? $"\n... and {repeated.Count - 10} more" : "") +
+                    "\n\nCorrect the rows in red, then apply again.",
+                    "MS Run Chosen Twice", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
 
             var links = Rows.Select(row => new CellLinkSuggestion
             {
@@ -318,6 +401,14 @@ namespace SCPBrowser
         public int DropNo { get; set; }
         public string Well { get; set; } = "";
         public string DiameterText { get; set; } = "";
+
+        /// <summary>The raw file the project stores for the cell, as last read; "(none)" when it has no link.</summary>
+        public string StoredRawFileName { get; set; } = "(none)";
+
+        private bool _isRepeated;
+
+        /// <summary>True when the raw file is also chosen for a cell of another well.</summary>
+        public bool IsRepeated { get => _isRepeated; set { if (_isRepeated == value) return; _isRepeated = value; On(nameof(IsRepeated)); } }
 
         private string _rawFileName = "(none)";
 

@@ -42,7 +42,7 @@ namespace TransmutationLearning
         public double VariancePercentile { get; set; } = 0.50;  // Top 50%
 
         // Auto marker selection
-        public double MarkerPValue { get; set; } = 0.01;
+        public double MarkerMaxQValue { get; set; } = 0.05;
         public double MarkerMinDelta { get; set; } = 0.50;
         public double MarkerMinDetection { get; set; } = 0.30;
         public int MinMarkersRequired { get; set; } = 20;
@@ -483,17 +483,17 @@ namespace TransmutationLearning
             };
 
             // Start with strict criteria
-            double pValue = settings.MarkerPValue;
             double minDelta = settings.MarkerMinDelta;
             double minDetection = settings.MarkerMinDetection;
 
             // The statistics depend on the labels only, not on the criteria
-            var proteins = _featureService.ComputeProteinStatistics(
-                tempFiltered, tempDataset, new FeatureSelectionCriteria(), currentLabels).AllProteinStats;
+            var statistics = _featureService.ComputeProteinStatistics(
+                tempFiltered, tempDataset, new FeatureSelectionCriteria(), currentLabels);
+            var proteins = statistics.AllProteinStats;
 
             List<ProteinStatistics> selectedMarkers = null;
             int attempts = 0;
-            const int maxAttempts = 4;
+            const int maxAttempts = 3;
 
             while (attempts < maxAttempts)
             {
@@ -501,11 +501,10 @@ namespace TransmutationLearning
 
                 var criteria = new FeatureSelectionCriteria
                 {
-                    MaxPValue = pValue,
+                    MaxQValue = settings.MarkerMaxQValue,
                     MinDetectionRate = minDetection,
                     MinSpecificityDelta = minDelta,
-                    RequireRobustness = false,  // Don't require robustness for auto-selection
-                    MaxMissingRate = 0.80
+                    RequireEnoughCells = false
                 };
 
                 // Get proteins that pass the filter
@@ -525,19 +524,13 @@ namespace TransmutationLearning
                 // Not enough markers - relax thresholds
                 if (attempts == 1)
                 {
-                    // First relaxation: loosen p-value
-                    pValue = 0.05;
-                    notes.Add("Relaxed p≤0.05");
-                }
-                else if (attempts == 2)
-                {
-                    // Second relaxation: loosen delta
+                    // First relaxation: loosen delta
                     minDelta = 0.25;
                     notes.Add("Relaxed Δ≥0.25");
                 }
-                else if (attempts == 3)
+                else if (attempts == 2)
                 {
-                    // Third relaxation: loosen detection
+                    // Second relaxation: loosen detection
                     minDetection = 0.15;
                     notes.Add("Relaxed det≥15%");
                 }
@@ -546,13 +539,12 @@ namespace TransmutationLearning
             // Apply redundancy filter if enabled (GSFA-lite: greedy forward selection)
             if (settings.UseRedundancyFilter && selectedMarkers != null && selectedMarkers.Count > 0)
             {
-                var retainedRuns = new HashSet<string>(cells.Select(c => c.Run));
                 int beforeCount = selectedMarkers.Count;
 
                 selectedMarkers = _featureService.ApplyRedundancyFilter(
                     selectedMarkers,
                     proteinMatrix,
-                    retainedRuns,
+                    statistics.Labels,
                     settings.MaxMarkerCorrelation);
 
                 int filtered = beforeCount - selectedMarkers.Count;

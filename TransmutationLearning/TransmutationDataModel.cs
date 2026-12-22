@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using MathNet.Numerics;
 
 namespace TransmutationLearning
 {
@@ -85,8 +86,39 @@ namespace TransmutationLearning
         // Summary statistics
         public int TotalProteins => AllProteins.Count;
         public int TotalRuns => AllRuns.Count;
-        public int TotalMatchedRuns => Classifications.Count(c => AllRuns.Contains(c.Run));
-        public int UnmatchedClassifications => Classifications.Count(c => !AllRuns.Contains(c.Run));
+        public int TotalMatchedRuns => Classifications.Count;
+
+        /// <summary>The cells of the classification file that are not in the proteomics file. They are left out at loading.</summary>
+        public int UnmatchedClassifications { get; init; }
+
+        /// <summary>
+        /// The two files as one data set: the classified cells that have proteomics. A cell without would count in every
+        /// detection rate as if nothing had been found in it.
+        /// </summary>
+        public static TransmutationDataset Join(string dataFile, string classificationFile,
+            Dictionary<string, Dictionary<string, double>> proteinMatrix, List<string> runs, List<CellClassification> cells)
+        {
+            var known = new HashSet<string>(runs);
+            var matched = cells.Where(c => known.Contains(c.Run)).ToList();
+            if (matched.Count == 0)
+                throw new System.IO.InvalidDataException(
+                    $"No run of {classificationFile} is in {dataFile}. Runs there look like {Examples(runs)}; " +
+                    $"runs in the classification file look like {Examples(cells.Select(c => c.Run))}.");
+
+            return new TransmutationDataset
+            {
+                DataFile = dataFile,
+                ClassificationFile = classificationFile,
+                ProteinMatrix = proteinMatrix,
+                AllProteins = proteinMatrix.Keys.ToList(),
+                AllRuns = runs,
+                Classifications = matched,
+                UnmatchedClassifications = cells.Count - matched.Count,
+                CellTypes = ClassificationMetadataParser.GetCellTypes(matched)
+            };
+        }
+
+        private static string Examples(IEnumerable<string> names) => string.Join(", ", names.Take(3).Select(n => $"\"{n}\""));
 
         // Delta statistics
         public double MinDelta => Classifications.Count > 0 ? Classifications.Min(c => c.DeltaNext) : 0;
@@ -401,7 +433,7 @@ namespace TransmutationLearning
                     H += (rankSums[i] * rankSums[i]) / groupSizes[i];
                 }
             }
-            H = (12.0 / (N * (N + 1))) * H - 3 * (N + 1);
+            H = 12.0 / ((double)N * (N + 1)) * H - 3.0 * (N + 1);
 
             // Degrees of freedom
             int df = groups.Count - 1;
@@ -413,98 +445,23 @@ namespace TransmutationLearning
         }
 
         /// <summary>
-        /// Approximate p-value from chi-squared distribution
-        /// Uses the incomplete gamma function approximation
+        /// Upper tail of the chi-squared distribution, computed as a tail: a value far below 1e-16 stays what it is.
         /// </summary>
-        public static double ChiSquaredPValue(double x, int df)
-        {
-            if (x <= 0 || df <= 0)
-                return 1.0;
-
-            // Use regularized incomplete gamma function: P(a,x) = γ(a,x)/Γ(a)
-            // For chi-squared: p-value = 1 - P(df/2, x/2)
-            double a = df / 2.0;
-            double z = x / 2.0;
-
-            return 1.0 - RegularizedGammaP(a, z);
-        }
+        public static double ChiSquaredPValue(double x, int df) =>
+            x <= 0 || df <= 0 ? 1.0 : SpecialFunctions.GammaUpperRegularized(df / 2.0, x / 2.0);
 
         /// <summary>
-        /// Regularized lower incomplete gamma function P(a,x)
-        /// Uses series expansion for small x, continued fraction for large x
+        /// Fisher's exact test, one-sided: the chance that a type of <paramref name="cellsOfType"/> cells holds at least
+        /// <paramref name="detectedInType"/> of the <paramref name="detected"/> detections among all <paramref name="cells"/>.
         /// </summary>
-        private static double RegularizedGammaP(double a, double x)
+        public static double FisherMoreOften(int detectedInType, int cellsOfType, int detected, int cells)
         {
-            if (x < 0 || a <= 0)
-                return 0;
-
-            if (x < a + 1)
-            {
-                // Series expansion
-                return GammaSeriesP(a, x);
-            }
-            else
-            {
-                // Continued fraction
-                return 1.0 - GammaContinuedFractionQ(a, x);
-            }
-        }
-
-        private static double GammaSeriesP(double a, double x)
-        {
-            double sum = 1.0 / a;
-            double term = sum;
-            for (int n = 1; n < 100; n++)
-            {
-                term *= x / (a + n);
-                sum += term;
-                if (Math.Abs(term) < Math.Abs(sum) * 1e-10)
-                    break;
-            }
-            return sum * Math.Exp(-x + a * Math.Log(x) - LogGamma(a));
-        }
-
-        private static double GammaContinuedFractionQ(double a, double x)
-        {
-            double b = x + 1 - a;
-            double c = 1.0 / 1e-30;
-            double d = 1.0 / b;
-            double h = d;
-
-            for (int i = 1; i < 100; i++)
-            {
-                double an = -i * (i - a);
-                b += 2;
-                d = an * d + b;
-                if (Math.Abs(d) < 1e-30) d = 1e-30;
-                c = b + an / c;
-                if (Math.Abs(c) < 1e-30) c = 1e-30;
-                d = 1.0 / d;
-                double del = d * c;
-                h *= del;
-                if (Math.Abs(del - 1.0) < 1e-10)
-                    break;
-            }
-
-            return Math.Exp(-x + a * Math.Log(x) - LogGamma(a)) * h;
-        }
-
-        /// <summary>
-        /// Log of gamma function using Lanczos approximation
-        /// </summary>
-        private static double LogGamma(double x)
-        {
-            double[] coef = { 76.18009172947146, -86.50532032941677,
-                             24.01409824083091, -1.231739572450155,
-                             0.1208650973866179e-2, -0.5395239384953e-5 };
-
-            double y = x;
-            double tmp = x + 5.5;
-            tmp -= (x + 0.5) * Math.Log(tmp);
-            double ser = 1.000000000190015;
-            for (int j = 0; j < 6; j++)
-                ser += coef[j] / ++y;
-            return -tmp + Math.Log(2.5066282746310005 * ser / x);
+            int most = Math.Min(cellsOfType, detected);
+            double all = SpecialFunctions.BinomialLn(cells, detected), sum = 0;
+            for (int found = Math.Max(detectedInType, detected - (cells - cellsOfType)); found <= most; found++)
+                sum += Math.Exp(SpecialFunctions.BinomialLn(cellsOfType, found)
+                    + SpecialFunctions.BinomialLn(cells - cellsOfType, detected - found) - all);
+            return Math.Min(1.0, sum);
         }
 
         /// <summary>
@@ -601,87 +558,6 @@ namespace TransmutationLearning
                     ranks[ties[i]] = rank;
                 tied = 0;
             }
-        }
-
-        public static double SpearmanCorrelation(double[] x, double[] y)
-        {
-            if (x.Length != y.Length || x.Length == 0)
-                return 0;
-
-            // Get pairwise complete observations
-            var pairs = new List<(double xVal, double yVal)>();
-            for (int i = 0; i < x.Length; i++)
-            {
-                if (!double.IsNaN(x[i]) && !double.IsNaN(y[i]))
-                    pairs.Add((x[i], y[i]));
-            }
-
-            // Need at least 3 pairs for meaningful correlation
-            if (pairs.Count < 3)
-                return 0;
-
-            // Compute ranks for x values
-            var xRanks = ComputeRanks(pairs.Select(p => p.xVal).ToArray());
-            var yRanks = ComputeRanks(pairs.Select(p => p.yVal).ToArray());
-
-            // Pearson correlation on ranks = Spearman correlation
-            return PearsonCorrelation(xRanks, yRanks);
-        }
-
-        /// <summary>
-        /// Compute ranks with average rank for ties
-        /// </summary>
-        private static double[] ComputeRanks(double[] values)
-        {
-            int n = values.Length;
-            var indexed = values
-                .Select((v, i) => (value: v, index: i))
-                .OrderBy(x => x.value)
-                .ToList();
-
-            var ranks = new double[n];
-            int i = 0;
-            while (i < n)
-            {
-                int j = i;
-                // Find all ties
-                while (j < n - 1 && Math.Abs(indexed[j + 1].value - indexed[i].value) < 1e-10)
-                    j++;
-
-                // Average rank for ties (1-based)
-                double avgRank = (i + j) / 2.0 + 1;
-                for (int k = i; k <= j; k++)
-                    ranks[indexed[k].index] = avgRank;
-
-                i = j + 1;
-            }
-
-            return ranks;
-        }
-
-        /// <summary>
-        /// Compute Pearson correlation coefficient
-        /// </summary>
-        private static double PearsonCorrelation(double[] x, double[] y)
-        {
-            int n = x.Length;
-            if (n == 0) return 0;
-
-            double sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0, sumY2 = 0;
-            for (int i = 0; i < n; i++)
-            {
-                sumX += x[i];
-                sumY += y[i];
-                sumXY += x[i] * y[i];
-                sumX2 += x[i] * x[i];
-                sumY2 += y[i] * y[i];
-            }
-
-            double denom = Math.Sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY));
-            if (denom < 1e-10)
-                return 0;
-
-            return (n * sumXY - sumX * sumY) / denom;
         }
     }
 
@@ -875,8 +751,16 @@ namespace TransmutationLearning
 
         // Global discrimination metrics
         public double KruskalWallisH { get; set; }
-        public double KruskalWallisPValue { get; set; }
-        public double QValue { get; set; } = 1.0;  // FDR-corrected p-value (Benjamini-Hochberg)
+
+        /// <summary>Do the values differ between the types that have any? 1 when only one type has.</summary>
+        public double KruskalWallisPValue { get; set; } = 1.0;
+
+        /// <summary>Does one type detect the protein more often than the others? Fisher's exact test, times the number of types.</summary>
+        public double DetectionPValue { get; set; } = 1.0;
+
+        /// <summary>The two tests as one: twice the smaller p, or the first alone for a protein that every cell detects.</summary>
+        public double PValue { get; set; } = 1.0;
+        public double QValue { get; set; } = 1.0;  // PValue corrected for the number of proteins (Benjamini-Hochberg)
 
         // Specificity metrics (like delta.next but for proteins)
         public string BestCellType { get; set; }
@@ -885,13 +769,17 @@ namespace TransmutationLearning
         public string SecondBestCellType { get; set; }
         public double SecondBestCellTypeExpression { get; set; }
         public double SecondBestCellTypeDetection { get; set; }
-        public double SpecificityDelta { get; set; }   // Gap between best and second-best median intensity
+
+        /// <summary>
+        /// The best type's median over the next type's. When no other type detects the protein at least half as often, over
+        /// the detection limit of the data instead: the others hold less of it than can be seen.
+        /// </summary>
+        public double SpecificityDelta { get; set; }
         public double DetectionDelta { get; set; }     // Gap between best and second-best detection rate
         public double WeightedSpecificityScore { get; set; }  // Composite score combining intensity and detection
 
-        // Robustness flags
-        public bool IsRobust { get; set; }             // Passes minimum cell count
-        public int MinCellCount { get; set; }          // Smallest group contributing
+        /// <summary>The cells of the best type in which the protein was detected.</summary>
+        public int BestTypeCells { get; set; }
         public double OverallDetectionRate { get; set; } // Detection across all cells
 
         // Selection state
@@ -899,11 +787,7 @@ namespace TransmutationLearning
         public bool PassesFilter { get; set; }
 
         // Display helpers
-        public string PValueFormatted => KruskalWallisPValue < 0.001
-            ? KruskalWallisPValue.ToString("0.0e0")
-            : KruskalWallisPValue.ToString("F4");
-
-        public string RobustFlag => IsRobust ? "✓" : "⚠️";
+        public string QValueFormatted => QValue < 0.001 ? QValue.ToString("0.0e0") : QValue.ToString("F4");
 
         public double BestDetectionPercent => BestCellTypeDetection * 100;
     }
@@ -913,16 +797,19 @@ namespace TransmutationLearning
     /// </summary>
     public class FeatureSelectionCriteria
     {
-        public double MaxPValue { get; set; } = 0.01;
-        public double MaxQValue { get; set; } = 0.05;            // FDR threshold (Benjamini-Hochberg)
-        public double MinDetectionRate { get; set; } = 0.30;      // In best cell type
+        /// <summary>Largest false discovery rate a marker may have (Benjamini-Hochberg over all proteins analysed).</summary>
+        public double MaxQValue { get; set; } = 0.05;
+
+        /// <summary>Smallest share of the cells of the best type that detect the protein.</summary>
+        public double MinDetectionRate { get; set; } = 0.30;
         public double MinSpecificityDelta { get; set; } = 0.50;
-        public double MinCellFraction { get; set; } = 0.30;       // Min 30% of cells per type
-        public double MaxMissingRate { get; set; } = 0.70;        // Exclude if >70% missing overall
-        public bool RequireRobustness { get; set; } = true;
-        public bool UseFDR { get; set; } = true;                  // Use q-value instead of p-value
-        public bool UseRedundancyFilter { get; set; } = true;     // Apply correlation-based redundancy filtering
-        public double MaxCorrelation { get; set; } = 0.70;        // Max Spearman correlation for redundancy filtering
+
+        /// <summary>The protein must be detected in at least <see cref="EnoughCells"/> cells of its best type.</summary>
+        public bool RequireEnoughCells { get; set; } = true;
+        public const int EnoughCells = 3;
+
+        /// <summary>Two markers are redundant from this correlation (Spearman, within the types) on.</summary>
+        public double MaxCorrelation { get; set; } = 0.70;
     }
 
     /// <summary>
@@ -935,6 +822,9 @@ namespace TransmutationLearning
         public string ClassificationFile { get; init; } = "";
         public double DeltaThreshold { get; init; }
         public int CellCount { get; init; }
+
+        /// <summary>The retained cells a distillation left without a type. They took no part.</summary>
+        public int CellsUnassigned { get; init; }
         public IReadOnlyList<string> CellTypes { get; init; } = Array.Empty<string>();
         public bool DistillationApplied { get; init; }
         public double DistillationSensitivity { get; init; }
@@ -957,6 +847,9 @@ namespace TransmutationLearning
         /// </summary>
         public Func<List<CellClassification>, TrainedPanel> Retrain { get; set; }
 
+        /// <summary>The type of every cell the statistics were made from.</summary>
+        public IReadOnlyDictionary<string, string> Labels { get; init; } = new Dictionary<string, string>();
+
         /// <summary>True when the selection is the list Smart Distillation chose, false when it is every protein that passes.</summary>
         public bool SelectionFromDistillation { get; set; }
         public List<ProteinStatistics> AllProteinStats { get; set; } = new List<ProteinStatistics>();
@@ -970,14 +863,9 @@ namespace TransmutationLearning
         // Summary stats
         public int TotalProteinsAnalyzed => AllProteinStats.Count;
         public int TotalMarkersSelected => SelectedMarkers.Count;
-        public int TotalNonRedundantMarkers => NonRedundantMarkers?.Count ?? SelectedMarkers.Count;
-        public int RedundantMarkersFiltered => TotalMarkersSelected - TotalNonRedundantMarkers;
         public double MedianSpecificityDelta => SelectedMarkers.Count > 0
             ? StatisticsHelper.Median(SelectedMarkers.Select(m => m.SpecificityDelta))
             : 0;
-
-        // Non-redundant markers after correlation filtering
-        public List<ProteinStatistics> NonRedundantMarkers { get; set; }
 
         public DateTime GeneratedAt { get; set; } = DateTime.Now;
     }
@@ -998,6 +886,7 @@ namespace TransmutationLearning
         public string ClassificationSource { get; set; }
         public double DeltaThreshold { get; set; }
         public int TotalCellsRetained { get; set; }
+        public int CellsUnassigned { get; set; }
         public int FeatureCount { get; set; }
         public List<string> CellTypes { get; set; } = new List<string>();
         public string SelectionCriteria { get; set; }

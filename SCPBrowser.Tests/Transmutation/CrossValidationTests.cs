@@ -11,7 +11,7 @@ namespace SCPBrowser.Tests.Transmutation;
 /// </summary>
 public class CrossValidationTests(ITestOutputHelper output)
 {
-    private static readonly FeatureSelectionCriteria Loose = new() { UseFDR = false, MaxPValue = 0.01, MinSpecificityDelta = 0.25, RequireRobustness = false };
+    private static readonly FeatureSelectionCriteria Loose = new() { MaxQValue = 1, MinSpecificityDelta = 0.4 };
 
     private static FilteredDataset All(TransmutationDataset dataset) => dataset.Filter(0, dataset.CellTypes);
 
@@ -19,7 +19,7 @@ public class CrossValidationTests(ITestOutputHelper output)
     {
         var service = new FeatureSelectionService();
         var result = service.ComputeProteinStatistics(All(dataset), dataset, criteria, labels);
-        service.SelectAllPassing(result);
+        service.SelectPassing(result, dataset.ProteinMatrix);
         return result;
     }
 
@@ -68,15 +68,7 @@ public class CrossValidationTests(ITestOutputHelper output)
                 ProteinMatrix = dataset.ProteinMatrix.ToDictionary(p => p.Key, p => p.Value.Where(v => !runs.Contains(v.Key)).ToDictionary())
             };
             var markers = Select(train, criteria).SelectedMarkers.Select(m => m.ProteinName).ToList();
-            var averages = train.Classifications.GroupBy(c => c.Labels).ToDictionary(g => g.Key, g => markers
-                .Select(m => g.Where(c => train.ProteinMatrix[m].ContainsKey(c.Run)).Select(c => Math.Log2(train.ProteinMatrix[m][c.Run])).DefaultIfEmpty(double.NaN).Average()).ToArray());
-            foreach (var cell in held)
-            {
-                var values = markers.Select(m => dataset.ProteinMatrix[m].TryGetValue(cell.Run, out double v) ? Math.Log2(v) : double.NaN).ToArray();
-                if (markers.Count > 0 && values.Count(double.IsFinite) >= 0.2 * markers.Count
-                    && averages.Where(a => double.IsFinite(Cosine(values, a.Value))).OrderByDescending(a => Cosine(values, a.Value)).FirstOrDefault().Key == cell.Labels)
-                    correct++;
-            }
+            correct += held.Count(cell => markers.Count > 0 && train.CellTypes.MaxBy(type => LogLikelihood(train, markers, type, cell.Run, dataset)) == cell.Labels);
         }
 
         output.WriteLine($"shift {shift}: {result.CorrectCells} of {result.TotalCells}, independent run {correct}");
@@ -84,12 +76,23 @@ public class CrossValidationTests(ITestOutputHelper output)
         Assert.InRange(correct, 5, 40);
     }
 
-    private static double Cosine(double[] a, double[] b)
+    /// <summary>The rule of the classifier, written out for one type and one cell.</summary>
+    private static double LogLikelihood(TransmutationDataset train, List<string> markers, string type, string run, TransmutationDataset all)
     {
-        var shared = a.Zip(b).Where(x => double.IsFinite(x.First) && double.IsFinite(x.Second)).ToList();
-        if (shared.Count < 3)
-            return double.NaN; // the classifier says nothing with fewer than three values
-        return shared.Sum(x => x.First * x.Second) / Math.Sqrt(shared.Sum(x => x.First * x.First) * shared.Sum(x => x.Second * x.Second));
+        double sum = 0;
+        foreach (string marker in markers)
+        {
+            var row = train.ProteinMatrix[marker];
+            var byType = train.CellTypes.ToDictionary(t => t, t => train.Classifications.Where(c => c.Labels == t && row.ContainsKey(c.Run)).Select(c => Math.Log2(row[c.Run])).ToList());
+            double overall = byType.Values.Where(v => v.Count > 0).Average(v => v.Average());
+            var means = byType.ToDictionary(t => t.Key, t => t.Value.Append(overall).Average());
+            double spread = (0.25 + byType.Sum(t => t.Value.Sum(v => Math.Pow(v - means[t.Key], 2)))) / (byType.Values.Sum(v => v.Count) - byType.Count + 1);
+            double rate = (byType[type].Count + 1.0) / (train.Classifications.Count(c => c.Labels == type) + 2);
+            sum += all.ProteinMatrix[marker].TryGetValue(run, out double value)
+                ? Math.Log(rate) - Math.Pow(Math.Log2(value) - means[type], 2) / (2 * spread)
+                : Math.Log(1 - rate);
+        }
+        return sum;
     }
 
     [Fact]
@@ -192,7 +195,7 @@ public class CrossValidationTests(ITestOutputHelper output)
         window.ShowDataset(PlantedCells.TwoTypes());
         ((Slider)window.FindName("ThresholdSlider")).Value = 0;
         await window.RunFeatureSelectionAsync();
-        LogicalButtons.Press(window, "Select All Passing");
+        LogicalButtons.Press(window, "Select Passing");
 
         await window.RunCrossValidationAsync();
 

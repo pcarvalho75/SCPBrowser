@@ -418,8 +418,10 @@
                                     <TextBlock x:Name="DetectionWeightHintText" Grid.Column="3" Text="(recommended)" FontSize="10" Foreground="#7C3AED" VerticalAlignment="Center"/>
                                 </Grid>
 
-                                <!-- PPI Section -->
-                                <Border Grid.Row="3" BorderBrush="#E5E7EB" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
+                                <!-- PPI section, hidden: the STRING option looks proteins up by gene name while the data hold accessions, so it
+                                     finds none, and its boost reaches its maximum for any two cells with 100 proteins. It can come back when
+                                     it maps by gene name and its boost is judged against random protein sets of the same size. -->
+                                <Border x:Name="PPISection" Visibility="Collapsed" Grid.Row="3" BorderBrush="#E5E7EB" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,8,0,0">
                                     <Grid x:Name="PPIStatusPanel">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
@@ -703,9 +705,9 @@
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Grid.Column="0" Margin="0,0,20,0"
-                                        ToolTip="Discrimination Score based on Kruskal-Wallis H test.&#x0a;&#x0a;IMPORTANT: Since cell labels are iteratively refined during&#x0a;distillation, these are NOT true p-values for hypothesis testing.&#x0a;They represent each protein's contribution to cluster separation.&#x0a;&#x0a;UNDERLYING TEST: Kruskal-Wallis H (non-parametric rank ANOVA)&#x0a;• Tests if expression ranks differ across cell types&#x0a;• Robust to non-normal distributions&#x0a;• Does NOT assume equal variances&#x0a;&#x0a;INTERPRETATION (as discrimination scores):&#x0a;• &lt; 0.001: Excellent discriminator&#x0a;• &lt; 0.01: Strong discriminator&#x0a;• &lt; 0.05: Good discriminator&#x0a;• &lt; 0.10: Moderate discriminator&#x0a;&#x0a;Use in combination with Specificity Δ for biological relevance.">
-                                <TextBlock Text="Max Disc. Score" Style="{StaticResource StatLabel}"/>
-                                <ComboBox x:Name="MaxPValueCombo" Width="80" SelectedIndex="3">
+                                        ToolTip="The largest share of false markers to accept (false discovery rate, Benjamini-Hochberg).&#x0a;&#x0a;Two tests are made for each protein: do its values differ between the types&#x0a;(Kruskal-Wallis), and does one type detect it more often than the others&#x0a;(Fisher's exact test, corrected for the number of types). Twice the smaller&#x0a;p-value counts, corrected for the number of proteins.&#x0a;&#x0a;After a distillation the labels were chosen with these same proteins. The&#x0a;q-values are then too small: use them to sort proteins, not as a test.">
+                                <TextBlock Text="Max q-value (FDR)" Style="{StaticResource StatLabel}"/>
+                                <ComboBox x:Name="MaxQValueCombo" Width="80" SelectedIndex="2">
                                     <ComboBoxItem Content="0.001" Tag="0.001"/>
                                     <ComboBoxItem Content="0.01" Tag="0.01"/>
                                     <ComboBoxItem Content="0.05" Tag="0.05"/>
@@ -714,7 +716,7 @@
                             </StackPanel>
 
                             <StackPanel Grid.Column="1" Margin="0,0,20,0"
-                                        ToolTip="Minimum detection rate in the best cell type.&#x0a;&#x0a;A protein detected in only 20% of cells may be noisy or&#x0a;unreliable. Higher thresholds (40-50%) ensure the marker&#x0a;is consistently present in its target cell type.&#x0a;&#x0a;Recommended: 30-40% for typical SCP data.">
+                                        ToolTip="Minimum detection rate in the best cell type. The other types and the&#x0a;size of the type do not matter, so a rare type can have markers.&#x0a;&#x0a;A protein detected in only 20% of cells may be noisy or&#x0a;unreliable. Higher thresholds (40-50%) ensure the marker&#x0a;is consistently present in its target cell type.&#x0a;&#x0a;Recommended: 30-40% for typical SCP data.">
                                 <TextBlock Text="Min Detection %" Style="{StaticResource StatLabel}"/>
                                 <ComboBox x:Name="MinDetectionCombo" Width="80" SelectedIndex="1">
                                     <ComboBoxItem Content="20%" Tag="0.2"/>
@@ -725,7 +727,7 @@
                             </StackPanel>
 
                             <StackPanel Grid.Column="2" Margin="0,0,20,0"
-                                        ToolTip="Minimum specificity delta (Δ) between best and second-best cell type.&#x0a;&#x0a;Higher values select proteins that are more uniquely expressed&#x0a;in one cell type vs. others. A Δ of 0.5 means the protein's&#x0a;expression in its best type is 0.5 log2 units higher than&#x0a;the next best type.&#x0a;&#x0a;Recommended: 0.50 for balanced panels, 0.75+ for high specificity.">
+                                        ToolTip="Minimum specificity delta (Δ) between best and second-best cell type.&#x0a;&#x0a;A Δ of 0.5 means that the median of the best type is 0.5 log2 units&#x0a;above that of the next type. Only types that detect the protein at&#x0a;least half as often as the type that detects it most are compared.&#x0a;When there is only one, Δ is its distance from the detection limit&#x0a;of the data (the 5th percentile of all values).&#x0a;&#x0a;Recommended: 0.50 for balanced panels, 0.75+ for high specificity.">
                                 <TextBlock Text="Min Specificity Δ" Style="{StaticResource StatLabel}"/>
                                 <ComboBox x:Name="MinSpecificityCombo" Width="80" SelectedIndex="1">
                                     <ComboBoxItem Content="0.25" Tag="0.25"/>
@@ -735,20 +737,9 @@
                                 </ComboBox>
                             </StackPanel>
 
-                            <StackPanel Grid.Column="3" Margin="0,0,20,0"
-                                        ToolTip="Minimum fraction of cells (across all types) where the protein is detected.&#x0a;&#x0a;Filters out proteins that are only detected in a tiny subset&#x0a;of the dataset. A marker detected in only 10% of all cells&#x0a;may not generalize well.&#x0a;&#x0a;Recommended: 30% for robust panels.">
-                                <TextBlock Text="Min Cell %" Style="{StaticResource StatLabel}"/>
-                                <ComboBox x:Name="MinCellFractionCombo" Width="80" SelectedIndex="1">
-                                    <ComboBoxItem Content="20%" Tag="0.2"/>
-                                    <ComboBoxItem Content="30%" Tag="0.3"/>
-                                    <ComboBoxItem Content="40%" Tag="0.4"/>
-                                    <ComboBoxItem Content="50%" Tag="0.5"/>
-                                </ComboBox>
-                            </StackPanel>
-
                             <StackPanel Grid.Column="4" Margin="0,0,20,0" VerticalAlignment="Bottom">
-                                <CheckBox x:Name="RequireRobustCheckbox" Content="Require Robustness" IsChecked="True"
-                                          ToolTip="When checked, only includes proteins that pass a robustness&#x0a;check (consistent ranking across bootstrap samples).&#x0a;&#x0a;Recommended: Keep checked for reliable panels."/>
+                                <CheckBox x:Name="RequireEnoughCellsCheckbox" Content="At least 3 cells" IsChecked="True"
+                                          ToolTip="When checked, a marker must have been detected in at least 3 cells of its best type."/>
                             </StackPanel>
 
                             <StackPanel Grid.Column="5" Margin="0,0,20,0" VerticalAlignment="Bottom">
@@ -785,7 +776,8 @@
                                                Margin="10,0,0,0" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                    <Button Content="Select All Passing" Style="{StaticResource SmallButton}" Click="SelectAllPassing_Click"/>
+                                    <Button Content="Select Passing" Style="{StaticResource SmallButton}" Click="SelectPassing_Click"
+                                            ToolTip="Selects the proteins that pass the filter, best score first, and leaves out each one that varies&#x0a;together with a better one from cell to cell within the types (Spearman correlation of 0.70 or more)."/>
                                     <Button Content="Clear" Style="{StaticResource SmallButton}" Click="ClearSelection_Click"/>
                                 </StackPanel>
                             </Grid>
@@ -810,18 +802,24 @@
                                     <DataGridTextColumn Header="Wt.Score" Binding="{Binding WeightedSpecificityScore, StringFormat=F2}" Width="60" IsReadOnly="True">
                                         <DataGridTextColumn.HeaderStyle>
                                             <Style TargetType="DataGridColumnHeader">
-                                                <Setter Property="ToolTip" Value="Weighted Specificity Score = Delta × Detection Rate. Higher = better marker."/>
+                                                <Setter Property="ToolTip" Value="Δ Spec × detection rate in the best type + half of the difference in detection rate to the next type. Higher = better marker."/>
                                             </Style>
                                         </DataGridTextColumn.HeaderStyle>
                                     </DataGridTextColumn>
-                                    <DataGridTextColumn Header="Disc.Score" Binding="{Binding PValueFormatted}" Width="70" IsReadOnly="True">
+                                    <DataGridTextColumn Header="q-value" Binding="{Binding QValueFormatted}" SortMemberPath="QValue" Width="70" IsReadOnly="True">
                                         <DataGridTextColumn.HeaderStyle>
                                             <Style TargetType="DataGridColumnHeader">
-                                                <Setter Property="ToolTip" Value="Discrimination Score (Kruskal-Wallis derived). Lower = better discriminator. Not a true p-value due to iterative label refinement."/>
+                                                <Setter Property="ToolTip" Value="False discovery rate of the two tests (values and detection). After a distillation it sorts proteins; it is no test."/>
                                             </Style>
                                         </DataGridTextColumn.HeaderStyle>
                                     </DataGridTextColumn>
-                                    <DataGridTextColumn Header="Robust" Binding="{Binding RobustFlag}" Width="50" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="Cells" Binding="{Binding BestTypeCells}" Width="50" IsReadOnly="True">
+                                        <DataGridTextColumn.HeaderStyle>
+                                            <Style TargetType="DataGridColumnHeader">
+                                                <Setter Property="ToolTip" Value="Cells of the best type in which the protein was detected"/>
+                                            </Style>
+                                        </DataGridTextColumn.HeaderStyle>
+                                    </DataGridTextColumn>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </Grid>
@@ -977,7 +975,7 @@
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <TextBlock Text="Self-Consistency Check" FontWeight="SemiBold"/>
                                         <TextBlock Text=" (?)" FontSize="10" Foreground="#666" VerticalAlignment="Center"
-                                                   ToolTip="Classifies the same cells the markers were chosen from, by the nearest class average.&#x0a;High agreement is expected and says nothing about other cells: use the cross-validation for that.&#x0a;Low agreement means the selected markers do not separate these types."/>
+                                                   ToolTip="Classifies the same cells the markers were chosen from: each goes to the type whose detection rates and averages fit it best.&#x0a;High agreement is expected and says nothing about other cells: use the cross-validation for that.&#x0a;Low agreement means the selected markers do not separate these types."/>
                                     </StackPanel>
 
                                     <Button x:Name="RunValidationButton" Content="Run Validation" Padding="10,5"
@@ -1019,7 +1017,7 @@
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                                 <TextBlock Text="Cross-Validation (Held-Out)" FontWeight="SemiBold"/>
                                                 <TextBlock Text=" (?)" FontSize="10" Foreground="#666" VerticalAlignment="Center"
-                                                           ToolTip="The retained cells are split into 5 groups with the same mix of types. For each group everything is done again with the other four alone:&#x0a;the distillation (when it was used), the choice of the markers and the class averages. The held-out cells then go to the nearest class average&#x0a;and are compared with their original SingleR label. A cell with too few of the markers counts as wrong.&#x0a;&#x0a;The number describes this procedure on these cells. It says nothing about other samples, plates or donors, markers ticked by hand,&#x0a;how right the SingleR labels are, or the classification methods of SCPBrowser."/>
+                                                           ToolTip="The retained cells are split into 5 groups with the same mix of types. For each group everything is done again with the other four alone:&#x0a;the distillation (when it was used), the choice of the markers and the detection rate and average of each marker in each type. The held-out cells&#x0a;then go to the type that fits best and are compared with their original SingleR label. A cell that detects none of the markers counts as wrong.&#x0a;&#x0a;The number describes this procedure on these cells. It says nothing about other samples, plates or donors, markers ticked by hand,&#x0a;how right the SingleR labels are, or the classification methods of SCPBrowser."/>
                                             </StackPanel>
 
                                             <Button x:Name="RunCrossValidationButton" Content="Run 5-Fold CV" Padding="10,5"
@@ -1052,7 +1050,7 @@
                                                     <TextBlock x:Name="CVLargestTypeText" Grid.Row="2" Grid.Column="1" Text="-"/>
 
                                                     <TextBlock Grid.Row="3" Grid.Column="0" Text="Cells not scored:" Style="{StaticResource StatLabel}"
-                                                               ToolTip="Held-out cells with too few of the markers to be classified. They count as wrong."/>
+                                                               ToolTip="Held-out cells that detect none of the markers. They count as wrong."/>
                                                     <TextBlock x:Name="CVNotScoredText" Grid.Row="3" Grid.Column="1" Text="-"/>
 
                                                     <TextBlock Grid.Row="4" Grid.Column="0" Text="Status:" Style="{StaticResource StatLabel}"/>

@@ -129,16 +129,8 @@ namespace TransmutationLearning
                     var proteomicsData = await new ParquetDataService().LoadParquetFileAsync(parquetPath, ColumnMapping.CreateDiannDefault());
 
                     // ProteinQuantMatrix is Dictionary<protein, Dictionary<run, double>>
-                    return (new TransmutationDataset
-                    {
-                        DataFile = System.IO.Path.GetFileName(parquetPath),
-                        ClassificationFile = System.IO.Path.GetFileName(metadataPath),
-                        ProteinMatrix = proteomicsData.ProteinQuantMatrix,
-                        AllProteins = proteomicsData.ProteinQuantMatrix.Keys.ToList(),
-                        AllRuns = proteomicsData.RawFileNames,
-                        Classifications = classification.Cells,
-                        CellTypes = ClassificationMetadataParser.GetCellTypes(classification.Cells)
-                    }, classification.SkippedRows);
+                    return (TransmutationDataset.Join(System.IO.Path.GetFileName(parquetPath), System.IO.Path.GetFileName(metadataPath),
+                        proteomicsData.ProteinQuantMatrix, proteomicsData.RawFileNames, classification.Cells), classification.SkippedRows);
                 });
 
                 if (request == _loadRequest)
@@ -209,8 +201,8 @@ namespace TransmutationLearning
             Dispatcher.BeginInvoke(new Action(() => RedrawCharts()), System.Windows.Threading.DispatcherPriority.Loaded);
 
             DataLoaded?.Invoke(this, EventArgs.Empty);
-            StatusText.Text = $"Loaded {Dataset.TotalMatchedRuns:N0} matched runs. " +
-                              $"{Dataset.UnmatchedClassifications} classifications had no proteomic data." +
+            StatusText.Text = $"Loaded {Dataset.TotalMatchedRuns:N0} classified cells." +
+                              (Dataset.UnmatchedClassifications > 0 ? $" {Dataset.UnmatchedClassifications:N0} more in the classification file {(Dataset.UnmatchedClassifications == 1 ? "has" : "have")} no proteomic data and {(Dataset.UnmatchedClassifications == 1 ? "was" : "were")} left out." : "") +
                               (skippedRows > 0 ? $" {skippedRows:N0} {(skippedRows == 1 ? "row" : "rows")} of the classification file had too few columns and {(skippedRows == 1 ? "was" : "were")} left out." : "") +
                               (problem != null ? " " + problem : "");
         }
@@ -540,7 +532,7 @@ namespace TransmutationLearning
                 string sourceText = onlyDistillationMarkers
                     ? $"Showing {_featureResult.AllProteinStats.Count:N0} proteins (from distillation), "
                     : $"Showing {_featureResult.AllProteinStats.Count:N0} proteins, ";
-                ProteinStatsCountText.Text = sourceText + $"{_featureResult.AllProteinStats.Count(p => p.PassesFilter):N0} pass filter";
+                ProteinStatsCountText.Text = sourceText + $"{PassingProteins:N0} pass filter";
             }
             catch (Exception ex)
             {
@@ -558,11 +550,10 @@ namespace TransmutationLearning
         /// <summary>The criteria chosen on the screen. Each choice carries its number in its Tag, written with a decimal point.</summary>
         internal FeatureSelectionCriteria ReadCriteria() => new FeatureSelectionCriteria
         {
-            MaxPValue = ChosenNumber(MaxPValueCombo),
+            MaxQValue = ChosenNumber(MaxQValueCombo),
             MinDetectionRate = ChosenNumber(MinDetectionCombo),
             MinSpecificityDelta = ChosenNumber(MinSpecificityCombo),
-            MinCellFraction = ChosenNumber(MinCellFractionCombo),
-            RequireRobustness = RequireRobustCheckbox.IsChecked == true
+            RequireEnoughCells = RequireEnoughCellsCheckbox.IsChecked == true
         };
 
         private static double ChosenNumber(ComboBox combo) =>
@@ -676,11 +667,16 @@ namespace TransmutationLearning
                 "Markers Applied", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
-        private void SelectAllPassing_Click(object sender, RoutedEventArgs e)
+        internal int PassingProteins => _featureResult?.AllProteinStats.Count(p => p.PassesFilter) ?? 0;
+
+        private void SelectPassing_Click(object sender, RoutedEventArgs e)
         {
             if (_featureResult == null) return;
 
-            _featureService.SelectAllPassing(_featureResult);
+            _featureService.SelectPassing(_featureResult, Dataset.ProteinMatrix);
+            int passing = PassingProteins;
+            ProteinStatsCountText.Text = $"Showing {_featureResult.AllProteinStats.Count:N0} proteins, {passing:N0} pass filter, " +
+                $"{passing - _featureResult.TotalMarkersSelected:N0} of them left out as redundant with a better one";
             ProteinStatsGrid.Items.Refresh();
             UpdateFeatureSelectionSummary();
         }

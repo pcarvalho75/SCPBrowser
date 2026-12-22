@@ -9,6 +9,10 @@ namespace SCPBrowser.Tests.Transmutation;
 public class ScreenRenderTests
 {
     [Fact]
+    public void TheStringOptionIsNotOffered() => Sta.Run(() =>
+        Assert.Equal(System.Windows.Visibility.Collapsed, ((Border)new TransmutationControl().FindName("PPISection")).Visibility));
+
+    [Fact]
     public Task EveryTabIsDrawnFromTheFilterToThePanelReport() => Sta.RunAsync(async () =>
     {
         var window = new TransmutationControl();
@@ -19,7 +23,7 @@ public class ScreenRenderTests
         await SaveAsync("2-distillation", 1);
 
         await window.RunFeatureSelectionAsync();
-        LogicalButtons.Press(window, "Select All Passing");
+        LogicalButtons.Press(window, "Select Passing");
         await SaveAsync("3-feature-selection", 2);
 
         ((Button)window.FindName("ViewPanelReportButton")).RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));

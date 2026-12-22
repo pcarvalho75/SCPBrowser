@@ -37,8 +37,8 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(true, "5FF1872643C51F1A2C75200D95A2A113231E19423D349B1E66DEFA10E01736A9")]
-    [InlineData(false, "65E16A5144C47A45ACC2E95BE32DF8D850A550E928813AAC6B447802C732124A")]
+    [InlineData(true, "64EE3F8144602B8C60A804A5A0AF0D5C1EFCB6E64FB63BB7A9283DCA61FCA874")]
+    [InlineData(false, "7ABDB2234EAEE17DE234F3AE828FF1264A59037081E5A1584743D6C17EFA0EB9")]
     public void TheReportOnASyntheticSetIsUnchanged(bool quantitative, string expected)
     {
         var data = TestProjects.ClassData(classes: 3, cellsPerClass: 12, genes: 150, seed: 10);

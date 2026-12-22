@@ -72,6 +72,7 @@
   <div class="brandsub">User Guide</div>
 
   <h2>Getting started</h2>
+  <a href="#whats-new">What's New</a>
   <a href="#overview">What SCPBrowser does</a>
   <a href="#quickstart">Quick start</a>
   <a href="#projects">Projects</a>
@@ -107,8 +108,43 @@
 <p class="lede">An integrated desktop environment for single-cell proteomics: from data import and
 cell-isolation imaging through quality control, cell-type classification and enrichment analysis, to
 annotated export.</p>
-<p><b>What's New</b> <a href="#protein-filters">Protein filters</a> now apply during import, with live counts
-and histograms you can save as PNGs.</p>
+<h3 id="whats-new"><b>What's New</b> in 1.0.0.26</h3>
+<p>This release follows a complete review of the code of SCPBrowser and BioTessera. Projects made by earlier versions
+open with the cell types, clusters and exclusions they hold.</p>
+<p><b>Numbers that change in a project you already have</b></p>
+<ul>
+  <li><b>Contaminant ratio of Orion results.</b> It is now a true share of each run's signal. Version 1.0.0.25 showed it
+      11 to 34 times too small, so the contaminant cutoff removed no contaminated Orion cell. Look at the cutoff
+      again. DIA-NN projects do not change.</li>
+  <li><b>Projects imported before August 2026.</b> Identifications above 1% FDR no longer count in the plate table and
+      the marker classes.</li>
+  <li><b>GO enrichment.</b> Genes marked "no biological data available" are no longer counted as annotated, and the q
+      values rank every eligible term. Some terms of an earlier map can go, and others can appear.</li>
+</ul>
+<p><b>New</b></p>
+<ul>
+  <li><b>Opening a project only reads.</b> Stored cell types stay until you reclassify; the Explorer says when a
+      classification would come out differently now, and why. The calls you replace are kept under
+      <span class="path">Utils ▸ Earlier Cell Type Calls</span>.</li>
+  <li><a href="#protein-filters">Protein filters</a> apply during import, with live counts and histograms you can save
+      as PNGs.</li>
+  <li><a href="#marker-panel">Marker panels</a> made by TransmutationLearning can be used to classify.</li>
+  <li><a href="#delete-import">Delete an import</a> with its runs from the Project Browser.</li>
+  <li>New projects correct plate and depth effects on the measured values, also for proteins that one condition lacks
+      (<a href="#dimred">Dimensionality reduction</a>).</li>
+  <li>BioTessera's comparison maps show their fold changes at every depth, and give proteins found in only one condition
+      their own colors. A saved figure opens again as it was, and every chart can be saved.</li>
+</ul>
+<p><b>Corrected</b></p>
+<ul>
+  <li><a href="#validation">Evaluate Classifier</a> judges exactly the classifier that labels your cells. With few cells
+      per type in the reference, its QScore accuracies are lower than before, and right.</li>
+  <li>Conditions, plates and cell types you untick stay out in every view, after a lasso or Select All too, and in the
+      exports.</li>
+  <li>On a display scaled to 125% or more, a click picks the cell under the pointer.</li>
+  <li>One damaged cell image is skipped and named; it no longer switches off the doublet check of the whole run.</li>
+  <li>Numbers can be typed as 0,5 or 0.5 on every Windows, and a value a box cannot take is refused with the reason.</li>
+</ul>
 
 <!-- ───────────────────────────── OVERVIEW ───────────────────────────── -->
 <h2 id="overview">What SCPBrowser does</h2>

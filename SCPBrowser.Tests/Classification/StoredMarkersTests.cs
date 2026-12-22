@@ -48,7 +48,7 @@ public sealed class StoredMarkersTests : IDisposable
                 await ProjectWindow.OpenAsync(window, project);
                 // The classification that runs after a load or an import, with the reference browser never opened.
                 var autoRun = typeof(MainWindow).GetMethod("AutoRunCellTypeClassificationAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                await (Task)autoRun.Invoke(window, [true, false])!;
+                await (Task)autoRun.Invoke(window, [true, false, false])!;
 
                 var main = ProjectWindow.Field<MainControl>(window, "MainControlTab");
                 await main.ExportClassificationDiagnosticsAsync(export, main.GetCellTypePredictions(), main.LoadedData!);

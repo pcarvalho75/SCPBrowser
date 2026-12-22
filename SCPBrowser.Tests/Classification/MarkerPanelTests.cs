@@ -52,7 +52,7 @@ public class MarkerPanelTests(ITestOutputHelper output)
             var manager = new CellTypeClassificationManager();
             await manager.LoadDatabaseAsync(project);
 
-            var calls = await manager.GetOrComputePredictionsAsync(cells, project, importId: 1);
+            var calls = await manager.GetOrComputePredictionsAsync(cells, project, importId: 1, forceRecompute: true);   // as Reclassify does
 
             int right = calls.Count(c => c.Value.TopCellType == all.BiologicalConditionPerFile[c.Key]);
             output.WriteLine($"{method}: {right} of {calls.Count} new cells right with {panel.TotalMarkersSelected} markers");

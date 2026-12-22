@@ -508,7 +508,9 @@ cleaned data would switch the contaminant cutoff off).</p>
     only in case, count once, with the larger value of each cell,</li>
   <li>a <code>.pref</code> proteomic reference. Its numbers use a decimal point; a file whose numbers were changed (a
       spreadsheet set to decimal commas does that when it saves the file) is refused, with the first such values named.
-      The file gives the cells of the whole reference, not of each type, so each type reads "not recorded",</li>
+      The file gives the cells of the whole reference, not of each type, so each type reads "not recorded". A file made
+      by TransmutationLearning is a <b>marker panel</b>: it holds chosen genes only (see
+      <a href="#marker-panel">Marker panels</a>),</li>
   <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.
       A file this project has imported is read with the filters of that import, so the reference holds only proteins the
       cells can have; any other file is read without protein filters.</li>
@@ -561,6 +563,15 @@ earlier version keeps QScore or Standard; results from one method are never disp
 <p>Details of the Profile method: a class needs at least 3 shared genes with variable abundances on both sides.
 Unscored classes are omitted from the result. The initial ranking breaks ties by ordinal class name. Only ranks enter the correlation, so the
 scale of the reference (log2 or linear) does not matter, and gene names match whatever their case.</p>
+
+<h3 id="marker-panel">Marker panels</h3>
+<p>A marker panel is a reference of some tens to hundreds of chosen genes. With a full reference, classification stops
+when the typical cell has fewer than 50 genes, or less than 30% of its own genes, in the reference; a panel can never
+reach that share. With a panel a cell needs at least 10 of the panel's genes and at least 30% of the panel, and the
+typical cell decides. Every method can classify with a panel. Hovering a cell shows how many panel genes it detects. A call that rests
+on fewer than 20 reads "few panel genes" and is unsure. The Explorer's header and the PatternLab export's settings file give
+the median cell's count and count such cells. A panel does not hold its own cells, so a Profile call shows its raw margin, the percentile threshold is not
+available, and no cell is marked unlike the reference.</p>
 
 <h3>What is kept</h3>
 <p>For every cell the project stores the call and, for every class the method scored, all its values: the

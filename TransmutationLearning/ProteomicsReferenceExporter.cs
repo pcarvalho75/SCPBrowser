@@ -53,16 +53,11 @@ namespace TransmutationLearning
 
                 foreach (var cellType in cellTypes)
                 {
-                    if (marker.CellTypeMetrics.TryGetValue(cellType, out var metrics))
-                    {
+                    // A type that never detects the marker has a detection of 0 and no expression, which is not one of 0.
+                    var metrics = marker.CellTypeMetrics[cellType];
+                    detRow[cellType] = metrics.DetectionRate;
+                    if (metrics.DetectedCount > 0)
                         exprRow[cellType] = metrics.MedianExpression;
-                        detRow[cellType] = metrics.DetectionRate;
-                    }
-                    else
-                    {
-                        exprRow[cellType] = 0;
-                        detRow[cellType] = 0;
-                    }
                 }
 
                 reference.ExpressionMatrix[marker.ProteinName] = exprRow;
@@ -85,6 +80,7 @@ namespace TransmutationLearning
 
             // Write header/metadata
             sb.AppendLine("##PROTEOMICS_REFERENCE_FORMAT");
+            sb.AppendLine("##MarkerPanel:TRUE"); // SCPBrowser then judges a cell by its share of the panel, not of its own genes
             Line($"##Version:{reference.Metadata.Version}");
             Line($"##GeneratedBy:{reference.Metadata.GeneratedBy}");
             Line($"##GeneratedDate:{reference.Metadata.GeneratedDate:yyyy-MM-dd HH:mm:ss}");
@@ -116,7 +112,7 @@ namespace TransmutationLearning
                 var values = cellTypes.Select(ct =>
                     reference.ExpressionMatrix[protein].TryGetValue(ct, out var v)
                         ? v.ToString("F4", CultureInfo.InvariantCulture)
-                        : "0.0000");
+                        : "");
                 sb.AppendLine($"{protein}\t{string.Join("\t", values)}");
             }
 
@@ -139,7 +135,7 @@ namespace TransmutationLearning
 
             // Write marker statistics section
             sb.AppendLine("##SECTION:MARKER_STATS");
-            sb.AppendLine("Protein\tBestCellType\tSpecificityDelta\tWeightedScore\tKW_H\tKW_pValue\tDetection_pValue\tqValue\tBestDetection\tBestTypeCells");
+            sb.AppendLine("Protein\tProteinGroups\tBestCellType\tSpecificityDelta\tWeightedScore\tKW_H\tKW_pValue\tDetection_pValue\tqValue\tBestDetection\tBestTypeCells");
 
             foreach (var protein in proteins)
             {
@@ -148,6 +144,7 @@ namespace TransmutationLearning
                 {
                     sb.AppendLine(string.Join("\t",
                         stat.ProteinName,
+                        stat.ProteinGroups,
                         stat.BestCellType,
                         stat.SpecificityDelta.ToString("F4", CultureInfo.InvariantCulture),
                         stat.WeightedSpecificityScore.ToString("F4", CultureInfo.InvariantCulture),

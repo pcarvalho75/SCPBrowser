@@ -689,6 +689,15 @@ namespace SCPBrowser
 
         /// <summary>The number the rank is out of: the best class's held-out correlations plus 1; 0 when not known.</summary>
         public int UnlikeReferenceOf { get; set; }
+
+        /// <summary>
+        /// The genes of the marker panel this cell detects, when the reference is one (Services.MarkerPanel.Count). Set by
+        /// the classification manager when it classifies or reloads; never stored.
+        /// </summary>
+        public int PanelGenes { get; set; }
+
+        /// <summary>The genes of the marker panel; 0 when the reference is not one.</summary>
+        public int PanelSize { get; set; }
     }
 
     /// <summary>

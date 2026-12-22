@@ -1,4 +1,5 @@
 using System.Windows.Controls;
+using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
 using TransmutationLearning;
 
@@ -17,6 +18,9 @@ public class MarkerSelectionTests
         service.SelectPassing(result, dataset.ProteinMatrix);
         return result;
     }
+
+    private static ProteomicsData SearchResult(TransmutationDataset planted) =>
+        new() { RawFileNames = planted.AllRuns, TotalRawFiles = planted.AllRuns.Count, ProteinQuantMatrix = planted.ProteinMatrix };
 
     private static int Number(ProteinStatistics protein) => int.Parse(protein.ProteinName[1..]);
 
@@ -112,7 +116,7 @@ public class MarkerSelectionTests
         var cells = planted.Classifications.Concat(Enumerable.Range(0, 40)
             .Select(i => new CellClassification { Run = "absent" + i, Labels = i < 39 ? "T1" : "T9", DeltaNext = 0.3 })).ToList();
 
-        var dataset = TransmutationDataset.Join("cells.parquet", "singler.tsv", planted.ProteinMatrix, planted.AllRuns, cells);
+        var dataset = TransmutationDataset.Join("cells.parquet", "singler.tsv", SearchResult(planted), cells);
 
         Assert.Equal((20, 40), (dataset.TotalMatchedRuns, dataset.UnmatchedClassifications));
         Assert.Equal(new[] { "T0", "T1" }, dataset.CellTypes);
@@ -126,7 +130,7 @@ public class MarkerSelectionTests
         var planted = PlantedCells.TwoTypes("plate1_");
 
         var ex = Assert.Throws<InvalidDataException>(() => TransmutationDataset.Join("cells.parquet", "singler.tsv",
-            planted.ProteinMatrix, planted.AllRuns, PlantedCells.TwoTypes("other_").Classifications));
+            SearchResult(planted), PlantedCells.TwoTypes("other_").Classifications));
 
         Assert.Contains("\"plate1_0_0\"", ex.Message);
         Assert.Contains("\"other_0_0\"", ex.Message);

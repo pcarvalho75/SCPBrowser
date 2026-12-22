@@ -192,6 +192,8 @@ namespace SCPBrowser.Services
                 && int.TryParse(totalCells, NumberStyles.None, CultureInfo.InvariantCulture, out int total) && total > 0)
                 database.RecordedTotalCells = total;
 
+            database.IsMarkerPanel = metadata.TryGetValue("MarkerPanel", out var panel) && panel.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
+
             // Detection was converted to a percentage above. The file does not say how its expression values are
             // scaled, so that scale is judged once here and stored with the reference.
             database.DetectionScale = DetectionScale.Percent;
@@ -222,6 +224,7 @@ namespace SCPBrowser.Services
                 ExpressionScale = database.ExpressionScale,
                 DetectionScale = database.DetectionScale,
                 TotalCells = database.RecordedTotalCells,
+                IsMarkerPanel = database.IsMarkerPanel,
             };
 
             // Write to database using existing method
@@ -277,6 +280,12 @@ namespace SCPBrowser.Services
             command.Parameters.AddWithValue("@expression", ReferenceScales.ToText(expression));
             command.Parameters.AddWithValue("@detection", ReferenceScales.ToText(detection));
             await command.ExecuteNonQueryAsync();
+
+            using var panel = connection.CreateCommand();
+            panel.CommandText = parsedData.IsMarkerPanel
+                ? "INSERT OR REPLACE INTO reference_info (key, value) VALUES ('marker_panel', '1')"
+                : "DELETE FROM reference_info WHERE key = 'marker_panel'";
+            await panel.ExecuteNonQueryAsync();
 
             // The cells of the whole reference, for one that does not say how many each type has.
             using var total = connection.CreateCommand();
@@ -376,13 +385,14 @@ namespace SCPBrowser.Services
                 if (Convert.ToInt64(await exists.ExecuteScalarAsync()) > 0)
                 {
                     using var command = connection.CreateCommand();
-                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale', 'source_runs', 'total_cells')";
+                    command.CommandText = "SELECT key, value FROM reference_info WHERE key IN ('expression_scale', 'detection_scale', 'source_runs', 'total_cells', 'marker_panel')";
                     using var reader = await command.ExecuteReaderAsync();
                     while (await reader.ReadAsync())
                     {
                         string key = reader.GetString(0);
                         if (key == "expression_scale") expression = reader.GetString(1);
                         else if (key == "detection_scale") detection = reader.GetString(1);
+                        else if (key == "marker_panel") database.IsMarkerPanel = reader.GetString(1) == "1";
                         else if (key == "total_cells") database.RecordedTotalCells = PersistedNumber.TryRead(reader.GetString(1), out int cells) ? cells : null;
                         else database.SourceRuns = ReadSourceRuns(reader.GetString(1));
                     }

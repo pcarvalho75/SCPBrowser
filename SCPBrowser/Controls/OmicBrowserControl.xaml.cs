@@ -762,6 +762,15 @@ namespace SCPBrowser
                                       "Standard: Spearman + specificity + marker enrichment + coverage, averaged (what SCPBrowser has always shipped).\n" +
                                       "Key markers and exclusions apply to all three; priors to QScore and Standard. Click Reclassify to apply a change.";
             mainStack.Children.Add(_methodSelector);
+            if (_transcriptomicData?.IsMarkerPanel == true)
+                mainStack.Children.Add(new TextBlock
+                {
+                    Text = MarkerPanel.Recommendation,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 11,
+                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
 
             // Reclassify button (always visible, prominent green)
             var reclassifyButton = new Border

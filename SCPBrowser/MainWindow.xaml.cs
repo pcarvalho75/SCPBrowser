@@ -2663,6 +2663,7 @@ namespace SCPBrowser
                     $"Cell Types: {loadedDatabase.TotalCellTypes}\n" +
                     $"Total Cells: {loadedDatabase.TotalCellsText}\n" +
                     $"Proteins: {loadedDatabase.TotalGenes:N0}\n\n" +
+                    (loadedDatabase.IsMarkerPanel ? MarkerPanel.Recommendation + "\n\n" : "") +
                     $"Database: {Path.GetFileName(referenceDatabasePath)}",
                     "Import Complete",
                     MessageBoxButton.OK,

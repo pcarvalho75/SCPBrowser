@@ -89,6 +89,9 @@ namespace TransmutationLearning
             var computed = new ProteinStatistics[proteinsToProcess.Count];
             Parallel.For(0, computed.Length, i =>
                 computed[i] = ComputeSingleProteinStats(proteinsToProcess[i], dataset.ProteinMatrix, cells, cellTypes, cellsPerType, detectionLimit));
+            foreach (var stats in computed)
+                if (dataset.ProteinGroups.TryGetValue(stats.ProteinName, out var groups))
+                    stats.ProteinGroups = string.Join("|", groups);
             result.AllProteinStats.AddRange(computed);
 
             // Compute FDR-corrected q-values using Benjamini-Hochberg

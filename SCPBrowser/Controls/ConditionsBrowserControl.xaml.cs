@@ -1073,7 +1073,7 @@ namespace SCPBrowser
                 string byRule = _draft.UseFrequency && _draft.UseIntensity && !_draft.RequireBothRules
                     ? $" ({_preview.MeasurementsRemovedByFrequency:N0} by frequency, {_preview.MeasurementsRemovedByIntensity:N0} by intensity)"
                     : "";
-                Line($"Protein measurements removed from the analysed runs: {removed:N0} of {_preview.MeasurementsTotal:N0} ({ShareText(share)}){byRule}. " +
+                Line($"Protein measurements removed from the analyzed runs: {removed:N0} of {_preview.MeasurementsTotal:N0} ({ShareText(share)}){byRule}. " +
                      $"{_preview.ProteinsRemovedEverywhere:N0} proteins are left with no measurement.");
 
                 // How much each condition loses: the share of a run's protein groups removed, over the condition's runs.

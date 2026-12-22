@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Services;
+using SCPBrowser;
 using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Classification;
@@ -271,5 +272,78 @@ public sealed class CountTableNamesTests : IDisposable
         Assert.Equal(1.0, parsed.CellTypeProfiles.Single().PercentExpressing["VIM"]);
         Assert.Equal(5.5, parsed.CellTypeProfiles.Single().MedianExpression["VIM"]);
         Assert.Contains("1 cell name heads more than one column", Assert.Single(parsed.Notes));
+    }
+
+    /// <summary>
+    /// The names and the values are one table. A rewrite that lands between the two reads is refused, and the profiles
+    /// stay the numbers of the file the read began with: T is cells 1 and 3 (VIM 2 and 8, median 5) and B is cell 2 (VIM 9).
+    /// </summary>
+    [Fact]
+    public async Task TheValuesStayWithTheCellsNamedWhenTheReadBegan()
+    {
+        string matrix = Write("stable.tsv",
+            "gene\tcell-1\tcell-2\tcell-3",
+            "VIM\t2\t9\t8",
+            "ACTB\t0\t4\t0");
+        string metadata = Write("stable-meta.tsv",
+            Header,
+            "cell-1\t2\tNA\tb1\tT",
+            "cell-2\t10\tNA\tb1\tB",
+            "cell-3\t5\tNA\tb1\tT");
+        string swapped = string.Join('\n',
+            "gene\tcell-2\tcell-1\tcell-3",
+            "VIM\t100\t1\t1",
+            "ACTB\t100\t1\t1");
+        var rewrite = new RewriteBetweenPasses(matrix, swapped);
+
+        var parsed = await new TranscriptomicTsvParser().ParseTranscriptomicDataAsync(matrix, metadata, rewrite);
+
+        Assert.True(rewrite.Tried);
+        Assert.True(rewrite.Refused);
+        var t = parsed.CellTypeProfiles.Single(p => p.CellType == "T");
+        var b = parsed.CellTypeProfiles.Single(p => p.CellType == "B");
+        Assert.Equal(5.0, t.MedianExpression["VIM"]);
+        Assert.Equal(5.0, t.MeanExpression["VIM"]);
+        Assert.Equal(1.0, t.PercentExpressing["VIM"]);
+        Assert.False(t.MedianExpression.ContainsKey("ACTB"));
+        Assert.Equal(9.0, b.MedianExpression["VIM"]);
+        Assert.Equal(9.0, b.MeanExpression["VIM"]);
+        Assert.Equal(4.0, b.MedianExpression["ACTB"]);
+        Assert.Equal(4.0, b.MeanExpression["ACTB"]);
+        Assert.Equal(1.0, b.PercentExpressing["ACTB"]);
+        Assert.Equal("2-5", parsed.CellTypeMetadata.Single(m => m.CellType == "T").AgeRange);
+        Assert.Equal("10", parsed.CellTypeMetadata.Single(m => m.CellType == "B").AgeRange);
+    }
+
+    /// <summary>Rewrites the count table once the names are known and the values are not yet read.</summary>
+    private sealed class RewriteBetweenPasses : IProgressReporter
+    {
+        private readonly string _path;
+        private readonly string _replacement;
+        public bool Tried { get; private set; }
+        public bool Refused { get; private set; }
+
+        public RewriteBetweenPasses(string path, string replacement)
+        {
+            _path = path;
+            _replacement = replacement;
+        }
+
+        public void ReportMessage(string message) { }
+
+        public void ReportProgress(string progress)
+        {
+            if (Tried || progress.Contains("cells and", StringComparison.Ordinal) == false)
+                return;
+            Tried = true;
+            try
+            {
+                File.WriteAllText(_path, _replacement);
+            }
+            catch (IOException)
+            {
+                Refused = true;
+            }
+        }
     }
 }

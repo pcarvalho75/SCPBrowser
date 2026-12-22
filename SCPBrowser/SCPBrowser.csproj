@@ -26,6 +26,11 @@
     <Content Include="Help\SCPBrowserHelp.html">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- The licences of the shipped packages, opened from Help ▸ About. third-party/make-notices.ps1 writes it; run it
+         after a package changes. -->
+    <Content Include="Help\ThirdPartyNotices.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>

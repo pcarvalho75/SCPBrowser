@@ -1,0 +1,28 @@
+{
+  "note": "What a package does not say itself, and the components that are not packages. Read by make-notices.ps1. A pattern may end in *.",
+  "packages": {
+    "Extended.Wpf.Toolkit": { "licence": "Xceed Community License" },
+    "K4os.Compression.LZ4": { "licence": "MIT", "copyright": "Copyright (c) 2017 Milosz Krajewski" },
+    "MathNet.Numerics": { "copyright": "Copyright (c) 2002-2022 Math.NET" },
+    "Microsoft.IO.RecyclableMemoryStream": { "copyright": "Copyright (c) 2015-2016 Microsoft" },
+    "OpenTK.GLWpfControl": { "licence": "MIT", "copyright": "Copyright (c) 2019 varon, Copyright (c) 2022 Team OpenTK" },
+    "OpenTK.redist.glfw": { "licence": "zlib", "copyright": "Copyright (c) 2002-2006 Marcus Geelnard, Copyright (c) 2006-2019 Camilla L\u00f6wy" },
+    "OpenTK*": { "copyright": "Copyright (c) 2006-2019 Stefanos Apostolopoulos for the Open Toolkit project" },
+    "Parquet.Net": { "copyright": "Copyright (c) Ivan Gavryliuk" },
+    "PDFsharp-WPF": { "copyright": "Copyright (c) 2001-2026 empira Software GmbH, Troisdorf (Cologne Area), Germany" },
+    "Snappier": { "copyright": "Copyright 2011-2024, Google, Inc. and Snappier Authors" },
+    "SQLite": { "licence": "Public domain" },
+    "UMAP": { "copyright": "Copyright 2019 Curiosity GmbH" },
+    "UMAPuwotSharp": { "note": "Its library uwot.dll is made from the R package uwot (James Melville, GPL-3.0-or-later, https://github.com/jlmelville/uwot) and from hnswlib (Apache-2.0, https://github.com/nmslib/hnswlib)." },
+    "ZstdSharp.Port": { "copyright": "Copyright (c) 2021 Oleg Stepanischev" }
+  },
+  "others": [
+    {
+      "name": "REVIGO core (RevigoCore.dll)",
+      "version": "1.8.0",
+      "licence": "MIT",
+      "copyright": "Copyright (c) 2011-2023 Ru\u0111er Bo\u0161kovi\u0107 Institute",
+      "source": "http://revigo.irb.hr"
+    }
+  ]
+}

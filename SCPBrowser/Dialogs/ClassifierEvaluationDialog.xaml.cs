@@ -125,7 +125,12 @@ namespace SCPBrowser
                 return;
             }
 
-            int folds = int.TryParse(FoldsBox.Text, out var f) && f >= 2 ? f : 5;
+            if (!ReadFoldsAndRepeats(out int folds, out _, out string problem))
+            {
+                MessageBox.Show(problem, "Evaluate Classifier", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             int smallest = _conditions.Where(c => c.IsIncluded).Min(c => c.Count);
             if (smallest < folds)
             {
@@ -140,14 +145,32 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// The folds and repeats typed. False, with what is wrong in <paramref name="problem"/>, when one is not a whole
+        /// number in its range: the benchmark then does not run, rather than with numbers the boxes do not show.
+        /// </summary>
+        private bool ReadFoldsAndRepeats(out int folds, out int repeats, out string problem)
+        {
+            static bool Read(string text, int least, out int value) =>
+                int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out value) && value >= least;
+            bool foldsRead = Read(FoldsBox.Text, 2, out folds), repeatsRead = Read(RepeatsBox.Text, 1, out repeats);
+            problem = !foldsRead ? $"Folds must be a whole number of at least 2, not '{FoldsBox.Text}'."
+                : !repeatsRead ? $"Repeats must be a whole number of at least 1, not '{RepeatsBox.Text}'."
+                : null;
+            return problem == null;
+        }
+
+        /// <summary>
         /// Runs the benchmark on the ticked conditions with the dialog's settings and shows the result, as the Run button
         /// does once its checks have passed. It shows no dialog: a problem ends up in the results box.
         /// </summary>
         public async System.Threading.Tasks.Task RunBenchmarkAsync()
         {
             var chosen = _conditions.Where(c => c.IsIncluded).Select(c => c.Name).ToList();
-            int folds = int.TryParse(FoldsBox.Text, out var f) && f >= 2 ? f : 5;
-            int repeats = int.TryParse(RepeatsBox.Text, out var r) && r >= 1 ? r : 10;
+            if (!ReadFoldsAndRepeats(out int folds, out int repeats, out string problem))
+            {
+                ResultsBox.Text = problem;
+                return;
+            }
             int smallest = chosen.Count == 0 ? 0 : _conditions.Where(c => c.IsIncluded).Min(c => c.Count);
 
             var options = new ClassifierEvaluationService.Options

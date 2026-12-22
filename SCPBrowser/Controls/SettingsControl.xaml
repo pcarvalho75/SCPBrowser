@@ -81,7 +81,7 @@
                     <TextBlock Style="{StaticResource HelpText}"
                                TextWrapping="Wrap"
                                Margin="0,12,0,0"
-                               Text="This is the main QC gate. It is applied before PCA, UMAP, cell type classification and PLP export, so it decides which cells reach every downstream result. 800 suits a high-sensitivity platform; on a less sensitive instrument it will discard most cells and leave a near-empty UMAP, while a value set too low keeps empty wells in the analysis. Saving stores the cutoff with the project and it takes effect the next time the project is opened. To re-filter the session you are in, change 'Min. Proteins G.' on the Explorer tab instead."/>
+                               Text="This is the main QC gate. It is applied before PCA, UMAP, cell type classification and PLP export, so it decides which cells reach every downstream result. 800 suits a high-sensitivity platform; on a less sensitive instrument it will discard most cells and leave a near-empty UMAP, while a value set too low keeps empty wells in the analysis. Saving a new cutoff stores it with the project and refilters the open session at once, so the cells in the plots and exports change with it. It is the same cutoff as 'Min. Proteins G.' on the Protein Groups tab."/>
                 </StackPanel>
             </GroupBox>
 
@@ -94,7 +94,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <Button Grid.Column="0"
+                <Button Grid.Column="0" x:Name="SaveButton"
                         Content="💾 Save Settings" 
                         Click="SaveSettings_Click"
                         Margin="0,0,15,0"/>

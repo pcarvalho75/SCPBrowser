@@ -101,14 +101,15 @@ public sealed class CellImageInputsTests : IDisposable
         string alone = await ProjectAsync("alone");
         string shared = await ProjectAsync("shared");
 
-        int flaggedAlone = await new CellImageAnalysisService(alone).AnalyzeRunAsync(1);
-        int profiledAlone = await new CellPhenotypeService(alone).AnalyzeRunAsync(1);
+        int? flaggedAlone = (await new CellImageAnalysisService(alone).AnalyzeRunAsync(1))?.Flagged;
+        int? profiledAlone = await new CellPhenotypeService(alone).AnalyzeRunAsync(1);
 
-        int decoded, flagged, profiled;
+        int decoded;
+        int? flagged, profiled;
         using (var count = CellImageRunInputs.CountDecodes())
         {
             var inputs = await CellImageRunInputs.LoadAsync(shared, 1);
-            flagged = await new CellImageAnalysisService(shared).AnalyzeRunAsync(1, null, default, inputs);
+            flagged = (await new CellImageAnalysisService(shared).AnalyzeRunAsync(1, null, default, inputs))?.Flagged;
             profiled = await new CellPhenotypeService(shared).AnalyzeRunAsync(1, null, default, inputs);
             decoded = count.Decoded;
         }

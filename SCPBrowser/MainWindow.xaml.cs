@@ -226,8 +226,10 @@ namespace SCPBrowser
 
             // Subscribe to ProjectBrowser cascade-delete completion so we can reload data
             ProjectBrowserDialog.ConditionDeleted += ProjectBrowserDialog_ConditionDeleted;
-            // A condition delete holds the window from its backup to its end, so the project cannot change under it.
+            ProjectBrowserDialog.ImportDeleted += ProjectBrowserDialog_ImportDeleted;
+            // Deleting a condition or an import holds the window from its backup to its end, so the project cannot change under it.
             ProjectBrowserDialog.ConditionsBrowser.HoldProjectForChange = HoldProjectForChange;
+            ProjectBrowserDialog.PlateBrowser.HoldProjectForChange = HoldProjectForChange;
 
             // What these views keep of the open project goes with it (MainWindow.Session.cs).
             RegisterProjectReset("Protein Groups", MainControlTab.ResetForProjectSwitch);
@@ -731,6 +733,34 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Records, and tells the user about, runs the project registers that the files just read do not hold (another
+        /// file of the same name took the place of theirs): no count, figure or export includes them, so the load is a
+        /// partial one as it is when an import's file is missing.
+        /// </summary>
+        private void ReportRunsNotInTheirFiles(IReadOnlyList<RegisteredRuns.RunNotInItsFile> runs)
+        {
+            if (runs.Count == 0)
+                return;
+            string note = $"{runs.Count} registered {(runs.Count == 1 ? "run is" : "runs are")} not in the import files";
+            _partialDataNote = string.IsNullOrEmpty(_partialDataNote) ? $"PARTIAL DATA ({note})" : $"{_partialDataNote}; {note}";
+            UpdateWindowTitle();
+
+            const int maxListed = 15;
+            string list = string.Join(Environment.NewLine, runs.Take(maxListed).Select(r => $"    {r.Run}  (import {r.File})"));
+            if (runs.Count > maxListed)
+                list += Environment.NewLine + $"    ... and {runs.Count - maxListed} more";
+            LoadingOverlay.Hide();   // not left up under a message the user has to answer
+            MessageBox.Show(
+                $"{runs.Count} {(runs.Count == 1 ? "run" : "runs")} of this project could not be loaded: the file of their import " +
+                $"was read, but it does not hold them.\n\n{list}\n\n" +
+                "EVERY count, figure and export from here on leaves them out. The usual cause is another file with the same name " +
+                "in the project's imports folder. Putting the right file back and reloading the project brings the runs back.",
+                "Partial Data - Runs Not Found",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+
+        /// <summary>
         /// Refreshes the one-line pipeline strip above the tabs. Best-effort: a failure here must never break
         /// a project load, so the whole body is guarded.
         /// </summary>
@@ -1057,7 +1087,7 @@ namespace SCPBrowser
             // PCA/UMAP will skip excluded runs via ContaminantRatioExcludedRuns in ScatterPlotOptions.
             var dataForExplorer = _dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData;
             PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
-            PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
+            PeptideTicTab.SetExcludedRuns(_dataFilterService.StoredExclusions);
             PeptideTicTab.UpdateChart(dataForExplorer, clearSelections: false);
 
             _bioTesseraNeedsUpdate = true;
@@ -1643,11 +1673,11 @@ namespace SCPBrowser
                 LoadingOverlay.Hide();
             }
 
-            // The files of the run that were not read, one line each (the first 20).
+            // The files of the run that were not read and the image checks that were not made, one line each (the first 20).
             var warnings = importer.Warnings;
             if (warnings.Count > 0)
                 MessageBox.Show(
-                    "Some files of the cellenONE run were not imported:\n\n" + string.Join("\n", warnings.Take(20))
+                    "The cellenONE run was imported, but not all of it:\n\n" + string.Join("\n", warnings.Take(20))
                     + (warnings.Count > 20 ? $"\n... and {warnings.Count - 20} more." : string.Empty),
                     "cellenONE import", MessageBoxButton.OK, MessageBoxImage.Warning);
             return runId;
@@ -2471,15 +2501,22 @@ namespace SCPBrowser
             var metadataDialog = new OpenFileDialog
             {
                 Filter = "TSV files (*.tsv)|*.tsv|Text files (*.txt)|*.txt|All files (*.*)|*.*",
-                Title = "Select Cell Metadata TSV File",
+                Title = $"Select Cell Metadata TSV File (columns: {TranscriptomicTsvParser.MetadataColumns})",
                 InitialDirectory = projectDirectory
             };
 
             if (!FilePicker.Show(metadataDialog))
                 return;
 
-            string metadataFilePath = metadataDialog.FileName;
+            await ImportCountTableAsync(expressionFilePath, metadataDialog.FileName);
+        }
 
+        /// <summary>
+        /// Imports a count table and its cell metadata as the project's reference and tells the user what was imported and
+        /// what was left out. Files that give no usable reference are refused before the old one is touched.
+        /// </summary>
+        private async Task ImportCountTableAsync(string expressionFilePath, string metadataFilePath)
+        {
             // The import writes this project's reference and removes its labels: it stays bound to this project, and
             // no project can be opened or closed until it ends.
             var session = _session;
@@ -2499,7 +2536,7 @@ namespace SCPBrowser
                     metadataFilePath,
                     referenceDatabasePath,
                     progressReporter);
-                // Values of the count table that could not be read stay on screen after the wait screen closes.
+                // What could not be read, or was left out, stays on screen after the wait screen closes.
                 string skippedNote = importSummary.Describe() is string skipped ? "\n\n" + skipped : "";
 
                 LoadingOverlay.Hide();
@@ -2517,12 +2554,12 @@ namespace SCPBrowser
                     MessageBox.Show(
                         $"Reference data imported successfully!\n\n" +
                         $"Cell Types: {loadedDatabase.TotalCellTypes}\n" +
-                        $"Total Cells: {loadedDatabase.TotalCells:N0}\n" +
+                        $"Total Cells: {loadedDatabase.TotalCellsText}\n" +
                         $"Unique Features: {loadedDatabase.TotalGenes:N0}\n\n" +
                         $"Database: {Path.GetFileName(referenceDatabasePath)}" + skippedNote,
                         "Import Complete",
                         MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                        skippedNote.Length > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
                 }
 
 
@@ -2572,7 +2609,7 @@ namespace SCPBrowser
                 MessageBox.Show(
                     $"Proteomics reference imported successfully!\n\n" +
                     $"Cell Types: {loadedDatabase.TotalCellTypes}\n" +
-                    $"Total Cells: {loadedDatabase.TotalCells:N0}\n" +
+                    $"Total Cells: {loadedDatabase.TotalCellsText}\n" +
                     $"Proteins: {loadedDatabase.TotalGenes:N0}\n\n" +
                     $"Database: {Path.GetFileName(referenceDatabasePath)}",
                     "Import Complete",
@@ -2657,6 +2694,18 @@ namespace SCPBrowser
             return (parsedData, referenceLabels, removalNote);
         }
 
+        /// <summary>
+        /// What a reference built from runs holds. Its proteins are those of all its cell types together, as the other two
+        /// imports count them: a profile holds only the proteins its own type detects.
+        /// </summary>
+        private static string ReferenceBuiltMessage(ParsedTranscriptomicData reference, int runs, string removalNote, string databasePath) =>
+            $"Proteomic reference built successfully!\n\n" +
+            $"Cell Types: {reference.CellTypeProfiles.Count}\n" +
+            $"Total Runs: {runs}\n" +
+            $"Proteins: {TranscriptomicDatabase.FromParsed(reference).TotalGenes:N0}\n\n" +
+            (removalNote.Length > 0 ? removalNote + "\n\n" : "") +
+            $"Database: {Path.GetFileName(databasePath)}";
+
         private async Task ImportOmicProfile_FromParquet(string parquetFilePath)
         {
             var dialog = new ParquetReferenceLabelDialog(parquetFilePath)
@@ -2684,16 +2733,8 @@ namespace SCPBrowser
 
                 LoadingOverlay.Hide();
 
-                int totalProteins = parsedData.CellTypeProfiles.Count > 0
-                    ? parsedData.CellTypeProfiles[0].MedianExpression.Count : 0;
-
                 MessageBox.Show(
-                    $"Proteomic reference built successfully!\n\n" +
-                    $"Cell Types: {parsedData.CellTypeProfiles.Count}\n" +
-                    $"Total Runs: {referenceLabels.Count}\n" +
-                    $"Proteins: {totalProteins:N0}\n\n" +
-                    (removalNote.Length > 0 ? removalNote + "\n\n" : "") +
-                    $"Database: {Path.GetFileName(referenceDatabasePath)}",
+                    ReferenceBuiltMessage(parsedData, referenceLabels.Count, removalNote, referenceDatabasePath),
                     "Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
@@ -2770,8 +2811,13 @@ namespace SCPBrowser
         /// Loads the given data files and waits for everything the load triggers, under the wait screen. The caller hides
         /// the overlay afterwards.
         /// </summary>
-        private Task<DataLoadResult> LoadProjectDataAsync(List<string> paths) =>
-            RunProjectLoadAsync(() => MainControlTab.LoadDataFromProject(paths, _projectReferenceDatabasePath));
+        private async Task<DataLoadResult> LoadProjectDataAsync(List<string> paths)
+        {
+            var result = await RunProjectLoadAsync(() => MainControlTab.LoadDataFromProject(paths, _projectReferenceDatabasePath));
+            if (result.Outcome == DataLoadOutcome.Loaded)
+                ReportRunsNotInTheirFiles(MainControlTab.RunsNotInTheirFiles);
+            return result;
+        }
 
         /// <summary>
         /// What every view holds when a load of the open project found no data or failed: no run anywhere. The analysis
@@ -2885,13 +2931,15 @@ namespace SCPBrowser
                 if (_session != null)
                     _session.MarkerLabelsStale = true;
                 MainControlTab.ClearCellTypePredictions();
-                // Saved k-means clusters were found on the earlier data; the reprocess recomputes them in K-means mode.
+                // Saved k-means clusters were found on the earlier data; in K-means mode they are made again below, once
+                // the rebuilt data are on screen.
                 try { await _projectDatabaseService.SaveKMeansAssignmentsAsync(new Dictionary<string, int>(), 0, string.Empty); }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[RebuildAnalysisData] k-means labels: {ex.Message}"); }
                 var applied = await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
                 if (applied.Outcome == DataLoadOutcome.Failed)
                     throw new InvalidOperationException(
                         $"{applied.Error}\n\nNo data is shown until the project data is reloaded (File, Reload Project Data).");
+                await PeptideTicTab.ClusterAgainAsync();
                 ProjectBrowserDialog.InvalidateMarkerDiagnostics();
                 if (ProjectBrowserDialog.Visibility == Visibility.Visible)
                 {
@@ -2986,7 +3034,7 @@ namespace SCPBrowser
                 // already given the Explorer this data; this call also clears a selection left from before the load.
                 LoadingOverlay.SetProgress("Building the Explorer...");
                 PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
-                PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
+                PeptideTicTab.SetExcludedRuns(_dataFilterService.StoredExclusions);
                 PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
 
                 // Load raw file ID mapping for exclusion tracking
@@ -3166,22 +3214,7 @@ namespace SCPBrowser
             if (contaminantIds.Count > 0)
             {
                 foreach (var rawFile in originalData.RawFileNames)
-                {
-                    double contaminantAbundance = 0;
-
-                    foreach (var kvp in measured.ProteinQuantMatrix)
-                    {
-                        if (contaminantIds.Contains(kvp.Key) && kvp.Value.TryGetValue(rawFile, out double abundance))
-                        {
-                            contaminantAbundance += abundance;
-                        }
-                    }
-
-                    double totalTic = measured.TotalIonCurrentPerFile.TryGetValue(rawFile, out double tic) ? tic : 0;
-                    newRatios[rawFile] = totalTic > 0
-                        ? contaminantAbundance / totalTic
-                        : 0;
-                }
+                    newRatios[rawFile] = measured.SignalShare(rawFile, contaminantIds);
             }
 
             // Atomic swap - safe even if ApplyFiltersAsync is reading the old reference
@@ -3201,8 +3234,9 @@ namespace SCPBrowser
             if (filtered == null || loaded == null)
                 return null;   // no data loaded: the matrix holds none
             var runs = new HashSet<string>(filtered.RawFileNames, StringComparer.Ordinal);
+            // The matrix lists quantities: a protein group identified without one in these runs is counted elsewhere.
             var rows = new Dictionary<string, Dictionary<string, double>>(
-                filtered.ProteinQuantMatrix, filtered.ProteinQuantMatrix.Comparer);
+                filtered.ProteinQuantMatrix.Where(row => row.Value.Count > 0), filtered.ProteinQuantMatrix.Comparer);
             foreach (string protein in loaded.ContaminantIds)
             {
                 if (rows.ContainsKey(protein) || !loaded.ProteinQuantMatrix.TryGetValue(protein, out var perRun))
@@ -3492,6 +3526,13 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>The marker classifier of the project at <paramref name="databasePath"/>, on the data every view shows.</summary>
+        private MarkerClassificationService MarkersOnLoadedData(string databasePath) => new(databasePath)
+        {
+            LoadedData = MainControlTab.LoadedData,
+            BackgroundRemoval = MainControlTab.BackgroundRemoval,
+        };
+
         /// <summary>
         /// After a marker-only classification (no reference profile loaded), the results are already saved to
         /// raw_file_cell_type_classifications. Load them and push them straight into the scatter: this unlocks the
@@ -3527,7 +3568,7 @@ namespace SCPBrowser
             int? importId = await session.Parquet.GetMostRecentImportIdAsync();
             if (!importId.HasValue || !IsCurrent(session)) return false;
 
-            var markers = new MarkerClassificationService(session.ReferenceDatabasePath) { BackgroundRemoval = MainControlTab.BackgroundRemoval };
+            var markers = MarkersOnLoadedData(session.ReferenceDatabasePath);
             if (session.MarkerLabelsStale || !await markers.StoredLabelsMatchCurrentInputAsync())
             {
                 if (!IsCurrent(session)) return false;
@@ -3722,7 +3763,14 @@ namespace SCPBrowser
             }
         }
 
-        private async void ProjectBrowserDialog_ConditionDeleted(object? sender, ConditionDeletedEventArgs e)
+        private async void ProjectBrowserDialog_ConditionDeleted(object? sender, ConditionDeletedEventArgs e) =>
+            await ReloadAfterDeleteAsync("Condition was deleted");
+
+        private async void ProjectBrowserDialog_ImportDeleted(object? sender, EventArgs e) =>
+            await ReloadAfterDeleteAsync("The import was deleted");
+
+        /// <summary>Reads the project again after <paramref name="what"/> from it; a failure is said, with what is already done.</summary>
+        private async Task ReloadAfterDeleteAsync(string what)
         {
             try
             {
@@ -3731,9 +3779,9 @@ namespace SCPBrowser
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[ProjectBrowserDialog_ConditionDeleted] {ex}");
+                System.Diagnostics.Debug.WriteLine($"[ReloadAfterDelete] {ex}");
                 MessageBox.Show(
-                    $"Condition was deleted but reloading the project data failed:\n\n{ex.Message}\n\nPlease close and re-open the project.",
+                    $"{what} but reloading the project data failed:\n\n{ex.Message}\n\nPlease close and re-open the project.",
                     "Reload Failed",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);

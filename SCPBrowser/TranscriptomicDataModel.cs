@@ -73,11 +73,12 @@ namespace SCPBrowser
     }
 
     /// <summary>
-    /// Lookup table for genes - converts gene names to integer IDs
+    /// Lookup table for genes - converts gene names to integer IDs. Names are compared with
+    /// <see cref="GeneNameUtility.Comparer"/>, as in every reference profile, and keep the case they were first met in.
     /// </summary>
     public class GeneLookup
     {
-        private Dictionary<string, int> _nameToId = new Dictionary<string, int>();
+        private Dictionary<string, int> _nameToId = new Dictionary<string, int>(GeneNameUtility.Comparer);
         private Dictionary<int, string> _idToName = new Dictionary<int, string>();
         private int _nextId = 1;
 
@@ -101,7 +102,7 @@ namespace SCPBrowser
     }
 
     /// <summary>
-    /// Lookup table for cells - converts cell IDs to integer IDs
+    /// Lookup table for the cells of the count table - converts cell IDs to integer IDs (0 for a name it does not hold)
     /// </summary>
     public class CellLookup
     {
@@ -122,6 +123,9 @@ namespace SCPBrowser
         {
             return _nameToId.TryGetValue(cellName, out int id) ? id : 0;
         }
+
+        /// <summary>The cell names, in the order of the count table.</summary>
+        public IEnumerable<string> Names => _nameToId.Keys;
 
         public int Count => _nameToId.Count;
     }
@@ -146,11 +150,20 @@ namespace SCPBrowser
         /// <summary>The first few skipped values with their row, gene and cell, for the message shown to the user.</summary>
         public List<string> SkippedValueExamples { get; set; } = new List<string>();
 
+        /// <summary>
+        /// What else of a count table and its metadata was left out or joined, one plain sentence or two each, for the
+        /// message shown to the user: cells not found, types without a value, short rows, repeated genes and cells.
+        /// </summary>
+        public List<string> Notes { get; } = new List<string>();
+
         /// <summary>Scale of the expression values, when the producer knows it; null means "guess when stored".</summary>
         public ExpressionScale? ExpressionScale { get; set; }
 
         /// <summary>Scale of the detection shares, when the producer knows it; null means "guess when stored".</summary>
         public DetectionScale? DetectionScale { get; set; }
+
+        /// <summary>The cells of the whole reference, for a file that does not say how many each type has; otherwise null.</summary>
+        public int? TotalCells { get; set; }
 
         /// <summary>
         /// The runs the profiles were built from, with the class of each (run to class), when they were built from
@@ -269,16 +282,19 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>The cells of the whole reference as its file gives them, when it does not say how many each type has.</summary>
+        public int? RecordedTotalCells { get; set; }
+
         /// <summary>
-        /// Total number of cells represented across all cell types
+        /// Total number of cells represented across all cell types; 0 when the reference does not say.
         /// </summary>
-        public int TotalCells
-        {
-            get
-            {
-                return CellTypeMetadata.Values.Sum(m => m.CellCount);
-            }
-        }
+        public int TotalCells => RecordedTotalCells ?? CellTypeMetadata.Values.Sum(m => m.CellCount);
+
+        /// <summary><see cref="TotalCells"/> for a screen: "1,234", or "not recorded".</summary>
+        public string TotalCellsText => TotalCells == 0 ? "not recorded" : TotalCells.ToString("N0");
+
+        /// <summary><see cref="TotalCells"/> in words: "1,234 cells", or "cells not recorded".</summary>
+        public string CellsText => TotalCells == 0 ? "cells not recorded" : $"{TotalCells:N0} cells";
 
         /// <summary>
         /// Total number of distinct cell types

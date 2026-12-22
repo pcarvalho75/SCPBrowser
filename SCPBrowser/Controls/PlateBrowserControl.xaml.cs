@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -118,8 +119,8 @@ namespace SCPBrowser
             TotalConditionsText.Text = uniqueConditions.ToString("N0");
 
             var imports = await _parquetService.DescribeImportsAsync(LoadedDataSource?.Invoke());
-            ImportsText.Text = string.Join(Environment.NewLine, imports);
-            ImportsText.Visibility = imports.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ImportsList.ItemsSource = imports.Select(import => new ImportItem(import.ImportId, import.Text)).ToList();
+            ImportsArea.Visibility = imports.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             // Each plate's count is its runs in raw_files. The plate record's own count is of the report files
             // imported under it, and a report whose runs were assigned to two plates belongs to only one of them.
@@ -138,6 +139,126 @@ namespace SCPBrowser
             IdentificationsPlot.SetNegativeControls(AppliedOverlay(), rebuild: false);
             IdentificationsPlot.SetData(allRawFiles, _plates, LoadedDataSource?.Invoke(), await GetExcludedRunNamesAsync());
             IdentificationsPlot.HighlightedKey = (PlateListBox.SelectedItem as PlateInfo)?.PlateId.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>One import in the list above the plates: its id and the line that describes it.</summary>
+        public sealed record ImportItem(int ImportId, string Text);
+
+        /// <summary>
+        /// Takes the hold of the window that hosts the browser while an import is deleted, as
+        /// <see cref="ConditionsBrowserControl.HoldProjectForChange"/> does for a condition. Set by that window.
+        /// </summary>
+        public Func<IDisposable>? HoldProjectForChange { get; set; }
+
+        /// <summary>Raised once an import has been deleted from the project shown, so the host reads the project again.</summary>
+        public event EventHandler? ImportDeleted;
+
+        // Run once the backup of an import delete has ended, before the delete itself; tests only.
+        private Func<Task>? _afterDeleteBackupForTest;
+
+        // The backup yields the screen while the button stays enabled, so a second click must not start another delete.
+        private int _importDeleteRunning;
+
+        private async void DeleteImport_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { DataContext: ImportItem import })
+                return;
+            try
+            {
+                await DeleteImportAsync(import.ImportId, question => MessageBox.Show(question, "Delete Import",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unexpected error while deleting the import:\n\n{ex.Message}", "Delete Error",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>
+        /// Deletes an import with everything the project stores for its runs, and its file, after a backup of the whole
+        /// project and only when <paramref name="confirm"/>, given the question, says so. As for a condition
+        /// (<see cref="ConditionsBrowserControl.DeleteConditionAsync"/>), every step stays on the project the browser shows
+        /// when this starts, and the hosting window is held from before the question to the end of the delete. A second
+        /// call while one is running is refused before it asks or backs the project up.
+        /// </summary>
+        public async Task DeleteImportAsync(int importId, Func<string, bool> confirm)
+        {
+            if (Interlocked.CompareExchange(ref _importDeleteRunning, 1, 0) != 0)
+            {
+                MessageBox.Show("A delete of an import is already running. Wait for it to finish.",
+                    "Delete Import", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            try
+            {
+                var parquet = _parquetService;
+                string? databasePath = _databasePath;
+                if (parquet == null || string.IsNullOrEmpty(databasePath))
+                    return;
+                bool Shown() => string.Equals(_databasePath, databasePath, StringComparison.OrdinalIgnoreCase);
+
+                using (HoldProjectForChange?.Invoke())
+                {
+                    var contents = await parquet.GetImportContentsAsync(importId);
+                    if (contents == null)
+                    {
+                        MessageBox.Show("This import is no longer in the project: it was replaced or deleted in another window.",
+                            "Delete Import", MessageBoxButton.OK, MessageBoxImage.Information);
+                        if (Shown())
+                            await ReloadKeepingSelectionAsync();
+                        return;
+                    }
+                    var backups = new ProjectBackupService();
+                    string backupPath = backups.BuildBackupPath(databasePath, $"before-delete-import-{contents.FileName}");
+                    long size = await backups.EstimateProjectSizeAsync(databasePath);
+                    if (!confirm(DeleteImportQuestion(contents, databasePath, backupPath, size)))
+                        return;
+
+                    bool fileErased = true;
+                    string imports = Path.Combine(Path.GetDirectoryName(databasePath) ?? "", "imports");
+                    string? backedUpTo = await BackedUpDelete.RunAsync(databasePath, backupPath,
+                        async () => fileErased = await parquet.DeleteImportAsync(importId, imports), _afterDeleteBackupForTest);
+                    if (backedUpTo == null)
+                        return;
+                    if (Shown())
+                        await ReloadKeepingSelectionAsync();
+                    MessageBox.Show(
+                        $"The import '{contents.FileName}' and its {contents.Runs:N0} {(contents.Runs == 1 ? "run were" : "runs were")} deleted from the project at:\n{databasePath}\n\n" +
+                        (fileErased ? "" : $"Its file could not be erased. It no longer belongs to the project and can be deleted by hand from:\n{imports}\n\n") +
+                        $"Backup saved to:\n{backedUpTo}",
+                        "Delete Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                if (Shown())
+                    ImportDeleted?.Invoke(this, EventArgs.Empty);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _importDeleteRunning, 0);
+            }
+        }
+
+        /// <summary>The question before an import is deleted: which one, from which project, what goes, what stays, and the backup.</summary>
+        internal static string DeleteImportQuestion(ImportContents import, string databasePath, string backupPath, long projectSize)
+        {
+            static string Count(int count, string one, string many) => $"{count:N0} {(count == 1 ? one : many)}";
+            var goes = new List<string>
+            {
+                Count(import.Runs, "run", "runs") + $" with {Count(import.Quantities, "stored protein value", "stored protein values")}",
+            };
+            if (import.Labels > 0) goes.Add(Count(import.Labels, "cell-type label", "cell-type labels"));
+            if (import.Exclusions > 0) goes.Add(Count(import.Exclusions, "run exclusion", "run exclusions"));
+            goes.Add("its file in the project's imports folder");
+            var notes = new List<string>();
+            if (import.ConditionsLeftEmpty.Count > 0)
+                notes.Add($"No other run has the condition{(import.ConditionsLeftEmpty.Count == 1 ? "" : "s")} {string.Join(", ", import.ConditionsLeftEmpty)}.");
+            if (import.LinkedCells > 0)
+                notes.Add($"{Count(import.LinkedCells, "cellenONE cell stays and loses its link to a run", "cellenONE cells stay and lose their links to the runs")}.");
+            notes.Add("The plates stay.");
+            string folder = Path.GetFileName(Path.GetDirectoryName(databasePath) ?? "");
+            return $"Delete the import '{import.FileName}' from the project '{folder}'?\n{databasePath}\n\n" +
+                   $"This removes:\n{string.Join("\n", goes.Select(line => "    " + line))}\n\n{string.Join(" ", notes)}\n\n" +
+                   $"The whole project is backed up first{(projectSize > 0 ? $" (about {Math.Max(1, projectSize / (1024 * 1024)):N0} MB)" : "")}, to:\n{backupPath}";
         }
 
         /// <summary>
@@ -360,6 +481,10 @@ namespace SCPBrowser
             if (!ReferenceEquals(PlateListBox.SelectedItem, plate))
                 return;
 
+            // The counts of the data as loaded, which every other view shows; a run it does not hold is marked below.
+            var loadedData = LoadedDataSource?.Invoke();
+            var asStored = loadedData == null ? new HashSet<string>() : RegisteredRuns.TakeLoadedCounts(rawFiles, loadedData);
+
             // The applied negative controls: each run's counts after removal, and the blanks left out of the analyses.
             var applied = AppliedRemovalSource?.Invoke();
             bool removing = applied != null && applied.Plan.Settings.RemovesBackground && applied.Plan.SelectedBlanks.Count > 0;
@@ -367,13 +492,15 @@ namespace SCPBrowser
             {
                 rf.ProteinsAfterRemoval = removing && applied!.Runs.TryGetValue(rf.RawFileName, out var kept) ? kept.KeptProteins : null;
                 rf.PeptidesAfterRemoval = removing && applied!.Runs.TryGetValue(rf.RawFileName, out var keptQ) ? keptQ.KeptPeptides : null;
-                rf.AnalysisNote = applied == null || !applied.Plan.BlankRuns.Contains(rf.RawFileName) ? string.Empty
+                rf.AnalysisNote = asStored.Contains(rf.RawFileName) ? "Not loaded, counts of the import"
+                    : applied == null || !applied.Plan.BlankRuns.Contains(rf.RawFileName) ? string.Empty
                     : applied.ExcludedBlankRuns.Contains(rf.RawFileName) ? "Blank, left out"
                     : applied.Plan.SelectedBlanks.Contains(rf.RawFileName) ? "Blank" : "Blank, not in the estimate";
             }
             ProteinsAfterRemovalColumn.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
             PeptidesAfterRemovalColumn.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
-            AnalysisNoteColumn.Visibility = applied != null && applied.Plan.BlankRuns.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            AnalysisNoteColumn.Visibility = (applied != null && applied.Plan.BlankRuns.Count > 0) || asStored.Count > 0
+                ? Visibility.Visible : Visibility.Collapsed;
 
             // Bind to DataGrid
             RawFilesGrid.ItemsSource = rawFiles;
@@ -389,7 +516,6 @@ namespace SCPBrowser
                 // A protein or peptide identified in several runs is still one protein or peptide, so the plate's
                 // totals are distinct counts across its runs. Summing the per-run counts in the grid counts each one
                 // once for every run that saw it.
-                var loadedData = LoadedDataSource?.Invoke();
                 var runNames = rawFiles.Select(rf => rf.RawFileName).ToList();
                 var (distinctProteins, distinctPeptides) = loadedData == null
                     ? (null, null)

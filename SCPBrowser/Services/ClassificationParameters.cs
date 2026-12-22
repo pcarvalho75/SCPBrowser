@@ -20,14 +20,18 @@ namespace SCPBrowser.Services
         /// <summary>
         /// A pass of a profile classifier: the method, the reference's classes, the method's own settings (QScore:
         /// channel weights and tie tolerance; Standard: softmax temperatures), and the key markers, prior weights and
-        /// excluded cell types it used.
+        /// excluded cell types it used. From its second version on, the method's calculation is named as well;
+        /// <paramref name="calculation"/> gives the text an earlier version wrote (null: the current one).
         /// </summary>
         public static string ForProfileMethod(IClassifier classifier, TranscriptomicDatabase reference,
-            Dictionary<string, HashSet<string>> keyMarkers, HashSet<string> excludedCellTypes, Dictionary<string, double> priorWeights)
+            Dictionary<string, HashSet<string>> keyMarkers, HashSet<string> excludedCellTypes, Dictionary<string, double> priorWeights,
+            int? calculation = null)
         {
             return Write(w =>
             {
                 w.WriteString("method", classifier?.MethodName);
+                int version = calculation ?? ClassifierMethods.CalculationVersion(classifier?.MethodName);
+                if (version > 1) w.WriteNumber("calculation", version);
                 WriteStrings(w, "reference_classes", reference?.CellTypeProfiles?.Keys);
                 switch (classifier)
                 {
@@ -112,6 +116,19 @@ namespace SCPBrowser.Services
                     WriteStrings(w, cls.Name, cls.EnabledGenes);
                 w.WriteEndObject();
             });
+        }
+
+        /// <summary>The calculation version that stored parameters name: 1 when they name none, or cannot be read.</summary>
+        public static int CalculationOf(string parameters)
+        {
+            if (string.IsNullOrWhiteSpace(parameters)) return 1;
+            try
+            {
+                using var json = JsonDocument.Parse(parameters);
+                return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("calculation", out var version)
+                       && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out int number) ? number : 1;
+            }
+            catch (JsonException) { return 1; }
         }
 
         private static string Write(Action<Utf8JsonWriter> body)

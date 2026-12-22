@@ -232,6 +232,30 @@ public sealed class RealOrionFilesTests(ITestOutputHelper output) : IDisposable
     }
 
     /// <summary>
+    /// One run taken out of the 30-cell result: the total falls by the protein groups only that run holds, not also by the
+    /// 301 groups Orion lists without a quantity; the copy the filters make of the same 29 runs counts the same groups.
+    /// </summary>
+    [OrionDataFact]
+    [Trait(TestCategory.Name, TestCategory.Slow)]
+    public void OneRunLessTakesOnlyItsOwnProteinGroupsFromTheTotal()
+    {
+        var data = OrionResultReader.Read(OrionData.PathOf(OrionData.ThirtyCells));
+        int before = data.TotalProteinGroups, withValue = data.ProteinQuantMatrix.Count(row => row.Value.Count > 0);
+        string gone = data.RawFileNames[0];
+        var others = data.RawFileNames.Skip(1).ToHashSet(StringComparer.Ordinal);
+        int itsOwn = data.ProteinsPerFile[gone].Except(others.SelectMany(run => data.ProteinsPerFile[run]).ToHashSet()).Count();
+
+        var copy = new DataFilterService().SubsetRuns(data, others);
+        RegisteredRuns.KeepOnly(data, others);
+
+        output.WriteLine($"30 runs: {before} groups, {withValue} with a value; {itsOwn} only in {gone}; 29 runs: {data.TotalProteinGroups}, filtered copy {copy.TotalProteinGroups}");
+        Assert.Equal((4_008, 3_707), (before, withValue));
+        Assert.Equal(before - itsOwn, data.TotalProteinGroups);
+        Assert.Equal(data.TotalProteinGroups, copy.TotalProteinGroups);
+        Assert.Equal(data.CountDistinctAcrossRuns(data.RawFileNames).Proteins, data.TotalProteinGroups);
+    }
+
+    /// <summary>
     /// The 30-cell Parallax result: Identified mode gives PatternLab's 334,292 identifications, 17,582 of them added by
     /// Parallax, and 5,310 protein groups; SCPBrowser counts the Orion desk's 331,929 rows and 4,008 groups (run 14533:
     /// 11,517 rows, 1,973 groups), of which Parallax added 17,458; with "Exclude IDs added by Parallax" stored on the

@@ -610,16 +610,34 @@ namespace SCPBrowser.Controls
 
         private const double AxisLabelHeight = 16;
 
-        private void DrawXAxisLabels(Canvas canvas, double labelY, double leftOffset = 0)
+        /// <summary>
+        /// The margin left of the sequence in every track: the intensity profile needs it for its axis, and a residue must be
+        /// at the same place in all four, so that a peptide can be followed down to its intensity.
+        /// </summary>
+        private const double TrackMargin = 50;
+
+        /// <summary>The width of a residue in the view, in a canvas <paramref name="canvasWidth"/> wide; 0 when there is nothing to draw on.</summary>
+        private double ResidueWidth(double canvasWidth) =>
+            _viewEnd > _viewStart && canvasWidth > TrackMargin ? (canvasWidth - TrackMargin) / (_viewEnd - _viewStart) : 0;
+
+        /// <summary>
+        /// Where the residues from <paramref name="start"/> up to, not including, <paramref name="end"/> (counted from 0) are
+        /// drawn: the part of them in the view, at least <paramref name="least"/> wide.
+        /// </summary>
+        private (double X, double Width) Span(int start, int end, double residueWidth, double least)
         {
-            double canvasWidth = canvas.ActualWidth;
-            if (canvasWidth <= 0 || _currentResult == null) return;
+            double x = TrackMargin + (Math.Max(start, _viewStart) - _viewStart) * residueWidth;
+            return (x, Math.Max(least, (Math.Min(end, _viewEnd) - Math.Max(start, _viewStart)) * residueWidth));
+        }
+
+        private void DrawXAxisLabels(Canvas canvas, double labelY)
+        {
+            const double leftOffset = TrackMargin;
+            double pixelsPerResidue = ResidueWidth(canvas.ActualWidth);
+            if (pixelsPerResidue <= 0 || _currentResult == null) return;
 
             int viewRange = _viewEnd - _viewStart;
-            if (viewRange <= 0) return;
-
-            double plotWidth = canvasWidth - leftOffset;
-            double pixelsPerResidue = plotWidth / viewRange;
+            double plotWidth = canvas.ActualWidth - leftOffset;
 
             // Decide tick interval based on visible range
             int interval;
@@ -675,22 +693,21 @@ namespace SCPBrowser.Controls
 
             double canvasWidth = CoverageBarCanvas.ActualWidth;
             double canvasHeight = CoverageBarCanvas.ActualHeight;
-            if (canvasWidth <= 0) return;
+            double pixelsPerResidue = ResidueWidth(canvasWidth);
+            if (pixelsPerResidue <= 0) return;
 
             double barHeight = canvasHeight - AxisLabelHeight;
-            int viewRange = _viewEnd - _viewStart;
-            if (viewRange <= 0) return;
-            double pixelsPerResidue = canvasWidth / viewRange;
 
             // Draw uncovered background
             var bgRect = new Rectangle
             {
-                Width = canvasWidth,
+                Width = canvasWidth - TrackMargin,
                 Height = barHeight - 4,
                 Fill = new SolidColorBrush(UncoveredColor),
                 RadiusX = 2,
                 RadiusY = 2
             };
+            Canvas.SetLeft(bgRect, TrackMargin);
             Canvas.SetTop(bgRect, 2);
             CoverageBarCanvas.Children.Add(bgRect);
 
@@ -709,8 +726,7 @@ namespace SCPBrowser.Controls
                         i++;
                     }
 
-                    double x = (start - _viewStart) * pixelsPerResidue;
-                    double w = Math.Max(1, (i - start) * pixelsPerResidue);
+                    var (x, w) = Span(start, i, pixelsPerResidue, least: 1);
                     double opacity = Math.Min(1.0, 0.4 + maxDepth * 0.15);
 
                     var rect = new Rectangle
@@ -739,12 +755,8 @@ namespace SCPBrowser.Controls
             var result = _currentResult;
             if (result == null || result.MappedPeptides.Count == 0) return;
 
-            double canvasWidth = PeptideBarCanvas.ActualWidth;
-            if (canvasWidth <= 0) return;
-
-            int viewRange = _viewEnd - _viewStart;
-            if (viewRange <= 0) return;
-            double pixelsPerResidue = canvasWidth / viewRange;
+            double pixelsPerResidue = ResidueWidth(PeptideBarCanvas.ActualWidth);
+            if (pixelsPerResidue <= 0) return;
 
             // Filter peptides to those overlapping the visible range
             var visiblePeptides = result.MappedPeptides
@@ -776,8 +788,7 @@ namespace SCPBrowser.Controls
 
                 foreach (var peptide in rows[rowIdx])
                 {
-                    double x = (peptide.StartPosition - _viewStart) * pixelsPerResidue;
-                    double w = Math.Max(2, (peptide.EndPosition - peptide.StartPosition + 1) * pixelsPerResidue);
+                    var (x, w) = Span(peptide.StartPosition, peptide.EndPosition + 1, pixelsPerResidue, least: 2);
 
                     double logInt = Math.Log10(peptide.SummedIntensity + 1);
                     double fraction = logMax > 0 ? logInt / logMax : 0.5;
@@ -832,8 +843,6 @@ namespace SCPBrowser.Controls
             return rows;
         }
 
-        private const double YAxisMargin = 50;
-
         private void DrawIntensityProfile()
         {
             IntensityCanvas.Children.Clear();
@@ -842,13 +851,11 @@ namespace SCPBrowser.Controls
 
             double canvasWidth = IntensityCanvas.ActualWidth;
             double canvasHeight = IntensityCanvas.ActualHeight;
-            if (canvasWidth <= 0 || canvasHeight <= 0) return;
+            double pixelsPerResidue = ResidueWidth(canvasWidth);
+            if (pixelsPerResidue <= 0 || canvasHeight <= 0) return;
 
-            double plotLeft = YAxisMargin;
+            double plotLeft = TrackMargin;
             double plotWidth = canvasWidth - plotLeft;
-            int viewRange = _viewEnd - _viewStart;
-            if (viewRange <= 0) return;
-            double pixelsPerResidue = plotWidth / viewRange;
 
             // Max intensity within visible range for Y-axis scaling
             double maxIntensity = 0;
@@ -860,7 +867,7 @@ namespace SCPBrowser.Controls
             if (maxIntensity <= 0)
             {
                 double plotBottomEmpty = canvasHeight - AxisLabelHeight;
-                DrawXAxisLabels(IntensityCanvas, plotBottomEmpty, plotLeft);
+                DrawXAxisLabels(IntensityCanvas, plotBottomEmpty);
                 return;
             }
 
@@ -940,8 +947,7 @@ namespace SCPBrowser.Controls
                 IntensityCanvas.Children.Add(tickLabel);
             }
 
-            // X-axis labels (offset by Y-axis margin)
-            DrawXAxisLabels(IntensityCanvas, plotBottom, plotLeft);
+            DrawXAxisLabels(IntensityCanvas, plotBottom);
         }
 
         private void DrawDomains()
@@ -950,12 +956,8 @@ namespace SCPBrowser.Controls
             if (_currentResult == null || _currentFeatures == null || _currentFeatures.Count == 0)
                 return;
 
-            double canvasWidth = DomainCanvas.ActualWidth;
-            if (canvasWidth <= 0) return;
-
-            int viewRange = _viewEnd - _viewStart;
-            if (viewRange <= 0) return;
-            double pixelsPerResidue = canvasWidth / viewRange;
+            double pixelsPerResidue = ResidueWidth(DomainCanvas.ActualWidth);
+            if (pixelsPerResidue <= 0) return;
 
             // Filter features overlapping visible range
             var rangeFeatures = _currentFeatures
@@ -982,8 +984,7 @@ namespace SCPBrowser.Controls
                     int start = (feature.Start ?? 1) - 1;
                     int end = (feature.End ?? 1) - 1;
 
-                    double x = (start - _viewStart) * pixelsPerResidue;
-                    double w = Math.Max(4, (end - start + 1) * pixelsPerResidue);
+                    var (x, w) = Span(start, end + 1, pixelsPerResidue, least: 4);
 
                     Color color = DomainColors.TryGetValue(feature.Type, out var c) ? c : Color.FromRgb(156, 163, 175);
 
@@ -1030,7 +1031,7 @@ namespace SCPBrowser.Controls
             foreach (var feature in pointFeatures)
             {
                 int pos = (feature.Start ?? 1) - 1;
-                double x = (pos - _viewStart) * pixelsPerResidue;
+                var (x, _) = Span(pos, pos + 1, pixelsPerResidue, least: 0);
                 Color color = DomainColors.TryGetValue(feature.Type, out var c) ? c : Color.FromRgb(156, 163, 175);
 
                 var marker = new Ellipse
@@ -1202,7 +1203,8 @@ namespace SCPBrowser.Controls
         {
             if (_currentResult == null) return;
 
-            Clipboard.SetText(CopyText());
+            if (!AppClipboard.TrySetText(CopyText(), "Copy Coverage"))
+                return;
 
             // Brief visual feedback
             CopyStatsButton.Content = "Copied!";
@@ -1343,16 +1345,21 @@ namespace SCPBrowser.Controls
             var canvas = sender as Canvas;
             if (canvas == null) return;
 
-            double mouseX = e.GetPosition(canvas).X;
-            double canvasWidth = canvas.ActualWidth;
-            if (canvasWidth <= 0) return;
+            ZoomAt(e.GetPosition(canvas).X, canvas.ActualWidth, e.Delta);
+            e.Handled = true;
+        }
+
+        /// <summary>One step of the wheel over a track <paramref name="canvasWidth"/> wide: the residue under the mouse stays under it.</summary>
+        private void ZoomAt(double mouseX, double canvasWidth, int delta)
+        {
+            if (canvasWidth <= TrackMargin) return;
 
             // Fraction of visible range where mouse is
-            double fraction = Math.Max(0, Math.Min(1, mouseX / canvasWidth));
+            double fraction = Math.Max(0, Math.Min(1, (mouseX - TrackMargin) / (canvasWidth - TrackMargin)));
             int viewRange = _viewEnd - _viewStart;
 
             // Zoom factor
-            double zoomFactor = e.Delta > 0 ? 0.8 : 1.25;
+            double zoomFactor = delta > 0 ? 0.8 : 1.25;
             int newRange = Math.Max(20, (int)(viewRange * zoomFactor));
             newRange = Math.Min(newRange, _currentResult.SequenceLength);
 
@@ -1370,7 +1377,6 @@ namespace SCPBrowser.Controls
             _viewEnd = newEnd;
             UpdateZoomInfo();
             RedrawView();
-            e.Handled = true;
         }
 
         private void SyncedCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1407,12 +1413,12 @@ namespace SCPBrowser.Controls
             var canvas = sender as Canvas;
             if (canvas == null) return;
 
-            double canvasWidth = canvas.ActualWidth;
-            if (canvasWidth <= 0) return;
+            double sequenceWidth = canvas.ActualWidth - TrackMargin;
+            if (sequenceWidth <= 0) return;
 
             double deltaX = e.GetPosition(canvas).X - _panStartPoint.X;
             int viewRange = _panStartViewEnd - _panStartViewStart;
-            double residuesPerPixel = (double)viewRange / canvasWidth;
+            double residuesPerPixel = viewRange / sequenceWidth;
             int shift = (int)(-deltaX * residuesPerPixel);
 
             int newStart = _panStartViewStart + shift;

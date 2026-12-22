@@ -5,7 +5,7 @@ using System.Linq;
 namespace SCPBrowser.Models
 {
     /// <summary>A user-defined cell class identified purely by a set of marker genes (no expression profile).</summary>
-    public class MarkerClass
+    public class MarkerClass : System.ComponentModel.INotifyPropertyChanged
     {
         public string Name { get; set; } = "";
         public string? Color { get; set; }
@@ -20,6 +20,19 @@ namespace SCPBrowser.Models
 
         /// <summary>The genes actually used for scoring (Genes minus DisabledGenes).</summary>
         public IEnumerable<string> EnabledGenes => Genes.Where(g => !DisabledGenes.Contains(g));
+
+        /// <summary>Switches a marker of this class on or off; the caption, which counts the markers in use, follows.</summary>
+        public void SetMarkerEnabled(string gene, bool enabled)
+        {
+            if (enabled) DisabledGenes.Remove(gene);
+            else DisabledGenes.Add(gene);
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Caption)));
+        }
+
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+        /// <summary>The name with the markers in use and in all, as the class list shows it.</summary>
+        public string Caption => ToString();
 
         public override string ToString() => $"{Name} ({Genes.Count(g => !DisabledGenes.Contains(g))}/{Genes.Count} markers)";
     }

@@ -76,7 +76,6 @@ public sealed class EvaluationCohortTests : IDisposable
             LearningCurveSizes = [],
             RunSubsetStability = false,
             UseQuantitativeScorer = true,
-            CalibrateQuantWeights = false,
         };
         ClassifierEvaluationService.Report report = ClassifierEvaluationService.Run(cohort, options);
         int expectedCells = cohort.RawFileNames.Count(r =>

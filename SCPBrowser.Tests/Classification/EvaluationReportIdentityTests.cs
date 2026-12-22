@@ -20,7 +20,8 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
         Repeats = repeats,
         RunLoocv = true,
         RunSubsetStability = true,
-        UseQuantitativeScorer = quantitative,          // QScore with its weights calibrated by inner CV, as the dialog runs it
+        UseQuantitativeScorer = quantitative,
+        AlsoWithLearnedWeights = quantitative,         // as the dialog runs QScore
         LearningCurveSizes = [2, 3, 5, 10],
     };
 
@@ -36,8 +37,8 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(true, "A42CA44F40E4A7C61C30D11E4F7DA20AC97D02CFBA98D9E43BBC4613D022C943")]
-    [InlineData(false, "A2C659F8926DCE9797D3B59CC146E167285076DDD11BFD8B3FF3B6914283D4D7")]
+    [InlineData(true, "5FF1872643C51F1A2C75200D95A2A113231E19423D349B1E66DEFA10E01736A9")]
+    [InlineData(false, "C663A90F74CFC9B692384BD12052523846E459C23977917D7B03E6C90C5270F1")]
     public void TheReportOnASyntheticSetIsUnchanged(bool quantitative, string expected)
     {
         var data = TestProjects.ClassData(classes: 3, cellsPerClass: 12, genes: 150, seed: 10);
@@ -52,13 +53,13 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
 
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
-    public void TheDialogReportOnGroundTruth2IsUnchangedForCalibratedQScore() =>
-        DialogReportOnGroundTruth2(quantitative: true, "BF2EDE84205C987A81F7CB4C83E2F1EB7B942C1CF4B21EFB297996C35184DD45");
+    public void TheDialogReportOnGroundTruth2IsUnchangedForQScore() =>
+        DialogReportOnGroundTruth2(quantitative: true, "3A5F2E4D2CC036A9D1D0E6983843D88E2FA538DC89AA7FE570E10E02685F80B3");
 
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void TheDialogReportOnGroundTruth2IsUnchangedForStandard() =>
-        DialogReportOnGroundTruth2(quantitative: false, "942594AD857EF2AFF069E0E66BDE3BB2A8B193F0265060022B02450E6B6708BC");
+        DialogReportOnGroundTruth2(quantitative: false, "B5405F9817C2ADA59DA29E14786BB19ECE0DE9CA794C0C56FF611818563DBB40");
 
     private void DialogReportOnGroundTruth2(bool quantitative, string expected)
     {
@@ -68,7 +69,7 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
         var report = Run(GroundTruth2.Data, options);
         watch.Stop();
         string actual = Fingerprint(report);
-        output.WriteLine($"{(quantitative ? "QScore calibrated" : "Standard")}: {watch.Elapsed.TotalSeconds:F1} s, fingerprint {actual}");
+        output.WriteLine($"{(quantitative ? "QScore" : "Standard")}: {watch.Elapsed.TotalSeconds:F1} s, fingerprint {actual}");
         Assert.Equal(expected, actual);
     }
 }

@@ -523,7 +523,21 @@ namespace SCPBrowser
             if (string.IsNullOrEmpty(_projectDatabasePath))
                 return loaded;
 
-            var settings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(_projectDatabasePath));
+            NegativeControlSettings settings;
+            try
+            {
+                settings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(_projectDatabasePath));
+            }
+            catch (UnreadableSettingException ex)
+            {
+                // The blanks would count as cells: the user decides whether the project is shown that way.
+                if (MessageBox.Show($"{ex.Message}\n\nWithout them no run is known to be a blank: the blanks count as cells and no " +
+                        "background is removed. Show the project that way? What is stored stays until you set the negative controls " +
+                        "again (Project Browser, Conditions) and press Apply.\n\nNo loads no data.",
+                        "Negative Controls Not Readable", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    throw;
+                return loaded;
+            }
             if (!settings.ChangesAnalysis)
                 return loaded;
 

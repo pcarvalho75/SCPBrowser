@@ -58,19 +58,30 @@ namespace SCPBrowser.Services
         /// <summary>Table of the strength ("Off", "Normal", "Strong") and direction ("High", "Low") set for key markers.</summary>
         public const string MarkerOptionsTable = "cell_type_key_marker_options";
 
-        /// <summary>Reads the settings stored in the project. A project that never stored one gets its default.</summary>
-        public static async Task<ClassificationSettings> LoadAsync(string projectDbPath)
+        /// <summary>
+        /// Reads the settings stored in the project. A project that never stored one gets its default; a list of excluded
+        /// cell types that cannot be read throws <see cref="UnreadableSettingException"/>, unless
+        /// <paramref name="onUnreadable"/> takes it: then none is excluded, and the caller tells the user.
+        /// </summary>
+        public static async Task<ClassificationSettings> LoadAsync(string projectDbPath, Action<UnreadableSettingException> onUnreadable = null)
         {
             var database = new ProjectDatabaseService(projectDbPath);
             var markers = await database.LoadAllKeyMarkersAsync();
             var priors = await database.LoadAllPriorWeightsAsync();
             string excluded = await database.GetSettingAsync(ExcludedCellTypesSetting, null);
             string apply = await database.GetSettingAsync(ApplyKeyMarkersSetting, null);
+            HashSet<string> excludedTypes;
+            try { excludedTypes = ReadNames(excluded); }
+            catch (UnreadableSettingException ex) when (onUnreadable != null)
+            {
+                onUnreadable(ex);
+                excludedTypes = new HashSet<string>();
+            }
             return new ClassificationSettings
             {
                 KeyMarkers = markers ?? new Dictionary<string, HashSet<string>>(),
                 PriorWeights = priors ?? new Dictionary<string, double>(),
-                ExcludedCellTypes = ReadNames(excluded),
+                ExcludedCellTypes = excludedTypes,
                 ApplyKeyMarkers = !string.Equals(apply, "false", StringComparison.OrdinalIgnoreCase),
                 MarkerOptions = await LoadMarkerOptionsAsync(projectDbPath),
             };
@@ -159,7 +170,10 @@ namespace SCPBrowser.Services
                 foreach (string name in JsonSerializer.Deserialize<string[]>(json) ?? Array.Empty<string>())
                     if (name != null) names.Add(name);
             }
-            catch (JsonException) { /* unreadable: no exclusion rather than a failed classification */ }
+            catch (JsonException ex)
+            {
+                throw new UnreadableSettingException("The list of cell types left out of the classification, stored in this project,", ex);
+            }
             return names;
         }
     }

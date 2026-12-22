@@ -53,6 +53,20 @@ public sealed class CellImageAnalysisTests : IDisposable
         Assert.Contains("no background image", Assert.Single(warnings));
     }
 
+    /// <summary>A run folder copied without all its images: the import names them, and those cells are not checked.</summary>
+    [Fact]
+    public async Task ImagesTheFolderLacksAreCountedAndNamed()
+    {
+        var (project, warnings) = await ImportAsync([OneCell, null, null, TwoCells], Image());
+
+        Assert.Equal(new Dictionary<int, int?> { [1] = 1, [2] = null, [3] = null, [4] = 2 }, Counts(project));
+        Assert.Equal(
+        [
+            "2 images that the isolation sheet names are not in the run folder (a folder copied in part, for example): " + $"{ImageName(2)}, {ImageName(3)}.",
+            "2 of 4 cells have no brightfield image, so they were not checked for doublets.",
+        ], warnings);
+    }
+
     /// <summary>Either check fails (a database trigger refuses its write; a background cut short): the import stands and says so.</summary>
     [Theory]
     [InlineData("CREATE TRIGGER t BEFORE UPDATE OF blob_count ON isolated_cells WHEN NEW.blob_count IS NOT NULL BEGIN SELECT RAISE(ABORT, 'no counts today'); END",

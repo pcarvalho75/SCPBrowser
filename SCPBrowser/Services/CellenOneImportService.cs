@@ -73,7 +73,8 @@ namespace SCPBrowser.Services
                 }
             }
 
-            byte[]? background = ReadRunImageOrNull(run, run.BackgroundImagePath);
+            var missing = new List<string>();   // images the sheet names and the folder does not have
+            byte[]? background = ReadRunImageOrNull(run, run.BackgroundImagePath, missing);
 
             int newRunId = await WithConnectionAsync(async connection =>
             {
@@ -89,8 +90,8 @@ namespace SCPBrowser.Services
                         var cell = run.Cells[i];
 
                         int cellId = await InsertCellAsync(connection, transaction, runId, plateId, cell);
-                        await InsertImageAsync(connection, transaction, cellId, "Trans", ReadRunImageOrNull(run, cell.TransImagePath), cell.ImageX, cell.ImageY, cell.Diameter);
-                        await InsertImageAsync(connection, transaction, cellId, "Blue", ReadRunImageOrNull(run, cell.BlueImagePath), cell.ImageX, cell.ImageY, cell.Diameter);
+                        await InsertImageAsync(connection, transaction, cellId, "Trans", ReadRunImageOrNull(run, cell.TransImagePath, missing), cell.ImageX, cell.ImageY, cell.Diameter);
+                        await InsertImageAsync(connection, transaction, cellId, "Blue", ReadRunImageOrNull(run, cell.BlueImagePath, missing), cell.ImageX, cell.ImageY, cell.Diameter);
 
                         if (i % 20 == 0 || i == n - 1)
                             progress?.Report($"Importing cells... {i + 1}/{n}");
@@ -107,6 +108,10 @@ namespace SCPBrowser.Services
                     throw;
                 }
             });
+
+            if (missing.Count > 0)
+                run.Warnings.Add($"{missing.Count} {(missing.Count == 1 ? "image that the isolation sheet names is" : "images that the isolation sheet names are")} " +
+                    $"not in the run folder (a folder copied in part, for example): {string.Join(", ", missing.Take(3))}{(missing.Count > 3 ? ", ..." : "")}.");
 
             // The doublet check and the phenotype features. They never fail the import, which is written; what they could
             // not do is among the import's warnings, so no cell passes for checked that is not.
@@ -276,13 +281,19 @@ namespace SCPBrowser.Services
         /// <summary>
         /// The bytes of an image of <paramref name="run"/>, or null when there is none to read. A file is read only when it
         /// lies inside the run folder, is no larger than <see cref="MaxImageBytes"/> and starts as a PNG image does (the
-        /// format the images are stored as); otherwise a warning naming it is added to the run and nothing is read.
+        /// format the images are stored as); otherwise a warning naming it is added to the run and nothing is read. The name
+        /// of a file the folder does not have goes to <paramref name="missing"/>.
         /// </summary>
-        private static byte[]? ReadRunImageOrNull(CellenOneRun run, string? path)
+        private static byte[]? ReadRunImageOrNull(CellenOneRun run, string? path, List<string> missing)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            if (string.IsNullOrEmpty(path))
                 return null;
             string name = Path.GetFileName(path);
+            if (!File.Exists(path))
+            {
+                missing.Add(name);
+                return null;
+            }
             if (run.SourceDir == null || !CellenOneParser.IsInside(run.SourceDir, path))
             {
                 run.Warnings.Add($"The image '{path}' is not inside the run folder; it was not read.");

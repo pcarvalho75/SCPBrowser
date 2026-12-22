@@ -241,6 +241,10 @@ namespace SCPBrowser
             _cellTypeClassificationManager?.ClearCache();
         }
 
+        /// <summary>What the loaded reference gives the project's method nothing to work with; empty when nothing.</summary>
+        public string SilentChannelsNote() =>
+            ClassifierMethods.SilentChannelsNote(_cellTypeClassificationManager.ClassificationMethod, _cellTypeClassificationManager.Database);
+
         public bool IsTranscriptomicDatabaseLoaded()        {
             return _cellTypeClassificationManager.IsLoaded;
         }

@@ -112,6 +112,18 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// What the reference browser and the end of a classification say when a reference gives a method's channels nothing
+        /// to work with (<see cref="IClassifier.SilentChannels"/>); empty otherwise.
+        /// </summary>
+        public static string SilentChannelsNote(string method, TranscriptomicDatabase reference)
+        {
+            if ((reference?.CellTypeProfiles?.Count ?? 0) == 0) return "";
+            var silent = Create(method, reference).SilentChannels;
+            return silent.Count == 0 ? ""
+                : $"With this reference part of the {DisplayName(method)} method has nothing to work with: {string.Join("; ", silent)}. The calls rest on its other metrics.";
+        }
+
+        /// <summary>
         /// True when a result of this method carries the Standard scorer's specificity, hypergeometric p-value and
         /// coverage; every other method leaves them at neutral defaults, which must not be shown as measured.
         /// </summary>

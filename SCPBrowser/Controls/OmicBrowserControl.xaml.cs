@@ -684,12 +684,22 @@ namespace SCPBrowser
             {
                 if (s is ComboBox combo && combo.SelectedItem is ComboBoxItem selected && selected.Tag is string tag)
                     _classificationMethod = tag;
+                ShowSilentChannels();
             };
             _methodSelector.ToolTip = "Profile: the Spearman correlation of each cell with each class profile, then, for the two closest classes, your key markers counted again. Priors do not apply to it yet. It has a confidence threshold of its own, on the margin percentile (the Explorer's Min margin percentile slider), saved with the project and off (0) by default.\n" +
                                       "QScore: a quantitative classifier using margin-based specificity, rank enrichment (AUROC) and detection likelihood, fused as a product of experts.\n" +
                                       "Standard: Spearman + specificity + marker enrichment + coverage, averaged (what SCPBrowser has always shipped).\n" +
                                       "Key markers and exclusions apply to all three; priors to QScore and Standard. Click Reclassify to apply a change.";
             mainStack.Children.Add(_methodSelector);
+            _silentChannelsText = new TextBlock
+            {
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)),   // amber-700
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            mainStack.Children.Add(_silentChannelsText);
+            ShowSilentChannels();
 
             // Reclassify button (always visible, prominent green)
             var reclassifyButton = new Border
@@ -733,6 +743,23 @@ namespace SCPBrowser
         private ComboBox _methodSelector;
 
         private TextBlock _reclassifyStatusText;
+        private TextBlock _silentChannelsText;
+        // The notes of the reference shown, by method: the panel is rebuilt at every click on a cell type.
+        private readonly Dictionary<string, string> _silentChannelNotes = new();
+        private TranscriptomicDatabase _silentChannelNotesOf;
+
+        /// <summary>Says under the method selector which of the method's metrics the reference gives nothing to work with.</summary>
+        private void ShowSilentChannels()
+        {
+            if (_silentChannelsText == null) return;
+            if (!ReferenceEquals(_silentChannelNotesOf, _transcriptomicData))
+                _silentChannelNotes.Clear();
+            _silentChannelNotesOf = _transcriptomicData;
+            if (!_silentChannelNotes.TryGetValue(_classificationMethod, out string note))
+                _silentChannelNotes[_classificationMethod] = note = ClassifierMethods.SilentChannelsNote(_classificationMethod, _transcriptomicData);
+            _silentChannelsText.Text = note;
+            _silentChannelsText.Visibility = note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         private TextBox _pasteTextBox;
         private TextBlock _pasteResultText;

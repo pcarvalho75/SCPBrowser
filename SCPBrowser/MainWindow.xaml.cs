@@ -3979,6 +3979,10 @@ namespace SCPBrowser
                 if (kept.Count > keptBefore)
                     message += $"\n\n{kept[0].Difference} calls changed. The earlier calls are kept (Utils, Earlier Cell Type Calls).";
 
+                string silent = await Task.Run(() => MainControlTab.SilentChannelsNote());
+                if (silent.Length > 0)
+                    message += "\n\n" + silent;
+
                 MessageBox.Show(message, "Reclassification Complete", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)

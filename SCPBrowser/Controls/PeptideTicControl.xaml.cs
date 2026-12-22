@@ -645,7 +645,9 @@ namespace SCPBrowser
         /// <summary>As above, with the reason the project holds for each run, for the tooltip and the Excluded Runs tab.</summary>
         public void SetExcludedRuns(IReadOnlyDictionary<string, string> storedExclusions)
         {
-            SetExcludedRuns(new HashSet<string>(storedExclusions.Keys, StringComparer.Ordinal));
+            SetExcludedRuns(storedExclusions == null
+                ? new HashSet<string>()
+                : new HashSet<string>(storedExclusions.Keys, StringComparer.Ordinal));
             _exclusionReasons = storedExclusions;
         }
 
@@ -995,6 +997,9 @@ namespace SCPBrowser
             ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             _currentSelectedPoints = null;
+            _excludedRunNames = new HashSet<string>();
+            _exclusionReasons = null;
+            _contaminantRatioExcludedRuns = new HashSet<string>();
             ProteinCoveragePanel.ResetForProjectSwitch();
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();

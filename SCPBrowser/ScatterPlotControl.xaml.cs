@@ -1123,7 +1123,7 @@ namespace SCPBrowser
             return $"Contaminant ratio {over.ToString("F" + decimals)}% > {limit:0.########}% cutoff";
 
             // Eight decimals: past the last one a stored ratio means anything in, before the noise of a double.
-            static decimal Percent(double share) => Math.Round((decimal)Math.Clamp(share, 0, 1000) * 100, 8);
+            static decimal Percent(double share) => Math.Round((decimal)(double.IsFinite(share) ? Math.Clamp(share, 0, 1000) : 0) * 100, 8);
         }
 
         public void ClearSelection()
@@ -1680,7 +1680,8 @@ namespace SCPBrowser
 
             if (!string.IsNullOrEmpty(point.ExclusionDetail))
             {
-                tooltipText += $"\n\n⚠ Excluded: {point.ExclusionDetail}";
+                string prefix = point.ExclusionDetail.StartsWith("Excluded", StringComparison.Ordinal) ? "" : "Excluded: ";
+                tooltipText += $"\n\n⚠ {prefix}{point.ExclusionDetail}";
             }
 
             if (_moduleScores != null && _currentOptions?.UseUmapView == true)

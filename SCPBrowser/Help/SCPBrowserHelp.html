@@ -554,11 +554,9 @@ scale of the reference (log2 or linear) does not matter, and gene names match wh
 <p>A marker panel is a reference of some tens to hundreds of chosen genes. With a full reference, classification stops
 when the typical cell has fewer than 50 genes, or less than 30% of its own genes, in the reference; a panel can never
 reach that share. With a panel a cell needs at least 10 of the panel's genes and at least 30% of the panel, and the
-typical cell decides. Every method can classify with a panel, and the <b>Profile</b> method is recommended: the
-enrichment and the marker coverage of Standard say little when nearly every gene of the reference is a marker. The
-program does not change the method by itself. Hovering a cell shows how many panel genes it detects. A call that rests
-on fewer than 20 reads "few panel genes", and the Explorer's header and the PatternLab export's settings file count such
-cells. A panel does not hold its own cells, so a Profile call shows its raw margin, the percentile threshold is not
+typical cell decides. Every method can classify with a panel. Hovering a cell shows how many panel genes it detects. A call that rests
+on fewer than 20 reads "few panel genes" and is unsure. The Explorer's header and the PatternLab export's settings file give
+the median cell's count and count such cells. A panel does not hold its own cells, so a Profile call shows its raw margin, the percentile threshold is not
 available, and no cell is marked unlike the reference.</p>
 
 <h3>What is kept</h3>

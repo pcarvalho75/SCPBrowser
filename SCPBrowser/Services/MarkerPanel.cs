@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace SCPBrowser.Services
@@ -7,8 +8,8 @@ namespace SCPBrowser.Services
     /// <summary>
     /// What is different when the reference is a marker panel: some tens to hundreds of chosen genes, as TransmutationLearning
     /// writes them, instead of all genes of its cells. A panel can never hold a third of a cell's genes, so a cell is judged
-    /// by how much of the panel it detects. Every method can classify with a panel; the Profile method is recommended, because
-    /// the enrichment and the marker coverage of Standard say little when nearly every gene of the reference is a marker.
+    /// by how much of the panel it detects. Every method can classify with a panel. A call that rests on fewer than
+    /// <see cref="FewGenes"/> of those genes is unsure.
     /// </summary>
     public static class MarkerPanel
     {
@@ -51,24 +52,27 @@ namespace SCPBrowser.Services
                 : $"\nMarker panel: {result.PanelGenes} of {result.PanelSize} genes detected{(HasFewGenes(result) ? " (few panel genes)" : "")}";
 
         /// <summary>
-        /// What the Explorer's header and the PLP settings file say of calls made with a marker panel: how many rest on few
-        /// of its genes, and, for another method than Profile, that Profile is recommended. Empty when there is nothing to say.
+        /// What the Explorer's header and the PLP settings file say of calls made with a marker panel: how many of its genes
+        /// the median cell detects, and that calls on fewer than <see cref="FewGenes"/> genes are unsure. Empty when there
+        /// is nothing to say.
         /// </summary>
         public static string Note(IEnumerable<CellTypePredictionResult> results)
         {
             var calls = (results ?? Enumerable.Empty<CellTypePredictionResult>()).Where(r => r is { PanelSize: > 0 }).ToList();
-            var parts = new List<string>();
+            if (calls.Count == 0) return "";
+            int size = calls[0].PanelSize;
+            int median = calls.Select(c => c.PanelGenes).OrderBy(n => n).ElementAt((calls.Count - 1) / 2);
+            string text = string.Create(CultureInfo.InvariantCulture, $"marker panel: the median cell detects {median} of {size} genes");
             int few = calls.Count(HasFewGenes);
             if (few > 0)
-                parts.Add($"few panel genes (under {FewGenes}) in {few.ToString(System.Globalization.CultureInfo.InvariantCulture)} {(few == 1 ? "cell" : "cells")}");
-            if (calls.Any(r => !string.Equals(r.ScorerMethod, ClassifierMethods.Profile, StringComparison.OrdinalIgnoreCase)))
-                parts.Add("the reference is a marker panel: the Profile method is recommended");
-            return string.Join("; ", parts);
+                text += string.Create(CultureInfo.InvariantCulture,
+                    $"; calls on fewer than {FewGenes} panel genes are unsure ({few} {(few == 1 ? "cell" : "cells")})");
+            return text;
         }
 
-        /// <summary>What the method selector and the import say beside a marker panel.</summary>
-        public const string Recommendation =
-            "This reference is a marker panel. The Profile method is recommended for it: the enrichment and the marker coverage of " +
-            "Standard say little when nearly every gene of the reference is a marker.";
+        /// <summary>What the method selector and the import say beside a marker panel. It names no method.</summary>
+        public static string Recommendation =>
+            string.Create(CultureInfo.InvariantCulture,
+                $"This reference is a marker panel. A cell needs at least {MinGenes} of its genes and {MinPercent}% of the panel. A call that rests on fewer than {FewGenes} panel genes is unsure.");
     }
 }

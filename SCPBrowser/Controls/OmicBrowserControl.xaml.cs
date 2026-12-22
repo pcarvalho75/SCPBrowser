@@ -180,6 +180,16 @@ namespace SCPBrowser
 
         private const string PriorWeightToolTip = "Prior weight for this cell type (auto-normalized when reclassifying)";
 
+        /// <summary>The weight of a cell type: as set, or 1.</summary>
+        private double PriorWeightOf(string cellType) => _priorWeights.TryGetValue(cellType, out double weight) ? weight : 1.0;
+
+        /// <summary>A weight as its box shows it: every digit that counts, since what the box holds is what is stored.</summary>
+        private static string PriorWeightText(double weight) => weight.ToString("0.##########", System.Globalization.CultureInfo.CurrentCulture);
+
+        // The box of the cell type shown and the text it was given: leaving it with that text is a look, not an edit.
+        private TextBox _priorWeightBox;
+        private string _priorWeightShown;
+
         /// <summary>
         /// Event handler for prior weight TextBox losing focus
         /// </summary>
@@ -187,6 +197,12 @@ namespace SCPBrowser
         {
             if (sender is TextBox textBox && textBox.Tag is string cellType)
             {
+                if (ReferenceEquals(textBox, _priorWeightBox) && textBox.Text == _priorWeightShown)
+                {
+                    textBox.ClearValue(Control.BorderBrushProperty);
+                    textBox.ToolTip = PriorWeightToolTip;
+                    return;
+                }
                 bool read = TypedNumber.TryRead(textBox.Text, System.Globalization.CultureInfo.CurrentCulture, out double weight, out string problem);
                 if (!read && problem != null)
                 {
@@ -199,8 +215,16 @@ namespace SCPBrowser
                 {
                     textBox.ClearValue(Control.BorderBrushProperty);
                     textBox.ToolTip = PriorWeightToolTip;
+                    if (weight == PriorWeightOf(cellType))
+                    {
+                        // The weight it has, written another way.
+                        if (ReferenceEquals(textBox, _priorWeightBox))
+                            textBox.Text = _priorWeightShown = PriorWeightText(weight);
+                        return;
+                    }
                     _priorWeights[cellType] = weight;
-
+                    if (ReferenceEquals(textBox, _priorWeightBox))
+                        _priorWeightShown = textBox.Text;
 
                     // Update the card's displayed weight and re-sort
                     if (CellTypeListBox.ItemsSource is System.Collections.Generic.List<CellTypeMetadata> metaList)
@@ -227,8 +251,11 @@ namespace SCPBrowser
                 else
                 {
                     // Revert to previous value or default
-                    double current = _priorWeights.ContainsKey(cellType) ? _priorWeights[cellType] : 1.0;
-                    textBox.Text = current.ToString("F2");
+                    textBox.ClearValue(Control.BorderBrushProperty);
+                    textBox.ToolTip = PriorWeightToolTip;
+                    textBox.Text = PriorWeightText(PriorWeightOf(cellType));
+                    if (ReferenceEquals(textBox, _priorWeightBox))
+                        _priorWeightShown = textBox.Text;
                 }
             }
         }
@@ -318,6 +345,7 @@ namespace SCPBrowser
                 TotalCellTypesText.Text = "0";
                 TotalCellsText.Text = "0";
                 TotalGenesText.Text = "0";
+                CellTypeListBox.ItemsSource = null;   // the cell types of the data shown before are not this project's
                 return;
             }
 
@@ -352,6 +380,26 @@ namespace SCPBrowser
         }
 
         /// <summary>
+        /// Forgets the open project: its cell types, markers, weights, exclusions and classifier method, and what is on
+        /// screen of them, so nothing of it is shown, edited or carried into the next project.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            ClearCellTypeDetails();
+            _databasePath = null;
+            _transcriptomicData = null;
+            _geneSpecificity = null;
+            // New sets, never the old ones emptied: a classification under way may still read them.
+            _keyMarkers = new Dictionary<string, HashSet<string>>();
+            _priorWeights = new Dictionary<string, double>();
+            _excludedCellTypes = new HashSet<string>();
+            _markerOptions = new Dictionary<string, Dictionary<string, MarkerDeclaration>>();
+            _applyKeyMarkers = true;
+            _classificationMethod = ProjectClassificationMethod.Default;
+            PopulateTranscriptomicUI();
+        }
+
+        /// <summary>
         /// Forgets the cell type shown in the details panel and puts the prompt back, so that after a reload no gene
         /// row, search box or marker list on screen refers to the previous data or marker store.
         /// </summary>
@@ -360,7 +408,10 @@ namespace SCPBrowser
             _currentCellType = null;
             _currentProfile = null;
             _markersListPanel = null;
+            _markerCheckPanel = null;
             _searchBox = null;
+            _priorWeightBox = null;
+            _methodSelector = null;
             CellTypeDetailsPanel.Children.Clear();
             CellTypeDetailsPanel.Children.Add(new TextBlock
             {
@@ -445,11 +496,10 @@ namespace SCPBrowser
                 Margin = new Thickness(0, 0, 8, 0)
             });
 
-            double currentWeight = _priorWeights.ContainsKey(_currentCellType) ? _priorWeights[_currentCellType] : 1.0;
             var priorTextBox = new TextBox
             {
-                Text = currentWeight.ToString("F2"),
-                Width = 60,
+                Text = PriorWeightText(PriorWeightOf(_currentCellType)),
+                MinWidth = 60,
                 Height = 28,
                 FontSize = 13,
                 Padding = new Thickness(2, 1, 2, 1),
@@ -460,6 +510,7 @@ namespace SCPBrowser
                 Tag = _currentCellType,
                 ToolTip = PriorWeightToolTip
             };
+            (_priorWeightBox, _priorWeightShown) = (priorTextBox, priorTextBox.Text);
             priorTextBox.LostFocus += PriorWeight_LostFocus;
             priorPanel.Children.Add(priorTextBox);
 

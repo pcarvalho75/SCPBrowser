@@ -847,13 +847,21 @@ namespace SCPBrowser.Services
             await command.ExecuteNonQueryAsync();
         }
 
-        /// <summary>Removes every excluded run of the project, whatever it was excluded for.</summary>
-        public async Task ClearExcludedRunsAsync()
+        /// <summary>
+        /// Removes the excluded runs of the project: every one, whatever it was excluded for, or those excluded for
+        /// <paramref name="onlyReason"/> alone.
+        /// </summary>
+        public async Task ClearExcludedRunsAsync(string? onlyReason = null)
         {
             using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync();
             using var command = connection.CreateCommand();
             command.CommandText = "DELETE FROM excluded_runs";
+            if (onlyReason != null)
+            {
+                command.CommandText += " WHERE exclusion_reason = @reason";
+                command.Parameters.AddWithValue("@reason", onlyReason);
+            }
             await command.ExecuteNonQueryAsync();
         }
 

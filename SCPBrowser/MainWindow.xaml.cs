@@ -242,6 +242,7 @@ namespace SCPBrowser
             ProjectBrowserDialog.PlateColorSource = () => PlateFilterControl.GetPlateColorMapById();
             ProjectBrowserDialog.ConditionColorSource = () => PeptideTicTab.GetBioConditionColorMap();
             ProteinMatrixTab.ConditionColorSource = () => PeptideTicTab.GetBioConditionColorMap();
+            MainControlTab.ExclusionReasons = PeptideTicTab.SelectedPointsGridPanel.ExclusionReasons = () => _dataFilterService?.StoredExclusions;
 
             // Subscribe to Settings changes
             SettingsDialog.SettingsSaved += (s, args) => PeptideTicTab.ApplyConfidenceThresholdFromSettings();
@@ -828,6 +829,8 @@ namespace SCPBrowser
                     PipelineStatusText.Inlines.Add(new System.Windows.Documents.Run(_partialDataNote) { Foreground = alert });
                     PipelineStatusText.Inlines.Add(new System.Windows.Documents.Run("     ·     "));
                 }
+                if (ProteinMatrixTab.ContaminantsNotReadNote is string contaminantsNotRead)
+                    PipelineStatusText.Inlines.Add(new System.Windows.Documents.Run(contaminantsNotRead + "     ·     ") { Foreground = alert });
 
                 void AddStep(string label, bool satisfied, RoutedEventHandler action, bool last = false)
                 {
@@ -997,7 +1000,7 @@ namespace SCPBrowser
             if (!_hasOpenProject) return;
             try
             {
-                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database));
+                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database, (e as ClearExclusionsEventArgs)?.OnlyReason));
             }
             catch (Exception ex)
             {
@@ -2236,7 +2239,8 @@ namespace SCPBrowser
         private async Task<ExportPanelContent> ReadExportPanelContentAsync()
         {
             // Use filtered data (respects plate filter + protein cutoff)
-            var data = _dataFilterService?.FilteredData;
+            var filters = _dataFilterService;
+            var data = filters?.FilteredData;
             if (data == null)
                 return null;
 
@@ -2283,7 +2287,8 @@ namespace SCPBrowser
                 DescribeAnalysisCohort(),   // what the panel's report states about its runs
                 thresholds,                 // the thresholds that made its labels
                 new AnalysisOutcome(        // and what the load and the last UMAP layout actually did
-                    _missingImports.ToList(), PeptideTicTab.ScatterPlot?.UmapEngineUsed, PeptideTicTab.ScatterPlot?.UmapEngineWarning));
+                    _missingImports.ToList(), PeptideTicTab.ScatterPlot?.UmapEngineUsed, PeptideTicTab.ScatterPlot?.UmapEngineWarning),
+                new ProteinCutoffs(filters.ProteinCutoff, filters.UpperProteinCutoff));   // and the cutoffs that made this data
         }
 
         /// <summary>
@@ -3976,12 +3981,14 @@ namespace SCPBrowser
         {
             try
             {
-                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database));
+                string? onlyReason = (e as ClearExclusionsEventArgs)?.OnlyReason;
+                await ChangeExclusionsAsync((filters, database) => filters.ClearExclusionsAsync(database, onlyReason));
 
                 // Only now is it true that nothing is excluded. Telling the grid here - rather than letting it
                 // assume - means a failed delete can never leave the UI showing every run as included while the
-                // database still has exclusions.
-                PeptideTicTab.ConfirmExclusionsCleared();
+                // database still has exclusions. When only some were cleared, the filter pass has given the grid the rest.
+                if (onlyReason == null)
+                    PeptideTicTab.ConfirmExclusionsCleared();
             }
             catch (Exception ex)
             {

@@ -27,7 +27,7 @@
                     Margin="6,0,0,0"
                     FontSize="11"
                     Cursor="Hand"
-                    ToolTip="Restore all manually excluded runs"
+                    ToolTip="Take excluded runs back into the analyses. The question that follows says what they were excluded for"
                     Content="Clear Exclusions"
                     Visibility="Collapsed"/>
         </StackPanel>

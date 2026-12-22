@@ -234,6 +234,34 @@ namespace SCPBrowser
             ResetDetailsPane();
         }
 
+        /// <summary>
+        /// Forgets the open project: its conditions, runs, negative controls and their edits, plot and tables, so nothing
+        /// of it is shown under the next one.
+        /// </summary>
+        public void ResetForProjectSwitch()
+        {
+            _numberDebounce.Stop();
+            _statsRequest++;   // numbers still being read are the project's that goes
+            _databasePath = string.Empty;
+            _parquetService = null;
+            _savedSettings = new NegativeControlSettings();
+            _draft = new NegativeControlSettings();
+            _allRawFiles = new List<RawFileInfo>();
+            _plates = new List<PlateInfo>();
+            _excludedRuns = new HashSet<string>(StringComparer.Ordinal);
+            _blankProteins = new List<BlankProteinView>();
+            InvalidateOverlap();
+            BuildOverlapChart(null, null);
+            NcSuggestText.Visibility = Visibility.Collapsed;
+            BlankProteinFilterBox.Text = string.Empty;
+            BlankProteinsGrid.ItemsSource = null;
+            BlankProteinsSummaryText.Text = string.Empty;
+            ConditionsListBox.ItemsSource = null;
+            RefreshNegativeControls(rebuildPlot: false);
+            IdentificationsPlot.SetData(_allRawFiles, _plates, null, new HashSet<string>());
+            ResetDetailsPane();
+        }
+
         /// <summary>True when the negative controls were changed here and not applied.</summary>
         public bool HasPendingNegativeControlChanges => !_draft.SameAs(_savedSettings);
 

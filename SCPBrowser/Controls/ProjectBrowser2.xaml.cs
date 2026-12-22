@@ -290,6 +290,12 @@ namespace SCPBrowser
             _databasePath = null;
             _projectDbService = null;
             _omicChanged = false;
+            // Each tab forgets the project too: a tab the next project cannot fill (no reference, a failed read) would
+            // otherwise go on showing, and storing edits of, the one before.
+            OmicBrowser.ResetForProjectSwitch();
+            PlateBrowser.ResetForProjectSwitch();
+            ConditionsBrowser.ResetForProjectSwitch();
+            MarkerClassesBrowser.ResetForProjectSwitch();
         }
 
         public async Task ShowWithDatabaseAsync(string databasePath)

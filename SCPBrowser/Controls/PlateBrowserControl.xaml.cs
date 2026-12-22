@@ -68,9 +68,21 @@ namespace SCPBrowser
             ScrollingPaneLayout.Attach(RightPaneScroller, RightPane, RequiredRightPaneHeight);
         }
 
-        /// <summary>
-        /// Loads plate data from the database and populates the UI
-        /// </summary>
+        /// <summary>Forgets the open project: its plates, runs, counts and plot, so nothing of it is shown under the next one.</summary>
+        public void ResetForProjectSwitch()
+        {
+            _databasePath = null;
+            _pendingRunSelection = null;
+            _plates = new List<PlateInfo>();
+            _allRawFiles = new List<RawFileInfo>();
+            PlateListBox.ItemsSource = null;   // no plate selected: the header, grid and summary go with it
+            TotalPlatesText.Text = TotalRawFilesText.Text = TotalConditionsText.Text = "0";
+            ImportsText.Text = string.Empty;
+            ImportsText.Visibility = Visibility.Collapsed;
+            IdentificationsPlot.SetNegativeControls(null, rebuild: false);
+            IdentificationsPlot.SetData(_allRawFiles, _plates, null, new HashSet<string>());
+        }
+
         /// <summary>
         /// Loads plate data from the database and populates the UI
         /// </summary>

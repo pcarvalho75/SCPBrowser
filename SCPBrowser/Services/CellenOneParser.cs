@@ -99,7 +99,7 @@ namespace SCPBrowser.Services
                 else if (StartsWith(line, "Humidity:"))
                 {
                     var m = Regex.Match(line, @"(\d+(?:\.\d+)?)\s*%");
-                    if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out var h))
+                    if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var h))
                         run.Humidity = h;
                 }
                 else if (StartsWith(line, "Start Time:"))
@@ -193,17 +193,14 @@ namespace SCPBrowser.Services
 
         private static void ParseIsolatedXls(string path, string runDir, CellenOneRun run)
         {
-            var lines = SplitLines(File.ReadAllText(path, FileEncoding));
             var byDrop = new Dictionary<int, IsolatedCell>();
 
             IsolatedCell? pending = null;
             string? pendingChannel = null;
 
-            // lines[0] is the header
-            for (int i = 1; i < lines.Length; i++)
+            ReadSheet(path, (cols, _) =>
             {
-                var cols = lines[i].Split('\t');
-                if (cols.Length < 2) continue;
+                if (cols.Length < 2) return;
 
                 var channel = cols[1].Trim();
                 bool isMeta = channel.Equals("Transmission", StringComparison.OrdinalIgnoreCase)
@@ -211,7 +208,7 @@ namespace SCPBrowser.Services
 
                 if (isMeta)
                 {
-                    if (!TryParseDropNo(cols[0], out var dropNo)) { pending = null; continue; }
+                    if (!TryParseDropNo(cols[0], out var dropNo)) { pending = null; return; }
 
                     if (!byDrop.TryGetValue(dropNo, out var cell))
                     {
@@ -274,7 +271,7 @@ namespace SCPBrowser.Services
                     pending = null;
                     pendingChannel = null;
                 }
-            }
+            });
 
             run.Cells = byDrop.Values.OrderBy(c => c.DropNo).ToList();
         }
@@ -287,15 +284,13 @@ namespace SCPBrowser.Services
         /// </summary>
         private static void ParseGeoprops(string path, CellenOneRun run)
         {
-            var lines = SplitLines(File.ReadAllText(path, FileEncoding));
             int currentDrop = -1;
             bool inTransmission = false;
             int objIndex = 0;
 
-            for (int i = 1; i < lines.Length; i++)
+            ReadSheet(path, (cols, _) =>
             {
-                var cols = lines[i].Split('\t');
-                if (cols.Length < 2) continue;
+                if (cols.Length < 2) return;
 
                 var channel = cols[1].Trim();
                 bool isMeta = channel.Equals("Transmission", StringComparison.OrdinalIgnoreCase)
@@ -325,7 +320,7 @@ namespace SCPBrowser.Services
                         Intensity = ParseDoubleOrNull(Get(cols, 6))
                     });
                 }
-            }
+            });
         }
 
         /// <summary>Sets each isolated cell's NObjects = number of objects detected in its drop (from geoprops).</summary>
@@ -372,16 +367,54 @@ namespace SCPBrowser.Services
         private static string Get(string[] cols, int i) => i >= 0 && i < cols.Length ? cols[i].Trim() : "";
         private static string? NullIfEmpty(string s) => string.IsNullOrEmpty(s) ? null : s;
 
-        private static bool IsNumericToken(string s) => double.TryParse(s.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out _);
+        private static bool IsNumericToken(string s) => double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out _);
 
         private static int? ParseIntOrNull(string s)
-            => int.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var v) ? v : (int?)null;
+        {
+            RefuseComma(s);
+            return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : null;
+        }
 
         private static double? ParseDoubleOrNull(string s)
-            => double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var v) ? v : (double?)null;
+        {
+            RefuseComma(s);
+            return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
+        }
 
         private static bool TryParseDropNo(string s, out int dropNo)
-            => int.TryParse(s.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out dropNo);
+            => int.TryParse(s.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out dropNo);
+
+        /// <summary>
+        /// The instrument's sheets write numbers with a decimal point. A number with a comma ("25,53") is a decimal in some
+        /// countries' format and thousands in others', and a wrong choice moves every position and diameter together, which no
+        /// outlier check would show: the sheet is refused instead.
+        /// </summary>
+        private static void RefuseComma(string s)
+        {
+            if (s.Contains(',') && s.Any(char.IsAsciiDigit) && s.All(ch => char.IsAsciiDigit(ch) || ch is ',' or '.' or '-' or '+' or 'e' or 'E'))
+                throw new NumberWithCommaException(s);
+        }
+
+        private sealed class NumberWithCommaException(string text) : FormatException($"\"{text}\" has a comma");
+
+        /// <summary>Reads a sheet; a number with a comma in it (<see cref="RefuseComma"/>) is reported with the file and the line.</summary>
+        private static void ReadSheet(string path, Action<string[], int> onLine)
+        {
+            var lines = SplitLines(File.ReadAllText(path, FileEncoding));
+            for (int i = 1; i < lines.Length; i++)   // lines[0] is the header
+                try
+                {
+                    onLine(lines[i].Split('\t'), i);
+                }
+                catch (NumberWithCommaException ex)
+                {
+                    throw new InvalidDataException(
+                        $"'{Path.GetFileName(path)}' writes numbers with a comma (line {i + 1}: {ex.Message}). SCPBrowser reads cellenONE " +
+                        "sheets with a decimal point only: a comma could be a decimal or a thousands separator, and the positions and " +
+                        "diameters would be wrong. Export the run with the number format of an English (US) computer, or replace the " +
+                        "decimal commas in the sheet. Nothing was imported.", ex);
+                }
+        }
 
         /// <summary>
         /// The full path of a file the isolation sheet names, when it lies inside <paramref name="runDir"/>. A name that
@@ -436,7 +469,7 @@ namespace SCPBrowser.Services
         {
             var matches = Regex.Matches(line, @"-?\d+(?:\.\d+)?");
             if (matches.Count == 0) return null;
-            return double.TryParse(matches[matches.Count - 1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out var v) ? v : (double?)null;
+            return double.TryParse(matches[matches.Count - 1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : (double?)null;
         }
 
         private static string? CombineDateTime(string date, string time)

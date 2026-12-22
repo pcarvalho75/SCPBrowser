@@ -336,11 +336,11 @@ namespace SCPBrowser.Services
             return log.Length > 0 ? log[0] : null;
         }
 
-        /// <summary>Decodes a PNG and returns a downscaled PNG thumbnail (or the original bytes if already small) plus original dimensions. Safe to call off the UI thread (result is frozen).</summary>
         /// <summary>
-        /// Builds a thumbnail. If the detected cell position (cx, cy) is known, crops a square centered on the cell
-        /// (~6x its diameter) so the grid frames the cell rather than the whole nozzle frame; otherwise thumbnails
-        /// the full frame. Safe off the UI thread (operates on frozen bitmaps).
+        /// A PNG thumbnail, and the size of the image itself. If the detected cell position (cx, cy) is known, crops a square
+        /// centered on the cell (8x its diameter, at least 80 pixels) so the grid frames the cell rather than the whole nozzle
+        /// frame; otherwise thumbnails the full frame, or gives the image's own bytes when it is small already. Safe off the
+        /// UI thread (operates on frozen bitmaps).
         /// </summary>
         private static (byte[] thumb, int width, int height) MakeThumbnail(byte[] src, int maxDim, double? cx = null, double? cy = null, double? diameter = null)
         {
@@ -351,7 +351,8 @@ namespace SCPBrowser.Services
             bmp.EndInit();
             bmp.Freeze();
 
-            int w = bmp.PixelWidth, h = bmp.PixelHeight;
+            int fullWidth = bmp.PixelWidth, fullHeight = bmp.PixelHeight;
+            int w = fullWidth, h = fullHeight;   // of what the thumbnail shows
             BitmapSource source = bmp;
             bool cropped = false;
 
@@ -373,7 +374,7 @@ namespace SCPBrowser.Services
 
             double scale = (double)maxDim / Math.Max(w, h);
             if (!cropped && scale >= 1.0)
-                return (src, w, h); // uncropped and already small enough - keep original bytes
+                return (src, fullWidth, fullHeight); // uncropped and already small enough - keep original bytes
 
             BitmapSource output = source;
             if (scale < 1.0)
@@ -387,7 +388,7 @@ namespace SCPBrowser.Services
             encoder.Frames.Add(BitmapFrame.Create(output));
             using var ms = new MemoryStream();
             encoder.Save(ms);
-            return (ms.ToArray(), w, h);
+            return (ms.ToArray(), fullWidth, fullHeight);
         }
     }
 }

@@ -44,6 +44,27 @@ public sealed class CellImageAnalysisTests : IDisposable
         Assert.Equal("1 cell image(s) could not be read, so those cells were not checked for doublets: drop 4.", Assert.Single(warnings));
     }
 
+    /// <summary>The size stored with an image is the image's own, not that of the part its thumbnail shows.</summary>
+    [Fact]
+    public async Task TheStoredSizeIsTheImagesOwn()
+    {
+        var (project, plate) = await ProjectAsync(_scratch.Path);
+        string runDir = Path.Combine(_scratch.Path, "plate.Run");
+        Write(runDir, [OneCell], Image());
+        // The cell's position and diameter, which the thumbnail is cut around.
+        File.AppendAllText(Path.Combine(runDir, "R_isolated.xls"), "\r\n1\t100\t75\t24\t1.1\t0.95\t88");
+        await new CellenOneImportService(project).ImportRunAsync(runDir, plate);
+        SqlitePools.Release(project);
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={project};Mode=ReadOnly;Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT width, height FROM cell_images";
+        using var reader = command.ExecuteReader();
+
+        Assert.True(reader.Read());
+        Assert.Equal((Width, Height), (reader.GetInt32(0), reader.GetInt32(1)));
+    }
+
     [Fact]
     public async Task ARunWithoutABackgroundImageIsReportedAsNotChecked()
     {

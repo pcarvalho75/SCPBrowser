@@ -56,6 +56,21 @@ public sealed class FastaImportTests : IDisposable
         return (list.ToArray(), path.ExecuteScalar() as string);
     }
 
+    /// <summary>A header without a description names its accession, whichever of the forms it has.</summary>
+    [Theory]
+    [InlineData(">sp|P60709|ACTB_HUMAN", "P60709", "ACTB_HUMAN")]
+    [InlineData(">tr|A0A123|A0A123_HUMAN", "A0A123", "A0A123_HUMAN")]
+    [InlineData(">P60709|ACTB_HUMAN", "P60709", "ACTB_HUMAN")]
+    [InlineData(">sp|P60709|ACTB_HUMAN Actin, cytoplasmic 1 OS=Homo sapiens OX=9606 GN=ACTB", "P60709", "ACTB_HUMAN")]
+    [InlineData(">gi|12345", "gi|12345", null)]
+    public void AHeaderWithoutADescriptionStillNamesItsAccession(string header, string accession, string? entryName)
+    {
+        var annotation = new FastaParserService(Path.Combine(_folder, "none.db")).ParseHeader(header);
+
+        Assert.Equal(accession, annotation.Accession);
+        Assert.Equal(entryName ?? "", annotation.EntryName ?? "");
+    }
+
     [Fact]
     public async Task AFileWithNoProteinEntryIsRefusedAndChangesNothing()
     {

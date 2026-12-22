@@ -106,7 +106,8 @@ namespace SCPBrowser.Services
 
             // Try UniProt format: >sp|P36578|RL4_HUMAN 60S ribosomal protein L4 OS=Homo sapiens OX=9606 GN=RPL4 PE=1 SV=5
             // Or: >tr|A0A123|A0A123_HUMAN Description OS=...
-            var uniprotMatch = Regex.Match(header, @"^(sp|tr)\|([A-Za-z0-9_-]+)\|([A-Za-z0-9_]+)\s+(.*)$");
+            // The description may be missing (>sp|P36578|RL4_HUMAN): the accession is still P36578.
+            var uniprotMatch = Regex.Match(header, @"^(sp|tr)\|([A-Za-z0-9_-]+)\|([A-Za-z0-9_]+)(?:\s+(.*))?$");
             if (uniprotMatch.Success)
             {
                 annotation.Source = uniprotMatch.Groups[1].Value.ToLower(); // "sp" or "tr"
@@ -119,7 +120,10 @@ namespace SCPBrowser.Services
             }
 
             // Try simple UniProt without sp|tr prefix: >P36578|RL4_HUMAN Description
+            // Without a description only when the second part is an entry name (RL4_HUMAN), which "gi|12345" is not.
             var simpleUniprotMatch = Regex.Match(header, @"^([A-Za-z0-9_-]+)\|([A-Za-z0-9_]+)\s+(.*)$");
+            if (!simpleUniprotMatch.Success)
+                simpleUniprotMatch = Regex.Match(header, @"^([A-Za-z0-9_-]+)\|([A-Za-z0-9]+_[A-Za-z0-9]+)()$");
             if (simpleUniprotMatch.Success)
             {
                 annotation.Source = "other";

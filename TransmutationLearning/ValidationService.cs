@@ -10,122 +10,97 @@ namespace TransmutationLearning
     /// </summary>
     public class ValidationService
     {
-        private readonly Random _random = new Random(42); // Fixed seed for reproducibility
-
         /// <summary>
-        /// Run k-fold cross-validation on the selected markers.
-        /// This provides a true measure of predictive power by testing on held-out data.
+        /// k-fold cross-validation of the whole procedure. Each fold calls <paramref name="train"/> with its training cells
+        /// only, so the labels it votes for and the markers it chooses know nothing of the held-out cells; these are then
+        /// classified by the nearest class average and compared with their original labels. The folds have the same mix of
+        /// types and are the same at every call.
         /// </summary>
-        /// <param name="retainedCells">Cells to validate</param>
+        /// <param name="cells">The retained cells, with their original labels</param>
         /// <param name="proteinMatrix">Protein expression matrix</param>
-        /// <param name="selectedMarkers">Markers selected for the classifier</param>
-        /// <param name="effectiveLabels">Labels to validate against</param>
-        /// <param name="k">Number of folds (default 5)</param>
-        /// <returns>Cross-validation result with per-fold accuracies</returns>
+        /// <param name="train">The labels and markers that a set of training cells gives</param>
+        /// <param name="k">Number of folds</param>
+        /// <param name="foldStarted">Told the number of each fold as it starts</param>
         public CrossValidationResult RunCrossValidation(
-            List<CellClassification> retainedCells,
+            List<CellClassification> cells,
             Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            List<ProteinStatistics> selectedMarkers,
-            Dictionary<string, string> effectiveLabels,
-            int k = 5)
+            Func<List<CellClassification>, TrainedPanel> train,
+            int k = 5,
+            Action<int> foldStarted = null)
         {
-            var result = new CrossValidationResult { NumFolds = k };
+            var result = new CrossValidationResult { NumFolds = k, TotalCells = cells.Count };
 
-            if (selectedMarkers == null || selectedMarkers.Count == 0)
+            if (cells.Count < k * 2)
             {
-                result.IsValid = false;
-                result.ErrorMessage = "No markers selected";
+                result.ErrorMessage = $"Too few cells ({cells.Count}) for {k}-fold cross-validation.";
                 return result;
             }
 
-            if (retainedCells.Count < k * 2)
-            {
-                result.IsValid = false;
-                result.ErrorMessage = $"Too few cells ({retainedCells.Count}) for {k}-fold cross-validation";
-                return result;
-            }
+            result.LargestTypeShare = cells.GroupBy(c => c.Labels).Max(g => g.Count()) / (double)cells.Count;
 
-            var markerProteins = selectedMarkers.Select(m => m.ProteinName).ToList();
-
-            // Shuffle cells for random fold assignment
-            var shuffledCells = retainedCells.OrderBy(_ => _random.Next()).ToList();
-
-            // Assign cells to folds
-            var folds = new List<List<CellClassification>>();
-            for (int i = 0; i < k; i++)
-                folds.Add(new List<CellClassification>());
-
-            for (int i = 0; i < shuffledCells.Count; i++)
-                folds[i % k].Add(shuffledCells[i]);
-
-            // Run k-fold CV
+            var folds = BalancedFolds(cells, k);
             for (int fold = 0; fold < k; fold++)
             {
-                // Test set: current fold
-                var testCells = folds[fold];
+                foldStarted?.Invoke(fold + 1);
+                var held = folds[fold];
+                var heldRuns = held.Select(c => c.Run).ToHashSet();
+                var panel = train(cells.Where(c => !heldRuns.Contains(c.Run)).ToList());
 
-                // Training set: all other folds
-                var trainCells = folds
-                    .Where((_, idx) => idx != fold)
-                    .SelectMany(f => f)
-                    .ToList();
+                var markers = panel.Markers.ToList();
+                if (markers.Count > 0)
+                    result.FoldsWithMarkers++;
+                var training = cells.Where(c => !heldRuns.Contains(c.Run) && panel.Labels[c.Run] != KnnDistillationService.Unassigned).ToList();
+                var centroids = BuildCentroids(training, proteinMatrix, markers, panel.Labels);
 
-                // Build centroids from training set
-                var centroids = BuildCentroids(trainCells, proteinMatrix, markerProteins, effectiveLabels);
-
-                if (centroids.Count < 2)
-                {
-                    result.FoldAccuracies.Add(0);
-                    continue;
-                }
-
-                // Classify test cells
                 int correct = 0;
-                int total = 0;
-
-                foreach (var cell in testCells)
+                foreach (var cell in held)
                 {
-                    if (!effectiveLabels.TryGetValue(cell.Run, out var trueLabel))
-                        continue;
-
-                    var cellVector = GetCellVector(cell.Run, proteinMatrix, markerProteins);
-                    if (cellVector == null)
-                        continue;
-
-                    var (predictedLabel, _) = ClassifyByNearestCentroid(cellVector, centroids);
-
-                    total++;
-                    if (predictedLabel == trueLabel)
+                    var vector = GetCellVector(cell.Run, proteinMatrix, markers);
+                    string label = vector == null ? null : ClassifyByNearestCentroid(vector, centroids).label;
+                    if (label == null)
+                        result.CellsNotScored++;
+                    else if (label == cell.Labels)
                         correct++;
                 }
-
-                double foldAccuracy = total > 0 ? (double)correct / total : 0;
-                result.FoldAccuracies.Add(foldAccuracy);
+                result.CorrectCells += correct;
+                result.FoldAccuracies.Add(held.Count > 0 ? (double)correct / held.Count : 0);
             }
 
-            // Compute summary statistics
-            if (result.FoldAccuracies.Count > 0)
+            if (result.FoldsWithMarkers == 0)
             {
-                result.MeanAccuracy = result.FoldAccuracies.Average();
-                result.StdAccuracy = Math.Sqrt(result.FoldAccuracies
-                    .Select(x => Math.Pow(x - result.MeanAccuracy, 2))
-                    .Average());
+                result.ErrorMessage = $"In none of the {k} folds did the training cells give a marker, so nothing could be classified. " +
+                    "Markers found with all cells but not with four fifths of them are weak.";
+                return result;
             }
 
             result.IsValid = true;
-            result.PassesValidation = result.MeanAccuracy >= 0.75;
-
+            result.PassesValidation = result.Accuracy >= PassingAccuracy && result.Accuracy > result.LargestTypeShare;
             if (!result.PassesValidation)
             {
-                result.WarningMessage = $"Cross-validation accuracy: {result.MeanAccuracy:P1} ± {result.StdAccuracy:P1}\n\n" +
-                    $"This suggests the markers may not generalize well to unseen cells.\n" +
-                    $"Consider:\n" +
-                    $"• Selecting more robust markers\n" +
-                    $"• Checking for batch effects\n" +
-                    $"• Reviewing cell type annotations";
+                result.WarningMessage = result.Accuracy <= result.LargestTypeShare
+                    ? "The held-out cells did not get their original label back more often than by naming the largest type for every cell."
+                    : $"Fewer than {PassingAccuracy:P0} of the held-out cells got their original label back.";
             }
 
             return result;
+        }
+
+        /// <summary>The share of held-out cells above which the screen shows a pass. It is a rule of thumb of this program.</summary>
+        internal const double PassingAccuracy = 0.75;
+
+        /// <summary>
+        /// The cells dealt into k folds: the cells of each type in a random order that is always the same, one type after the
+        /// other, so every fold gets its share of each type and the folds differ by one cell at most.
+        /// </summary>
+        internal static List<List<CellClassification>> BalancedFolds(List<CellClassification> cells, int k)
+        {
+            var random = new Random(42);
+            var folds = Enumerable.Range(0, k).Select(_ => new List<CellClassification>()).ToList();
+            int next = 0;
+            foreach (var type in cells.GroupBy(c => c.Labels).OrderBy(g => g.Key, StringComparer.Ordinal))
+                foreach (var cell in type.OrderBy(c => c.Run, StringComparer.Ordinal).Select(c => (c, order: random.Next())).OrderBy(x => x.order).Select(x => x.c))
+                    folds[next++ % k].Add(cell);
+            return folds;
         }
 
         /// <summary>
@@ -184,6 +159,8 @@ namespace TransmutationLearning
 
                 // Find most similar centroid
                 var (predictedLabel, confidence) = ClassifyByNearestCentroid(cellVector, centroids);
+                if (predictedLabel == null)
+                    continue;
 
                 totalCells++;
                 bool isMatch = predictedLabel == originalLabel;
@@ -244,7 +221,7 @@ namespace TransmutationLearning
             List<CellClassification> cells,
             Dictionary<string, Dictionary<string, double>> proteinMatrix,
             List<string> markerProteins,
-            Dictionary<string, string> effectiveLabels)
+            IReadOnlyDictionary<string, string> effectiveLabels)
         {
             var centroids = new Dictionary<string, double[]>();
             var cellTypeVectors = new Dictionary<string, List<double[]>>();
@@ -324,7 +301,8 @@ namespace TransmutationLearning
         }
 
         /// <summary>
-        /// Classify a cell by finding nearest centroid (cosine similarity)
+        /// Classify a cell by finding nearest centroid (cosine similarity). The label is null when the cell shares too few
+        /// markers with every centroid.
         /// </summary>
         private (string label, double confidence) ClassifyByNearestCentroid(
             double[] cellVector,
@@ -336,7 +314,8 @@ namespace TransmutationLearning
 
             foreach (var kvp in centroids)
             {
-                double similarity = CosineSimilarity(cellVector, kvp.Value);
+                if (CosineSimilarity(cellVector, kvp.Value) is not double similarity)
+                    continue;
                 if (similarity > bestSimilarity)
                 {
                     secondBest = bestSimilarity;
@@ -355,9 +334,9 @@ namespace TransmutationLearning
         }
 
         /// <summary>
-        /// Compute cosine similarity between two vectors (pairwise complete)
+        /// Compute cosine similarity between two vectors (pairwise complete), or null with fewer than 3 shared values
         /// </summary>
-        private double CosineSimilarity(double[] a, double[] b)
+        private double? CosineSimilarity(double[] a, double[] b)
         {
             double dotProduct = 0;
             double normA = 0;
@@ -376,7 +355,7 @@ namespace TransmutationLearning
             }
 
             if (shared < 3 || normA == 0 || normB == 0)
-                return 0;
+                return null;
 
             return dotProduct / (Math.Sqrt(normA) * Math.Sqrt(normB));
         }
@@ -443,12 +422,24 @@ namespace TransmutationLearning
         public bool PassesValidation { get; set; }
 
         public int NumFolds { get; set; }
-        public List<double> FoldAccuracies { get; set; } = new List<double>();
-        public double MeanAccuracy { get; set; }
-        public double StdAccuracy { get; set; }
 
-        public string Summary => IsValid
-            ? $"{MeanAccuracy:P1} ± {StdAccuracy:P1} ({NumFolds}-fold CV)"
-            : ErrorMessage;
+        /// <summary>The folds whose training cells gave at least one marker.</summary>
+        public int FoldsWithMarkers { get; set; }
+
+        /// <summary>Correct cells over all cells of each fold.</summary>
+        public List<double> FoldAccuracies { get; set; } = new List<double>();
+
+        public int TotalCells { get; set; }
+
+        /// <summary>The held-out cells that got their original label back.</summary>
+        public int CorrectCells { get; set; }
+
+        /// <summary>The cells with too few of their fold's markers to be classified. They count as not correct.</summary>
+        public int CellsNotScored { get; set; }
+
+        /// <summary>The share of the most common original label: what naming it for every cell would get right.</summary>
+        public double LargestTypeShare { get; set; }
+
+        public double Accuracy => TotalCells > 0 ? (double)CorrectCells / TotalCells : 0;
     }
 }

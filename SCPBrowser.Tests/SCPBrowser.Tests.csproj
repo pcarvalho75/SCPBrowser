@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SCPBrowser\SCPBrowser.csproj" />
+    <ProjectReference Include="..\TransmutationLearning\TransmutationLearning.csproj" />
   </ItemGroup>
 
   <!-- WPF projects leave System.IO out of the implicit usings (Path would clash with System.Windows.Shapes.Path);

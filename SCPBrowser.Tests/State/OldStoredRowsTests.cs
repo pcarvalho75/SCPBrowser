@@ -113,7 +113,9 @@ public sealed class OldStoredRowsTests : IDisposable
                 Assert.True(await LoadProject.UntilAsync(() => totalText.Text != "0" && totalText.Text.Length > 0), "The plate's total did not show.");
                 total = totalText.Text;
 
-                await (Task)typeof(MainWindow).GetMethod("ReclassifyMarkerCellsAfterNegativeControlsAsync", Private)!.Invoke(window, ["Again..."])!;
+                // Classify the cells on their markers again, as after a change of the negative controls.
+                ProjectWindow.Field<ProjectSession>(window, "_session").MarkerLabelsStale = true;
+                Assert.True(await (Task<bool>)typeof(MainWindow).GetMethod("ShowStoredMarkerLabelsAsync", Private)!.Invoke(window, [false])!);
             }
             finally
             {

@@ -1307,8 +1307,8 @@ namespace SCPBrowser
         /// <paramref name="options"/>, and its condition, plate and cell type. The labels do not depend on the view or
         /// the mode: the selection filters by them (<see cref="UpdateSelectionWithFilters"/>), so a point without one
         /// would pass a filter that leaves it out under another colour. Only the colour a run gets when its mode has none
-        /// for it differs: cornflower blue in an embedding (k-means: neutral until the clusters are stamped), light grey
-        /// in the Peptide/TIC view, where k-means starts from the contaminant colours.
+        /// for it differs: cornflower blue in an embedding, light grey in the Peptide/TIC view. K-means is neutral until
+        /// the clusters are stamped, and stays so for a run without one.
         /// </summary>
         private static PointStyle ResolvePointStyle(string run, PointView view, ScatterPlotOptions options, ProteomicsData data, double maxContaminantRatio)
         {
@@ -1333,7 +1333,7 @@ namespace SCPBrowser
                 style.Colour = ColourOf(style.Condition, options.BioConditionColorMap);
             else if (options.UsePlateColoring && options.PlatePerFile != null)
                 style.Colour = ColourOf(style.Plate, options.PlateColorMap);
-            else if (options.UseKMeansColoring && embedding)
+            else if (options.UseKMeansColoring)
                 // Neutral until ApplyClusterColors stamps the cluster colours. Painting the contaminant
                 // gradient here showed k-means points in the wrong colour scheme until clustering finished.
                 style.Colour = KMeansPendingColour;

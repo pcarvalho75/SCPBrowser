@@ -2896,13 +2896,15 @@ namespace SCPBrowser
                 if (_session != null)
                     _session.MarkerLabelsStale = true;
                 MainControlTab.ClearCellTypePredictions();
-                // Saved k-means clusters were found on the earlier data; the reprocess recomputes them in K-means mode.
+                // Saved k-means clusters were found on the earlier data; in K-means mode they are made again below, once
+                // the rebuilt data are on screen.
                 try { await _projectDatabaseService.SaveKMeansAssignmentsAsync(new Dictionary<string, int>(), 0, string.Empty); }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[RebuildAnalysisData] k-means labels: {ex.Message}"); }
                 var applied = await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
                 if (applied.Outcome == DataLoadOutcome.Failed)
                     throw new InvalidOperationException(
                         $"{applied.Error}\n\nNo data is shown until the project data is reloaded (File, Reload Project Data).");
+                await PeptideTicTab.ClusterAgainAsync();
                 ProjectBrowserDialog.InvalidateMarkerDiagnostics();
                 if (ProjectBrowserDialog.Visibility == Visibility.Visible)
                 {

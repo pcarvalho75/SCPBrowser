@@ -1622,7 +1622,7 @@ namespace SCPBrowser
                   $"Contaminant Ratio: {point.ContaminantRatio * 100:F2}%"
                 : $"{point.RunName}\n" +
                   $"Peptides: {point.PeptideCount:N0}\n" +
-                  $"TIC: {point.TicValue:E2}\n" +
+                  $"Summed Precursor Quantity: {point.TicValue:E2}\n" +
                   $"Protein Groups: {point.ProteinCount:N0}\n" +
                   $"Contaminant Ratio: {point.ContaminantRatio * 100:F2}%";
 

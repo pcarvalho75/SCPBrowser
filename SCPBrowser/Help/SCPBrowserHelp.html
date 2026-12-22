@@ -476,7 +476,7 @@ and <b>Analysis</b> columns next to the original ones, which stay as loaded.</p>
 cells; proteins at 10 or more are cell signal. Pick k where the column splits.</p>
 <p><b>Apply and reprocess</b> saves the settings and rebuilds every analysis from the data already in memory (no
 file is read again). Removal runs after loading and the 1% FDR filter, before every filter and analysis: the
-peptides seen only under a removed protein are removed with it, and each run's total ion current drops by the
+peptides seen only under a removed protein are removed with it, and each run's summed precursor quantity drops by the
 signal removed. The imported data never change: switching the removal off restores them, and the plot's
 <b>Raw</b> view always shows the counts as loaded. Closing the Project Browser with changes not applied asks
 whether to apply or discard them.</p>
@@ -847,7 +847,7 @@ been excluded the plot header says <code>recomputed without N hidden cells</code
 figure. If you hide so much that fewer than three cells remain, no embedding can be computed and the header
 says so.</div>
 
-<p>In the raw scatter views (protein count, ion current, contaminant ratio) the axes are per-cell measurements
+<p>In the raw scatter views (protein count, summed precursor quantity, contaminant ratio) the axes are per-cell measurements
 rather than a shared decomposition, so hiding cells there is purely cosmetic and nothing is recomputed.</p>
 
 <div class="ok"><b>The choice is remembered</b>

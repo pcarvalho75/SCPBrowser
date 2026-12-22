@@ -280,7 +280,7 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                     <Run x:Name="SelectedPlatePeptidesText" Text="0" FontWeight="SemiBold"/>
                                 </TextBlock>
                                 <TextBlock FontSize="11">
-                                    <Run Text="Total TIC: " Foreground="#64748b"/>
+                                    <Run Text="Summed Precursor Quantity: " Foreground="#64748b"/>
                                     <Run x:Name="SelectedPlateTICText" Text="0" FontWeight="SemiBold" Foreground="#10b981"/>
                                 </TextBlock>
                             </StackPanel>

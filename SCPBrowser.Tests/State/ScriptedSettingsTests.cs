@@ -31,7 +31,7 @@ public sealed class ScriptedSettingsTests(ITestOutputHelper output) : IDisposabl
         program.GetType("SCPBrowser.Services.SettingsKeptInMemory", throwOnError: true)!
             .GetMethod("Install", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, [settings]);
         Assert.Equal(true, settings["UpgradeRequired"]);   // the declared default, not what a file says
-        // What the window does on its first start (MainWindow's constructor), then a read of the store again.
+        // What the program does on its first start (StartupSettings.Prepare), then a read of the store again.
         settings.Upgrade();
         settings["UpgradeRequired"] = false;
         settings.Save();

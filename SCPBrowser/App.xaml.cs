@@ -70,7 +70,35 @@ namespace SCPBrowser
             if (script != null)
                 StartScript(script, dump!);
             else
-                new MainWindow().Show();
+                OpenMainWindow();
+        }
+
+        // How the main window is made; a check of a start that fails gives another way.
+        private Func<Window> _createMainWindow = () => new MainWindow();
+
+        /// <summary>
+        /// Opens the main window with settings it can read (see StartupSettings). When the window cannot be opened, the user
+        /// is told why and the program ends: the general handler below keeps it running, which without a window is a process
+        /// nobody sees.
+        /// </summary>
+        private void OpenMainWindow()
+        {
+            if (Services.StartupSettings.Prepare(Settings.Default) is string note)
+                MessageBox.Show(note, "SCP Browser - Settings", MessageBoxButton.OK, MessageBoxImage.Warning);
+            try
+            {
+                _createMainWindow().Show();
+            }
+            catch (Exception ex)
+            {
+                string logPath = WriteErrorLog(ex, "the main window could not be opened");
+                MessageBox.Show(
+                    BuildErrorMessage(ex, logPath, fatal: true),
+                    "SCP Browser - Fatal Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                Shutdown(1);
+            }
         }
 
         /// <summary>
@@ -92,7 +120,7 @@ namespace SCPBrowser
                 }
                 catch (Exception ex)
                 {
-                    TryWriteErrorLog(ex, "script run");
+                    WriteErrorLog(ex, "unhandled exception on script run");
                     code = 3;
                 }
                 Environment.ExitCode = code;
@@ -123,7 +151,7 @@ namespace SCPBrowser
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
-            string logPath = TryWriteErrorLog(e.Exception, "UI thread");
+            string logPath = WriteErrorLog(e.Exception, "unhandled exception on UI thread");
 
             MessageBox.Show(
                 BuildErrorMessage(e.Exception, logPath, fatal: false),
@@ -144,11 +172,11 @@ namespace SCPBrowser
 
             if (IsShuttingDown())
             {
-                TryWriteErrorLog(ex, "background thread during shutdown (no dialog shown)");
+                WriteErrorLog(ex, "unhandled exception on background thread during shutdown (no dialog shown)");
                 return;
             }
 
-            string logPath = TryWriteErrorLog(ex, "background thread");
+            string logPath = WriteErrorLog(ex, "unhandled exception on background thread");
 
             try
             {
@@ -170,6 +198,8 @@ namespace SCPBrowser
             sb.AppendLine("Something went wrong inside SCP Browser.");
             sb.AppendLine();
             sb.AppendLine($"{ex.GetType().Name}: {ex.Message}");
+            if (ex.GetBaseException() is var cause && !ReferenceEquals(cause, ex))
+                sb.AppendLine($"{cause.GetType().Name}: {cause.Message}");
             sb.AppendLine();
             sb.AppendLine(string.IsNullOrWhiteSpace(CurrentProjectPath)
                 ? "Project: none open"
@@ -185,7 +215,11 @@ namespace SCPBrowser
             return sb.ToString();
         }
 
-        private static string TryWriteErrorLog(Exception ex, string source)
+        /// <summary>
+        /// Appends <paramref name="ex"/> to the error log under the line <paramref name="what"/>. Returns the log's path, or an
+        /// empty text when it could not be written; never throws.
+        /// </summary>
+        internal static string WriteErrorLog(Exception ex, string what)
         {
             try
             {
@@ -193,7 +227,7 @@ namespace SCPBrowser
 
                 var sb = new StringBuilder();
                 sb.AppendLine("================================================================");
-                sb.AppendLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  unhandled exception on {source}");
+                sb.AppendLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {what}");
                 sb.AppendLine($"Project: {(string.IsNullOrWhiteSpace(CurrentProjectPath) ? "(none open)" : CurrentProjectPath)}");
                 sb.AppendLine(ex.ToString());
                 sb.AppendLine();

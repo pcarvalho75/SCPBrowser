@@ -244,9 +244,10 @@ namespace SCPBrowser
         /// Reads the project's data files and builds the analysis data from them, then raises DataLoaded. Returns how it
         /// ended: with no file to read, or when reading or building fails, this tab keeps no data of an earlier load
         /// (see <see cref="ClearLoadedData"/>), DataLoaded is not raised, and the caller publishes the empty state to the
-        /// other views and tells the user of a failure.
+        /// other views and tells the user of a failure. <paramref name="missingFiles"/> is how many files the project's
+        /// imports name that are not on disk: with none left to read, such a project is not one without data yet.
         /// </summary>
-        public async Task<DataLoadResult> LoadDataFromProject(List<string> parquetFilePaths, string databasePath)
+        public async Task<DataLoadResult> LoadDataFromProject(List<string> parquetFilePaths, string databasePath, int missingFiles = 0)
         {
             _projectDatabasePath = databasePath; // Store it
             _loadedData = null; // the previous project's data must not stand in for this one's
@@ -255,6 +256,13 @@ namespace SCPBrowser
             {
                 // No data has been imported yet, or the last of it was deleted: nothing of an earlier load stays.
                 ClearLoadedData();
+                if (missingFiles > 0)
+                {
+                    // The window has named the files and what to do. The first steps below would import them a second time.
+                    StatusText.Text = $"No data shown: {(missingFiles == 1 ? "the data file" : $"none of the {missingFiles} data files")} of this project " +
+                                      $"{(missingFiles == 1 ? "was not" : "was")} found in its imports folder. Put {(missingFiles == 1 ? "it" : "them")} back, then use File ▸ Reload Project Data.";
+                    return DataLoadResult.NoData;
+                }
                 StatusText.Text = "Project open, no data yet. Start with Import ▸ Import Plate Metadata... "
                                 + "(a plate must exist before search results can be imported).";
 

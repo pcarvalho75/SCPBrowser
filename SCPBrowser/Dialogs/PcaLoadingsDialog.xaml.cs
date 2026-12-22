@@ -223,7 +223,16 @@ namespace SCPBrowser
                     lines.Add($"{p.Protein}\t{info?.GeneName ?? ""}\t{p.Loading:F4}\t{info?.ProteinName ?? ""}");
                 }
 
-                Clipboard.SetText(string.Join("\n", lines));
+                try
+                {
+                    Clipboard.SetText(string.Join("\n", lines));
+                }
+                catch (Exception ex)
+                {
+                    // The clipboard can be held by another program for a moment.
+                    MessageBox.Show($"The loadings could not be copied:\n\n{ex.Message}", "Copy", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
 
                 MessageBox.Show("Loadings copied to clipboard!", "Copied", MessageBoxButton.OK, MessageBoxImage.Information);
             }

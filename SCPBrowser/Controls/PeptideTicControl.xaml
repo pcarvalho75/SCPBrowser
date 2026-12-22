@@ -564,7 +564,7 @@
                         <DataGridTextColumn Header="Run Name" Binding="{Binding RunName}" Width="*"/>
                         <DataGridTextColumn Header="Condition" Binding="{Binding BiologicalCondition}" Width="120"/>
                         <DataGridTextColumn Header="Peptides" Binding="{Binding PeptideCount, StringFormat=N0}" Width="80"/>
-                        <DataGridTextColumn Header="TIC" Binding="{Binding TicValue, StringFormat=E2}" Width="100"/>
+                        <DataGridTextColumn Header="Summed Precursor Quantity" Binding="{Binding TicValue, StringFormat=E2}" Width="170"/>
                         <DataGridTextColumn Header="Proteins" Binding="{Binding ProteinCount, StringFormat=N0}" Width="80"/>
                         <DataGridTextColumn Header="Contaminant Ratio" Binding="{Binding ContaminantRatioPercent}" SortMemberPath="ContaminantRatio" Width="110"/>
                         <DataGridTextColumn Header="Exclusion Reason" Binding="{Binding ExclusionReason}" Width="250"/>

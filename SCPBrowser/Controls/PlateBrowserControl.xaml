@@ -414,10 +414,10 @@ Location: SCPBrowser/Controls/PlateBrowserControl.xaml
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
 
-                                <!-- Total Ion Current -->
-                                <DataGridTextColumn Header="Total Ion Current" 
+                                <!-- Summed precursor quantity -->
+                                <DataGridTextColumn Header="Summed Precursor Quantity" 
                                                     Binding="{Binding TotalIonCurrent, StringFormat=N0}" 
-                                                    Width="140">
+                                                    Width="200">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Padding" Value="8"/>

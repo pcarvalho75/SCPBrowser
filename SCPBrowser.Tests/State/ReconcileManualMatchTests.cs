@@ -87,6 +87,7 @@ public sealed class ReconcileManualMatchTests : IDisposable
                 suggestedMethod = first.Method;
                 suggestedConfidence = first.ConfidenceText;
 
+                dialog.Rows.Single(r => r.DropNo == 2).RawFileName = "(none)";   // r2 was suggested for it: one run, one well
                 first.RawFileName = "r2";   // what the grid's raw-file list sets when the user picks another file
                 editedMethod = first.Method;
                 editedConfidence = first.ConfidenceText;

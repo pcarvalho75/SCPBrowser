@@ -25,7 +25,10 @@ namespace SCPBrowser
             _conditionName = conditionName ?? string.Empty;
 
             // The project is named: the delete goes to the project this was asked for, whatever is opened later.
-            string projectFolder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(projectDbPath ?? string.Empty) ?? string.Empty);
+            string projectDirectory = System.IO.Path.GetDirectoryName(projectDbPath ?? string.Empty) ?? string.Empty;
+            string projectFolder = System.IO.Path.GetFileName(projectDirectory);
+            if (projectFolder.Length == 0)
+                projectFolder = projectDirectory;   // a project in the root of a drive
             ConditionLine.Text =
                 $"You are about to permanently remove the biological condition '{_conditionName}' from the project " +
                 $"'{projectFolder}' ({projectDbPath}), with every row of data attached to its raw files.";
@@ -54,9 +57,10 @@ namespace SCPBrowser
 
         private void ConfirmationTextBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
         {
+            // Spaces around a name cannot be seen, so they are not asked for.
             DeleteButton.IsEnabled = string.Equals(
                 ConfirmationTextBox.Text?.Trim(),
-                _conditionName,
+                _conditionName.Trim(),
                 StringComparison.Ordinal);
         }
 

@@ -180,6 +180,8 @@ namespace SCPBrowser
 
             // Load plates and existing conditions
             Loading = LoadPlatesAndConditionsAsync();
+            // The failure of the load is shown by the load itself; nobody has to wait for it to have it observed.
+            Loading.ContinueWith(load => _ = load.Exception, TaskContinuationOptions.OnlyOnFaulted);
         }
 
         // The spinner uses the displayed decimal values of the shared double cutoffs for its bounds and steps.

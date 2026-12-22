@@ -99,7 +99,7 @@ namespace SCPBrowser
                         WriteRectangle(svg, rectangle, left, top);
                         break;
                     case Ellipse ellipse:
-                        double t = ellipse.StrokeThickness;
+                        double t = OutlineWidth(ellipse);
                         svg.Append("<ellipse cx=\"").Append(N(left + ellipse.ActualWidth / 2)).Append("\" cy=\"").Append(N(top + ellipse.ActualHeight / 2))
                            .Append("\" rx=\"").Append(N(Math.Max(0, (ellipse.ActualWidth - t) / 2))).Append("\" ry=\"").Append(N(Math.Max(0, (ellipse.ActualHeight - t) / 2))).Append('"')
                            .Append(Fill(ellipse.Fill)).Append(Stroke(ellipse.Stroke, t)).Append(Opacity(ellipse.Opacity)).Append("/>\n");
@@ -129,9 +129,12 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>The width a shape's outline takes: none without a stroke, whatever thickness is set (1 by default).</summary>
+        private static double OutlineWidth(Shape shape) => shape.Stroke == null ? 0 : shape.StrokeThickness;
+
         private static void WriteRectangle(StringBuilder svg, Rectangle rectangle, double left, double top)
         {
-            double t = rectangle.StrokeThickness;
+            double t = OutlineWidth(rectangle);
             svg.Append("<rect x=\"").Append(N(left + t / 2)).Append("\" y=\"").Append(N(top + t / 2))
                .Append("\" width=\"").Append(N(Math.Max(0, rectangle.ActualWidth - t))).Append("\" height=\"").Append(N(Math.Max(0, rectangle.ActualHeight - t))).Append('"')
                .Append(Fill(rectangle.Fill)).Append(Stroke(rectangle.Stroke, t)).Append(Opacity(rectangle.Opacity)).Append("/>\n");
@@ -147,7 +150,9 @@ namespace SCPBrowser
                 return;
             var typeface = new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch);
             double width = text.ActualWidth > 0 ? text.ActualWidth : double.PositiveInfinity;
-            var lines = text.TextWrapping == TextWrapping.NoWrap ? new List<string> { text.Text } : Wrap(text.Text, typeface, text.FontSize, width);
+            var lines = text.TextWrapping == TextWrapping.NoWrap
+                ? text.Text.Replace("\r\n", "\n").Split('\n').ToList()
+                : Wrap(text.Text, typeface, text.FontSize, width);
             string anchor = text.TextAlignment switch { TextAlignment.Center => "middle", TextAlignment.Right => "end", _ => "start" };
             double x = text.TextAlignment switch { TextAlignment.Center => width / 2, TextAlignment.Right => width, _ => 0 };
             if (double.IsInfinity(x))

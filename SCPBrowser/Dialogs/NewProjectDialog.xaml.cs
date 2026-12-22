@@ -34,22 +34,10 @@ namespace SCPBrowser
 
         private void BrowseLocation_Click(object sender, RoutedEventArgs e)
         {
-            // Use SaveFileDialog as a workaround to select/create folder
-            // We'll strip the filename and just use the directory
-            var dialog = new SaveFileDialog
-            {
-                Title = "Select Project Folder (filename will be ignored)",
-                FileName = "Select Folder", // Default filename
-                Filter = "Folder Selection|*.folder", // Dummy filter
-                CheckFileExists = false,
-                CheckPathExists = true
-            };
-
+            var dialog = new OpenFolderDialog { Title = "Select or create the project's folder" };
             if (FilePicker.Show(dialog))
             {
-                // Get just the directory part, ignore the filename
-                string selectedPath = Path.GetDirectoryName(dialog.FileName);
-                ProjectLocationTextBox.Text = selectedPath;
+                ProjectLocationTextBox.Text = dialog.FolderName;
                 ValidateInputs();
             }
         }
@@ -59,19 +47,18 @@ namespace SCPBrowser
             ValidateInputs();
         }
 
-        private void Description_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
-        {
-            ValidateInputs();
-        }
-
         private void ValidateInputs()
         {
             bool isValid = !string.IsNullOrWhiteSpace(ProjectNameTextBox.Text) &&
-                          !string.IsNullOrWhiteSpace(ProjectLocationTextBox.Text) &&
-                          !string.IsNullOrWhiteSpace(DescriptionTextBox.Text);
+                          !string.IsNullOrWhiteSpace(ProjectLocationTextBox.Text);
 
             CreateButton.IsEnabled = isValid && !_creating;
         }
+
+        /// <summary>What is wrong with a project's name (a character no file name may have), in a sentence, or null.</summary>
+        public static string NameProblem(string name) => name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            ? "Project name contains invalid characters. Please use only letters, numbers, and basic punctuation."
+            : null;
 
         /// <summary>Turns the fields, Browse and Create on or off.</summary>
         private void SetEditing(bool enabled)
@@ -127,15 +114,27 @@ namespace SCPBrowser
                 ProjectLocation = ProjectLocationTextBox.Text.Trim();
                 ProjectDescription = DescriptionTextBox.Text.Trim();
 
-                // Validate project name doesn't contain invalid characters
-                char[] invalidChars = Path.GetInvalidFileNameChars();
-                if (ProjectName.IndexOfAny(invalidChars) >= 0)
+                if (NameProblem(ProjectName) is string problem)
                 {
                     MessageBox.Show(
-                        "Project name contains invalid characters. Please use only letters, numbers, and basic punctuation.",
+                        problem,
                         "Invalid Project Name",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
+                    return false;
+                }
+
+                // A project already in the folder is asked about and backed up first: a No changes nothing on disk.
+                string projectDbPath = Path.Combine(ProjectLocation, "project.db");
+                bool overwrite = File.Exists(projectDbPath);
+                if (overwrite && !await ConfirmAndBackupOverwriteAsync(projectDbPath))
+                {
+                    return false;
+                }
+
+                // The user may have cancelled or closed the dialog while the backup ran: the project stays then.
+                if (_cancelRequested)
+                {
                     return false;
                 }
 
@@ -185,21 +184,8 @@ namespace SCPBrowser
                     return false;
                 }
 
-                // Check if project.db already exists
-                string projectDbPath = Path.Combine(ProjectLocation, "project.db");
-                if (File.Exists(projectDbPath))
+                if (overwrite)
                 {
-                    if (!await ConfirmAndBackupOverwriteAsync(projectDbPath))
-                    {
-                        return false;
-                    }
-
-                    // The user may have cancelled or closed the dialog while the backup ran: the project stays then.
-                    if (_cancelRequested)
-                    {
-                        return false;
-                    }
-
                     try
                     {
                         // Pooled SQLite connections keep the file handle open after Dispose, which would make the
@@ -221,6 +207,11 @@ namespace SCPBrowser
                 // Create the project database
                 var projectService = new ProjectDatabaseService(projectDbPath);
                 await projectService.CreateProjectAsync(ProjectName, ProjectDescription);
+                // Cancelled in that moment: the new project is on disk, but it is not the one the program has open.
+                if (_cancelRequested)
+                {
+                    return false;
+                }
 
                 // Publish the project a crash report should name and log next to (see App.CurrentProjectPath).
                 App.CurrentProjectPath = projectDbPath;

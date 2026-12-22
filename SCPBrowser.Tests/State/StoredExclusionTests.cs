@@ -35,7 +35,7 @@ public sealed class StoredExclusionTests : IDisposable
         Assert.Contains(Run, filter.ProteinCutoffFilteredData.RawFileNames);   // still there for a view to draw grey
         Assert.Equal([Run], filter.StoredExclusionExcludedRuns);
         Assert.Equal(GroundTruth2.Data.RawFileNames.Count - 1, filter.FilteredData.RawFileNames.Count);
-        Assert.Contains("1 runs excluded by hand", filter.DescribeCohort());
+        Assert.EndsWith("; 1 run excluded: 1 \"excluded by hand for a test\")", filter.DescribeCohort());
     }
 
     /// <summary>

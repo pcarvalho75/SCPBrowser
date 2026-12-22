@@ -39,4 +39,44 @@ public sealed class CohortDescriptionTests : IDisposable
         Assert.Equal([runs[0], runs[2]], filter.FilteredData.RawFileNames);
         Assert.Contains("contaminant ratio 0.504 or less (1 runs above it)", filter.DescribeCohort());
     }
+
+    /// <summary>
+    /// The runs the project excludes are counted by the reason recorded for each, and those an earlier filter had already
+    /// left out are said to be: image QC never reads as "excluded by hand".
+    /// </summary>
+    [Fact]
+    public async Task ExcludedRunsAreCountedByTheirReasons()
+    {
+        string project = Path.Combine(_folder, "exclusions.db");
+        var database = new ProjectDatabaseService(project);
+        await database.CreateProjectAsync("exclusions", "");
+        await database.EnsureExcludedRunsTableExistsAsync();
+        int plate = await new PlateService(project).CreatePlateAsync(new Models.PlateInfo { PlateName = "Plate 1" });
+        string[] runs = ["a", "b", "c", "d", "e"];
+        await Views.SyntheticReport.StoreImportAsync(project, "report.parquet", plate, runs.ToDictionary(run => run, _ => plate));
+        var data = new ProteomicsData { RawFileNames = [.. runs] };
+        foreach (string run in runs)
+            data.ProteinCountPerFile[run] = data.PeptideCountPerFile[run] = run == "d" ? 10 : 1000;   // d is below the cutoff
+        data.ProteinQuantMatrix["P1"] = runs.ToDictionary(run => run, _ => 1.0);
+
+        async Task<string> DescribeAsync(params (string Run, string Reason)[] excluded)
+        {
+            await database.ClearExcludedRunsAsync();
+            foreach (var (run, reason) in excluded)
+                Assert.True(await database.ExcludeRunAsync(run, reason));
+            var filter = new DataFilterService { SelectedPlateIds = [plate] };
+            filter.SetOriginalData(data);
+            await filter.LoadStoredExclusionsAsync(database);
+            await filter.ApplyFiltersAsync(new ParquetDataService(project));
+            string text = filter.DescribeCohort();
+            return text[(text.LastIndexOf("; ", StringComparison.Ordinal) + 2)..^1];
+        }
+
+        Assert.Equal("0 runs excluded", await DescribeAsync());
+        Assert.Equal("1 run excluded: 1 \"excluded by hand\"", await DescribeAsync(("a", DataFilterService.ExcludedByHandReason)));
+        Assert.Equal("4 runs excluded: 2 \"cellenONE QC: discarded\", 1 with no reason recorded, 1 \"excluded by hand\", " +
+                     "1 of them already left out by the filters before",
+            await DescribeAsync(("a", DataFilterService.ExcludedByHandReason), ("b", "cellenONE QC: discarded"), ("d", "cellenONE QC: discarded"), ("e", null!)));
+        SqlitePools.Release(project);
+    }
 }

@@ -977,12 +977,12 @@
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <TextBlock Text="Self-Consistency Check" FontWeight="SemiBold"/>
                                         <TextBlock Text=" (?)" FontSize="10" Foreground="#666" VerticalAlignment="Center"
-                                                   ToolTip="Validates the classifier by re-classifying training cells using the selected markers. Agreement ≥ 80% indicates a robust classifier."/>
+                                                   ToolTip="Classifies the same cells the markers were chosen from, by the nearest class average.&#x0a;High agreement is expected and says nothing about other cells: use the cross-validation for that.&#x0a;Low agreement means the selected markers do not separate these types."/>
                                     </StackPanel>
 
                                     <Button x:Name="RunValidationButton" Content="Run Validation" Padding="10,5"
                                             HorizontalAlignment="Left" Click="RunValidation_Click"
-                                            ToolTip="Apply the generated classifier back to training data and measure agreement"/>
+                                            ToolTip="Classify the training cells with the selected markers and count the agreement"/>
 
                                     <!-- Validation Results (initially hidden) -->
                                     <StackPanel x:Name="ValidationResultsPanel" Visibility="Collapsed" Margin="0,10,0,0">
@@ -1019,12 +1019,12 @@
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                                 <TextBlock Text="Cross-Validation (Held-Out)" FontWeight="SemiBold"/>
                                                 <TextBlock Text=" (?)" FontSize="10" Foreground="#666" VerticalAlignment="Center"
-                                                           ToolTip="5-fold cross-validation tests predictive power on held-out cells.&#x0a;&#x0a;Unlike self-consistency, this proves the classifier generalizes to unseen data.&#x0a;This is the recommended validation for publication."/>
+                                                           ToolTip="The retained cells are split into 5 groups with the same mix of types. For each group everything is done again with the other four alone:&#x0a;the distillation (when it was used), the choice of the markers and the class averages. The held-out cells then go to the nearest class average&#x0a;and are compared with their original SingleR label. A cell with too few of the markers counts as wrong.&#x0a;&#x0a;The number describes this procedure on these cells. It says nothing about other samples, plates or donors, markers ticked by hand,&#x0a;how right the SingleR labels are, or the classification methods of SCPBrowser."/>
                                             </StackPanel>
 
                                             <Button x:Name="RunCrossValidationButton" Content="Run 5-Fold CV" Padding="10,5"
                                                     HorizontalAlignment="Left" Click="RunCrossValidation_Click"
-                                                    ToolTip="Run 5-fold cross-validation to measure predictive accuracy on held-out cells"/>
+                                                    ToolTip="Repeat the distillation and the choice of the markers in 5 folds and classify the held-out cells. This can take several times as long as the steps themselves."/>
 
                                             <!-- CV Results (initially hidden) -->
                                             <StackPanel x:Name="CVResultsPanel" Visibility="Collapsed" Margin="0,10,0,0">
@@ -1037,16 +1037,26 @@
                                                         <RowDefinition/>
                                                         <RowDefinition/>
                                                         <RowDefinition/>
+                                                        <RowDefinition/>
+                                                        <RowDefinition/>
                                                     </Grid.RowDefinitions>
 
-                                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Mean Accuracy:" Style="{StaticResource StatLabel}"/>
+                                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Accuracy:" Style="{StaticResource StatLabel}"/>
                                                     <TextBlock x:Name="CVAccuracyText" Grid.Row="0" Grid.Column="1" Text="-" FontWeight="Bold"/>
 
-                                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Std Dev:" Style="{StaticResource StatLabel}"/>
-                                                    <TextBlock x:Name="CVStdText" Grid.Row="1" Grid.Column="1" Text="-"/>
+                                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Folds:" Style="{StaticResource StatLabel}"/>
+                                                    <TextBlock x:Name="CVFoldRangeText" Grid.Row="1" Grid.Column="1" Text="-"/>
 
-                                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Status:" Style="{StaticResource StatLabel}"/>
-                                                    <TextBlock x:Name="CVStatusText" Grid.Row="2" Grid.Column="1" Text="-" FontWeight="SemiBold"/>
+                                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Largest type alone:" Style="{StaticResource StatLabel}"
+                                                               ToolTip="The accuracy of naming the most common type for every cell"/>
+                                                    <TextBlock x:Name="CVLargestTypeText" Grid.Row="2" Grid.Column="1" Text="-"/>
+
+                                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Cells not scored:" Style="{StaticResource StatLabel}"
+                                                               ToolTip="Held-out cells with too few of the markers to be classified. They count as wrong."/>
+                                                    <TextBlock x:Name="CVNotScoredText" Grid.Row="3" Grid.Column="1" Text="-"/>
+
+                                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Status:" Style="{StaticResource StatLabel}"/>
+                                                    <TextBlock x:Name="CVStatusText" Grid.Row="4" Grid.Column="1" Text="-" FontWeight="SemiBold"/>
                                                 </Grid>
 
                                                 <!-- Per-fold accuracy (expandable) -->

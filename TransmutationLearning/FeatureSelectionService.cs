@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace TransmutationLearning
 {
@@ -9,6 +10,9 @@ namespace TransmutationLearning
     /// </summary>
     public class FeatureSelectionService
     {
+        /// <summary>Values to compare (markers times cells) below which one thread is quicker than several.</summary>
+        private const int WorthSharing = 50_000;
+
         /// <summary>
         /// Compute statistics for all proteins based on retained cells
         /// </summary>
@@ -16,13 +20,13 @@ namespace TransmutationLearning
         /// <param name="dataset">Full transmutation dataset</param>
         /// <param name="criteria">Selection criteria</param>
         /// <param name="distilledData">Optional distilled dataset - if provided and applied, uses distilled labels</param>
-        /// <param name="restrictToProteins">Optional set of protein names to restrict analysis to (e.g., from distillation)</param>
+        /// <param name="onlyDistillationMarkers">True to analyse only the markers Smart Distillation chose with the labels</param>
         public FeatureSelectionResult ComputeProteinStatistics(
             FilteredDataset filteredData,
             TransmutationDataset dataset,
             FeatureSelectionCriteria criteria,
             DistilledDataset distilledData = null,
-            HashSet<string> restrictToProteins = null)
+            bool onlyDistillationMarkers = false)
         {
             // Get retained runs for lookup
             var retainedRuns = new HashSet<string>(filteredData.RetainedCells.Select(c => c.Run));
@@ -70,17 +74,22 @@ namespace TransmutationLearning
                 }
             };
 
+            result.Retrain = training => TrainOn(training, filteredData, dataset, criteria, distilled ? distilledData : null,
+                onlyDistillationMarkers, result.SelectionFromDistillation);
+
             // Determine which proteins to process
-            var proteinsToProcess = restrictToProteins != null && restrictToProteins.Count > 0
-                ? dataset.AllProteins.Where(p => restrictToProteins.Contains(p)).ToList()
+            var chosen = onlyDistillationMarkers && distilled
+                ? distilledData.AutoSelectedMarkers.Select(m => m.ProteinName).ToHashSet()
+                : null;
+            var proteinsToProcess = chosen != null
+                ? dataset.AllProteins.Where(chosen.Contains).ToList()
                 : dataset.AllProteins;
 
             // Process each protein (compute stats only, no filtering yet)
-            foreach (var protein in proteinsToProcess)
-            {
-                var stats = ComputeSingleProteinStats(protein, dataset, retainedRuns, runToCellType, cellTypes);
-                result.AllProteinStats.Add(stats);
-            }
+            var computed = new ProteinStatistics[proteinsToProcess.Count];
+            Parallel.For(0, computed.Length, i =>
+                computed[i] = ComputeSingleProteinStats(proteinsToProcess[i], dataset, retainedRuns, runToCellType, cellTypes));
+            result.AllProteinStats.AddRange(computed);
 
             // Compute FDR-corrected q-values using Benjamini-Hochberg
             var pValues = result.AllProteinStats.Select(p => p.KruskalWallisPValue).ToList();
@@ -91,10 +100,7 @@ namespace TransmutationLearning
             }
 
             // Now evaluate criteria (using q-values if UseFDR is enabled)
-            foreach (var stats in result.AllProteinStats)
-            {
-                stats.PassesFilter = EvaluateCriteria(stats, criteria);
-            }
+            ApplyCriteria(result.AllProteinStats, criteria);
 
             // Sort by weighted specificity score descending (detection-weighted)
             result.AllProteinStats = result.AllProteinStats
@@ -102,6 +108,35 @@ namespace TransmutationLearning
                 .ToList();
 
             return result;
+        }
+
+        /// <summary>Marks the proteins that pass <paramref name="criteria"/>. The statistics themselves do not depend on them.</summary>
+        public void ApplyCriteria(IEnumerable<ProteinStatistics> proteins, FeatureSelectionCriteria criteria)
+        {
+            foreach (var stats in proteins)
+                stats.PassesFilter = EvaluateCriteria(stats, criteria);
+        }
+
+        /// <summary>The labels and markers that <paramref name="training"/> alone gives, by the steps that gave a result.</summary>
+        private TrainedPanel TrainOn(List<CellClassification> training, FilteredDataset filteredData, TransmutationDataset dataset,
+            FeatureSelectionCriteria criteria, DistilledDataset distilledData, bool onlyDistillationMarkers, bool selectionFromDistillation)
+        {
+            var labels = distilledData == null ? null
+                : distilledData.Retrain?.Invoke(training)
+                    ?? throw new InvalidOperationException("This distillation cannot be repeated on other cells.");
+            if (labels != null && selectionFromDistillation)
+                return new TrainedPanel(labels.DistilledLabels, labels.AutoSelectedMarkers.Select(m => m.ProteinName).ToList());
+
+            var cells = new FilteredDataset
+            {
+                DeltaThreshold = filteredData.DeltaThreshold,
+                ValidLabelSet = filteredData.ValidLabelSet,
+                RetainedCells = training
+            };
+            var trained = ComputeProteinStatistics(cells, dataset, criteria, labels, onlyDistillationMarkers);
+            SelectAllPassing(trained);
+            return new TrainedPanel(labels?.DistilledLabels ?? training.ToDictionary(c => c.Run, c => c.Labels),
+                trained.SelectedMarkers.Select(m => m.ProteinName).ToList());
         }
 
         /// <summary>
@@ -334,6 +369,7 @@ namespace TransmutationLearning
                 }
             }
 
+            result.SelectionFromDistillation = false;
             UpdateSelectedMarkers(result);
         }
 
@@ -448,90 +484,6 @@ namespace TransmutationLearning
         }
 
         /// <summary>
-        /// Compute Spearman correlation between two proteins using pairwise complete observations.
-        /// Returns correlation coefficient in range [-1, 1], or 0 if insufficient shared observations.
-        /// </summary>
-        private double ComputeSpearmanCorrelation(
-            string proteinA,
-            string proteinB,
-            Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            HashSet<string> retainedRuns)
-        {
-            if (!proteinMatrix.TryGetValue(proteinA, out var dataA) ||
-                !proteinMatrix.TryGetValue(proteinB, out var dataB))
-                return 0;
-
-            // Collect pairwise complete observations
-            var pairs = new List<(double a, double b)>();
-            foreach (var run in retainedRuns)
-            {
-                if (dataA.TryGetValue(run, out double intensityA) && intensityA > 0 &&
-                    dataB.TryGetValue(run, out double intensityB) && intensityB > 0)
-                {
-                    pairs.Add((Math.Log2(intensityA), Math.Log2(intensityB)));
-                }
-            }
-
-            // Need at least 5 observations for meaningful correlation
-            if (pairs.Count < 5)
-                return 0;
-
-            // Convert to ranks for Spearman
-            var ranksA = ComputeRanks(pairs.Select(p => p.a).ToList());
-            var ranksB = ComputeRanks(pairs.Select(p => p.b).ToList());
-
-            // Pearson correlation on ranks = Spearman correlation
-            double meanA = ranksA.Average();
-            double meanB = ranksB.Average();
-
-            double numerator = 0;
-            double sumSqA = 0;
-            double sumSqB = 0;
-
-            for (int i = 0; i < ranksA.Count; i++)
-            {
-                double devA = ranksA[i] - meanA;
-                double devB = ranksB[i] - meanB;
-                numerator += devA * devB;
-                sumSqA += devA * devA;
-                sumSqB += devB * devB;
-            }
-
-            if (sumSqA == 0 || sumSqB == 0)
-                return 0;
-
-            return numerator / (Math.Sqrt(sumSqA) * Math.Sqrt(sumSqB));
-        }
-
-        /// <summary>
-        /// Compute ranks for a list of values (handles ties by averaging)
-        /// </summary>
-        private List<double> ComputeRanks(List<double> values)
-        {
-            int n = values.Count;
-            var indexed = values.Select((v, i) => (value: v, index: i)).OrderBy(x => x.value).ToList();
-            var ranks = new double[n];
-
-            int i = 0;
-            while (i < n)
-            {
-                int j = i;
-                // Find all ties
-                while (j < n - 1 && indexed[j + 1].value == indexed[i].value)
-                    j++;
-
-                // Average rank for ties (ranks are 1-based)
-                double avgRank = (i + j) / 2.0 + 1.0;
-                for (int k = i; k <= j; k++)
-                    ranks[indexed[k].index] = avgRank;
-
-                i = j + 1;
-            }
-
-            return ranks.ToList();
-        }
-
-        /// <summary>
         /// Apply greedy forward selection to remove redundant markers.
         /// Iterates through ranked proteins and only keeps those with correlation below threshold
         /// to all previously selected markers.
@@ -556,38 +508,30 @@ namespace TransmutationLearning
             if (rankedProteins == null || rankedProteins.Count == 0)
                 return new List<ProteinStatistics>();
 
+            var runs = retainedRuns.ToList();
             var selected = new List<ProteinStatistics>();
-            var selectedNames = new HashSet<string>();
+            var selectedValues = new List<RankedValues>();
 
             foreach (var candidate in rankedProteins)
             {
-                // Check correlation with all already-selected markers
-                bool isRedundant = false;
-                foreach (var existing in selected)
-                {
-                    double corr = ComputeSpearmanCorrelation(
-                        candidate.ProteinName,
-                        existing.ProteinName,
-                        proteinMatrix,
-                        retainedRuns);
+                proteinMatrix.TryGetValue(candidate.ProteinName, out var intensities);
+                var values = new RankedValues(runs.Select(run =>
+                    intensities != null && intensities.TryGetValue(run, out double intensity) && intensity > 0 ? Math.Log2(intensity) : double.NaN));
 
-                    // Use absolute correlation (negative correlation is also redundant)
-                    if (Math.Abs(corr) >= maxCorrelation)
-                    {
-                        isRedundant = true;
-                        break;
-                    }
-                }
+                // Use absolute correlation (negative correlation is also redundant), over at least 5 shared cells
+                bool Redundant(RankedValues other) => Math.Abs(StatisticsHelper.Spearman(values, other, minShared: 5)) >= maxCorrelation;
+                bool anyRedundant = (long)selectedValues.Count * runs.Count < WorthSharing
+                    ? selectedValues.Exists(Redundant)
+                    : !Parallel.For(0, selectedValues.Count, (i, loop) => { if (Redundant(selectedValues[i])) loop.Stop(); }).IsCompleted;
+                if (anyRedundant)
+                    continue;
 
-                if (!isRedundant)
-                {
-                    selected.Add(candidate);
-                    selectedNames.Add(candidate.ProteinName);
+                selected.Add(candidate);
+                selectedValues.Add(values);
 
-                    // Check cap
-                    if (maxMarkers > 0 && selected.Count >= maxMarkers)
-                        break;
-                }
+                // Check cap
+                if (maxMarkers > 0 && selected.Count >= maxMarkers)
+                    break;
             }
 
             return selected;

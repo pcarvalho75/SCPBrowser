@@ -206,6 +206,19 @@ namespace TransmutationLearning
             .ToDictionary(g => g.Key, g => StatisticsHelper.Median(g.Select(c => c.DeltaNext)));
     }
 
+    /// <summary>One protein over a list of cells: its values (NaN where it was not detected) and the cells in order of value.</summary>
+    public sealed class RankedValues
+    {
+        public double[] Values { get; }
+        public int[] Order { get; }
+
+        public RankedValues(IEnumerable<double> values)
+        {
+            Values = values.ToArray();
+            Order = Enumerable.Range(0, Values.Length).Where(i => !double.IsNaN(Values[i])).OrderBy(i => Values[i]).ToArray();
+        }
+    }
+
     /// <summary>
     /// Statistical helper methods
     /// </summary>
@@ -530,12 +543,66 @@ namespace TransmutationLearning
         }
 
         /// <summary>
-        /// Compute Spearman rank correlation between two arrays.
-        /// Uses pairwise complete observations (only positions where both have values).
+        /// Spearman correlation of two proteins over the cells where both have a value; tied values share their mean rank.
+        /// 0 with fewer than <paramref name="minShared"/> such cells, or when either side does not vary.
         /// </summary>
-        /// <param name="x">First array (NaN for missing)</param>
-        /// <param name="y">Second array (NaN for missing)</param>
-        /// <returns>Spearman correlation coefficient (-1 to 1), or 0 if insufficient data</returns>
+        public static double Spearman(RankedValues x, RankedValues y, int minShared)
+        {
+            int cells = x.Values.Length;
+            if (_ranksX == null || _ranksX.Length < cells)
+                (_ranksX, _ranksY, _ties) = (new double[cells], new double[cells], new int[cells]);
+            var (ranksX, ranksY) = (_ranksX, _ranksY);
+
+            int n = RankWhereShared(x, y, ranksX, _ties);
+            if (n < minShared)
+                return 0;
+            RankWhereShared(y, x, ranksY, _ties);
+
+            double mean = (n + 1) / 2.0, products = 0, squaresX = 0, squaresY = 0;
+            foreach (int cell in x.Order)
+            {
+                if (double.IsNaN(y.Values[cell]))
+                    continue;
+                double dx = ranksX[cell] - mean, dy = ranksY[cell] - mean;
+                products += dx * dy;
+                squaresX += dx * dx;
+                squaresY += dy * dy;
+            }
+            return squaresX == 0 || squaresY == 0 ? 0 : products / Math.Sqrt(squaresX * squaresY);
+        }
+
+        // Room to work in, one set per thread: the filter compares hundreds of thousands of pairs.
+        [ThreadStatic] private static double[] _ranksX, _ranksY;
+        [ThreadStatic] private static int[] _ties;
+
+        /// <summary>
+        /// Writes the ranks (from 1) of <paramref name="of"/> among the cells where <paramref name="other"/> has a value too,
+        /// and returns how many cells these are.
+        /// </summary>
+        private static int RankWhereShared(RankedValues of, RankedValues other, double[] ranks, int[] ties)
+        {
+            int shared = 0, tied = 0;
+            foreach (int cell in of.Order)
+            {
+                if (double.IsNaN(other.Values[cell]))
+                    continue;
+                if (tied > 0 && of.Values[ties[0]] != of.Values[cell])
+                    Close();
+                ties[tied++] = cell;
+                shared++;
+            }
+            Close();
+            return shared;
+
+            void Close()
+            {
+                double rank = shared - (tied - 1) / 2.0;
+                for (int i = 0; i < tied; i++)
+                    ranks[ties[i]] = rank;
+                tied = 0;
+            }
+        }
+
         public static double SpearmanCorrelation(double[] x, double[] y)
         {
             if (x.Length != y.Length || x.Length == 0)
@@ -710,6 +777,12 @@ namespace TransmutationLearning
         /// </summary>
         public List<ReclassificationRecord> ReclassificationHistory { get; set; } = new List<ReclassificationRecord>();
 
+        /// <summary>The markers chosen together with these labels; empty for a distillation that chooses none.</summary>
+        public List<ProteinStatistics> AutoSelectedMarkers { get; set; } = new List<ProteinStatistics>();
+
+        /// <summary>The same distillation on other cells, as the cross-validation needs it for the training cells of a fold.</summary>
+        public Func<List<CellClassification>, DistilledDataset> Retrain { get; set; }
+
         // Statistics
         public int TotalCells => DistilledCells.Count;
         public int ReclassifiedCount => ReclassificationHistory.Count(r => r.WasReclassified);
@@ -868,12 +941,24 @@ namespace TransmutationLearning
         public int CellsReclassified { get; init; }
     }
 
+    /// <summary>What a set of training cells teaches: a label for each of them and the names of the markers.</summary>
+    public sealed record TrainedPanel(IReadOnlyDictionary<string, string> Labels, IReadOnlyList<string> Markers);
+
     /// <summary>
     /// Result of feature selection process
     /// </summary>
     public class FeatureSelectionResult
     {
         public FeatureSource Source { get; init; } = new FeatureSource();
+
+        /// <summary>
+        /// The whole way to this panel repeated on other cells: the distillation when there was one, then the markers by the
+        /// same criteria. Markers ticked or unticked by hand are not repeated.
+        /// </summary>
+        public Func<List<CellClassification>, TrainedPanel> Retrain { get; set; }
+
+        /// <summary>True when the selection is the list Smart Distillation chose, false when it is every protein that passes.</summary>
+        public bool SelectionFromDistillation { get; set; }
         public List<ProteinStatistics> AllProteinStats { get; set; } = new List<ProteinStatistics>();
         public List<ProteinStatistics> SelectedMarkers { get; set; } = new List<ProteinStatistics>();
         public FeatureSelectionCriteria Criteria { get; set; }

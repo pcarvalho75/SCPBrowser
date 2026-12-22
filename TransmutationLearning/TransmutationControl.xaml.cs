@@ -35,7 +35,9 @@ namespace TransmutationLearning
 
         // PPI Service (Biological Gravity)
         private PPIService _ppiService = new PPIService();
-        private List<ProteinStatistics> _autoSelectedMarkers = null;
+        /// <summary>The markers Smart Distillation chose with the labels in use, or null.</summary>
+        private List<ProteinStatistics> AutoSelectedMarkers =>
+            DistilledData?.AutoSelectedMarkers is { Count: > 0 } markers ? markers : null;
 
         // The expected order and weights saved beside the parquet file, read once per file and kept here. The order is also
         // remembered when other data are loaded.
@@ -514,15 +516,11 @@ namespace TransmutationLearning
                 LoadingText.Text = "Computing protein statistics...";
 
                 var criteria = ReadCriteria();
-                HashSet<string> restrictToProteins = null;
-                if (FilterFromDistillationCheckbox.IsChecked == true && _autoSelectedMarkers != null)
-                {
-                    restrictToProteins = new HashSet<string>(_autoSelectedMarkers.Select(m => m.ProteinName));
-                }
+                bool onlyDistillationMarkers = FilterFromDistillationCheckbox.IsChecked == true && AutoSelectedMarkers != null;
 
                 // Run feature selection on background thread, on the data shown when it starts
                 var (cells, dataset, labels) = (FilteredData, Dataset, DistilledData);
-                var result = await Task.Run(() => _featureService.ComputeProteinStatistics(cells, dataset, criteria, labels, restrictToProteins));
+                var result = await Task.Run(() => _featureService.ComputeProteinStatistics(cells, dataset, criteria, labels, onlyDistillationMarkers));
                 if (!IsCurrent(cells, labels))
                     return;
                 ClearFeatureResult();
@@ -539,7 +537,7 @@ namespace TransmutationLearning
                 ExportPrefButton.IsEnabled = _featureResult.TotalMarkersSelected > 0;
                 ViewPanelReportButton.IsEnabled = _featureResult.TotalMarkersSelected > 0;
 
-                string sourceText = (FilterFromDistillationCheckbox.IsChecked == true && _autoSelectedMarkers != null)
+                string sourceText = onlyDistillationMarkers
                     ? $"Showing {_featureResult.AllProteinStats.Count:N0} proteins (from distillation), "
                     : $"Showing {_featureResult.AllProteinStats.Count:N0} proteins, ";
                 ProteinStatsCountText.Text = sourceText + $"{_featureResult.AllProteinStats.Count(p => p.PassesFilter):N0} pass filter";
@@ -607,10 +605,10 @@ namespace TransmutationLearning
         private void UpdateAutoSelectedMarkersBanner()
         {
             // Show banner if we have auto-selected markers (regardless of whether feature selection has run)
-            if (_autoSelectedMarkers != null && _autoSelectedMarkers.Count > 0)
+            if (AutoSelectedMarkers != null && AutoSelectedMarkers.Count > 0)
             {
                 AutoSelectedMarkersBanner.Visibility = Visibility.Visible;
-                AutoSelectedMarkersText.Text = $"Auto-selected {_autoSelectedMarkers.Count} markers from Smart Distillation.";
+                AutoSelectedMarkersText.Text = $"Auto-selected {AutoSelectedMarkers.Count} markers from Smart Distillation.";
 
                 // Enable the "Distillation markers only" checkbox
                 FilterFromDistillationCheckbox.IsEnabled = true;
@@ -633,7 +631,7 @@ namespace TransmutationLearning
 
         private void ApplyAutoMarkers_Click(object sender, RoutedEventArgs e)
         {
-            if (_autoSelectedMarkers == null || _autoSelectedMarkers.Count == 0)
+            if (AutoSelectedMarkers == null || AutoSelectedMarkers.Count == 0)
             {
                 MessageBox.Show("No auto-selected markers available.", "Info", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
@@ -648,7 +646,7 @@ namespace TransmutationLearning
             }
 
             // Create a set of auto-selected protein names for fast lookup
-            var autoSelectedNames = new HashSet<string>(_autoSelectedMarkers.Select(m => m.ProteinName));
+            var autoSelectedNames = new HashSet<string>(AutoSelectedMarkers.Select(m => m.ProteinName));
 
             // Select matching proteins in the feature result
             int matchedCount = 0;
@@ -665,6 +663,8 @@ namespace TransmutationLearning
                 }
             }
 
+            _featureResult.SelectionFromDistillation = true;
+
             // Refresh grid and summary
             ProteinStatsGrid.Items.Refresh();
             UpdateFeatureSelectionSummary();
@@ -672,7 +672,7 @@ namespace TransmutationLearning
             // Hide the banner after applying
             AutoSelectedMarkersBanner.Visibility = Visibility.Collapsed;
 
-            MessageBox.Show($"Applied {matchedCount} of {_autoSelectedMarkers.Count} auto-selected markers.\n\nYou can review and adjust the selection in the grid below.",
+            MessageBox.Show($"Applied {matchedCount} of {AutoSelectedMarkers.Count} auto-selected markers.\n\nYou can review and adjust the selection in the grid below.",
                 "Markers Applied", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
@@ -1044,7 +1044,9 @@ namespace TransmutationLearning
             }
         }
 
-        private async void RunCrossValidation_Click(object sender, RoutedEventArgs e)
+        private async void RunCrossValidation_Click(object sender, RoutedEventArgs e) => await RunCrossValidationAsync();
+
+        internal async Task RunCrossValidationAsync()
         {
             if (_featureResult == null || _featureResult.SelectedMarkers.Count == 0)
             {
@@ -1066,35 +1068,15 @@ namespace TransmutationLearning
                 LoadingOverlay.Visibility = Visibility.Visible;
                 LoadingText.Text = "Running 5-fold cross-validation...";
 
-                // Build effective labels (distilled if available, otherwise original)
-                Dictionary<string, string> effectiveLabels;
-                if (DistilledData != null && DistilledData.DistillationApplied)
-                {
-                    effectiveLabels = DistilledData.DistilledLabels;
-                }
-                else
-                {
-                    effectiveLabels = FilteredData.RetainedCells
-                        .ToDictionary(c => c.Run, c => c.Labels);
-                }
-
-                // Exclude "Unassigned" cells from validation
-                var cellsForValidation = FilteredData.RetainedCells
-                    .Where(c => effectiveLabels.TryGetValue(c.Run, out var label) && label != "Unassigned")
-                    .ToList();
-
-                var labelsForValidation = effectiveLabels
-                    .Where(kvp => kvp.Value != "Unassigned")
-                    .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-
-                // Run cross-validation
-                var cvResult = await Task.Run(() =>
-                    _validationService.RunCrossValidation(
-                        cellsForValidation,
-                        Dataset.ProteinMatrix,
-                        _featureResult.SelectedMarkers,
-                        labelsForValidation,
-                        k: 5));
+                var (cells, dataset, panel) = (FilteredData, Dataset, _featureResult);
+                var cvResult = await Task.Run(() => _validationService.RunCrossValidation(
+                    cells.RetainedCells,
+                    dataset.ProteinMatrix,
+                    panel.Retrain,
+                    k: 5,
+                    foldStarted: fold => Dispatcher.BeginInvoke(() => LoadingText.Text = $"Cross-validation: fold {fold} of 5...")));
+                if (!ReferenceEquals(panel, _featureResult))
+                    return;
 
                 // Display results
                 DisplayCrossValidationResults(cvResult);
@@ -1118,18 +1100,21 @@ namespace TransmutationLearning
 
             if (!result.IsValid)
             {
-                CVAccuracyText.Text = "-";
-                CVStdText.Text = "-";
-                CVStatusText.Text = "Error";
+                foreach (var text in new[] { CVAccuracyText, CVFoldRangeText, CVLargestTypeText, CVNotScoredText })
+                    text.Text = "-";
+                CVStatusText.Text = "No result";
                 CVStatusText.Foreground = Brushes.Red;
+                PerFoldAccuracyPanel.Children.Clear();
                 CVWarningText.Text = result.ErrorMessage;
                 CVWarningText.Visibility = Visibility.Visible;
                 return;
             }
 
             // Show accuracy
-            CVAccuracyText.Text = $"{result.MeanAccuracy:P1}";
-            CVStdText.Text = $"± {result.StdAccuracy:P1}";
+            CVAccuracyText.Text = $"{result.Accuracy:P1} ({result.CorrectCells:N0}/{result.TotalCells:N0})";
+            CVFoldRangeText.Text = $"{result.FoldAccuracies.Min():P0} to {result.FoldAccuracies.Max():P0}";
+            CVLargestTypeText.Text = $"{result.LargestTypeShare:P1}";
+            CVNotScoredText.Text = $"{result.CellsNotScored:N0}";
 
             if (result.PassesValidation)
             {
@@ -1300,7 +1285,7 @@ namespace TransmutationLearning
         /// <summary>Drops the refined labels and the markers chosen with them, and what the later steps made from them.</summary>
         private void ClearDistillation()
         {
-            SetDistillation(null, null);
+            SetDistillation(null);
             ReclassifiedCountText.Text = "0";
             DistillationTotalText.Text = FilteredData.TotalRetained.ToString();
             ReclassifiedPercentText.Text = "(0%)";
@@ -1312,10 +1297,9 @@ namespace TransmutationLearning
         }
 
         /// <summary>Puts new labels in place, with the markers chosen with them. Markers chosen for the labels before go.</summary>
-        private void SetDistillation(DistilledDataset labels, List<ProteinStatistics> autoSelectedMarkers)
+        private void SetDistillation(DistilledDataset labels)
         {
             DistilledData = labels;
-            _autoSelectedMarkers = autoSelectedMarkers;
             UpdateAutoSelectedMarkersBanner();
             ClearFeatureResult();
         }
@@ -1864,33 +1848,40 @@ namespace TransmutationLearning
                 // proteins biases toward housekeeping/cytoskeletal proteins with dense interaction networks
                 // Using selected markers (if available) gives more biologically meaningful results
                 HashSet<string> proteinSubset = null;
+                Func<List<CellClassification>, IEnumerable<string>> chooseAgain = _ => null;
                 if (_featureResult?.SelectedMarkers?.Count > 0)
                 {
                     proteinSubset = new HashSet<string>(_featureResult.SelectedMarkers.Select(m => m.ProteinName));
+                    var selection = _featureResult;
+                    chooseAgain = training => selection.Retrain(training).Markers;
                 }
-                else if (_autoSelectedMarkers?.Count > 0)
+                else if (AutoSelectedMarkers != null)
                 {
-                    proteinSubset = new HashSet<string>(_autoSelectedMarkers.Select(m => m.ProteinName));
+                    proteinSubset = new HashSet<string>(AutoSelectedMarkers.Select(m => m.ProteinName));
+                    var smart = DistilledData;
+                    chooseAgain = training => smart.Retrain(training).AutoSelectedMarkers.Select(m => m.ProteinName);
                 }
 
                 var (cells, dataset) = (FilteredData, Dataset);
-                var labels = await Task.Run(() => _distillationService.RunKnnDistillation(
-                    cells.RetainedCells,
+                DistilledDataset Distil(List<CellClassification> training, HashSet<string> proteins) => _distillationService.RunKnnDistillation(
+                    training,
                     dataset.ProteinMatrix,
                     expectedDist,
                     k,
                     sensitivity,
                     minConfidence,
                     protectionRank,
-                    proteinSubset,
+                    proteins,
                     detectionWeight,
                     ppiService,
-                    ppiWeight));
+                    ppiWeight);
+
+                var labels = await Task.Run(() => Distil(cells.RetainedCells, proteinSubset));
+                labels.Retrain = training => Distil(training, chooseAgain(training)?.ToHashSet());
                 if (!ReferenceEquals(cells, FilteredData))
                     return;
 
-                // Manual distillation chooses no markers of its own
-                SetDistillation(labels, null);
+                SetDistillation(labels);
 
                 // Update UI
                 ReclassifiedCountText.Text = DistilledData.ReclassifiedCount.ToString();
@@ -2024,14 +2015,14 @@ namespace TransmutationLearning
                 }
 
                 // Store results
-                SetDistillation(result.FinalLabels, result.AutoSelectedMarkers);
+                SetDistillation(result.FinalLabels);
 
                 // Update UI with final results
                 DisplayIterativeResults(result);
 
                 StatusText.Text = result.Converged
                     ? $"Smart Distillation converged after {result.IterationsRun} iterations. {result.FinalMarkerCount} markers selected."
-                    : $"Smart Distillation completed {result.IterationsRun} iterations (max reached). {result.FinalMarkerCount} markers selected.";
+                    : $"Smart Distillation ended after {result.IterationsRun} iterations without converging. {result.FinalMarkerCount} markers selected.";
             }
             catch (Exception ex)
             {

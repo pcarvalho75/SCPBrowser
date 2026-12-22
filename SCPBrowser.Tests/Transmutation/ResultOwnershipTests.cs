@@ -29,18 +29,8 @@ public class ResultOwnershipTests
     private static async Task SelectMarkersAsync(TransmutationControl window)
     {
         await window.RunFeatureSelectionAsync();
-        var all = (Button)LogicalTree(window).OfType<Button>().Single(b => Equals(b.Content, "Select All Passing"));
-        all.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        LogicalButtons.Press(window, "Select All Passing");
         Assert.True(Named<Button>(window, "ExportPrefButton").IsEnabled, "no marker was selected");
-    }
-
-    private static IEnumerable<object> LogicalTree(object node)
-    {
-        yield return node;
-        if (node is DependencyObject parent)
-            foreach (object child in LogicalTreeHelper.GetChildren(parent))
-                foreach (object nested in LogicalTree(child))
-                    yield return nested;
     }
 
     private static void AssertNoMarkers(TransmutationControl window)

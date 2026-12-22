@@ -1192,12 +1192,12 @@ namespace SCPBrowser
 
             progress?.ReportMessage("Building gene presence matrix...");
 
-            // Group runs by predicted cell type (exclude Undetermined)
+            // Group runs by predicted cell type (cells without a class are no group)
             var runsByCellType = new Dictionary<string, List<string>>();
             foreach (var kvp in predictions)
             {
                 var ct = kvp.Value.TopCellType;
-                if (string.IsNullOrEmpty(ct) || ct == "Undetermined") continue;
+                if (string.IsNullOrEmpty(ct) || Services.ClassificationOutcome.IsOutcome(ct)) continue;
                 if (!runsByCellType.ContainsKey(ct))
                     runsByCellType[ct] = new List<string>();
                 runsByCellType[ct].Add(kvp.Key);
@@ -1221,7 +1221,7 @@ namespace SCPBrowser
                     progress?.ReportProgress($"Scanning run {processed}/{total}...");
 
                 var ct = kvp.Value.TopCellType;
-                if (string.IsNullOrEmpty(ct) || ct == "Undetermined") continue;
+                if (string.IsNullOrEmpty(ct) || Services.ClassificationOutcome.IsOutcome(ct)) continue;
 
                 var abundances = ExtractProteinAbundances(proteomicsData, kvp.Key, geneNames);
                 foreach (var gene in abundances.Keys)

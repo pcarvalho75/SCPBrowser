@@ -167,7 +167,7 @@
                     <!-- Intensity Profile -->
                     <Border Background="White" CornerRadius="4" Margin="0,0,0,4" Padding="8,6">
                         <StackPanel>
-                            <TextBlock Text="Intensity Profile (XIC along sequence)" FontSize="11" 
+                            <TextBlock Text="Summed precursor intensity along the sequence" FontSize="11" 
                                        FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
                             <Canvas x:Name="IntensityCanvas" Height="116" 
                                     ClipToBounds="True" Background="#F8FAFC"/>

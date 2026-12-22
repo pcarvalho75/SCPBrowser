@@ -51,7 +51,7 @@ namespace SCPBrowser.Services
         {
             if (!IsNotInReferenceOutcome(result))
                 return result!;
-            var best = result.Scores?.FirstOrDefault(kv => kv.Key != null && kv.Value != null && !IsOutcomeLabel(kv.Key));
+            var best = result.Scores?.FirstOrDefault(kv => kv.Key != null && kv.Value != null && !ClassificationOutcome.IsOutcome(kv.Key));
             if (best?.Key == null)
                 return result;
             var copy = Relabelled(result, best.Value.Key);
@@ -66,11 +66,6 @@ namespace SCPBrowser.Services
         /// </summary>
         public static bool IsMarked(CellTypePredictionResult? result) =>
             result != null && (result.NotInReference || IsNotInReferenceOutcome(result));
-
-        /// <summary>One of the two outcome labels, which name no class.</summary>
-        private static bool IsOutcomeLabel(string label) =>
-            string.Equals(label, CellTypePredictionResult.Unassigned, System.StringComparison.OrdinalIgnoreCase)
-            || string.Equals(label, Undetermined, System.StringComparison.OrdinalIgnoreCase);
 
         /// <summary>A Profile result labelled Unassigned: the outcome of the not-in-reference rank.</summary>
         private static bool IsNotInReferenceOutcome(CellTypePredictionResult? result) =>

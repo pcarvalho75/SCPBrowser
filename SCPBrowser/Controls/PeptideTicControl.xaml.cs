@@ -514,6 +514,12 @@ namespace SCPBrowser
             _confidenceSliderDebounce = new SliderDebouncer(
                 ConfidenceThresholdSlider, TimeSpan.FromMilliseconds(250), CommitConfidenceThreshold);
 
+            // One source for the limits: what the tooltips say is what Apply does, and every k offered has its colours.
+            var standard = DimensionReductionSettings.CreateDefaults();
+            foreach (var box in SettingsBoxes)
+                box.Box.ToolTip = $"{box.Box.ToolTip}\nRange: {box.Range}. Default: {SettingsBox.Write(box.Get(standard))}.".TrimStart();
+            KValueBox.Maximum = _clusterPalette.Length;
+
             _isInitialized = true;
         }
 
@@ -769,26 +775,17 @@ namespace SCPBrowser
             ObservedScalingCheckBox.IsChecked = s.ScaleOnObservedValues;
             ObservedCombatCheckBox.IsChecked = s.CombatOnObservedValues;
             FastPcaCheckBox.IsChecked = s.FastPca;
-            ClipMaxTextBox.Text = s.ClipMaxValue.ToString("G", CultureInfo.InvariantCulture);
-            PcaComponentsTextBox.Text = s.NumPcaComponents.ToString();
-            PcsForUmapTextBox.Text = s.NumPcsForUmap.ToString();
-            UmapNeighborsTextBox.Text = s.UmapNeighbors.ToString();
-            UmapSeedTextBox.Text = s.UmapSeed.ToString();
+            foreach (var box in SettingsBoxes)
+                box.Box.Text = SettingsBox.Write(box.Get(s));
+            ShowSettingsProblem("");
             SelectComboByTag(UmapEngineComboBox, ((int)s.UmapEngine).ToString());
-            // In full: Apply reads these boxes back, so a value shown rounded would become the rounded one.
-            UmapMinDistTextBox.Text = s.UmapMinDist.ToString("0.##########", CultureInfo.InvariantCulture);
-            UmapSpreadTextBox.Text = s.UmapSpread.ToString("0.##########", CultureInfo.InvariantCulture);
             UpdateUmapEngineControls();
             GuidedEmbeddingCheckBox.IsChecked = s.UseGuidedEmbedding;
             GuidedWeightSlider.Value = s.GuidedWeight;
             GuidedWeightLabel.Text = s.GuidedWeight.ToString("F2");
             ShowPcaViewCheckBox.IsChecked = s.ShowPcaView;
             UseHvpCheckBox.IsChecked = s.UseHvpFilter;
-            MinDetectionTextBox.Text = (s.MinDetectionRate * 100).ToString("0.##########", CultureInfo.InvariantCulture);
             RegressDepthCheckBox.IsChecked = s.RegressDepth;
-            SmoothingKTextBox.Text = s.SmoothingNeighbors.ToString();
-            SmoothingStepsTextBox.Text = s.SmoothingSteps.ToString();
-            HvpCountTextBox.Text = s.HvpCount.ToString();
             SelectComboByTag(NormalizationComboBox, ((int)s.Normalization).ToString());
             SelectComboByTag(MissingValuesComboBox, ((int)s.MissingValues).ToString());
 
@@ -836,17 +833,79 @@ namespace SCPBrowser
             return fallback;
         }
 
-        private DimensionReductionSettings ReadSettingsFromUI()
+        /// <summary>
+        /// A box of the settings card that holds a number: its name on the card, the limits Apply keeps it within, whether
+        /// it takes whole numbers only, and the setting it shows.
+        /// </summary>
+        private sealed record SettingsBox(TextBox Box, string Name, bool Whole, double Minimum, double? Maximum,
+            Func<DimensionReductionSettings, double> Get, Action<DimensionReductionSettings, double> Set)
         {
-            // A decimal is typed text: a comma or a point, by the program's one rule for typed numbers.
-            static bool TryReadDecimal(TextBox box, out double value) =>
-                TypedNumber.TryRead(box.Text, CultureInfo.CurrentCulture, out value, out _);
+            public string Range => Maximum is double maximum ? $"{Write(Minimum)} to {Write(maximum)}" : $"{Write(Minimum)} or more";
 
-            // Start from the settings currently in force, NOT from factory defaults. Every field below is left
-            // untouched when its text cannot be read, so a box that is empty or mid-edit keeps its
-            // existing value instead of silently reverting. Starting from defaults meant one blank field could
-            // quietly switch off the detection floor or the smoothing on the next Apply, and the only visible
-            // symptom was a plot that no longer matched the saved analysis.
+            /// <summary>In full: Apply reads the box back, so a value shown rounded would become the rounded one.</summary>
+            public static string Write(double value) => value.ToString("0.##########", CultureInfo.InvariantCulture);
+
+            /// <summary>
+            /// The number typed. A decimal has a comma or a point, by the program's one rule for typed numbers. False, with
+            /// what is wrong with it, for a text that is no number.
+            /// </summary>
+            public bool TryRead(out double value, out string problem)
+            {
+                problem = "";
+                if (string.IsNullOrWhiteSpace(Box.Text))
+                {
+                    value = 0;
+                    problem = "the box is empty";
+                    return false;
+                }
+                if (Whole)
+                {
+                    bool read = int.TryParse(Box.Text, out int whole);
+                    value = whole;
+                    if (!read) problem = $"\"{Box.Text.Trim()}\" is not a whole number this box can take";
+                    return read;
+                }
+                if (TypedNumber.TryRead(Box.Text, CultureInfo.CurrentCulture, out value, out string why))
+                    return true;
+                problem = why ?? $"\"{Box.Text.Trim()}\" is not a number";
+                return false;
+            }
+        }
+
+        private const int MinHvpCount = 10, MaxHvpCount = 5000;
+
+        private SettingsBox[] SettingsBoxes => _settingsBoxes ??= new SettingsBox[]
+        {
+            new(MinDetectionTextBox, "Min detection", false, 0, 99, s => s.MinDetectionRate * 100, (s, v) => s.MinDetectionRate = v / 100.0),
+            new(SmoothingKTextBox, "kNN smoothing k", true, 0, 200, s => s.SmoothingNeighbors, (s, v) => s.SmoothingNeighbors = (int)v),
+            new(SmoothingStepsTextBox, "kNN smoothing steps", true, 1, 5, s => s.SmoothingSteps, (s, v) => s.SmoothingSteps = (int)v),
+            new(ClipMaxTextBox, "Clip max", false, 1, null, s => s.ClipMaxValue, (s, v) => s.ClipMaxValue = v),
+            new(HvpCountTextBox, "Top HVPs", true, MinHvpCount, MaxHvpCount, s => s.HvpCount, (s, v) => s.HvpCount = (int)v),
+            new(PcaComponentsTextBox, "Components", true, 2, 100, s => s.NumPcaComponents, (s, v) => s.NumPcaComponents = (int)v),
+            new(PcsForUmapTextBox, "PCs for UMAP", true, 2, 100, s => s.NumPcsForUmap, (s, v) => s.NumPcsForUmap = (int)v),
+            new(UmapNeighborsTextBox, "Neighbors", true, 2, 200, s => s.UmapNeighbors, (s, v) => s.UmapNeighbors = (int)v),
+            new(UmapSeedTextBox, "Seed", true, 0, null, s => s.UmapSeed, (s, v) => s.UmapSeed = (int)v),
+            new(UmapSpreadTextBox, "Spread", false, 0.1, 10, s => s.UmapSpread, (s, v) => s.UmapSpread = v),
+            new(UmapMinDistTextBox, "Min dist", false, 0, null, s => s.UmapMinDist, (s, v) => s.UmapMinDist = v),
+        };
+        private SettingsBox[] _settingsBoxes;
+
+        private void ShowSettingsProblem(string text)
+        {
+            SettingsProblemText.Text = text;
+            SettingsProblemText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>
+        /// The settings the card shows. <paramref name="refused"/> tells the texts that are no number, whose settings stay as
+        /// they are in force, and <paramref name="limited"/> the values that were brought within their limits.
+        /// </summary>
+        private DimensionReductionSettings ReadSettingsFromUI(out List<(SettingsBox Box, string Problem)> refused, out List<string> limited)
+        {
+            refused = new List<(SettingsBox, string)>();
+            limited = new List<string>();
+
+            // Start from the settings currently in force, NOT from factory defaults, for whatever the card does not show.
             var s = _dimRedSettings?.Clone() ?? DimensionReductionSettings.CreateDefaults();
             s.ZScoreScale = ZScaleCheckBox.IsChecked == true;
             s.ScaleOnObservedValues = ObservedScalingCheckBox.IsChecked == true;
@@ -854,44 +913,40 @@ namespace SCPBrowser
             s.FastPca = FastPcaCheckBox.IsChecked == true;
             s.Normalization = (Models.CellNormalization)ReadComboTag(NormalizationComboBox, (int)s.Normalization);
             s.MissingValues = (Models.MissingValueMode)ReadComboTag(MissingValuesComboBox, (int)s.MissingValues);
-            if (TryReadDecimal(ClipMaxTextBox, out double clip))
-                s.ClipMaxValue = Math.Max(1, clip);
-            if (int.TryParse(PcaComponentsTextBox.Text, out int nPca))
-                s.NumPcaComponents = Math.Clamp(nPca, 2, 100);
-            if (int.TryParse(PcsForUmapTextBox.Text, out int nPcsUmap))
-                s.NumPcsForUmap = Math.Clamp(nPcsUmap, 2, 100);
-            if (int.TryParse(UmapNeighborsTextBox.Text, out int neighbors))
-                s.UmapNeighbors = Math.Clamp(neighbors, 2, 200);
-            if (int.TryParse(UmapSeedTextBox.Text, out int seed))
-                s.UmapSeed = Math.Max(0, seed);
+            foreach (var box in SettingsBoxes)
+            {
+                if (!box.TryRead(out double typed, out string problem))
+                {
+                    refused.Add((box, problem));
+                    continue;
+                }
+                double within = Math.Min(Math.Max(typed, box.Minimum), box.Maximum ?? double.MaxValue);
+                if (within != typed)
+                    limited.Add($"{box.Name}: {SettingsBox.Write(within)} ({box.Range})");
+                box.Set(s, within);
+            }
             s.UmapEngine = (Models.UmapEngineKind)ReadComboTag(UmapEngineComboBox, (int)s.UmapEngine);
-            if (TryReadDecimal(UmapSpreadTextBox, out double spread))
-                s.UmapSpread = Math.Clamp(spread, 0.1, 10.0);
-            if (TryReadDecimal(UmapMinDistTextBox, out double minDist))
-                s.UmapMinDist = minDist;
             // min_dist must stay below spread or the layout curve is undefined; clamp rather than reject.
-            s.UmapMinDist = Math.Clamp(s.UmapMinDist, 0.0, s.UmapSpread * 0.99);
+            double belowSpread = Math.Clamp(s.UmapMinDist, 0.0, s.UmapSpread * 0.99);
+            if (belowSpread != s.UmapMinDist)
+                limited.Add($"Min dist: {SettingsBox.Write(belowSpread)} (below Spread)");
+            s.UmapMinDist = belowSpread;
             s.UseGuidedEmbedding = GuidedEmbeddingCheckBox.IsChecked == true;
             s.GuidedWeight = GuidedWeightSlider.Value;
             s.ShowPcaView = ShowPcaViewCheckBox.IsChecked == true;
             s.UseHvpFilter = UseHvpCheckBox.IsChecked == true;
             s.ApplyBatchCorrection = BatchCorrectionCheckBox.IsChecked == true;
-            if (int.TryParse(HvpCountTextBox.Text, out int hvpCount))
-                s.HvpCount = Math.Clamp(hvpCount, 10, 5000);
 
-            // Embedding-only preprocessing. None of these reach the classifier, which reads raw per-run
-            // abundances straight from ProteomicsData.
-            if (TryReadDecimal(MinDetectionTextBox, out double minDet))
-                s.MinDetectionRate = Math.Clamp(minDet, 0, 99) / 100.0;
+            // Embedding-only preprocessing, as the detection floor and the smoothing. None of these reach the classifier,
+            // which reads raw per-run abundances straight from ProteomicsData.
             s.RegressDepth = RegressDepthCheckBox.IsChecked == true;
-            if (int.TryParse(SmoothingKTextBox.Text, out int smK))
-                s.SmoothingNeighbors = Math.Clamp(smK, 0, 200);
-            if (int.TryParse(SmoothingStepsTextBox.Text, out int smSteps))
-                s.SmoothingSteps = Math.Clamp(smSteps, 1, 5);
 
             // Ensure PCs for UMAP doesn't exceed total PCA components
             if (s.NumPcsForUmap > s.NumPcaComponents)
+            {
                 s.NumPcsForUmap = s.NumPcaComponents;
+                limited.Add($"PCs for UMAP: {s.NumPcsForUmap} (no more than Components)");
+            }
 
             return s;
         }
@@ -902,19 +957,41 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Puts the popup's settings in force and shows them in its boxes: a text that was refused goes back to the value
-        /// that stays, and a value out of range shows as the one applied, so the boxes never claim what is not in force.
+        /// Puts the popup's settings in force and shows them in its boxes, a value out of range as the one applied, so the
+        /// boxes never claim what is not in force; <paramref name="limited"/> names those values. A text that is no number
+        /// stops it: nothing is put in force, its box goes back to the value that stays, and the card, which stays open
+        /// with the rest as typed, says so. (In the card: a message box would close it.)
         /// </summary>
-        private void TakeSettingsFromPopup()
+        private bool TakeSettingsFromPopup(out List<string> limited)
         {
-            _dimRedSettings = ReadSettingsFromUI();
+            var read = ReadSettingsFromUI(out var refused, out limited);
+            if (refused.Count > 0)
+            {
+                _dimRedSettings ??= DimensionReductionSettings.CreateDefaults();   // no project open yet
+                foreach (var (box, _) in refused)
+                    box.Box.Text = SettingsBox.Write(box.Get(_dimRedSettings));
+                ShowSettingsProblem("Nothing was applied. " + string.Join("\n", refused.Select(r => $"{r.Box.Name}: {r.Problem}. It is back at {r.Box.Box.Text}."))
+                                    + "\nCorrect it, or press Apply again to use the values shown.");
+                return false;
+            }
+            _dimRedSettings = read;
             ApplySettingsToUI(_dimRedSettings);
             AskForClustersOnNewAxes();
+            return true;
+        }
+
+        /// <summary>Tells which typed values were out of range and what was applied for them; called once the card is closed and the plot asked for.</summary>
+        private static void TellLimitedSettings(List<string> limited)
+        {
+            if (limited.Count > 0)
+                MessageBox.Show("These values were out of range, so the nearest ones allowed were applied:\n\n" + string.Join("\n", limited),
+                    "Dimensionality Reduction", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         private async void DimRedApplyButton_Click(object sender, RoutedEventArgs e)
         {
-            TakeSettingsFromPopup();
+            if (!TakeSettingsFromPopup(out var limited))
+                return;
             await _dimRedSettings.SaveAsync(_databaseService);
             DimRedSettingsPopup.IsOpen = false;
 
@@ -927,6 +1004,7 @@ namespace SCPBrowser
 
             if (_currentData != null)
                 RefreshChart();
+            TellLimitedSettings(limited);
         }
 
         private void UmapEngineComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateUmapEngineControls();
@@ -947,7 +1025,8 @@ namespace SCPBrowser
 
         private async void DimRedRefreshButton_Click(object sender, RoutedEventArgs e)
         {
-            TakeSettingsFromPopup();
+            if (!TakeSettingsFromPopup(out var limited))
+                return;
             await _dimRedSettings.SaveAsync(_databaseService);
             DimRedSettingsPopup.IsOpen = false;
 
@@ -960,6 +1039,7 @@ namespace SCPBrowser
 
             if (_currentData != null)
                 RefreshChart();
+            TellLimitedSettings(limited);
         }
 
         /// <summary>A decimal box takes digits and either decimal separator. A key that types nothing arrives with an empty text.</summary>
@@ -1457,6 +1537,9 @@ namespace SCPBrowser
         /// <summary>Shown beside the k box when the project has no clusters and none were asked for.</summary>
         public const string NoClustersYet = "No clusters yet: change k to make them";
 
+        /// <summary>The most clusters a project can have been saved with.</summary>
+        private const int LargestStoredK = 50;
+
         /// <summary>True while the k box is set from code (a project's k restored), which asks for no clustering.</summary>
         private bool _settingK;
 
@@ -1467,9 +1550,14 @@ namespace SCPBrowser
         /// <summary>Shows <paramref name="k"/> in the k box without asking for a clustering.</summary>
         private void ShowK(int k)
         {
-            _lastK = Math.Clamp(k, KValueBox.Minimum ?? 1, KValueBox.Maximum ?? k);
+            _lastK = Math.Clamp(k, KValueBox.Minimum ?? 1, LargestStoredK);
             _settingK = true;
-            try { KValueBox.Value = _lastK; }
+            try
+            {
+                // A project saved when the box went to 50 keeps its k; any other is offered as many as there are colours.
+                KValueBox.Maximum = Math.Max(_clusterPalette.Length, _lastK);
+                KValueBox.Value = _lastK;
+            }
             finally { _settingK = false; }
         }
 
@@ -1626,11 +1714,26 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>
+        /// The colours of the clusters, by number, the same whatever k is. The first ones are those of <see cref="_colorPalette"/>,
+        /// except where that one repeats itself (its two blues, purples and reds) or is the grey of a cell not selected; each
+        /// colour added is the one furthest, to the eye, from all before it. No two are closer than 15 in CIE L*a*b*.
+        /// </summary>
+        private static readonly Color[] _clusterPalette =
+        {
+            Color.FromRgb(231, 76, 60), Color.FromRgb(230, 126, 34), Color.FromRgb(241, 196, 15), Color.FromRgb(46, 204, 113), Color.FromRgb(26, 188, 156),
+            Color.FromRgb(52, 152, 219), Color.FromRgb(115, 57, 230), Color.FromRgb(155, 89, 182), Color.FromRgb(166, 149, 66), Color.FromRgb(233, 30, 99),
+            Color.FromRgb(0, 150, 136), Color.FromRgb(76, 175, 80), Color.FromRgb(255, 152, 0), Color.FromRgb(121, 85, 72), Color.FromRgb(96, 125, 139),
+            Color.FromRgb(230, 57, 215), Color.FromRgb(0, 188, 212), Color.FromRgb(63, 81, 181), Color.FromRgb(205, 220, 57), Color.FromRgb(128, 32, 80),
+            Color.FromRgb(54, 89, 36), Color.FromRgb(230, 126, 152), Color.FromRgb(56, 49, 89), Color.FromRgb(230, 161, 126), Color.FromRgb(168, 204, 143),
+            Color.FromRgb(184, 161, 230), Color.FromRgb(128, 32, 32), Color.FromRgb(230, 57, 158), Color.FromRgb(166, 93, 41), Color.FromRgb(51, 204, 51),
+        };
+
         private static Dictionary<int, Color> GenerateClusterColorMap(int k)
         {
             var map = new Dictionary<int, Color>();
             for (int i = 0; i < Math.Max(1, k); i++)
-                map[i] = _colorPalette[i % _colorPalette.Length];
+                map[i] = _clusterPalette[i % _clusterPalette.Length];
             return map;
         }
 
@@ -1643,7 +1746,7 @@ namespace SCPBrowser
                 return new SolidColorBrush(c);
             if (label.StartsWith("Cluster ", StringComparison.OrdinalIgnoreCase) &&
                 int.TryParse(label.Substring(8), out int n) && n >= 1)
-                return new SolidColorBrush(_colorPalette[(n - 1) % _colorPalette.Length]);
+                return new SolidColorBrush(_clusterPalette[(n - 1) % _clusterPalette.Length]);
             return Brushes.Black;
         }
 
@@ -3329,7 +3432,7 @@ namespace SCPBrowser
 
         /// <summary>The count in its box, which Apply will take: within its limits, or the one in force when the text is no number.</summary>
         private int HvpCountInBox() =>
-            Math.Clamp(int.TryParse(HvpCountTextBox.Text, out int typed) ? typed : _dimRedSettings.HvpCount, 10, 5000);
+            Math.Clamp(int.TryParse(HvpCountTextBox.Text, out int typed) ? typed : (_dimRedSettings ?? DimensionReductionSettings.CreateDefaults()).HvpCount, MinHvpCount, MaxHvpCount);
 
         private void TidyHvpCountBox() => HvpCountTextBox.Text = HvpCountInBox().ToString();
 
@@ -3345,7 +3448,7 @@ namespace SCPBrowser
 
         private void AdjustHvpCount(int delta)
         {
-            HvpCountTextBox.Text = Math.Clamp(HvpCountInBox() + delta, 10, 5000).ToString();
+            HvpCountTextBox.Text = Math.Clamp(HvpCountInBox() + delta, MinHvpCount, MaxHvpCount).ToString();
         }
 
         private void ExportDiagnosticsButton_Click(object sender, RoutedEventArgs e)
@@ -3366,8 +3469,9 @@ namespace SCPBrowser
             if (CurrentColoringMode() == "KMeans")
                 return _persistedClusterLabels ?? new Dictionary<string, string>();
 
+            // A cell in no class has no population here: BioTessera keeps its own "Unclassified" for those.
             return _cellTypePredictions?.Where(prediction => !string.IsNullOrWhiteSpace(prediction.Value.TopCellType)
-                    && !string.Equals(prediction.Value.TopCellType, "Undetermined", StringComparison.OrdinalIgnoreCase))
+                    && !ClassificationOutcome.IsOutcome(prediction.Value.TopCellType))
                 .ToDictionary(prediction => prediction.Key, prediction => prediction.Value.TopCellType)
                 ?? new Dictionary<string, string>();
         }

@@ -1,9 +1,12 @@
 using System;
 using System.Configuration;
 using System.Data;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Documents;
+using System.Windows.Markup;
 using System.Windows.Threading;
 
 namespace SCPBrowser
@@ -29,6 +32,36 @@ namespace SCPBrowser
         /// running session, and WPF's own exit-time cleanup could not find vcruntime140_cor3.dll in the removed folder.
         /// </summary>
         private static volatile bool _isShuttingDown;
+
+        /// <summary>
+        /// Makes the bindings of XAML write numbers in the format of Windows, as the code does. Left alone, WPF writes them
+        /// as in the United States, so under a Windows that writes 1.234 for a thousand one row held both ways. Done once
+        /// per process, before the first element is made.
+        /// </summary>
+        static App()
+        {
+            XmlLanguage language = LanguageOf(CultureInfo.CurrentCulture);
+            FrameworkElement.LanguageProperty.OverrideMetadata(typeof(FrameworkElement), new FrameworkPropertyMetadata(language));
+            FrameworkContentElement.LanguageProperty.OverrideMetadata(typeof(TextElement), new FrameworkPropertyMetadata(language));
+        }
+
+        /// <summary>The language that gives an element the number format of <paramref name="culture"/>; WPF's own default when it has none for it.</summary>
+        internal static XmlLanguage LanguageOf(CultureInfo culture)
+        {
+            var standard = XmlLanguage.GetLanguage("en-US");
+            if (culture.Name.Length == 0)
+                return standard;
+            try
+            {
+                var language = XmlLanguage.GetLanguage(culture.IetfLanguageTag);
+                language.GetSpecificCulture();   // what a binding asks it for
+                return language;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return standard;
+            }
+        }
 
         public App()
         {

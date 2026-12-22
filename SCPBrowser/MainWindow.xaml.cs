@@ -2479,15 +2479,22 @@ namespace SCPBrowser
             var metadataDialog = new OpenFileDialog
             {
                 Filter = "TSV files (*.tsv)|*.tsv|Text files (*.txt)|*.txt|All files (*.*)|*.*",
-                Title = "Select Cell Metadata TSV File",
+                Title = $"Select Cell Metadata TSV File (columns: {TranscriptomicTsvParser.MetadataColumns})",
                 InitialDirectory = projectDirectory
             };
 
             if (!FilePicker.Show(metadataDialog))
                 return;
 
-            string metadataFilePath = metadataDialog.FileName;
+            await ImportCountTableAsync(expressionFilePath, metadataDialog.FileName);
+        }
 
+        /// <summary>
+        /// Imports a count table and its cell metadata as the project's reference and tells the user what was imported and
+        /// what was left out. Files that give no usable reference are refused before the old one is touched.
+        /// </summary>
+        private async Task ImportCountTableAsync(string expressionFilePath, string metadataFilePath)
+        {
             // The import writes this project's reference and removes its labels: it stays bound to this project, and
             // no project can be opened or closed until it ends.
             var session = _session;
@@ -2507,7 +2514,7 @@ namespace SCPBrowser
                     metadataFilePath,
                     referenceDatabasePath,
                     progressReporter);
-                // Values of the count table that could not be read stay on screen after the wait screen closes.
+                // What could not be read, or was left out, stays on screen after the wait screen closes.
                 string skippedNote = importSummary.Describe() is string skipped ? "\n\n" + skipped : "";
 
                 LoadingOverlay.Hide();
@@ -2530,7 +2537,7 @@ namespace SCPBrowser
                         $"Database: {Path.GetFileName(referenceDatabasePath)}" + skippedNote,
                         "Import Complete",
                         MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                        skippedNote.Length > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
                 }
 
 
@@ -2665,6 +2672,18 @@ namespace SCPBrowser
             return (parsedData, referenceLabels, removalNote);
         }
 
+        /// <summary>
+        /// What a reference built from runs holds. Its proteins are those of all its cell types together, as the other two
+        /// imports count them: a profile holds only the proteins its own type detects.
+        /// </summary>
+        private static string ReferenceBuiltMessage(ParsedTranscriptomicData reference, int runs, string removalNote, string databasePath) =>
+            $"Proteomic reference built successfully!\n\n" +
+            $"Cell Types: {reference.CellTypeProfiles.Count}\n" +
+            $"Total Runs: {runs}\n" +
+            $"Proteins: {TranscriptomicDatabase.FromParsed(reference).TotalGenes:N0}\n\n" +
+            (removalNote.Length > 0 ? removalNote + "\n\n" : "") +
+            $"Database: {Path.GetFileName(databasePath)}";
+
         private async Task ImportOmicProfile_FromParquet(string parquetFilePath)
         {
             var dialog = new ParquetReferenceLabelDialog(parquetFilePath)
@@ -2692,16 +2711,8 @@ namespace SCPBrowser
 
                 LoadingOverlay.Hide();
 
-                int totalProteins = parsedData.CellTypeProfiles.Count > 0
-                    ? parsedData.CellTypeProfiles[0].MedianExpression.Count : 0;
-
                 MessageBox.Show(
-                    $"Proteomic reference built successfully!\n\n" +
-                    $"Cell Types: {parsedData.CellTypeProfiles.Count}\n" +
-                    $"Total Runs: {referenceLabels.Count}\n" +
-                    $"Proteins: {totalProteins:N0}\n\n" +
-                    (removalNote.Length > 0 ? removalNote + "\n\n" : "") +
-                    $"Database: {Path.GetFileName(referenceDatabasePath)}",
+                    ReferenceBuiltMessage(parsedData, referenceLabels.Count, removalNote, referenceDatabasePath),
                     "Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

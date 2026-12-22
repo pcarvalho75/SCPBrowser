@@ -32,7 +32,7 @@ public sealed class ParallaxTests : IDisposable
 
         var data = OrionResultReader.Read(orn);
 
-        Assert.True(data.HasParallaxProvenance);
+        Assert.NotEmpty(data.ParallaxAddedPerFile);
         Assert.Equal([(OrnFixture.Run1, 0), (OrnFixture.Run2, 0), (OrnFixture.Run3, 1)],
             data.ParallaxAddedPerFile.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => (kv.Key, kv.Value)));
         Assert.Empty(data.ParallaxExcludedRuns);
@@ -92,7 +92,7 @@ public sealed class ParallaxTests : IDisposable
         var asked = OrionResultReader.Read(twin, Exclude);
 
         Assert.False(OrionResultReader.Describe(twin).HasProvenance);
-        Assert.False(plain.HasParallaxProvenance);
+        Assert.Empty(plain.ParallaxAddedPerFile);
         Assert.Empty(plain.ParallaxAddedPerFile);
         Assert.Empty(asked.ParallaxAddedPerFile);
         Assert.Empty(asked.ParallaxExcludedRuns);

@@ -36,10 +36,6 @@ namespace SCPBrowser.Services
         /// <summary>Why the file cannot be imported, naming it and what was found; null when it is a result of either engine.</summary>
         public string? Refusal { get; }
 
-        public bool IsOrion => Engine == SearchEngines.Orion;
-
-        public bool IsDiaNn => Engine == SearchEngines.DiaNn;
-
         /// <summary>
         /// Reads what <paramref name="path"/> is. An .orn file the package refuses is refused with the package's own message
         /// after the path; any other file that is neither engine's result is refused with what it is (not a Parquet file, a

@@ -38,8 +38,6 @@ public sealed class SearchResultFormatTests : IDisposable
         {
             var format = SearchResultFormat.Detect(path);
             Assert.Equal(SearchEngines.Orion, format.Engine);
-            Assert.True(format.IsOrion);
-            Assert.False(format.IsDiaNn);
             Assert.Null(format.Refusal);
             Assert.Equal(path, format.Path);
         }
@@ -54,8 +52,6 @@ public sealed class SearchResultFormatTests : IDisposable
         var format = SearchResultFormat.Detect(path);
 
         Assert.Equal(SearchEngines.DiaNn, format.Engine);
-        Assert.True(format.IsDiaNn);
-        Assert.False(format.IsOrion);
         Assert.Null(format.Refusal);
     }
 
@@ -68,7 +64,6 @@ public sealed class SearchResultFormatTests : IDisposable
         var format = SearchResultFormat.Detect(path);
 
         Assert.Null(format.Engine);
-        Assert.False(format.IsOrion || format.IsDiaNn);
         Assert.Equal($"{path}: {PackageRefusal(path)}", format.Refusal);
         Assert.Contains("unsupported result format", format.Refusal);
     }

@@ -91,8 +91,6 @@ namespace SCPBrowser.Models
         public double AssignedPct => AssignedFraction * 100;    // for the contribution bar's ProgressBar.Value
         public string AssignedLabel => $"{AssignedHits} cells";
         public string DetectionPercent => $"{DetectionFraction * 100:0.0}%";
-        public string ContributionPercent => $"{ContributionFraction * 100:0.0}%";
-        public string WeightText => Enabled ? $"{Weight:0.00}" : "—";
         public string Label => $"{Gene}  ({ClassName})";
         public bool IsHighPrevalence => DetectionFraction >= 0.80; // probably too abundant to be informative
     }

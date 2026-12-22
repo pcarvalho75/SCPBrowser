@@ -231,33 +231,6 @@ namespace SCPBrowser.Services
         // ==================== TRANSCRIPTOMIC DATA (CELL TYPE PROFILES) ====================
 
         /// <summary>
-        /// Clears all transcriptomic data (cell type profiles and metadata) from the database
-        /// </summary>
-        public async Task ClearTranscriptomicDataAsync(string databasePath)
-        {
-            if (!File.Exists(databasePath))
-                return;
-
-            var connectionString = DatabaseServiceBase.ConnectionStringFor(databasePath);
-
-            using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync();
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = @"
-                        DELETE FROM cell_type_profiles;
-                        DELETE FROM cell_type_metadata;
-                    " + ReferenceInfoTable + "DELETE FROM reference_info;" + HeldOutTable + "DELETE FROM reference_held_out;";
-                    await command.ExecuteNonQueryAsync();
-                }
-
-
-            }
-        }
-
-        /// <summary>
         /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
         /// project or reference file made before it existed is read as having no stored scales.
         /// </summary>

@@ -86,10 +86,7 @@ public class ReferenceSourceRunsTests
         var loaded = await service.LoadTranscriptomicDataAsync(path);
         SameCells(parsed.HeldOutCells!, loaded!.HeldOutCells!);
 
-        // Cleared with the reference.
-        await service.ClearTranscriptomicDataAsync(path);
-        await service.WriteTranscriptomicDataAsync(path, parsed, clearExistingData: true);
-        await service.ClearTranscriptomicDataAsync(path);
+        // Gone with the reference another one without them replaces.
         await service.WriteTranscriptomicDataAsync(path, service.BuildProteomicReference(data, labels), clearExistingData: true);
         var withoutScale = await service.LoadTranscriptomicDataAsync(path);
         SqlitePools.Release(path);

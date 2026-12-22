@@ -268,9 +268,6 @@ namespace SCPBrowser.Services
             (runs ?? RawFileNames).Select(run => FilterRecordPerFile.GetValueOrDefault(run)).Where(record => record != null)
                 .Distinct().ToList()!;
 
-        /// <summary>Whether this data records which identifications Parallax added.</summary>
-        public bool HasParallaxProvenance => ParallaxAddedPerFile.Count > 0;
-
         /// <summary>
         /// The identifications Parallax added, in words, for example "17,582 IDs added by Parallax (included)": over every
         /// run, or over <paramref name="runs"/> when given (one import's runs). Empty when none of those runs records
@@ -461,22 +458,6 @@ namespace SCPBrowser.Services
         }
 
         // ==================== FILE PARSING METHODS ====================
-
-        public async Task<List<string>> GetColumnNamesAsync(string filePath)
-        {
-            if (!File.Exists(filePath))
-                throw new FileNotFoundException("Parquet file not found", filePath);
-
-            using (Stream fileStream = File.OpenRead(filePath))
-            {
-                await using (var parquetReader = await ParquetReader.CreateAsync(fileStream))
-                {
-                    return parquetReader.Schema.GetDataFields()
-                        .Select(f => f.Name)
-                        .ToList();
-                }
-            }
-        }
 
         /// <summary>
         /// Gets a mapping from raw file names to raw file IDs
@@ -1078,7 +1059,9 @@ namespace SCPBrowser.Services
         // ==================== DATABASE OPERATIONS ====================
 
         /// <summary>
-        /// Inserts a parquet import record and returns the new import_id
+        /// Inserts a parquet import record and returns the new import_id. The program writes an import whole
+        /// (<see cref="WriteImportAsync"/>); this and <see cref="InsertRawFilesAsync"/> are for the tests, which write the
+        /// records earlier releases left.
         /// </summary>
         public async Task<int> InsertParquetImportAsync(ParquetImportInfo importInfo)
         {
@@ -1360,15 +1343,7 @@ namespace SCPBrowser.Services
         /// nothing is committed: no plate, import record, run or quantity of it is left, and no other import is touched.
         /// Returns the new import's id.
         /// </summary>
-        /// <remarks>The write runs on the thread pool, so the caller's thread stays free.</remarks>
-        public Task<int> WriteGeneMatrixImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
-            ProteomicsData data, PlateInfo? newPlate)
-        {
-            var importRuns = SnapshotImportRuns(rawFiles);
-            return Task.Run(() => WriteGeneMatrixImportCoreAsync(importInfo, importRuns, data, newPlate));
-        }
-
-        // The Excel importer calls this from its worker after copying the workbook and snapshotting its run rows.
+        /// <remarks>The Excel importer calls this from its worker, with its own copy of the run rows.</remarks>
         internal async Task<int> WriteGeneMatrixImportCoreAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
             ProteomicsData data, PlateInfo? newPlate)
         {

@@ -284,7 +284,9 @@ namespace SCPBrowser
                 // back instead of the value it replaced.
                 await _settingsSaves;
                 _databasePath = databasePath;
-                var stored = await ClassificationSettingsStore.LoadAsync(databasePath);
+                var stored = await ClassificationSettingsStore.LoadAsync(databasePath, unreadable =>
+                    MessageBox.Show($"{unreadable.Message}\n\nEvery cell type is ticked here. Untick the ones to leave out to store the list again.",
+                        "Excluded Cell Types", MessageBoxButton.OK, MessageBoxImage.Warning));
                 _excludedCellTypes = stored.ExcludedCellTypes;
                 _applyKeyMarkers = stored.ApplyKeyMarkers;
                 _markerOptions = stored.MarkerOptions;
@@ -292,6 +294,8 @@ namespace SCPBrowser
 
                 // Load reference data (returns null if no profiles imported yet)
                 _transcriptomicData = await _referenceService.LoadTranscriptomicDataAsync(databasePath);
+                _profiles = null;
+                _pairsOfClass.Clear();
 
                 if (_transcriptomicData == null)
                 {
@@ -746,8 +750,11 @@ namespace SCPBrowser
             _methodSelector.SelectionChanged += (s, e) =>
             {
                 if (s is ComboBox combo && combo.SelectedItem is ComboBoxItem selected && selected.Tag is string tag)
+                {
                     _classificationMethod = tag;
-                DescribeUseByMethod();
+                    DescribeUseByMethod();
+                    RefreshMarkerCheck();   // each method has its own rule for a marker
+                }
             };
             DescribeUseByMethod();
             _methodSelector.ToolTip = "Profile: the Spearman correlation of each cell with each class profile, then, for the two closest classes, your key markers counted again. Priors do not apply to it yet. It has a confidence threshold of its own, on the margin percentile (the Explorer's Min margin percentile slider), saved with the project and off (0) by default.\n" +
@@ -1143,6 +1150,31 @@ namespace SCPBrowser
                                   .Select(g => MarkerCheck.Check(_transcriptomicData, _currentCellType, g,
                                                                  MarkerOption(_currentCellType, g).Direction)).ToList();
 
+        // The profiles of the loaded reference as the Profile method uses them, and the class shown beside each other one;
+        // made when a check first needs them and dropped with the reference.
+        private ProfileClassifier? _profiles;
+        private readonly Dictionary<string, List<(string Other, MarkerEvidence.ProfilePair Pair)>> _pairsOfClass = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The classes against which the Profile method does not count this marker, by the method's own rule: it compares the
+        /// place of the gene among the genes of each profile, while the levels listed here are compared as they are, so a
+        /// marker that is highest in its class can still be refused. Empty when it always counts.
+        /// </summary>
+        private List<string> NotCountedAgainst(MarkerCheckResult check)
+        {
+            if (_transcriptomicData.CellTypeProfiles.Count < 2)
+                return new List<string>();
+            if (!_pairsOfClass.TryGetValue(check.DeclaredClass, out var pairs))
+            {
+                _profiles ??= new ProfileClassifier(_transcriptomicData);
+                var own = _profiles.ProfileOf(check.DeclaredClass);
+                pairs = own == null ? new() : _profiles.Classes.Where(c => !string.Equals(c, check.DeclaredClass, StringComparison.OrdinalIgnoreCase))
+                    .Select(c => (c, new MarkerEvidence.ProfilePair(own, _profiles.ProfileOf(c)))).ToList();
+                _pairsOfClass[check.DeclaredClass] = pairs;
+            }
+            return pairs.Where(p => !p.Pair.Counts(check.Gene, check.Direction)).Select(p => p.Other).ToList();
+        }
+
         /// <summary>Lists the check of each key marker of the cell type shown, under the marker count.</summary>
         private void RefreshMarkerCheck()
         {
@@ -1169,6 +1201,16 @@ namespace SCPBrowser
                     Margin = new Thickness(12, 0, 0, 0),
                     Text = string.Join("  ·  ", check.Classes.Select(c => $"{c.Class} {c.Level:0.##} ({c.Detection:P0} of cells)")),
                 });
+                if (_classificationMethod == ClassifierMethods.Profile && MarkerOption(_currentCellType, check.Gene).Strength != MarkerStrength.Off
+                    && NotCountedAgainst(check) is { Count: > 0 } refusing)
+                    _markerCheckPanel.Children.Add(new TextBlock
+                    {
+                        FontSize = 10,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = flagged,
+                        Margin = new Thickness(12, 0, 0, 0),
+                        Text = $"The Profile method does not count it against {string.Join(", ", refusing)}: among the genes of each class it does not rank {(check.Direction == MarkerDirection.Low ? "lower" : "higher")} here.",
+                    });
             }
         }
 

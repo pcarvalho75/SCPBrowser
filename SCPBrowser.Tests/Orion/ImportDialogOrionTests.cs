@@ -215,7 +215,7 @@ public sealed class ImportDialogOrionTests
     }
 
     [Fact]
-    public async Task SwitchingToAnExistingImportsFileReChecksItsEngineAndFormat()
+    public async Task AnOrionResultIsKeptBesideAnotherFileOfItsNameAndReadByItsOwnEngine()
     {
         var project = await ProjectAsync();
         var service = new ParquetDataService(project.Path);
@@ -253,8 +253,10 @@ public sealed class ImportDialogOrionTests
         });
         SqlitePools.Release(project.Path);
 
-        Assert.Equal(["File Already Exists", OneEnginePerProject.Caption], messages.Select(m => m.Caption));
-        Assert.Equal(0, runs);
-        Assert.False(stripVisible);
+        // The answer keeps both files: the picked one is read, by its own engine, whatever the folder's file of that name is.
+        Assert.Equal(["File Already Exists"], messages.Select(m => m.Caption));
+        Assert.Contains("stored as cells_1.orn", messages[0].Text);
+        Assert.Equal(3, runs);
+        Assert.True(stripVisible);
     }
 }

@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using SCPBrowser.Controls;
 using SCPBrowser.Models;
@@ -318,25 +319,33 @@ namespace SCPBrowser
                 if (!filePath.Equals(expectedPath, StringComparison.OrdinalIgnoreCase))
                 {
                     // Check if a file with the same name already exists in imports folder
-                    if (File.Exists(expectedPath))
+                    if (File.Exists(expectedPath) && await SameContentsAsync(filePath, expectedPath))
                     {
-                        var overwriteResult = ShowMessage(
-                            $"A file with the same name already exists in the imports folder:\n\n{fileName}\n\n" +
+                        filePath = expectedPath;   // the folder already has this very file
+                    }
+                    else if (File.Exists(expectedPath))
+                    {
+                        string free = await GeneMatrixImport.FreeImportNameAsync(_parquetService, importsPath, fileName);
+                        var answer = ShowMessage(
+                            $"The project's imports folder already has another file named {fileName}, with other contents. " +
+                            "Search engines give every result the same name by default, so this may be the result of another plate.\n\n" +
                             $"The selected file:\n{filePath}\n\n" +
-                            $"Would you like to use the existing file in the imports folder instead?",
+                            $"Yes: keep both. The selected file is stored as {free}.\n" +
+                            "No: replace the file that is there. You are asked once more.\n" +
+                            "Cancel: pick nothing.",
                             "File Already Exists",
                             MessageBoxButton.YesNoCancel,
                             MessageBoxImage.Question);
+                        if (!IsCurrentPick(generation))
+                            return;
 
-                        if (overwriteResult == MessageBoxResult.Yes)
+                        if (answer == MessageBoxResult.Yes)
                         {
-                            // Use the existing file in imports folder, checked for format and engine on its own contents.
-                            filePath = expectedPath;
-                            engine = await DetectAllowedEngineAsync(filePath);
-                            if (engine == null)
-                                return;
+                            // Import copies it under the free name; until then it is read from where it is.
+                            fileName = free;
+                            expectedPath = Path.Combine(importsPath, free);
                         }
-                        else if (overwriteResult == MessageBoxResult.No)
+                        else if (answer == MessageBoxResult.No)
                         {
                             // Offer to replace the existing file
                             var replaceResult = ShowMessage(
@@ -394,22 +403,23 @@ namespace SCPBrowser
                 using var previewSource = await System.Threading.Tasks.Task.Run(() => File.OpenRead(filePath));
                 string fileHash = await System.Threading.Tasks.Task.Run(
                     () => _parquetService.CalculateFileHash(filePath));
-                string existingImportName = await _parquetService.GetImportedFileNameByHashAsync(fileHash)
-                    ?? await _parquetService.GetImportedFileNameAsync(fileName);
+                string sameContents = await _parquetService.GetImportedFileNameByHashAsync(fileHash);
+                string existingImportName = sameContents ?? await _parquetService.GetImportedFileNameAsync(fileName);
 
                 if (!IsCurrentPick(generation))
                     return;
 
                 if (existingImportName != null)
                 {
-                    string sameName = existingImportName.Equals(fileName, StringComparison.OrdinalIgnoreCase)
-                        ? existingImportName
-                        : $"{existingImportName}  (imported under a different name; identical contents)";
+                    string what = sameContents == null
+                        ? $"The project already has an import of a file with this name, and other contents:\n\n{existingImportName}"
+                        : "This file has already been imported into the project:\n\n" + existingImportName +
+                          (existingImportName.Equals(fileName, StringComparison.OrdinalIgnoreCase) ? "" : "  (imported under a different name; identical contents)");
 
                     var result = ShowMessage(
-                        $"This file has already been imported into the project:\n\n{sameName}\n\n" +
-                        "Do you want to replace the existing import with this file? The existing import is " +
-                        "deleted when you press Import; closing this window without importing keeps it.",
+                        what + "\n\nDo you want to replace the existing import with this file? The existing import is " +
+                        "deleted, with the labels and exclusions of its runs, when you press Import; closing this window without " +
+                        "importing keeps it.",
                         "File Already Imported",
                         MessageBoxButton.YesNo,
                         MessageBoxImage.Warning);
@@ -505,6 +515,11 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>Whether two files hold the same bytes: the same size, then the same content hash.</summary>
+        private System.Threading.Tasks.Task<bool> SameContentsAsync(string first, string second) => System.Threading.Tasks.Task.Run(() =>
+            new FileInfo(first).Length == new FileInfo(second).Length
+            && _parquetService.CalculateFileHash(first) == _parquetService.CalculateFileHash(second));
+
         private void NewCondition_Click(object sender, RoutedEventArgs e)
         {
 
@@ -531,24 +546,8 @@ namespace SCPBrowser
                     return;
                 }
 
-                // Add the new condition to the list
-
                 ConditionNames.Add(newConditionName);
-
-
-                // Print all conditions
-
-                foreach (var cond in ConditionNames)
-                {
-
-                }
-
-                // Select the newly added condition in the ComboBox
                 BatchConditionComboBox.SelectedItem = newConditionName;
-
-
-
-
 
                 ShowMessage(
                     $"Condition '{newConditionName}' has been added successfully.\n\n" +
@@ -568,7 +567,7 @@ namespace SCPBrowser
         /// <summary>A report's preview as one value: its runs for the grid, their names, and its protein groups.</summary>
         private sealed record ParquetPreview(List<RawFileInfo> Rows, HashSet<string> RunNames, int ProteinGroups,
             string Engine, string EngineDetails, double? SearchQ, bool HasProvenance,
-            ProteinGroupFilter? ProteinFilter, int RunMinimum);
+            ProteinGroupFilter? ProteinFilter, int RunMinimum, ProteinFilterValues CountedWith);
 
         /// <summary>
         /// Reads <paramref name="filePath"/>, a result of <paramref name="engine"/>, into a preview; throws when it cannot
@@ -581,6 +580,7 @@ namespace SCPBrowser
             var description = orion ? await Task.Run(() => OrionResultReader.Describe(filePath)) : null;
             double? searchQ = description?.IdentificationQ;
             bool provenance = description?.HasProvenance == true;
+            var countedWith = SelectedProteinFilters(engine);   // the values the file is read with, whatever is typed meanwhile
             var options = OptionsForImport(engine, searchQ, provenance && excludeParallaxAdded);
             var data = await _parquetService.ReadImportPreviewAsync(filePath, engine, options);
             string details = description != null
@@ -615,7 +615,7 @@ namespace SCPBrowser
                 });
             }
             return new ParquetPreview(rows, new HashSet<string>(data.RawFileNames, StringComparer.Ordinal), data.TotalProteinGroups,
-                engine, details, searchQ, provenance, data.ProteinFilter, runMinimum);
+                engine, details, searchQ, provenance, data.ProteinFilter, runMinimum, countedWith);
         }
 
         /// <summary>
@@ -642,14 +642,87 @@ namespace SCPBrowser
             new((double)ProteinGroupQEditor.Value, (int)MinimumPeptidesEditor.Value,
                 engine == SearchEngines.Orion ? (int)MinimumFragmentsEditor.Value : ProteinFilterValues.FragmentsOff);
 
-        private void ProteinFilterValueChanged(object? sender, EventArgs e) => UpdateProteinFilterCounts();
+        private void ProteinFilterValueChanged(object? sender, EventArgs e)
+        {
+            UpdateProteinFilterCounts();
+            QueueRecount();
+        }
+
+        // The filter values the peptides and the signal of the grid were counted with. The protein groups follow a value at
+        // once, from memory; which peptides and precursors stay is known only by reading the file with it, so those two
+        // columns are dimmed until the file has been read again, a moment after the last change.
+        private ProteinFilterValues? _countedWith;
+        private DispatcherTimer? _recountTimer;
+        private int _recountGeneration;
+
+        private void QueueRecount()
+        {
+            _recountGeneration++;   // a count still running was asked with other values: it shows nothing
+            _recountTimer?.Stop();
+            bool pending = _previewProteinFilter != null && _countedWith != null && !SelectedProteinFilters(_pickedEngine).Equals(_countedWith);
+            ShowRecountPending(pending);
+            if (!pending || _importing)
+                return;
+            if (_recountTimer == null)
+            {
+                _recountTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                _recountTimer.Tick += async (_, _) => await RecountAsync();
+            }
+            _recountTimer.Start();
+        }
+
+        /// <summary>Reads the picked file with the values shown and gives the grid the peptides and the signal the import will store.</summary>
+        private async System.Threading.Tasks.Task RecountAsync()
+        {
+            _recountTimer?.Stop();
+            if (_importing || _rereadingParallax || _selectedParquetPath is not string path)
+                return;
+            int generation = _previewGeneration, recount = _recountGeneration;
+            try
+            {
+                var preview = await BuildPreviewAsync(path, _pickedEngine, _pickedHasProvenance && ExcludeParallaxCheckBox.IsChecked == true);
+                if (!IsCurrentPick(generation) || recount != _recountGeneration || path != _selectedParquetPath)
+                    return;
+                TakeCounts(preview);
+                _countedWith = preview.CountedWith;
+                ShowRecountPending(false);
+            }
+            catch (Exception ex)
+            {
+                // The columns stay dimmed with their note; the import counts again and says what is wrong with the file.
+                System.Diagnostics.Debug.WriteLine($"[RecountAsync] {ex.Message}");
+            }
+        }
+
+        private void ShowRecountPending(bool pending)
+        {
+            PeptidesColumn.ElementStyle = pending ? (Style)FindResource("PendingCount") : (Style)FindResource("RunCount");
+            SignalColumn.ElementStyle = PeptidesColumn.ElementStyle;
+            RecountNote.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>Puts the counts of a preview of the same file on the rows of the grid; their conditions and plates stay.</summary>
+        private void TakeCounts(ParquetPreview preview)
+        {
+            var counted = preview.Rows.ToDictionary(row => row.RawFileName, StringComparer.Ordinal);
+            foreach (var row in RawFiles)
+            {
+                if (!counted.TryGetValue(row.RawFileName, out var fresh))
+                    continue;
+                row.ProteinCount = fresh.ProteinCount;
+                row.PeptideCount = fresh.PeptideCount;
+                row.TotalIonCurrent = fresh.TotalIonCurrent;
+            }
+        }
 
         private void AdoptProteinFilter(ParquetPreview preview)
         {
             _previewProteinFilter = preview.ProteinFilter;
             _previewRunMinimum = preview.RunMinimum;
+            _countedWith = preview.CountedWith;
             UpdateProteinFilterEditors(preview.Engine, _previewProteinFilter?.HasFragmentCounts == true);
             UpdateProteinFilterCounts();
+            QueueRecount();   // a value may have changed while the file was read
         }
 
         private void UpdateProteinFilterCounts()
@@ -740,15 +813,7 @@ namespace SCPBrowser
                 var preview = await BuildPreviewAsync(path, SearchEngines.Orion, exclude);
                 if (!IsCurrentPick(generation) || path != _selectedParquetPath)
                     return;
-                var counted = preview.Rows.ToDictionary(row => row.RawFileName, StringComparer.Ordinal);
-                foreach (var row in RawFiles)
-                {
-                    if (!counted.TryGetValue(row.RawFileName, out var fresh))
-                        continue;
-                    row.ProteinCount = fresh.ProteinCount;
-                    row.PeptideCount = fresh.PeptideCount;
-                    row.TotalIonCurrent = fresh.TotalIonCurrent;
-                }
+                TakeCounts(preview);
                 _previewProteinGroups = preview.ProteinGroups;
                 AdoptProteinFilter(preview);
                 EngineDetails.Text = preview.EngineDetails;
@@ -873,7 +938,9 @@ namespace SCPBrowser
             _previewRunNames = null;
             _previewProteinGroups = 0;
             _previewProteinFilter = null;
+            _countedWith = null;
             UpdateProteinFilterCounts();
+            QueueRecount();
             _conflictingRunNames.Clear();
             FilePathTextBox.Text = string.Empty;
             FileValidationText.Visibility = Visibility.Collapsed;
@@ -1069,12 +1136,6 @@ namespace SCPBrowser
                     }
                 }
             }
-            else
-            {
-
-            }
-
-
         }
 
         private void ApplyBatchPlate_Click(object sender, RoutedEventArgs e)
@@ -1207,13 +1268,11 @@ namespace SCPBrowser
             else if (!hasPlate)
                 reason = "Select the plate these runs belong to.";
             else if (unassignedPlates > 0)
-                reason = $"{unassignedPlates} run(s) have no plate assigned.";
+                reason = $"{unassignedPlates} {(unassignedPlates == 1 ? "run has" : "runs have")} no plate assigned.";
             else if (unassignedConditions > 0)
-                reason = $"{unassignedConditions} run(s) have no biological condition assigned.";
+                reason = $"{unassignedConditions} {(unassignedConditions == 1 ? "run has" : "runs have")} no biological condition assigned.";
             else if (_conflictingRunNames.Count > 0)
-                reason = $"{_conflictingRunNames.Count} run(s) in this file are already in this project " +
-                         $"(e.g. {_conflictingRunNames[0]}{(_conflictingImport == null ? "" : $", in {_conflictingImport}")}). " +
-                         $"Delete that import first: {ParquetDataService.DeleteImportPlace}.";
+                reason = ParquetDataService.RunsAlreadyInProjectMessage(_conflictingRunNames, _conflictingImport);
 
             ImportButton.IsEnabled = reason == null;
             ImportBlockedText.Text = reason ?? string.Empty;
@@ -1622,7 +1681,9 @@ namespace SCPBrowser
                 var database = new ProjectDatabaseService(project);
                 await database.EnsureProteinAnnotationsTableExistsAsync();
                 await database.MigrateProteinAnnotationsAddSourceColumnAsync();
-                await new FastaParserService(project).ImportFastaAsync(fasta, progress);
+                var imported = await new FastaParserService(project).ImportFastaAsync(fasta, progress);
+                if (imported.RepeatedText.Length > 0)
+                    ShowMessage(imported.RepeatedText, "Search Database", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {

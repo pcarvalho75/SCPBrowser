@@ -37,8 +37,8 @@ namespace SCPBrowser
     }
 
     /// <summary>
-    /// Inputs for one plot render. Every collection here is genuinely OPTIONAL — a caller supplies only the maps
-    /// for the colouring mode it wants, and the render path null-checks each one — so they are annotated nullable.
+    /// Inputs for one plot render. Every collection here is optional. A caller supplies only the maps
+    /// for the colouring mode it wants, and the render path checks each one for null.
     /// That is the accurate contract, not a suppression: declaring them non-nullable while every call site passes
     /// null for most of them is what produced the warnings.
     /// </summary>
@@ -218,13 +218,11 @@ namespace SCPBrowser
         private int _updateGeneration;
 
         public event EventHandler<PlotSelectionChangedEventArgs> SelectionChanged;
-        public event EventHandler<PointInteractionEventArgs> PointHovered;
         public event EventHandler<PointInteractionEventArgs> PointClicked;
         /// <summary>The label purity of the layout on screen for the labels on screen (see EmbeddingEngine.LabelPurityFor).</summary>
         public double? LabelPurity => _embedding?.LabelPurityFor(_currentOptions?.CellTypePredictions);
         public IReadOnlyList<DataPoint> DataPoints => _dataPoints;
         public bool NeedsPcaCompute => StoredPca == null;
-        public bool NeedsUmapCompute => StoredUmap == null;
 
         /// <summary>
         /// The data-to-screen transform of the view drawn last (its own ranges, margins and inset); null when nothing
@@ -457,8 +455,6 @@ namespace SCPBrowser
         public static string PcaConvergenceNote(bool[] componentConverged, int maxIterations) =>
             EmbeddingEngine.PcaConvergenceNote(componentConverged, maxIterations);
 
-        private Dictionary<string, int> _plateMappingPerFile;
-
         // Selection styling constants
         private static readonly Color UnselectedGray = Color.FromRgb(210, 210, 210);
         private const double UnselectedOpacity = 0.5;
@@ -472,14 +468,6 @@ namespace SCPBrowser
             _selectionManager = new SelectionManager();
 
             PlotCanvas.SizeChanged += PlotCanvas_SizeChanged;
-        }
-
-        /// <summary>
-        /// Sets the plate mapping for batch effect correction (plate = batch)
-        /// </summary>
-        public void SetPlateMapping(Dictionary<string, int> plateMapping)
-        {
-            _plateMappingPerFile = plateMapping ?? new Dictionary<string, int>();
         }
 
         /// <summary>
@@ -534,6 +522,9 @@ namespace SCPBrowser
             double? share = score?.Share;
             return share is double value && double.IsFinite(value) && value >= 0 ? value : null;
         }
+
+        /// <summary>The colour of a cell without a score for the module shown.</summary>
+        public static Color NoModuleScoreColour => UnselectedGray;
 
         public static Color GetModuleScaleColor(double fraction)
         {
@@ -863,6 +854,12 @@ namespace SCPBrowser
             public double DepthPcCorrelation => _embedding?.DepthPcCorrelation ?? double.NaN;
             /// <summary>Set when batch correction was skipped, fell back to plate-only, or failed in the stored embedding.</summary>
             public string BatchCorrectionWarning => _embedding?.BatchCorrectionWarning;
+            /// <summary>The plates whose offsets were removed from the stored embedding; 0 when batch correction did nothing.</summary>
+            public int BatchesCorrected => _embedding?.BatchesCorrected ?? 0;
+            /// <summary>The cell types the stored UMAP layout was guided by; none when it was not guided.</summary>
+            public IReadOnlyList<string> GuidedClasses => _embedding?.GuidedClasses ?? Array.Empty<string>();
+            /// <summary>Set when a guided layout was asked for and the stored one had nothing to guide it by.</summary>
+            public string GuidanceWarning => _embedding?.GuidanceWarning;
             /// <summary>Cells the HVP ranking of the stored embedding was computed on; 0 without the HVP filter.</summary>
             public int HvpRankedOnCells => _embedding?.HvpRankedOnCells ?? 0;
 
@@ -982,7 +979,7 @@ namespace SCPBrowser
             _viewTransform = transform;
 
             _dataPoints = DrawPoints(rawFiles.Select((run, i) => new PlacedRun(run, xs[i], ys[i], transform.DataToScreen(xs[i], ys[i]))),
-                PointView.Embedding, data, options, MaxContaminantRatio(rawFiles, data));
+                PointView.Embedding, data, options, ContaminantScaleMaximum = MaxContaminantRatio(rawFiles, data));
         }
 
         /// <summary>
@@ -1274,7 +1271,7 @@ namespace SCPBrowser
             _plotRenderer.DrawAxesAndGrid(PlotCanvas, canvasWidth, canvasHeight);
 
             var placed = drawn.Select(i => new PlacedRun(rawFiles[i], 0, 0, _viewTransform.DataToScreen(peptideCounts[i], ticValues[i])));
-            _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, MaxContaminantRatio(rawFiles, data));
+            _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, ContaminantScaleMaximum = MaxContaminantRatio(rawFiles, data));
             ShowPoints();
         }
 
@@ -1315,6 +1312,12 @@ namespace SCPBrowser
         private static readonly Color UnassignedPeptideTicColour = Color.FromRgb(200, 200, 200);
         private static readonly Color UnassignedEmbeddingColour = Color.FromRgb(100, 149, 237);
         private static readonly Color KMeansPendingColour = Color.FromRgb(150, 150, 160);
+
+        /// <summary>
+        /// The ratio at the top of the contaminant colour scale of the points on screen, for the legend beside them: it
+        /// depends on the runs the view draws, so nothing else computes it. 0 before the first draw.
+        /// </summary>
+        public double ContaminantScaleMaximum { get; private set; }
 
         /// <summary>The top of the contaminant colour scale: the largest ratio among <paramref name="runs"/>, or 5% when all are below 1%.</summary>
         private static double MaxContaminantRatio(IEnumerable<string> runs, ProteomicsData data)
@@ -1525,7 +1528,7 @@ namespace SCPBrowser
                 .Select(transform.ScreenToAxis)
                 .ToList();
 
-            _selectionManager.StoreDataCoordinates(dataCoordinates);
+            _selectionManager.SetPolygonPointsData(dataCoordinates);
             _lassoRunNames = new HashSet<string>(
                 _dataPoints.Where(p => !p.IsHidden && _selectionManager.IsPointInSelection(new Point(p.XScreen, p.YScreen)))
                            .Select(p => p.RunName),
@@ -1562,7 +1565,6 @@ namespace SCPBrowser
                 if (!ReferenceEquals(closest, _describedPoint) || TooltipBorder.Visibility != Visibility.Visible)
                     ShowHoverEffectAndTooltip(closest, mousePos);
                 _describedPoint = closest;
-                PointHovered?.Invoke(this, new PointInteractionEventArgs { DataPoint = closest });
             }
             else
             {
@@ -1649,11 +1651,12 @@ namespace SCPBrowser
                         var score = kvp.Value;
                         string indicator = kvp.Key == point.PredictedCellType ? "★" : "○";
                         
-                        // Show composite score with marker and prior adjustments
-                        string markerAdj = score.KeyMarkerAdjustment != 0
+                        // Show composite score with marker and prior adjustments. NaN is a value the method does not
+                        // compute, as it is read back from the project, and is not shown.
+                        string markerAdj = score.KeyMarkerAdjustment is not (0 or double.NaN)
                             ? ClassifierMethods.DescribeMarkerAdjustment(point.FullPrediction.ScorerMethod, score.KeyMarkerAdjustment)
                             : "";
-                        string priorAdj = score.PriorAdjustment != 0
+                        string priorAdj = score.PriorAdjustment is not (0 or double.NaN)
                             ? $" (prior: {score.PriorAdjustment:+0.0;-0.0})"
                             : "";
                         tooltipText += $"\n{indicator} {kvp.Key}: {score.CompositeScore:F2}{markerAdj}{priorAdj}";
@@ -1662,7 +1665,11 @@ namespace SCPBrowser
                         // redesign has no specificity/hypergeometric/coverage analogue, so show only its Spearman
                         // rather than fake 0.00 / -0.0 for the others.
                         if (!ClassifierMethods.HasStandardMetrics(point.FullPrediction.ScorerMethod))
-                            tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
+                        {
+                            if (!double.IsNaN(score.SpearmanCorrelation)
+                                && CellTypeClassificationService.ComputedBy(point.FullPrediction.ScorerMethod).HasFlag(CellTypeClassificationService.StoredValues.Spearman))
+                                tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
+                        }
                         else
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {score.MinusLog10PValue:F1}, Cov: {score.MarkerCoverage:F3}";
                         

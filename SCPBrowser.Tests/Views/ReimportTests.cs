@@ -156,7 +156,7 @@ public class ReimportTests
 
     private static MessageBoxResult ReplaceTheFileAndTheImport(string caption) => caption switch
     {
-        "File Already Exists" => MessageBoxResult.No,     // do not use the file already in the imports folder
+        "File Already Exists" => MessageBoxResult.No,     // do not keep both files
         "Replace Existing File" => MessageBoxResult.Yes,  // replace it with the selected one
         "File Already Imported" => MessageBoxResult.Yes,  // and replace its import
         _ => MessageBoxResult.OK,
@@ -184,6 +184,49 @@ public class ReimportTests
         Assert.Equal(1, after.Imports);
         Assert.Equal(["s1", "s2"], after.Runs.Select(r => r.Run));
         Assert.Single(Directory.GetFiles(Path.Combine(p.Folder, "imports")));
+    }
+
+    /// <summary>
+    /// DIA-NN gives every report the name report.parquet: the report of another plate is kept beside the first, under a free
+    /// name, and both imports are in the project. The only offers used to be to import the first file again or replace it.
+    /// </summary>
+    [Fact]
+    public async Task TheReportOfAnotherPlateWithTheSameNameIsKeptBesideTheFirst()
+    {
+        var p = await ProjectWithImportedReportAsync();
+        byte[] first = await File.ReadAllBytesAsync(p.Report);
+        string external = Path.Combine(TestData.NewScratchFolder("secondplate"), "report.parquet");
+        await SyntheticReport.WriteAsync(external, new List<ReportRow> { new("s1", "P1", "PEPTIDEA", 1), new("s2", "P1", "PEPTIDEA", 2) });
+
+        string question = "";
+        var (dialog, messages) = await PickAsync(p, external, caption => { question = LastMessageText; return MessageBoxResult.Yes; });
+        bool written = await WriteAsync(dialog);
+        Sta.Run(() => dialog.Close());
+
+        Assert.Equal(new[] { "File Already Exists" }, messages);
+        Assert.Contains("Yes: keep both. The selected file is stored as report_1.parquet.", question);
+        Assert.True(written);
+        Assert.Equal(first, await File.ReadAllBytesAsync(p.Report));
+        Assert.Equal(await File.ReadAllBytesAsync(external), await File.ReadAllBytesAsync(Path.Combine(p.Folder, "imports", "report_1.parquet")));
+        var records = await new ParquetDataService(p.Path).GetImportRecordsAsync();
+        Assert.Equal(["report.parquet", "report_1.parquet"], records.Select(r => r.FileName).Order(StringComparer.Ordinal));
+        Assert.Equal(["r1", "r2", "s1", "s2"], (await StoredAsync(p.Path)).Runs.Select(r => r.Run));
+    }
+
+    /// <summary>An import that only shares the name is not called the same file, and what its replacement deletes is said.</summary>
+    [Fact]
+    public async Task AFileWithTheNameOfAnImportWhoseFileIsGoneIsNotCalledTheSameFile()
+    {
+        var p = await ProjectWithImportedReportAsync();
+        File.Delete(p.Report);
+        string external = await ExternalReportWithTheSameNameAsync();
+
+        var (dialog, messages) = await PickAsync(p, external, caption => caption == "File Already Imported" ? MessageBoxResult.No : MessageBoxResult.Yes);
+        Sta.Run(() => dialog.Close());
+
+        Assert.Equal(new[] { "File Not in Imports Folder", "File Already Imported" }, messages);
+        Assert.StartsWith("The project already has an import of a file with this name, and other contents:\n\nreport.parquet\n\n", LastMessageText);
+        Assert.Contains("deleted, with the labels and exclusions of its runs, when you press Import", LastMessageText);
     }
 
     [Fact]

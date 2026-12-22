@@ -9,6 +9,6 @@
         Height="720" Width="1100"
         WindowStartupLocation="CenterScreen">
     <Grid>
-        <local:TransmutationControl x:Name="MainTransmutationControl" DataLoaded="MainTransmutationControl_DataLoaded"/>
+        <local:TransmutationControl x:Name="MainTransmutationControl"/>
     </Grid>
 </Window>

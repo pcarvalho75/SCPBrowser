@@ -79,8 +79,8 @@ public sealed class ImportResolutionTests : IDisposable
         });
         SqlitePools.Release(project);
 
-        // The missing files, the folder that is gone too, then the load that found nothing to show.
-        Assert.Equal(["Data Files Missing", "Folder Not Found", "No Data Available"], captions);
+        // The missing files and the folder that is gone too; the first steps of a project without data are not for this one.
+        Assert.Equal(["Data Files Missing", "Folder Not Found"], captions);
         Assert.Equal("PARTIAL DATA (0 of 1 imports)", note);
         Assert.Equal(0, runsLoaded);
     }
@@ -128,7 +128,7 @@ public sealed class ImportResolutionTests : IDisposable
         SqlitePools.Release(project);
 
         Assert.Null(noteBefore);
-        Assert.Equal(["Data Files Missing", "Folder Not Found", "No Data Available"], reloadCaptions);
+        Assert.Equal(["Data Files Missing", "Folder Not Found"], reloadCaptions);
         Assert.Equal(["Data Files Missing", "Folder Not Found"], refreshCaptions);
         Assert.Equal("PARTIAL DATA (0 of 1 imports)", noteAfter);
         Assert.Equal(noteAfter, noteAfterRemovingRecord);

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using SCPBrowser.Controls;
@@ -102,5 +103,22 @@ public class ClearExclusionsQuestionTests
         Assert.Contains("the 1 excluded run ", Ask(Discarded).Item1);
         Assert.Equal(MessageBoxButton.YesNoCancel, Ask("excluded by hand", Discarded, "").Item2);
         Assert.Contains("1  no reason recorded", Ask("excluded by hand", Discarded, "").Item1);
+    }
+
+    [Fact]
+    public void TheGuideAndTheGridButtonSayTheQuestionCountsEveryReason()
+    {
+        string guide = Regex.Replace(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Help", "SCPBrowserHelp.html")), @"\s+", " ");
+        int at = guide.IndexOf("<h3>Excluding individual cells</h3>", StringComparison.Ordinal);
+        Assert.True(at >= 0);
+        string paragraph = guide[at..guide.IndexOf("</p>", at, StringComparison.Ordinal)];
+        Assert.DoesNotContain("manually excluded", paragraph);
+        Assert.Contains("image check discarded", paragraph);
+        Assert.Contains("excluded by hand", paragraph);
+        Assert.Contains("every excluded run", paragraph);
+
+        string tip = Sta.Run(() => (string)((Button)new SelectedPointsGridControl().FindName("ClearExclusionsButton")).ToolTip);
+        Assert.DoesNotContain("individual run exclusions", tip);
+        Assert.Contains("what they were excluded for", tip);
     }
 }

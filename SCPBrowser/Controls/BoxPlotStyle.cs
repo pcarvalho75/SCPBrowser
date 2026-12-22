@@ -61,11 +61,14 @@ namespace SCPBrowser
         /// <summary>The text as typed, for the edit box (Text trims it for drawing).</summary>
         public string RawText(string key) => Texts.TryGetValue(key, out var text) ? text : string.Empty;
 
+        /// <summary>The smallest dot and the lowest opacity a style holds, apart from 0, which is automatic.</summary>
+        internal const double SmallestPoint = 2, LowestOpacity = 0.1;
+
         /// <summary>Brings values read from an older or hand-edited setting into range.</summary>
         internal void Clamp()
         {
-            PointSize = PointSize <= 0 ? 0 : Math.Clamp(PointSize, 2, 14);
-            PointOpacity = PointOpacity <= 0 ? 0 : Math.Clamp(PointOpacity, 0.1, 1);
+            PointSize = PointSize <= 0 ? 0 : Math.Clamp(PointSize, SmallestPoint, 14);
+            PointOpacity = PointOpacity <= 0 ? 0 : Math.Clamp(PointOpacity, LowestOpacity, 1);
             BoxFillOpacity = Math.Clamp(BoxFillOpacity, 0, 0.8);
             Texts ??= new Dictionary<string, string>();
         }

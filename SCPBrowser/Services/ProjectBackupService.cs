@@ -26,15 +26,20 @@ namespace SCPBrowser.Services
     /// </summary>
     public class ProjectBackupService
     {
+        /// <summary>The end of the name of a backup folder that is still being filled.</summary>
+        private const string PartialSuffix = ".partial";
+
         /// <summary>
         /// Creates a complete copy of the project at the predetermined backup folder path.
         /// Caller builds the path via BuildBackupPath so the path the user saw in any
-        /// confirmation UI matches the path actually used here.
-        /// On failure, any partially-created backup folder is cleaned up.
+        /// confirmation UI matches the path actually used here. The copy is made in a folder of that name ending in
+        /// ".partial" and takes the name only once it is whole, so a folder that looks like a backup is one. On failure the
+        /// partial folder is removed; when that fails too, the error says which folder is left.
         /// </summary>
         public async Task<BackupResult> CreateProjectBackupAsync(string projectDbPath, string backupPath)
         {
             var result = new BackupResult { BackupPath = backupPath ?? string.Empty };
+            string? partialPath = null;   // the folder being filled, once it exists
 
             try
             {
@@ -70,10 +75,13 @@ namespace SCPBrowser.Services
                     return result;
                 }
 
-                Directory.CreateDirectory(backupPath);
+                partialPath = backupPath + PartialSuffix;
+                if (Directory.Exists(partialPath))
+                    partialPath = $"{backupPath}{PartialSuffix}-{Guid.NewGuid():N}";
+                Directory.CreateDirectory(partialPath);
 
                 // 1. Hot-backup the SQLite database (works while connections are open).
-                string backupDbPath = Path.Combine(backupPath, Path.GetFileName(projectDbPath));
+                string backupDbPath = Path.Combine(partialPath, Path.GetFileName(projectDbPath));
                 await Task.Run(() => BackupSqliteDatabase(projectDbPath, backupDbPath));
                 long dbBytes = new FileInfo(backupDbPath).Length;
 
@@ -82,10 +90,11 @@ namespace SCPBrowser.Services
                 long importBytes = 0;
                 if (Directory.Exists(sourceImports))
                 {
-                    string targetImports = Path.Combine(backupPath, "imports");
+                    string targetImports = Path.Combine(partialPath, "imports");
                     importBytes = await Task.Run(() => CopyDirectoryRecursive(sourceImports, targetImports));
                 }
 
+                Directory.Move(partialPath, backupPath);
                 result.Success = true;
                 result.BytesCopied = dbBytes + importBytes;
                 return result;
@@ -93,7 +102,8 @@ namespace SCPBrowser.Services
             catch (Exception ex)
             {
                 result.ErrorMessage = ex.Message;
-                TryCleanupPartialBackup(result.BackupPath);
+                if (partialPath != null && CleanupError(partialPath) is string left)
+                    result.ErrorMessage += $"\n\nThe unfinished copy could not be removed either ({left}). It is not a backup and can be deleted by hand:\n{partialPath}";
                 return result;
             }
         }
@@ -183,7 +193,9 @@ namespace SCPBrowser.Services
             using (var source = new SqliteConnection(readOnlySource
                 ? DatabaseServiceBase.ConnectionStringFor(sourceDbPath, SqliteOpenMode.ReadOnly)
                 : DatabaseServiceBase.ConnectionStringFor(sourceDbPath)))
-            using (var dest = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(destDbPath)))
+            // The copy's connection is not pooled: a pooled one keeps the file open after its close, and the folder could then
+            // be neither renamed nor removed.
+            using (var dest = new SqliteConnection(DatabaseServiceBase.ConnectionStringFor(destDbPath, pooling: false)))
             {
                 source.Open();
                 dest.Open();
@@ -212,18 +224,18 @@ namespace SCPBrowser.Services
             return totalBytes;
         }
 
-        private static void TryCleanupPartialBackup(string backupPath)
+        /// <summary>Removes an unfinished backup folder; returns why it could not, or null when it is gone.</summary>
+        private static string? CleanupError(string folder)
         {
-            if (string.IsNullOrEmpty(backupPath) || !Directory.Exists(backupPath))
-                return;
-
             try
             {
-                Directory.Delete(backupPath, recursive: true);
+                if (Directory.Exists(folder))
+                    Directory.Delete(folder, recursive: true);
+                return null;
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Best-effort cleanup so the original failure surfaces unmodified.
+                return ex.Message;
             }
         }
 

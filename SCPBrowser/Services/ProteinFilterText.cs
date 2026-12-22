@@ -54,6 +54,8 @@ public static class ProteinFilterText
         return FormattableString.Invariant(
             $"After Orion's identification q-value cut, identifications with fewer than {values.MinimumFragments} measured co-eluting fragments (evidence_fragments) were removed.")
             + " Unmeasured identifications were retained. The original q-values were retained, so the FDR is a nominal bound on the kept list."
-            + " Protein groups with no identifications left were removed. Protein quantities are reported as Orion computed them.";
+            + " Protein groups with no identifications left in any run were removed. A protein group that keeps an identification"
+            + " in one run is counted, with its quantity, in every run where Orion lists it, also where none of its identifications"
+            + " has the minimum. Protein quantities are reported as Orion computed them.";
     }
 }

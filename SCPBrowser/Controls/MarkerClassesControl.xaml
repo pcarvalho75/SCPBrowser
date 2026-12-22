@@ -47,7 +47,7 @@
                                             <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Click="ClassEnabled_Click"
                                                       VerticalAlignment="Center" Margin="0,0,6,0"
                                                       ToolTip="Include this class in classification"/>
-                                            <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Caption}" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
@@ -109,7 +109,7 @@
                                 <TextBlock Text="High-expression: top" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="18,0,4,0"
                                            ToolTip="A marker only counts for a cell if the cell is in this top % of cells expressing it (by intensity relative to the cell's own median intensity). The number of cells kept is this % of the expressing cells, rounded up, at least one; cells tied with the last one kept count too. Lower = stricter, more Unassigned."/>
                                 <xctk:IntegerUpDown x:Name="ExprTopPctBox" Minimum="1" Maximum="100" Value="50" MinWidth="78" ValueChanged="ExprTopPct_ValueChanged"/>
-                                <TextBlock Text="% of expressers — for markers in &gt;" VerticalAlignment="Center" Foreground="#64748b" Margin="4,0,0,0"/>
+                                <TextBlock Text="% of expressers, for markers in &gt;" VerticalAlignment="Center" Foreground="#64748b" Margin="4,0,0,0"/>
                                 <xctk:IntegerUpDown x:Name="ExprGatePctBox" Minimum="0" Maximum="100" Value="50" MinWidth="78" ValueChanged="ExprGatePct_ValueChanged"
                                                     ToolTip="Only markers detected in more than this % of cells get the intensity cut; sparser / specific markers are trusted on detection alone (this protects low-abundance markers)."/>
                                 <TextBlock Text="% of cells" VerticalAlignment="Center" Foreground="#64748b" Margin="4,0,0,0"/>
@@ -136,7 +136,7 @@
                         <Button x:Name="RefreshDiagButton" Content="↻ Refresh" Click="RefreshDiag_Click" Padding="10,4"/>
                         <Button x:Name="ReclassifyButton" Content="Re-classify" Click="Reclassify_Click" Padding="12,4" Margin="8,0,0,0"
                                 Background="#10b981" Foreground="White" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand"
-                                ToolTip="Re-score every cell with the currently enabled classes/markers and recolour the main scatter"/>
+                                ToolTip="Re-score every cell with the currently enabled classes/markers and recolor the main scatter"/>
                         <TextBlock x:Name="DiagStatusText" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="#64748b" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
 

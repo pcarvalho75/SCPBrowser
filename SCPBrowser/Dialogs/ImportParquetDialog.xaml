@@ -8,112 +8,26 @@
         Title="Import Search Results" 
         Height="750" 
         Width="950"
-        MinHeight="560"
+        MinHeight="610"
         MinWidth="760"
         WindowStartupLocation="CenterOwner"
         Background="#f8fafc">
 
     <Window.Resources>
-
-        <Style x:Key="LabelText" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#334155"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="12"/>
-
-        </Style>
-
-        <Style x:Key="SectionHeader" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="FontWeight" Value="Bold"/>
-            <Setter Property="Foreground" Value="#0f172a"/>
-            <Setter Property="Margin" Value="0,0,0,10"/>
-        </Style>
-
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#2563eb"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Padding" Value="20,8"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="BorderThickness" Value="0"/>
-
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                 
-                                CornerRadius="4"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-
-                    <Setter Property="Background" Value="#1d4ed8"/>
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#cbd5e1"/>
-                    <Setter Property="Cursor" Value="Arrow"/>
-                </Trigger>
-
-            </Style.Triggers>
-        </Style>
-
-        <Style x:Key="SecondaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#e2e8f0"/>
-            <Setter Property="Foreground" Value="#475569"/>
-            <Setter Property="Padding" Value="20,8"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="4"
-                                Padding="{TemplateBinding Padding}">
-
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#cbd5e1"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <Style x:Key="SuccessButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-
-            <Setter Property="Background" Value="#10b981"/>
-            <Setter Property="Padding" Value="20,4"/>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#059669"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <Style x:Key="HighlightableDataGridRow" TargetType="DataGridRow">
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=DataGrid}, Path=Tag}" Value="Filtered">
-                    <Setter Property="Background" Value="#fef3c7"/>
-                </DataTrigger>
-            </Style.Triggers>
-
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/SCPBrowser;component/Dialogs/DialogStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="RunCount" TargetType="TextBlock">
+                <Setter Property="Padding" Value="8,0"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="TextAlignment" Value="Right"/>
+            </Style>
+            <!-- A count made with filter values that have changed since -->
+            <Style x:Key="PendingCount" TargetType="TextBlock" BasedOn="{StaticResource RunCount}">
+                <Setter Property="Opacity" Value="0.35"/>
+            </Style>
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid Margin="15">
@@ -265,7 +179,7 @@
                 <!-- "New Plate" removed: plate creation now lives in Import ▸ Plate Metadata -->
                 <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2"
                            x:Name="PlateEmptyHint"
-                           Text="No plates yet — use the Import ▸ Plate Metadata menu to register one."
+                           Text="No plates yet. Use Import ▸ Import Plate Metadata... to register one."
                            FontSize="10"
                            FontStyle="Italic"
                            Foreground="#dc2626"
@@ -507,7 +421,7 @@
                             <DataGridTextColumn Header="Raw File Name"
                                                 Binding="{Binding RawFileName}"
 
-                                                Width="*" MinWidth="160"
+                                                Width="*" MinWidth="108"
                                                 IsReadOnly="True">
                                 <DataGridTextColumn.ElementStyle>
 
@@ -520,7 +434,7 @@
                             </DataGridTextColumn>
 
 
-                            <DataGridTemplateColumn Header="Biological Condition" Width="200">
+                            <DataGridTemplateColumn Header="Biological Condition" Width="200" MinWidth="145">
                                 <DataGridTemplateColumn.HeaderStyle>
 
                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
@@ -531,22 +445,22 @@
                                 <DataGridTemplateColumn.CellTemplate>
 
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding BiologicalCondition}"
-
-                                                   VerticalAlignment="Center"
+                                        <TextBlock VerticalAlignment="Center"
                                                    Padding="8,0">
                                             <TextBlock.Style>
 
+                                                <!-- A local Text value would override the two placeholders. -->
                                                 <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="{Binding BiologicalCondition}"/>
                                                     <Style.Triggers>
 
                                                         <DataTrigger Binding="{Binding BiologicalCondition}" Value="">
-                                                            <Setter Property="Foreground" Value="#cbd5e1"/>
+                                                            <Setter Property="Foreground" Value="#64748b"/>
                                                             <Setter Property="FontStyle" Value="Italic"/>
                                                             <Setter Property="Text" Value="(unassigned)"/>
                                                         </DataTrigger>
                                                         <DataTrigger Binding="{Binding BiologicalCondition}" Value="{x:Null}">
-                                                            <Setter Property="Foreground" Value="#cbd5e1"/>
+                                                            <Setter Property="Foreground" Value="#64748b"/>
                                                             <Setter Property="FontStyle" Value="Italic"/>
                                                             <Setter Property="Text" Value="(unassigned)"/>
                                                         </DataTrigger>
@@ -572,7 +486,7 @@
 
                             <!-- Per-run plate. A DIA-NN report covers every plate in the study, and plate is
                                  the batch variable ComBat corrects on, so it cannot be a per-file property. -->
-                            <DataGridTemplateColumn Header="Plate" Width="150" IsReadOnly="True">
+                            <DataGridTemplateColumn Header="Plate" Width="150" MinWidth="96" IsReadOnly="True">
                                 <DataGridTemplateColumn.HeaderStyle>
                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
                                         <Setter Property="ToolTip" Value="The plate this run was isolated on.
@@ -597,7 +511,7 @@
                             <DataGridTextColumn Header="Proteins"
 
                                                 Binding="{Binding ProteinCount, StringFormat=N0}"
-                                                Width="85"
+                                                Width="85" MinWidth="68"
 
                                                 IsReadOnly="True">
                                 <DataGridTextColumn.ElementStyle>
@@ -612,39 +526,19 @@
                             </DataGridTextColumn>
 
 
-                            <DataGridTextColumn Header="Peptides"
+                            <DataGridTextColumn x:Name="PeptidesColumn"
+                                                Header="Peptides"
                                                 Binding="{Binding PeptideCount, StringFormat=N0}"
+                                                Width="85" MinWidth="68"
+                                                IsReadOnly="True"
+                                                ElementStyle="{StaticResource RunCount}"/>
 
-                                                Width="85"
-                                                IsReadOnly="True">
-                                <DataGridTextColumn.ElementStyle>
-
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Padding" Value="8,0"/>
-                                        <Setter Property="VerticalAlignment" Value="Center"/>
-
-                                        <Setter Property="TextAlignment" Value="Right"/>
-                                    </Style>
-                                </DataGridTextColumn.ElementStyle>
-
-                            </DataGridTextColumn>
-
-                            <DataGridTextColumn Header="Total Ion Current"
+                            <DataGridTextColumn x:Name="SignalColumn"
+                                                Header="Summed Precursor Quantity"
                                                 Binding="{Binding TotalIonCurrent, StringFormat=E2}"
-
-                                                Width="130"
-                                                IsReadOnly="True">
-
-                                <DataGridTextColumn.ElementStyle>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Padding" Value="8,0"/>
-
-                                        <Setter Property="VerticalAlignment" Value="Center"/>
-                                        <Setter Property="TextAlignment" Value="Right"/>
-                                    </Style>
-
-                                </DataGridTextColumn.ElementStyle>
-                            </DataGridTextColumn>
+                                                Width="SizeToHeader" MinWidth="164"
+                                                IsReadOnly="True"
+                                                ElementStyle="{StaticResource RunCount}"/>
 
                             <!-- Shown for an Orion result that records which identifications Parallax added -->
                             <DataGridTextColumn x:Name="ParallaxColumn"
@@ -697,16 +591,17 @@
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Grid.Row="4"
-                               Margin="0,8,0,0"
-
-                               FontSize="10"
+                    <StackPanel Grid.Row="4" Margin="0,8,0,0">
+                    <TextBlock x:Name="RecountNote" FontSize="11" Foreground="#92400e" Visibility="Collapsed" Margin="0,0,0,4"
+                               Text="The dimmed columns are from the filter values before; they are being counted with the new ones."/>
+                    <TextBlock FontSize="10"
                                Foreground="#64748b"
                                FontStyle="Italic">
                         <Run Text="💡 Tip:"/>
 
-                        <Run Text="Double-click a Biological Condition cell to edit it directly, or use Batch Assign to set multiple files at once. Runs from a different plate can be re-pointed in the Plate column."/>
+                        <Run Text="Double-click a condition to edit it, or use Batch Assign for several runs. Change a run's plate in the Plate column."/>
                     </TextBlock>
+                    </StackPanel>
                 </Grid>
             </TabItem>
             <TabItem x:Name="ProteinFiltersTab" Header="Protein filters">

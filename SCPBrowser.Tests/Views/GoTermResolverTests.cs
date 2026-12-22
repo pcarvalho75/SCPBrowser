@@ -33,6 +33,24 @@ public sealed class GoTermResolverTests : IDisposable
     }
 
     [Fact]
+    public void ADatabaseThatIsNotThereIsSaidAndIsReadOnceItIs()
+    {
+        Environment.SetEnvironmentVariable("BIOTESSERA_GO_DB", GoDatabasePath);
+        var protein = new BioTessera.Core.Models.Protein { GeneName = TestProjects.Gene(0), GoTerms = ["GO:0000009"] };
+        var resolver = new GoTermResolver();
+
+        var missing = Assert.Throws<FileNotFoundException>(() => resolver.ResolveGoTerms([protein], 9606));
+        Assert.Contains("GO database was not found", missing.Message);
+        Assert.Contains(GoDatabasePath, missing.Message);
+        Assert.Equal(["GO:0000009"], protein.GoTerms);
+        Assert.False(resolver.IsCurrentFor(9606));
+
+        WriteOneGene();
+        resolver.ResolveGoTerms([protein], 9606);
+        Assert.Equal(["GO:0000002"], protein.GoTerms);
+    }
+
+    [Fact]
     public void ADatabaseThatCannotBeReadThrowsAndIsReadOnceItCan()
     {
         Environment.SetEnvironmentVariable("BIOTESSERA_GO_DB", GoDatabasePath);

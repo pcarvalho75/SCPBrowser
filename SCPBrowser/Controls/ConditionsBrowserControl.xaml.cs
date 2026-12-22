@@ -228,7 +228,7 @@ namespace SCPBrowser
                              && HasPendingNegativeControlChanges;
             _databasePath = databasePath;
             _parquetService = new ParquetDataService(databasePath);
-            _savedSettings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(databasePath));
+            _savedSettings = await ReadSavedSettingsAsync(databasePath);
             if (!keepDraft)
             {
                 _draft = _savedSettings.Clone();
@@ -236,6 +236,24 @@ namespace SCPBrowser
             }
             await PopulateConditionsListAsync();
             ResetDetailsPane();
+        }
+
+        // Why the stored negative-control settings could not be read, for the preview; null when they were.
+        private string? _unreadableSettings;
+
+        /// <summary>The stored settings; the defaults, with the reason kept for the preview, when they cannot be read, so that they can be set again here.</summary>
+        private async Task<NegativeControlSettings> ReadSavedSettingsAsync(string databasePath)
+        {
+            _unreadableSettings = null;
+            try
+            {
+                return await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(databasePath));
+            }
+            catch (UnreadableSettingException ex)
+            {
+                _unreadableSettings = ex.Message;
+                return new NegativeControlSettings();
+            }
         }
 
         /// <summary>True when the negative controls were changed here and not applied.</summary>
@@ -518,7 +536,7 @@ namespace SCPBrowser
                 return;
             string? selected = (ConditionsListBox.SelectedItem as ConditionListItem)?.Name;
             var tab = DetailTabs.SelectedItem;
-            _savedSettings = await NegativeControlSettings.LoadAsync(new ProjectDatabaseService(_databasePath));
+            _savedSettings = await ReadSavedSettingsAsync(_databasePath);
             _draft = _savedSettings.Clone();
             NcSuggestText.Visibility = Visibility.Collapsed;
             await PopulateConditionsListAsync();
@@ -770,7 +788,7 @@ namespace SCPBrowser
             string subtitle = lost
                 ? $"Identified only in this condition's runs, in {IdentificationFilterText.AsLoaded(data)}, so deleting the condition removes them from the project."
                 : $"Identified in at least one run outside this condition, in {IdentificationFilterText.AsLoaded(data)}, so they stay in the project if it is deleted. Runs in condition 0 means the condition never identified it.";
-            var dialog = new ProteinListDialog(title, subtitle, rows, idHeader: data.IsGeneMatrix ? "Gene" : "Protein")
+            var dialog = new ProteinListDialog(title, subtitle, rows, idHeader: data.IsGeneMatrix && !data.RowsAreProteinGroups ? "Gene" : "Protein")
             {
                 Owner = Window.GetWindow(this)
             };
@@ -1019,6 +1037,8 @@ namespace SCPBrowser
             });
             var warn = new SolidColorBrush(Color.FromRgb(0xb4, 0x53, 0x09));
 
+            if (_unreadableSettings != null)
+                Line(_unreadableSettings + " These are the defaults; set the negative controls again and press Apply.", warn, bold: true);
             if (data == null || _plan == null)
             {
                 Line("Nothing to preview yet.");
@@ -1078,7 +1098,7 @@ namespace SCPBrowser
                         .ToList();
                     if (lost.Count == 0)
                         continue;
-                    double median = lost.Count % 2 == 1 ? lost[lost.Count / 2] : (lost[lost.Count / 2 - 1] + lost[lost.Count / 2]) / 2;
+                    double median = RobustStats.Median(lost);
                     Line($"   {g.Key}: runs lose a median {median:P0} of their protein groups (range {lost[0]:P0} to {lost[^1]:P0}).",
                         median >= 0.5 ? warn : null);
                 }
@@ -1108,12 +1128,7 @@ namespace SCPBrowser
 
         private static double MedianSignal(ProteomicsData data, IEnumerable<string> runs)
         {
-            var values = runs.Select(r => data.TotalIonCurrentPerFile.TryGetValue(r, out var v) ? v : double.NaN)
-                .Where(v => v > 0).OrderBy(v => v).ToList();
-            if (values.Count == 0)
-                return 0;
-            int m = values.Count / 2;
-            return values.Count % 2 == 1 ? values[m] : (values[m - 1] + values[m]) / 2;
+            return RobustStats.Median(runs.Select(r => data.TotalIonCurrentPerFile.TryGetValue(r, out var v) ? v : double.NaN).Where(v => v > 0), ofNone: 0);
         }
 
         private void UpdateNegativeControlStatus(ProteomicsData? data)
@@ -1193,9 +1208,9 @@ namespace SCPBrowser
                 return;
             }
             var counts = blanks.ToDictionary(r => r, r => data.ProteinCountPerFile.TryGetValue(r, out var n) ? n : 0);
-            double median = MedianOf(counts.Values.Select(v => (double)v));
-            double mad = MedianOf(counts.Values.Select(v => Math.Abs(v - median)));
-            double bar = Math.Max(median + 3 * 1.4826 * mad, 1.5 * median);
+            var perBlank = counts.Values.Select(v => (double)v).ToList();
+            double median = RobustStats.Median(perBlank);
+            double bar = Math.Max(median + 3 * RobustStats.NormalScale * RobustStats.MedianAbsoluteDeviation(perBlank), 1.5 * median);
             var outliers = counts.Where(kv => kv.Value > bar).OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
 
             _draft.LeftOutRuns = outliers.Select(kv => kv.Key).ToList();
@@ -1204,12 +1219,6 @@ namespace SCPBrowser
                 : OutlierText(outliers.Select(kv => kv.Value).Order().ToList(), counts.Where(kv => kv.Value <= bar).Select(kv => kv.Value).Order().ToList());
             NcSuggestText.Visibility = Visibility.Visible;
             RefreshNegativeControls();
-
-            static double MedianOf(IEnumerable<double> values)
-            {
-                var v = values.OrderBy(x => x).ToList();
-                return v.Count == 0 ? 0 : v.Count % 2 == 1 ? v[v.Count / 2] : (v[v.Count / 2 - 1] + v[v.Count / 2]) / 2;
-            }
         }
 
         /// <summary>What was left out and what the blanks that stay hold, each by its own numbers (both lists in ascending order).</summary>
@@ -1481,7 +1490,7 @@ namespace SCPBrowser
 
             // 3. A deleted negative control is no longer one in that project: its reload must not look for its blanks.
             var projectDatabase = new ProjectDatabaseService(databasePath);
-            var stored = await NegativeControlSettings.LoadAsync(projectDatabase);
+            var stored = await ReadSavedSettingsAsync(databasePath);   // unreadable ones stay as they are
             if (stored.IsNegativeControl(condition))
             {
                 stored.Conditions.RemoveAll(c => string.Equals(c, condition, StringComparison.Ordinal));

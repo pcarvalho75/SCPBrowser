@@ -1,9 +1,12 @@
 using System;
 using System.Configuration;
 using System.Data;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Documents;
+using System.Windows.Markup;
 using System.Windows.Threading;
 
 namespace SCPBrowser
@@ -29,6 +32,36 @@ namespace SCPBrowser
         /// running session, and WPF's own exit-time cleanup could not find vcruntime140_cor3.dll in the removed folder.
         /// </summary>
         private static volatile bool _isShuttingDown;
+
+        /// <summary>
+        /// Makes the bindings of XAML write numbers in the format of Windows, as the code does. Left alone, WPF writes them
+        /// as in the United States, so under a Windows that writes 1.234 for a thousand one row held both ways. Done once
+        /// per process, before the first element is made.
+        /// </summary>
+        static App()
+        {
+            XmlLanguage language = LanguageOf(CultureInfo.CurrentCulture);
+            FrameworkElement.LanguageProperty.OverrideMetadata(typeof(FrameworkElement), new FrameworkPropertyMetadata(language));
+            FrameworkContentElement.LanguageProperty.OverrideMetadata(typeof(TextElement), new FrameworkPropertyMetadata(language));
+        }
+
+        /// <summary>The language that gives an element the number format of <paramref name="culture"/>; WPF's own default when it has none for it.</summary>
+        internal static XmlLanguage LanguageOf(CultureInfo culture)
+        {
+            var standard = XmlLanguage.GetLanguage("en-US");
+            if (culture.Name.Length == 0)
+                return standard;
+            try
+            {
+                var language = XmlLanguage.GetLanguage(culture.IetfLanguageTag);
+                language.GetSpecificCulture();   // what a binding asks it for
+                return language;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return standard;
+            }
+        }
 
         public App()
         {
@@ -78,7 +111,35 @@ namespace SCPBrowser
             if (script != null)
                 StartScript(script, dump!, perfError);
             else
-                new MainWindow().Show();
+                OpenMainWindow();
+        }
+
+        // How the main window is made; a check of a start that fails gives another way.
+        private Func<Window> _createMainWindow = () => new MainWindow();
+
+        /// <summary>
+        /// Opens the main window with settings it can read (see StartupSettings). When the window cannot be opened, the user
+        /// is told why and the program ends: the general handler below keeps it running, which without a window is a process
+        /// nobody sees.
+        /// </summary>
+        private void OpenMainWindow()
+        {
+            if (Services.StartupSettings.Prepare(Settings.Default) is string note)
+                MessageBox.Show(note, "SCP Browser - Settings", MessageBoxButton.OK, MessageBoxImage.Warning);
+            try
+            {
+                _createMainWindow().Show();
+            }
+            catch (Exception ex)
+            {
+                string logPath = WriteErrorLog(ex, "the main window could not be opened");
+                MessageBox.Show(
+                    BuildErrorMessage(ex, logPath, fatal: true),
+                    "SCP Browser - Fatal Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                Shutdown(1);
+            }
         }
 
         /// <summary>
@@ -209,6 +270,8 @@ namespace SCPBrowser
             sb.AppendLine("Something went wrong inside SCP Browser.");
             sb.AppendLine();
             sb.AppendLine($"{ex.GetType().Name}: {ex.Message}");
+            if (ex.GetBaseException() is var cause && !ReferenceEquals(cause, ex))
+                sb.AppendLine($"{cause.GetType().Name}: {cause.Message}");
             sb.AppendLine();
             sb.AppendLine(string.IsNullOrWhiteSpace(CurrentProjectPath)
                 ? "Project: none open"
@@ -224,7 +287,13 @@ namespace SCPBrowser
             return sb.ToString();
         }
 
-        private static string TryWriteErrorLog(Exception ex, string source)
+        private static string TryWriteErrorLog(Exception ex, string source) => WriteErrorLog(ex, $"unhandled exception on {source}");
+
+        /// <summary>
+        /// Appends <paramref name="ex"/> to the error log under the line <paramref name="what"/>. Returns the log's path, or an
+        /// empty text when it could not be written; never throws.
+        /// </summary>
+        internal static string WriteErrorLog(Exception ex, string what)
         {
             try
             {
@@ -232,7 +301,7 @@ namespace SCPBrowser
 
                 var sb = new StringBuilder();
                 sb.AppendLine("================================================================");
-                sb.AppendLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  unhandled exception on {source}");
+                sb.AppendLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {what}");
                 sb.AppendLine($"Project: {(string.IsNullOrWhiteSpace(CurrentProjectPath) ? "(none open)" : CurrentProjectPath)}");
                 sb.AppendLine(ex.ToString());
                 sb.AppendLine();

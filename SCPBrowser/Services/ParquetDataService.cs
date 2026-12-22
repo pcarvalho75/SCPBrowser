@@ -213,6 +213,15 @@ namespace SCPBrowser.Services
         public bool IsGeneMatrix { get; set; }
 
         /// <summary>
+        /// For an Excel matrix: whether its rows are protein groups (DIA-NN's pg_matrix) with their genes in
+        /// <see cref="ProteinToGeneMap"/>, and not genes. False for every other source.
+        /// </summary>
+        public bool RowsAreProteinGroups { get; set; }
+
+        /// <summary>What the rows of an Excel matrix are, for a label: "protein groups" or "genes".</summary>
+        public string MatrixRowsName => RowsAreProteinGroups ? "protein groups" : "genes";
+
+        /// <summary>
         /// The confidence filter the report reader applied to identifications, in words, for texts that state which
         /// identifications a count includes (for example "1% FDR: precursor and protein-group q-values at or below
         /// 0.01"). Empty when no reader recorded one, which is always the case for a gene matrix.
@@ -258,9 +267,6 @@ namespace SCPBrowser.Services
         public IReadOnlyList<ImportFilterRecord> FilterRecords(IEnumerable<string>? runs = null) =>
             (runs ?? RawFileNames).Select(run => FilterRecordPerFile.GetValueOrDefault(run)).Where(record => record != null)
                 .Distinct().ToList()!;
-
-        /// <summary>Whether this data records which identifications Parallax added.</summary>
-        public bool HasParallaxProvenance => ParallaxAddedPerFile.Count > 0;
 
         /// <summary>
         /// The identifications Parallax added, in words, for example "17,582 IDs added by Parallax (included)": over every
@@ -451,108 +457,7 @@ namespace SCPBrowser.Services
             return "no q-value filter (the report has no q-value column)";
         }
 
-        /// <summary>
-        /// True when the value is present, numeric and at or below the threshold. A missing or unparsable q-value
-        /// FAILS: an identification carrying no confidence must not be admitted as though it had passed.
-        /// </summary>
-        /// <summary>A string column as string[]; any other element type goes through ToString() as before.</summary>
-        private static string[] AsStrings(Array column)
-        {
-            if (column is string[] s) return s;
-            var result = new string[column.Length];
-            for (int i = 0; i < result.Length; i++) result[i] = column.GetValue(i)?.ToString();
-            return result;
-        }
-
-        /// <summary>
-        /// The quantity column as doubles, with the exact semantics of the original per-row
-        /// <c>value != null &amp;&amp; double.TryParse(value.ToString(), out v)</c>: a float becomes the double nearest its
-        /// shortest current-culture decimal form (NOT the widened float), which is kept so every intensity, sum and
-        /// downstream number stays bit-identical. Formatting and parsing go through a stack buffer, so nothing is
-        /// allocated per row.
-        /// </summary>
-        private static void ToQuantities(Array column, out double[] values, out bool[] parsed)
-        {
-            int n = column.Length;
-            values = new double[n];
-            parsed = new bool[n];
-            var culture = System.Globalization.CultureInfo.CurrentCulture;
-            const System.Globalization.NumberStyles styles =
-                System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands;
-            Span<char> buf = stackalloc char[64];
-
-            switch (column)
-            {
-                case float[] f:
-                    for (int i = 0; i < n; i++)
-                        parsed[i] = f[i].TryFormat(buf, out int len, default, culture)
-                                    && double.TryParse(buf.Slice(0, len), styles, culture, out values[i]);
-                    return;
-                case double[] d:
-                    for (int i = 0; i < n; i++)
-                        parsed[i] = d[i].TryFormat(buf, out int len, default, culture)
-                                    && double.TryParse(buf.Slice(0, len), styles, culture, out values[i]);
-                    return;
-                default:
-                    // Any other column type; a quantity stored as text is read invariantly (MachineText).
-                    for (int i = 0; i < n; i++)
-                        parsed[i] = MachineText.TryParseQuantity(column.GetValue(i), out values[i]);
-                    return;
-            }
-        }
-
-        /// <summary>
-        /// PassesThreshold for a whole column; floats are widened exactly as Convert.ToDouble does. A null or NaN value
-        /// fails. The protein coverage applies the same test to the same columns, so both keep the same rows.
-        /// </summary>
-        internal static bool[] PassFlags(Array column, double threshold)
-        {
-            var pass = new bool[column.Length];
-            if (column is float[] f)
-            {
-                for (int i = 0; i < f.Length; i++)
-                {
-                    double q = f[i];
-                    pass[i] = threshold <= 0 || (!double.IsNaN(q) && q <= threshold);
-                }
-                return pass;
-            }
-            for (int i = 0; i < pass.Length; i++) pass[i] = PassesThreshold(column.GetValue(i), threshold);
-            return pass;
-        }
-
-        private static bool PassesThreshold(object value, double threshold)
-        {
-            if (threshold <= 0) return true;
-            if (value == null) return false;
-            try
-            {
-                double q = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
-                return !double.IsNaN(q) && q <= threshold;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
         // ==================== FILE PARSING METHODS ====================
-
-        public async Task<List<string>> GetColumnNamesAsync(string filePath)
-        {
-            if (!File.Exists(filePath))
-                throw new FileNotFoundException("Parquet file not found", filePath);
-
-            using (Stream fileStream = File.OpenRead(filePath))
-            {
-                await using (var parquetReader = await ParquetReader.CreateAsync(fileStream))
-                {
-                    return parquetReader.Schema.GetDataFields()
-                        .Select(f => f.Name)
-                        .ToList();
-                }
-            }
-        }
 
         /// <summary>
         /// Gets a mapping from raw file names to raw file IDs
@@ -590,9 +495,6 @@ namespace SCPBrowser.Services
             return list.ToDictionary(r => r.Name, r => r.Id);
         }
 
-        /// <summary>
-        /// Gets all imported parquet file names
-        /// </summary>
         /// <summary>The column mapping each import recorded, by its file name (null where none was recorded).</summary>
         public async Task<Dictionary<string, string?>> GetImportColumnMappingsAsync()
         {
@@ -746,150 +648,15 @@ namespace SCPBrowser.Services
             if (distinctPaths.Count == 0)
                 return new ProteomicsData();
 
-            // Which file each run was first seen in, so a run claimed by two different files can be
-            // named in the error below.
-            var runSourceFile = new Dictionary<string, string>(StringComparer.Ordinal);
-
             // Every file is read at the same time; each is taken up in the order of the list, so the merge, and the
             // first error a file or a collision raises, are what reading them one after another gave.
             var loads = distinctPaths.Select(path => LoadParquetFileAsync(path, mapping)).ToList();
             try
             {
-            // Load the first file as the base
-            var mergedData = await loads[0];
-            // The merged runs as a set, so adding each file's runs is one lookup a run, not a walk of the list.
-            var mergedRuns = new HashSet<string>(mergedData.RawFileNames, StringComparer.Ordinal);
-
-            foreach (var rawFile in mergedData.RawFileNames)
-                runSourceFile[rawFile] = distinctPaths[0];
-
-            // Merge additional files
-            for (int i = 1; i < distinctPaths.Count; i++)
-            {
-                var additionalData = await loads[i];
-
-                // Per-run protein/peptide counts are distinct-set cardinalities computed within one
-                // file, and the quant matrix below is last-write-wins. Accumulating counts for a run
-                // that also exists in another file would report roughly double its identifications
-                // while the intensities behind them stay single-file - a plausible wrong number that
-                // reaches the QC protein cutoff and the Explorer tooltips. Two files claiming the
-                // same run is a data-integrity error, so refuse it instead of reconciling it.
-                var collisions = additionalData.RawFileNames
-                    .Where(rf => runSourceFile.ContainsKey(rf))
-                    .ToList();
-
-                if (collisions.Count > 0)
-                {
-                    string named = string.Join(", ", collisions.Take(10));
-                    if (collisions.Count > 10)
-                        named += $", ... (+{collisions.Count - 10} more)";
-
-                    throw new InvalidOperationException(
-                        $"'{Path.GetFileName(distinctPaths[i])}' and " +
-                        $"'{Path.GetFileName(runSourceFile[collisions[0]])}' both contain " +
-                        $"{collisions.Count} of the same run(s): {named}. Per-run protein, peptide and " +
-                        "TIC counts cannot be merged across files that share a run. Delete one of the " +
-                        $"two imports from the project ({DeleteImportPlace}).");
-                }
-
-                foreach (var rawFile in additionalData.RawFileNames)
-                    runSourceFile[rawFile] = distinctPaths[i];
-
-                // Reports read with different filters: the description names each, so no count claims one filter.
-                if (!string.Equals(mergedData.IdentificationFilter, additionalData.IdentificationFilter, StringComparison.Ordinal)
-                    && !mergedData.IdentificationFilter.Split("; ").Contains(additionalData.IdentificationFilter))
-                    mergedData.IdentificationFilter = $"{mergedData.IdentificationFilter}; {additionalData.IdentificationFilter}";
-                if (additionalData.ProteinQuantityLabel.Length > 0
-                    && !mergedData.ProteinQuantityLabel.Split("; ").Contains(additionalData.ProteinQuantityLabel))
-                    mergedData.ProteinQuantityLabel = mergedData.ProteinQuantityLabel.Length == 0
-                        ? additionalData.ProteinQuantityLabel
-                        : $"{mergedData.ProteinQuantityLabel}; {additionalData.ProteinQuantityLabel}";
-
-                // Merge RawFileNames
-                foreach (var rawFile in additionalData.RawFileNames)
-                {
-                    if (mergedRuns.Add(rawFile))
-                        mergedData.RawFileNames.Add(rawFile);
-                }
-
-                // Merge ProteinCountPerFile (the guard above rules out a key collision)
-                foreach (var kvp in additionalData.ProteinCountPerFile)
-                {
-                    if (mergedData.ProteinCountPerFile.ContainsKey(kvp.Key))
-                        mergedData.ProteinCountPerFile[kvp.Key] += kvp.Value;
-                    else
-                        mergedData.ProteinCountPerFile[kvp.Key] = kvp.Value;
-                }
-
-                // Merge PeptideCountPerFile (the guard above rules out a key collision)
-                foreach (var kvp in additionalData.PeptideCountPerFile)
-                {
-                    if (mergedData.PeptideCountPerFile.ContainsKey(kvp.Key))
-                        mergedData.PeptideCountPerFile[kvp.Key] += kvp.Value;
-                    else
-                        mergedData.PeptideCountPerFile[kvp.Key] = kvp.Value;
-                }
-
-                // Merge ProteinsPerFile and PeptidesPerFile (the guard above rules out a key collision)
-                foreach (var kvp in additionalData.ProteinsPerFile)
-                    mergedData.ProteinsPerFile[kvp.Key] = kvp.Value;
-                foreach (var kvp in additionalData.PeptidesPerFile)
-                    mergedData.PeptidesPerFile[kvp.Key] = kvp.Value;
-                foreach (var kvp in additionalData.PeptideProteinGroupsPerFile)
-                    mergedData.PeptideProteinGroupsPerFile[kvp.Key] = kvp.Value;
-                foreach (var kvp in additionalData.ProteinSignalPerFile)
-                    mergedData.ProteinSignalPerFile[kvp.Key] = kvp.Value;
-                foreach (var kvp in additionalData.ParallaxAddedPerFile)
-                    mergedData.ParallaxAddedPerFile[kvp.Key] = kvp.Value;
-                foreach (var kvp in additionalData.FilterRecordPerFile)
-                    mergedData.FilterRecordPerFile[kvp.Key] = kvp.Value;
-                mergedData.ParallaxExcludedRuns.UnionWith(additionalData.ParallaxExcludedRuns);
-
-                // Merge TotalIonCurrentPerFile (the guard above rules out a key collision)
-                foreach (var kvp in additionalData.TotalIonCurrentPerFile)
-                {
-                    if (mergedData.TotalIonCurrentPerFile.ContainsKey(kvp.Key))
-                        mergedData.TotalIonCurrentPerFile[kvp.Key] += kvp.Value;
-                    else
-                        mergedData.TotalIonCurrentPerFile[kvp.Key] = kvp.Value;
-                }
-
-                // Merge BiologicalConditionPerFile
-                foreach (var kvp in additionalData.BiologicalConditionPerFile)
-                {
-                    mergedData.BiologicalConditionPerFile[kvp.Key] = kvp.Value;
-                }
-
-                // Merge ProteinQuantMatrix
-                foreach (var proteinKvp in additionalData.ProteinQuantMatrix)
-                {
-                    if (!mergedData.ProteinQuantMatrix.ContainsKey(proteinKvp.Key))
-                    {
-                        mergedData.ProteinQuantMatrix[proteinKvp.Key] = new Dictionary<string, double>();
-                    }
-
-                    foreach (var fileKvp in proteinKvp.Value)
-                    {
-                        mergedData.ProteinQuantMatrix[proteinKvp.Key][fileKvp.Key] = fileKvp.Value;
-                    }
-                }
-
-                // Merge ProteinToGeneMap
-                foreach (var kvp in additionalData.ProteinToGeneMap)
-                {
-                    mergedData.ProteinToGeneMap[kvp.Key] = kvp.Value;
-                }
-
-                // Merge unique peptide sequences
-                mergedData.AllPeptideSequences.UnionWith(additionalData.AllPeptideSequences);
-            }
-
-            // Recalculate totals
-            mergedData.TotalRawFiles = mergedData.RawFileNames.Count;
-            mergedData.TotalProteinGroups = mergedData.ProteinQuantMatrix.Count;
-            mergedData.TotalPeptides = mergedData.AllPeptideSequences.Count;
-
-            return mergedData;
+                var merge = new ProteomicsMerge();
+                for (int i = 0; i < distinctPaths.Count; i++)
+                    merge.Add(Path.GetFileName(distinctPaths[i]), await loads[i]);
+                return merge.Data;
             }
             finally
             {
@@ -929,6 +696,29 @@ namespace SCPBrowser.Services
                     var options = await StoredOptionsAsync(filePath, SearchEngines.DiaNn);
                     return await ParquetReadLimit.ReportAsync(() => ReadParquetFileAsync(filePath, mapping, options, keepFilter: false));
                 });
+
+        /// <summary>
+        /// A result read for a reference profile. A file whose contents this project imported, whatever its name or folder
+        /// now, is read as that import read it (its protein filters, its q-value cutoffs, its choice about Parallax's
+        /// identifications), so that the reference holds what the cells it will classify can have; the import is named in
+        /// the answer. Any other file is read as a new one: no filter, this service's cutoffs.
+        /// </summary>
+        public async Task<(ProteomicsData Data, string ReadAsImport)> LoadForReferenceAsync(string path, string engine)
+        {
+            ParquetImportInfo import = null;
+            if (!string.IsNullOrEmpty(DatabasePath) && File.Exists(DatabasePath))
+            {
+                string hash = await Task.Run(() => CalculateFileHash(path));
+                import = (await GetImportRecordsAsync()).LastOrDefault(record =>
+                    record.Engine == engine && string.Equals(record.FileHash, hash, StringComparison.OrdinalIgnoreCase));
+            }
+            var options = ImportOptions.FromJson(import?.ImportOptionsJson);
+            var data = engine == SearchEngines.Orion
+                ? await OrionResultReader.ReadAsync(path, options)
+                : await Task.Run(() => ParquetReadLimit.ReportAsync(() =>
+                    ReadParquetFileAsync(path, ColumnMapping.CreateDiannDefault(), options, keepFilter: false)));
+            return (data, import?.FileName);
+        }
 
         /// <summary>
         /// Reads a picked file for the import dialog, as the import will read it: an Orion result or a DIA-NN report (as
@@ -972,98 +762,26 @@ namespace SCPBrowser.Services
             return ImportOptions.FromJson(record?.ImportOptionsJson);
         }
 
-        // The columns of one row group as the gathering loop reads them, converted once.
-        private sealed class DecodedRowGroup
-        {
-            public string[] RawFiles, Proteins, Peptides, Genes;
-            public double[] Quantities;
-            public bool[] QuantityParsed, QPass, PgQPass;
-        }
-
-        // Row group index decoded through a reader of its own, so several are decoded at once. The fields are found again
-        // by name in this reader's schema; text values go through the shared, thread-safe pool. A null name is a column
-        // not read.
-        private static async Task<DecodedRowGroup> DecodeRowGroupAsync(string filePath, int index, string[] columnNames,
-            double qThreshold, double pgQThreshold, StringPool pool)
-        {
-            using Stream stream = File.OpenRead(filePath);
-            await using var reader = await ParquetReader.CreateAsync(stream);
-            var fields = reader.Schema.GetDataFields();
-            Parquet.Schema.DataField Field(string name) => fields.First(f => f.Name.Equals(name, StringComparison.Ordinal));
-            using var group = reader.OpenRowGroupReader(index);
-            async Task<Array> Read(string name) => name == null ? null : await ParquetColumnReader.ReadAsync(group, Field(name), pool);
-
-            // The same reads, in the same order, as the row-by-row reading made on its one reader.
-            var rawFileColumn = await Read(columnNames[0]);
-            var proteinColumn = await Read(columnNames[1]);
-            var peptideColumn = await Read(columnNames[2]);
-            var ticColumn = await Read(columnNames[3]);
-            var genesColumn = await Read(columnNames[4]);
-            var qColumn = await Read(columnNames[5]);
-            var pgQColumn = await Read(columnNames[6]);
-
-            ToQuantities(ticColumn, out double[] quantities, out bool[] parsed);
-            return new DecodedRowGroup
-            {
-                RawFiles = AsStrings(rawFileColumn),
-                Proteins = AsStrings(proteinColumn),
-                Peptides = AsStrings(peptideColumn),
-                Genes = genesColumn != null ? AsStrings(genesColumn) : null,
-                Quantities = quantities,
-                QuantityParsed = parsed,
-                QPass = qColumn != null ? PassFlags(qColumn, qThreshold) : null,
-                PgQPass = pgQColumn != null ? PassFlags(pgQColumn, pgQThreshold) : null,
-            };
-        }
-
         /// <summary>
         /// The protein groups of a report as the filters see them: every row that passes the per-row q-value cuts and names
-        /// a run and a protein group, with its sequence and its protein-group q-value from <paramref name="groupQColumn"/>
-        /// (none when null); every run of the report is registered, a run with no passing row too. The row groups are
-        /// decoded at the same time, each through its own reader, under the shared read limit. <paramref name="columnNames"/>
-        /// are the run, protein, peptide, Q.Value, PG.Q.Value and group q-value columns (null for one not read).
+        /// a run and a protein group, with its sequence and its protein-group q-value from the <see cref="DiannReportRows.Columns.GroupQ"/>
+        /// column (none when null); every run of the report is registered, a run with no passing row too.
         /// </summary>
-        private static async Task<ProteinGroupFilter> RecordProteinGroupsAsync(string filePath, int groupCount, string[] columnNames,
-            string groupQColumn, double qThreshold, double pgQThreshold, StringPool pool)
+        private static async Task<ProteinGroupFilter> RecordProteinGroupsAsync(string filePath, int groupCount, DiannReportRows.Columns columns,
+            double qThreshold, double pgQThreshold, StringPool pool)
         {
-            var groups = new ProteinGroupFilter(groupQColumn, hasPeptideLists: true);
-            int window = Math.Max(2, Environment.ProcessorCount);
-            var decoding = new Task<GroupRecordColumns>[groupCount];
-            int started = 0;
-            void StartNext()
-            {
-                int index = started++;
-                decoding[index] = Task.Run(() => ParquetReadLimit.RowGroupAsync(
-                    () => DecodeGroupRecordColumnsAsync(filePath, index, columnNames, qThreshold, pgQThreshold, pool)));
-            }
-            while (started < Math.Min(groupCount, window))
-                StartNext();
-            try
-            {
-                for (int i = 0; i < groupCount; i++)
+            var groups = new ProteinGroupFilter(columns.GroupQ, hasPeptideLists: true);
+            await foreach (var rows in DiannReportRows.ReadAsync(filePath, groupCount, columns, qThreshold, pgQThreshold, pool))
+                for (int row = 0; row < rows.Runs.Length; row++)
                 {
-                    var decoded = await decoding[i];
-                    decoding[i] = null;
-                    if (started < groupCount)
-                        StartNext();
-                    for (int row = 0; row < decoded.Runs.Length; row++)
-                    {
-                        string run = decoded.Runs[row];
-                        if (string.IsNullOrEmpty(run))
-                            continue;
-                        if ((decoded.QPass == null || decoded.QPass[row]) && (decoded.PgQPass == null || decoded.PgQPass[row]))
-                            groups.Record(run, decoded.Proteins[row], decoded.Peptides[row], decoded.GroupQ == null ? double.NaN : decoded.GroupQ[row]);
-                        else
-                            groups.AddRun(run);
-                    }
+                    string run = rows.Runs[row];
+                    if (string.IsNullOrEmpty(run))
+                        continue;
+                    if (rows.Passes(row))
+                        groups.Record(run, rows.Proteins[row], rows.Peptides[row], rows.GroupQ == null ? double.NaN : rows.GroupQ[row]);
+                    else
+                        groups.AddRun(run);
                 }
-            }
-            finally
-            {
-                // Groups still decoding when the recording stopped early: their failures are observed here.
-                foreach (var pending in decoding)
-                    pending?.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-            }
             return groups;
         }
 
@@ -1091,69 +809,10 @@ namespace SCPBrowser.Services
                 return null;
             string groupQColumn = ProteinGroupFilter.FindDiannQColumn(names);
             var groups = await RecordProteinGroupsAsync(path, groupCount,
-                [mapping.RawFileColumn, mapping.ProteinGroupColumn, mapping.PeptideColumn,
-                 qThreshold > 0 ? Present("Q.Value") : null, pgQThreshold > 0 ? Present("PG.Q.Value") : null, groupQColumn],
-                groupQColumn, qThreshold, pgQThreshold, new StringPool());
+                new DiannReportRows.Columns(mapping.RawFileColumn, mapping.ProteinGroupColumn, mapping.PeptideColumn, GroupQ: groupQColumn)
+                    .WithCuts(names, qThreshold, pgQThreshold),
+                qThreshold, pgQThreshold, new StringPool());
             return groups.ExcludedGroups(filters);
-        }
-
-        // The columns of one row group the protein filters' recording reads.
-        private sealed record GroupRecordColumns(string[] Runs, string[] Proteins, string[] Peptides, bool[] QPass, bool[] PgQPass,
-            double[] GroupQ);
-
-        // Row group index of the recording, decoded through a reader of its own, as DecodeRowGroupAsync does for the reading.
-        private static async Task<GroupRecordColumns> DecodeGroupRecordColumnsAsync(string filePath, int index, string[] columnNames,
-            double qThreshold, double pgQThreshold, StringPool pool)
-        {
-            using Stream stream = File.OpenRead(filePath);
-            await using var reader = await ParquetReader.CreateAsync(stream);
-            var fields = reader.Schema.GetDataFields();
-            using var group = reader.OpenRowGroupReader(index);
-            async Task<Array> Read(string name) =>
-                name == null ? null : await ParquetColumnReader.ReadAsync(group, fields.First(f => f.Name.Equals(name, StringComparison.Ordinal)), pool);
-            var runs = AsStrings(await Read(columnNames[0]));
-            var proteins = AsStrings(await Read(columnNames[1]));
-            var peptides = AsStrings(await Read(columnNames[2]));
-            var q = await Read(columnNames[3]);
-            var pgQ = await Read(columnNames[4]);
-            var groupQ = await Read(columnNames[5]);
-            return new GroupRecordColumns(runs, proteins, peptides,
-                q != null ? PassFlags(q, qThreshold) : null,
-                pgQ != null ? PassFlags(pgQ, pgQThreshold) : null,
-                groupQ != null ? Numbers(groupQ) : null);
-        }
-
-        /// <summary>
-        /// A numeric column as doubles: floats widened exactly (as the per-row cuts compare them), text read invariantly,
-        /// and a null or unreadable value NaN.
-        /// </summary>
-        private static double[] Numbers(Array column)
-        {
-            var values = new double[column.Length];
-            switch (column)
-            {
-                case float[] f:
-                    for (int i = 0; i < f.Length; i++) values[i] = f[i];
-                    break;
-                case double[] d:
-                    d.CopyTo(values, 0);
-                    break;
-                default:
-                    for (int i = 0; i < values.Length; i++)
-                    {
-                        object value = column.GetValue(i);
-                        try
-                        {
-                            values[i] = value == null ? double.NaN : Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                        }
-                        catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
-                        {
-                            values[i] = double.NaN;
-                        }
-                    }
-                    break;
-            }
-            return values;
         }
 
         /// <summary>
@@ -1236,12 +895,8 @@ namespace SCPBrowser.Services
                         pgQValueField != null && pgQThreshold > 0 ? pgQThreshold : null);
 
                     var stringPool = new StringPool();   // one string per distinct text value in this file
-                    string[] columnNames =
-                    [
-                        rawFileField.Name, proteinField.Name, peptideField.Name, ticField.Name, genesField?.Name,
-                        qValueField != null && qThreshold > 0 ? qValueField.Name : null,
-                        pgQValueField != null && pgQThreshold > 0 ? pgQValueField.Name : null,
-                    ];
+                    var columns = new DiannReportRows.Columns(rawFileField.Name, proteinField.Name, peptideField.Name, ticField.Name, genesField?.Name)
+                        .WithCuts(dataFields.Select(f => f.Name).ToList(), qThreshold, pgQThreshold);
 
                     // The protein filters: a first reading of the rows the cuts keep records each group; the groups the
                     // filters remove are then left out of the reading below. With every filter off none of this runs.
@@ -1253,156 +908,120 @@ namespace SCPBrowser.Services
                     if (keepFilter || !filters.IsOff)
                     {
                         var groups = await RecordProteinGroupsAsync(filePath, parquetReader.RowGroupCount,
-                            [columnNames[0], columnNames[1], columnNames[2], columnNames[5], columnNames[6], groupQColumn],
-                            groupQColumn, qThreshold, pgQThreshold, stringPool);
+                            columns with { Quantity = null, Genes = null, GroupQ = groupQColumn }, qThreshold, pgQThreshold, stringPool);
                         excluded = groups.ExcludedGroups(filters);
                         if (keepFilter)
                             data.ProteinFilter = groups;
                     }
 
-                    // Row groups are decoded ahead, as many at a time as there are processors, and gathered strictly in
-                    // order below; a decoded group waits for its turn, so at most a window of them is held at once. Every
-                    // decode, of this report and of every other read at the same time, also waits for a slot of the one
-                    // shared limit (ParquetReadLimit), so many reports do not multiply the readers open.
-                    int groupCount = parquetReader.RowGroupCount;
-                    int window = Math.Max(2, Environment.ProcessorCount);
-                    var decoding = new Task<DecodedRowGroup>[groupCount];
-                    int started = 0;
-                    void StartNext()
+                    await foreach (var decoded in DiannReportRows.ReadAsync(filePath, parquetReader.RowGroupCount, columns, qThreshold, pgQThreshold, stringPool))
                     {
-                        int index = started++;
-                        decoding[index] = Task.Run(() => ParquetReadLimit.RowGroupAsync(
-                            () => DecodeRowGroupAsync(filePath, index, columnNames, qThreshold, pgQThreshold, stringPool)));
-                    }
-                    while (started < Math.Min(groupCount, window))
-                        StartNext();
+                        // The loop body keeps the order of every insertion and sum: the row groups come in file order.
+                        var rawFileData = decoded.Runs;
+                        var proteinData = decoded.Proteins;
+                        var peptideData = decoded.Peptides;
+                        var genesStrings = decoded.Genes;
+                        double[] ticValues = decoded.Quantities;
+                        bool[] ticParsed = decoded.QuantityParsed;
 
-                    try
-                    {
-                    for (int i = 0; i < groupCount; i++)
-                    {
-                        var decoded = await decoding[i];
-                        decoding[i] = null;
-                        if (started < groupCount)
-                            StartNext();
+                        string lastRawFile = null;
+                        HashSet<string> fileProteins = null, filePeptides = null;
+                        // The current run's TIC, added to here row by row and written back when the run changes: the
+                        // same additions in the same order as adding to the dictionary on every row.
+                        double lastRunTic = 0;
+
+                        for (int row = 0; row < rawFileData.Length; row++)
                         {
-                            // Columns as typed arrays, converted once per row group when it was decoded; the loop body
-                            // keeps the original order of every insertion and sum.
-                            var rawFileData = decoded.RawFiles;
-                            var proteinData = decoded.Proteins;
-                            var peptideData = decoded.Peptides;
-                            var genesStrings = decoded.Genes;
-                            double[] ticValues = decoded.Quantities;
-                            bool[] ticParsed = decoded.QuantityParsed;
-                            bool[] qPass = decoded.QPass;
-                            bool[] pgQPass = decoded.PgQPass;
+                            // Identifications above the FDR thresholds are dropped before anything counts them. A
+                            // null q-value is treated as failing: an identification with no confidence attached
+                            // should not silently enter the analysis as though it had passed.
+                            bool passes = decoded.Passes(row);
+                            if (!passes)
+                                rowsFiltered++;
 
-                            string lastRawFile = null;
-                            HashSet<string> fileProteins = null, filePeptides = null;
-                            // The current run's TIC, added to here row by row and written back when the run changes: the
-                            // same additions in the same order as adding to the dictionary on every row.
-                            double lastRunTic = 0;
+                            var rawFile = rawFileData[row];
+                            if (string.IsNullOrEmpty(rawFile))
+                                continue;
 
-                            for (int row = 0; row < rawFileData.Length; row++)
+                            // Reports are written run by run, so the per-run containers are looked up only when
+                            // the run changes. The run is registered there, from any of its rows, passing or not
+                            // (its first row always changes the run): a run with no passing identification (an
+                            // empty well, a failed injection) is still a run of the report, with no protein, no
+                            // peptide and no signal, and it must stay visible in QC and count among the blanks when
+                            // its condition is a negative control.
+                            if (!string.Equals(rawFile, lastRawFile, StringComparison.Ordinal))
                             {
-                                // Identifications above the FDR thresholds are dropped before anything counts them. A
-                                // null q-value is treated as failing: an identification with no confidence attached
-                                // should not silently enter the analysis as though it had passed.
-                                bool passes = (qPass == null || qPass[row]) && (pgQPass == null || pgQPass[row]);
-                                if (!passes)
-                                    rowsFiltered++;
+                                if (lastRawFile != null)
+                                    ticByFile[lastRawFile] = lastRunTic;
+                                rawFiles.Add(rawFile);
+                                if (!proteinsByFile.TryGetValue(rawFile, out fileProteins))
+                                    proteinsByFile[rawFile] = fileProteins = new HashSet<string>();
+                                if (!peptidesByFile.TryGetValue(rawFile, out filePeptides))
+                                    peptidesByFile[rawFile] = filePeptides = new HashSet<string>();
+                                ticByFile.TryAdd(rawFile, 0);
+                                lastRunTic = ticByFile[rawFile];
+                                lastRawFile = rawFile;
+                            }
 
-                                var rawFile = rawFileData[row];
-                                if (string.IsNullOrEmpty(rawFile))
-                                    continue;
+                            if (!passes)
+                                continue;
 
-                                // Reports are written run by run, so the per-run containers are looked up only when
-                                // the run changes. The run is registered there, from any of its rows, passing or not
-                                // (its first row always changes the run): a run with no passing identification (an
-                                // empty well, a failed injection) is still a run of the report, with no protein, no
-                                // peptide and no signal, and it must stay visible in QC and count among the blanks when
-                                // its condition is a negative control.
-                                if (!string.Equals(rawFile, lastRawFile, StringComparison.Ordinal))
-                                {
-                                    if (lastRawFile != null)
-                                        ticByFile[lastRawFile] = lastRunTic;
-                                    rawFiles.Add(rawFile);
-                                    if (!proteinsByFile.TryGetValue(rawFile, out fileProteins))
-                                        proteinsByFile[rawFile] = fileProteins = new HashSet<string>();
-                                    if (!peptidesByFile.TryGetValue(rawFile, out filePeptides))
-                                        peptidesByFile[rawFile] = filePeptides = new HashSet<string>();
-                                    ticByFile.TryAdd(rawFile, 0);
-                                    lastRunTic = ticByFile[rawFile];
-                                    lastRawFile = rawFile;
-                                }
+                            var protein = proteinData[row];
+                            // A row of a protein group the filters remove adds nothing: no protein, peptide or signal.
+                            if (excluded != null && !string.IsNullOrEmpty(protein) && excluded.Contains(protein))
+                                continue;
+                            var peptide = peptideData[row];
+                            var genes = genesStrings?[row];
 
-                                if (!passes)
-                                    continue;
+                            if (!string.IsNullOrEmpty(protein))
+                            {
+                                fileProteins.Add(protein);
 
-                                var protein = proteinData[row];
-                                // A row of a protein group the filters remove adds nothing: no protein, peptide or signal.
-                                if (excluded != null && !string.IsNullOrEmpty(protein) && excluded.Contains(protein))
-                                    continue;
-                                var peptide = peptideData[row];
-                                var genes = genesStrings?[row];
+                                // Store protein-to-gene mapping
+                                if (!string.IsNullOrEmpty(genes))
+                                    data.ProteinToGeneMap.TryAdd(protein, genes);
+
+                                if (!proteinQuantMatrix.TryGetValue(protein, out var proteinRow))
+                                    proteinQuantMatrix[protein] = proteinRow = new Dictionary<string, double>();
+
+                                if (ticParsed[row])
+                                    System.Runtime.InteropServices.CollectionsMarshal
+                                        .GetValueRefOrAddDefault(proteinRow, rawFile, out _) += ticValues[row];
+                            }
+
+                            if (!string.IsNullOrEmpty(peptide))
+                            {
+                                peptides.Add(peptide);
+                                bool newInRun = filePeptides.Add(peptide);
 
                                 if (!string.IsNullOrEmpty(protein))
                                 {
-                                    fileProteins.Add(protein);
-
-                                    // Store protein-to-gene mapping
-                                    if (!string.IsNullOrEmpty(genes))
-                                        data.ProteinToGeneMap.TryAdd(protein, genes);
-
-                                    if (!proteinQuantMatrix.TryGetValue(protein, out var proteinRow))
-                                        proteinQuantMatrix[protein] = proteinRow = new Dictionary<string, double>();
-
-                                    if (ticParsed[row])
-                                        System.Runtime.InteropServices.CollectionsMarshal
-                                            .GetValueRefOrAddDefault(proteinRow, rawFile, out _) += ticValues[row];
-                                }
-
-                                if (!string.IsNullOrEmpty(peptide))
-                                {
-                                    peptides.Add(peptide);
-                                    bool newInRun = filePeptides.Add(peptide);
-
-                                    if (!string.IsNullOrEmpty(protein))
+                                    ref var groups = ref System.Runtime.InteropServices.CollectionsMarshal
+                                        .GetValueRefOrAddDefault(peptideProteinGroups, peptide, out bool seen);
+                                    if (!seen)
+                                        groups = new[] { protein };
+                                    else if (Array.IndexOf(groups, protein) < 0)
                                     {
-                                        ref var groups = ref System.Runtime.InteropServices.CollectionsMarshal
-                                            .GetValueRefOrAddDefault(peptideProteinGroups, peptide, out bool seen);
-                                        if (!seen)
-                                            groups = new[] { protein };
-                                        else if (Array.IndexOf(groups, protein) < 0)
-                                        {
-                                            // A second group: the runs that had the sequence so far had it under the
-                                            // first one only (this run too, when it had it before this row).
-                                            if (groups.Length == 1)
-                                                foreach (var (run, seenInRun) in peptidesByFile)
-                                                    if (ReferenceEquals(seenInRun, filePeptides) ? !newInRun : seenInRun.Contains(peptide))
-                                                        RunPeptideGroups.AddOwn(ownPeptideGroups, run, peptide, groups[0]);
-                                            groups = [.. groups, protein];
-                                        }
-                                        if (groups.Length > 1)
-                                            RunPeptideGroups.AddOwn(ownPeptideGroups, rawFile, peptide, protein);
+                                        // A second group: the runs that had the sequence so far had it under the
+                                        // first one only (this run too, when it had it before this row).
+                                        if (groups.Length == 1)
+                                            foreach (var (run, seenInRun) in peptidesByFile)
+                                                if (ReferenceEquals(seenInRun, filePeptides) ? !newInRun : seenInRun.Contains(peptide))
+                                                    RunPeptideGroups.AddOwn(ownPeptideGroups, run, peptide, groups[0]);
+                                        groups = [.. groups, protein];
                                     }
-                                }
-
-                                if (ticParsed[row])
-                                {
-                                    lastRunTic += ticValues[row];
+                                    if (groups.Length > 1)
+                                        RunPeptideGroups.AddOwn(ownPeptideGroups, rawFile, peptide, protein);
                                 }
                             }
-                            if (lastRawFile != null)
-                                ticByFile[lastRawFile] = lastRunTic;
+
+                            if (ticParsed[row])
+                            {
+                                lastRunTic += ticValues[row];
+                            }
                         }
-                    }
-                    }
-                    finally
-                    {
-                        // Groups still decoding when the gathering stopped early: their failures are observed here.
-                        foreach (var pending in decoding)
-                            pending?.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                        if (lastRawFile != null)
+                            ticByFile[lastRawFile] = lastRunTic;
                     }
                 }
             }
@@ -1437,7 +1056,9 @@ namespace SCPBrowser.Services
         // ==================== DATABASE OPERATIONS ====================
 
         /// <summary>
-        /// Inserts a parquet import record and returns the new import_id
+        /// Inserts a parquet import record and returns the new import_id. The program writes an import whole
+        /// (<see cref="WriteImportAsync"/>); this and <see cref="InsertRawFilesAsync"/> are for the tests, which write the
+        /// records earlier releases left.
         /// </summary>
         public async Task<int> InsertParquetImportAsync(ParquetImportInfo importInfo)
         {
@@ -1719,15 +1340,7 @@ namespace SCPBrowser.Services
         /// nothing is committed: no plate, import record, run or quantity of it is left, and no other import is touched.
         /// Returns the new import's id.
         /// </summary>
-        /// <remarks>The write runs on the thread pool, so the caller's thread stays free.</remarks>
-        public Task<int> WriteGeneMatrixImportAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
-            ProteomicsData data, PlateInfo? newPlate)
-        {
-            var importRuns = SnapshotImportRuns(rawFiles);
-            return Task.Run(() => WriteGeneMatrixImportCoreAsync(importInfo, importRuns, data, newPlate));
-        }
-
-        // The Excel importer calls this from its worker after copying the workbook and snapshotting its run rows.
+        /// <remarks>The Excel importer calls this from its worker, with its own copy of the run rows.</remarks>
         internal async Task<int> WriteGeneMatrixImportCoreAsync(ParquetImportInfo importInfo, List<RawFileInfo> rawFiles,
             ProteomicsData data, PlateInfo? newPlate)
         {
@@ -1741,6 +1354,7 @@ namespace SCPBrowser.Services
                         if (await AnotherImportNamesFileAsync(connection, transaction, importInfo.FileName, null))
                             throw new InvalidOperationException(
                                 $"Another import in the project names the file '{importInfo.FileName}'.");
+                        await RefuseRunsAlreadyInProjectAsync(connection, transaction, rawFiles);
 
                         if (newPlate != null)
                             importInfo.PlateId = await PlateService.InsertPlateRowAsync(connection, transaction, newPlate);
@@ -1763,6 +1377,36 @@ namespace SCPBrowser.Services
                     }
                 }
             });
+        }
+
+        /// <summary>
+        /// What the user is told when <paramref name="runs"/> of a file are in the project already: how many, the first of
+        /// them, the import the first one is in, and what to do.
+        /// </summary>
+        public static string RunsAlreadyInProjectMessage(IReadOnlyList<string> runs, string? import, int shown = 1) =>
+            $"{runs.Count} run(s) in this file are already in this project (e.g. {string.Join(", ", runs.Take(shown))}" +
+            $"{(import == null ? "" : $", in {import}")}). Delete that import first: {DeleteImportPlace}.";
+
+        /// <summary>
+        /// Throws, naming them, when runs to be written are registered in the project: the database allows a run once, and its
+        /// own message about it names neither the run nor what to do.
+        /// </summary>
+        private static async Task RefuseRunsAlreadyInProjectAsync(SqliteConnection connection, SqliteTransaction transaction,
+            IEnumerable<RawFileInfo> rawFiles)
+        {
+            var importOfRun = new Dictionary<string, string>(StringComparer.Ordinal);
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = @"SELECT rf.raw_file_name, pi.file_name FROM raw_files rf
+                                        JOIN parquet_imports pi ON pi.import_id = rf.import_id";
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    importOfRun[reader.GetString(0)] = reader.GetString(1);
+            }
+            var taken = rawFiles.Select(run => run.RawFileName).Where(importOfRun.ContainsKey).ToList();
+            if (taken.Count > 0)
+                throw new InvalidOperationException(RunsAlreadyInProjectMessage(taken, importOfRun[taken[0]], shown: 10));
         }
 
         /// <summary>
@@ -2273,17 +1917,14 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Excludes a run from BioTessera selection
+        /// Excludes every run of <paramref name="rawFileIds"/> with <paramref name="reason"/>, in one transaction: all of
+        /// them, or none when any write fails. A run already excluded keeps the reason it has
+        /// (<see cref="ProjectDatabaseService.KeepFirstExclusionReason"/>).
         /// </summary>
         /// <param name="reason">
-        /// Why the run is being excluded (e.g. "cellenONE QC: discarded"). Recorded so an automated QC exclusion
-        /// can later be told apart from a manual one - otherwise the reason a cell is absent from a figure cannot
-        /// be reconstructed. Optional; existing callers keep their previous behaviour.
+        /// Why the runs are excluded ("cellenONE QC: discarded"), recorded so that an exclusion by image QC can later be told
+        /// from one made by hand; without it the reason a cell is absent from a figure cannot be reconstructed.
         /// </param>
-        /// <summary>
-        /// Excludes every run of <paramref name="rawFileIds"/> with <paramref name="reason"/>, in one transaction: all of
-        /// them, or none when any write fails. A run already excluded keeps the reason it has.
-        /// </summary>
         public async Task ExcludeRunsAsync(IReadOnlyCollection<int> rawFileIds, string reason)
         {
             await WithConnectionAsync(async connection =>
@@ -2295,9 +1936,7 @@ namespace SCPBrowser.Services
                     command.Transaction = transaction;
                     command.CommandText = @"
                         INSERT INTO excluded_runs (raw_file_id, excluded_at, exclusion_reason)
-                        VALUES (@rawFileId, @excludedAt, @reason)
-                        ON CONFLICT(raw_file_id) DO UPDATE SET
-                            exclusion_reason = COALESCE(excluded.exclusion_reason, excluded_runs.exclusion_reason)";
+                        VALUES (@rawFileId, @excludedAt, @reason)" + ProjectDatabaseService.KeepFirstExclusionReason;
                     var id = command.Parameters.Add("@rawFileId", SqliteType.Integer);
                     command.Parameters.AddWithValue("@excludedAt", DateTime.Now.ToString("o"));
                     command.Parameters.AddWithValue("@reason", (object)reason ?? DBNull.Value);
@@ -2314,21 +1953,6 @@ namespace SCPBrowser.Services
                     throw;
                 }
             });
-        }
-
-        public async Task ExcludeRunAsync(int rawFileId, string reason = null)
-        {
-            await ExecuteNonQueryAsync(@"
-                INSERT INTO excluded_runs (raw_file_id, excluded_at, exclusion_reason)
-                VALUES (@rawFileId, @excludedAt, @reason)
-                ON CONFLICT(raw_file_id) DO UPDATE SET
-                    exclusion_reason = COALESCE(excluded.exclusion_reason, excluded_runs.exclusion_reason)",
-                cmd =>
-                {
-                    cmd.Parameters.AddWithValue("@rawFileId", rawFileId);
-                    cmd.Parameters.AddWithValue("@excludedAt", DateTime.Now.ToString("o"));
-                    cmd.Parameters.AddWithValue("@reason", (object)reason ?? DBNull.Value);
-                });
         }
 
         /// <summary>

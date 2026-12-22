@@ -35,6 +35,18 @@ namespace SCPBrowser.Services
                 Pooling = pooling,
             }.ToString();
 
+        /// <summary>
+        /// Closes the pooled connections of the database at <paramref name="path"/> (the path as the services were given it).
+        /// A pooled connection keeps the file open for minutes after its last use, and until then neither the file nor its
+        /// folder can be moved, renamed or deleted. A connection in use is closed when it is given back.
+        /// </summary>
+        public static void ReleaseFile(string path)
+        {
+            foreach (var mode in new[] { SqliteOpenMode.ReadWriteCreate, SqliteOpenMode.ReadOnly })
+                using (var connection = new SqliteConnection(ConnectionStringFor(path, mode)))
+                    SqliteConnection.ClearPool(connection);
+        }
+
         /// <summary>The project database this service reads and writes.</summary>
         public string DatabasePath => _projectDbPath;
 

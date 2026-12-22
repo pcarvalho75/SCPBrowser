@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using SCPBrowser.Services;
+using SCPBrowser;
 using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Classification;
@@ -130,6 +131,7 @@ public sealed class CountTableNamesTests : IDisposable
     [InlineData("cell_id\tage\tsex\tbatch\tcell_type")]
     [InlineData("\"CellID\"\t\"Age\"\t\"Sex\"\t\"Batch\"\t\"CellType\"")]
     [InlineData("barcode\tage\tsex\tbatch\tcluster")]
+    [InlineData("cell_id\tage\tsex\tbatch\tcell_type\tgenes\treads")]
     public async Task TheHeaderIsNoCellWhateverItsNames(string header)
     {
         var parsed = await ParseAsync(Matrix(), Metadata(i => $"cell-{i}", header));
@@ -191,8 +193,8 @@ public sealed class CountTableNamesTests : IDisposable
     [Fact]
     public async Task ATableWithoutAReadableValueIsRefusedWithTheValuesItCouldNotRead()
     {
-        string matrix = Write("commas.tsv", "gene	cell-1	cell-2", "VIM	2,5	3,1");
-        string metadata = Write("two.tsv", Header, "cell-1	NA	NA	b1	T", "cell-2	NA	NA	b1	T");
+        string matrix = Write("commas.tsv", "gene\tcell-1\tcell-2", "VIM\t2,5\t3,1");
+        string metadata = Write("two.tsv", Header, "cell-1\tNA\tNA\tb1\tT", "cell-2\tNA\tNA\tb1\tT");
 
         var refused = await Assert.ThrowsAsync<InvalidDataException>(() => ParseAsync(matrix, metadata));
 
@@ -214,6 +216,51 @@ public sealed class CountTableNamesTests : IDisposable
         Assert.Contains(parsed.Notes, note => note.Contains("1 of the 11 cells") && note.Contains("missing-cell"));
     }
 
+    /// <summary>The same in a file without a header, where the missing cell is the first row and nobody shares its type.</summary>
+    [Fact]
+    public async Task AMissingFirstCellOfAFileWithoutAHeaderIsReportedToo()
+    {
+        string metadata = Write("noheader-missing.tsv", "missing-cell\tNA\tNA\tb1\tOnlyMissing", "cell-1\tNA\tNA\tb1\tT");
+
+        var parsed = await ParseAsync(Matrix(), metadata);
+
+        Assert.Contains(parsed.Notes, note => note.Contains("1 of the 2 cells") && note.Contains("missing-cell"));
+    }
+
+    /// <summary>Ages are compared as numbers when all of them are, whatever the computer's culture; others as text.</summary>
+    [Theory]
+    [InlineData("2", "10", "5", "2-10")]           // "10-5", as text
+    [InlineData("0.5", "12", "1.5", "0.5-12")]
+    [InlineData("P7", "P21", "NA", "P21-P7")]
+    [InlineData("3", "NA", "3", "3")]
+    public async Task TheAgeRangeOfATypeIsInTheOrderOfItsAges(string first, string second, string third, string range)
+    {
+        string metadata = Write("ages.tsv", Header, $"cell-1\t{first}\tNA\tb1\tT", $"cell-2\t{second}\tNA\tb1\tT", $"cell-3\t{third}\tNA\tb1\tT");
+
+        var parsed = await ParseAsync(Matrix(), metadata);
+
+        Assert.Equal(range, parsed.CellTypeMetadata.Single().AgeRange);
+    }
+
+    /// <summary>
+    /// The header R writes, one name shorter than the rows, blank lines and a last line without an end are read as before;
+    /// a gene whose first row gives a type nothing takes its place in that type where a later row gives it a value.
+    /// </summary>
+    [Fact]
+    public async Task TheTableIsReadRowByRowWithTheSameNamesAndOrder()
+    {
+        string matrix = Path.Combine(_folder, "r.tsv");
+        File.WriteAllText(matrix, "\"cell-1\"\t\"cell-2\"\r\n\r\nVIM\t0\t4\r\nACTB\t1\t2\r\nVIM\t3\t\r\nGAPDH\t0\t0");
+        string metadata = Write("r-cells.tsv", Header, "cell-1\tNA\tNA\tb1\tT", "cell-2\tNA\tNA\tb1\tB");
+
+        var parsed = await ParseAsync(matrix, metadata);
+
+        var t = parsed.CellTypeProfiles.Single(p => p.CellType == "T");
+        var b = parsed.CellTypeProfiles.Single(p => p.CellType == "B");
+        Assert.Equal([("ACTB", 1.0), ("VIM", 3.0)], t.MedianExpression.Select(kv => (kv.Key, kv.Value)));
+        Assert.Equal([("VIM", 4.0), ("ACTB", 2.0)], b.MedianExpression.Select(kv => (kv.Key, kv.Value)));
+    }
+
     [Fact]
     public async Task ACellNameOverTwoColumnsCountsOnce()
     {
@@ -225,5 +272,78 @@ public sealed class CountTableNamesTests : IDisposable
         Assert.Equal(1.0, parsed.CellTypeProfiles.Single().PercentExpressing["VIM"]);
         Assert.Equal(5.5, parsed.CellTypeProfiles.Single().MedianExpression["VIM"]);
         Assert.Contains("1 cell name heads more than one column", Assert.Single(parsed.Notes));
+    }
+
+    /// <summary>
+    /// The names and the values are one table. A rewrite that lands between the two reads is refused, and the profiles
+    /// stay the numbers of the file the read began with: T is cells 1 and 3 (VIM 2 and 8, median 5) and B is cell 2 (VIM 9).
+    /// </summary>
+    [Fact]
+    public async Task TheValuesStayWithTheCellsNamedWhenTheReadBegan()
+    {
+        string matrix = Write("stable.tsv",
+            "gene\tcell-1\tcell-2\tcell-3",
+            "VIM\t2\t9\t8",
+            "ACTB\t0\t4\t0");
+        string metadata = Write("stable-meta.tsv",
+            Header,
+            "cell-1\t2\tNA\tb1\tT",
+            "cell-2\t10\tNA\tb1\tB",
+            "cell-3\t5\tNA\tb1\tT");
+        string swapped = string.Join('\n',
+            "gene\tcell-2\tcell-1\tcell-3",
+            "VIM\t100\t1\t1",
+            "ACTB\t100\t1\t1");
+        var rewrite = new RewriteBetweenPasses(matrix, swapped);
+
+        var parsed = await new TranscriptomicTsvParser().ParseTranscriptomicDataAsync(matrix, metadata, rewrite);
+
+        Assert.True(rewrite.Tried);
+        Assert.True(rewrite.Refused);
+        var t = parsed.CellTypeProfiles.Single(p => p.CellType == "T");
+        var b = parsed.CellTypeProfiles.Single(p => p.CellType == "B");
+        Assert.Equal(5.0, t.MedianExpression["VIM"]);
+        Assert.Equal(5.0, t.MeanExpression["VIM"]);
+        Assert.Equal(1.0, t.PercentExpressing["VIM"]);
+        Assert.False(t.MedianExpression.ContainsKey("ACTB"));
+        Assert.Equal(9.0, b.MedianExpression["VIM"]);
+        Assert.Equal(9.0, b.MeanExpression["VIM"]);
+        Assert.Equal(4.0, b.MedianExpression["ACTB"]);
+        Assert.Equal(4.0, b.MeanExpression["ACTB"]);
+        Assert.Equal(1.0, b.PercentExpressing["ACTB"]);
+        Assert.Equal("2-5", parsed.CellTypeMetadata.Single(m => m.CellType == "T").AgeRange);
+        Assert.Equal("10", parsed.CellTypeMetadata.Single(m => m.CellType == "B").AgeRange);
+    }
+
+    /// <summary>Rewrites the count table once the names are known and the values are not yet read.</summary>
+    private sealed class RewriteBetweenPasses : IProgressReporter
+    {
+        private readonly string _path;
+        private readonly string _replacement;
+        public bool Tried { get; private set; }
+        public bool Refused { get; private set; }
+
+        public RewriteBetweenPasses(string path, string replacement)
+        {
+            _path = path;
+            _replacement = replacement;
+        }
+
+        public void ReportMessage(string message) { }
+
+        public void ReportProgress(string progress)
+        {
+            if (Tried || progress.Contains("cells and", StringComparison.Ordinal) == false)
+                return;
+            Tried = true;
+            try
+            {
+                File.WriteAllText(_path, _replacement);
+            }
+            catch (IOException)
+            {
+                Refused = true;
+            }
+        }
     }
 }

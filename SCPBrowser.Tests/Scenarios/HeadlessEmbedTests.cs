@@ -75,7 +75,7 @@ public class HeadlessEmbedTests(ITestOutputHelper output)
 
         var parquet = new ParquetDataService(project);
         var run = (await parquet.GetRawFilesAsync()).First(r => r.RawFileName == ExcludedRun);
-        await parquet.ExcludeRunAsync(run.RawFileId, "excluded by hand");
+        await parquet.ExcludeRunsAsync([run.RawFileId], "excluded by hand");
         SqlitePools.Release(project);
     }
 

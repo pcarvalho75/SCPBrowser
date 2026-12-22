@@ -485,9 +485,6 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Filters proteomics data to only include raw files from selected plates
-        /// </summary>
-        /// <summary>
         /// The runs of the selected plates, looked up in the run-to-plate map loaded with the data (the host reloads it
         /// after every load, so runs imported after the project was opened are in it). A pass makes no database query;
         /// only a pass that finds no map loaded reads it once. A run the map does not know is left out, as a run absent
@@ -541,8 +538,9 @@ namespace SCPBrowser.Services
 
         /// <summary>
         /// One line naming the cells the filters keep and why, for reports: for example "filtered cohort: 57 of 113
-        /// runs (plates: 1 of 1 ticked; protein groups 1500 or more; contaminant ratio not filtered; 0 runs excluded
-        /// by hand)". Empty before any filter pass.
+        /// runs (plates: 1 of 1 ticked; protein groups 1500 or more; contaminant ratio not filtered; 3 runs excluded:
+        /// 2 "cellenONE QC: discarded", 1 "excluded by hand", 1 of them already left out by the filters before)". Empty
+        /// before any filter pass.
         /// </summary>
         public string DescribeCohort()
         {
@@ -563,10 +561,27 @@ namespace SCPBrowser.Services
                 : string.Format(inv, "contaminant ratio {0} or less ({1} runs above it)",
                     _contaminantRatioCutoff.ToString("R", inv), ContaminantRatioExcludedRuns.Count);
             var loaded = new HashSet<string>(_originalData.RawFileNames, StringComparer.Ordinal);
-            int byHand = _storedExclusions.Keys.Count(loaded.Contains);
+            return string.Format(inv, "filtered cohort: {0} of {1} runs ({2}; {3}; {4}; {5})",
+                _filteredData.RawFileNames.Count, _originalData.RawFileNames.Count, plates, proteins, contaminants,
+                DescribeExclusions(_storedExclusions.Where(run => loaded.Contains(run.Key)).ToList(), StoredExclusionExcludedRuns));
+        }
 
-            return string.Format(inv, "filtered cohort: {0} of {1} runs ({2}; {3}; {4}; {5} runs excluded by hand)",
-                _filteredData.RawFileNames.Count, _originalData.RawFileNames.Count, plates, proteins, contaminants, byHand);
+        /// <summary>
+        /// The runs the project excludes, counted by the reason recorded for them, and how many of them an earlier filter had
+        /// left out already (<paramref name="leftOutHere"/> are the ones it had not).
+        /// </summary>
+        private static string DescribeExclusions(IReadOnlyCollection<KeyValuePair<string, string>> excluded, IReadOnlySet<string> leftOutHere)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string count = string.Format(inv, "{0} {1} excluded", excluded.Count, excluded.Count == 1 ? "run" : "runs");
+            if (excluded.Count == 0)
+                return count;
+            var reasons = excluded.GroupBy(run => run.Value, StringComparer.Ordinal)
+                .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal)
+                .Select(group => string.Format(inv, "{0} {1}", group.Count(), group.Key.Length == 0 ? "with no reason recorded" : $"\"{group.Key}\""));
+            int earlier = excluded.Count(run => !leftOutHere.Contains(run.Key));
+            return $"{count}: {string.Join(", ", reasons)}"
+                + (earlier > 0 ? string.Format(inv, ", {0} of them already left out by the filters before", earlier) : "");
         }
 
         /// <summary>
@@ -599,6 +614,7 @@ namespace SCPBrowser.Services
                 ProteinQuantMatrix = new Dictionary<string, Dictionary<string, double>>(source.ProteinQuantMatrix.Count),
                 ContaminantIds = new HashSet<string>(contaminants, StringComparer.OrdinalIgnoreCase),
                 IsGeneMatrix = source.IsGeneMatrix, // preserve the gene-matrix flag through filtering (drives the axis relabel)
+                RowsAreProteinGroups = source.RowsAreProteinGroups,
                 // The per-run identification lists (shared arrays, not copies), so the filtered data can still report
                 // distinct counts over its own runs, also after a second filter stage.
                 ProteinsPerFile = Kept(source.ProteinsPerFile),

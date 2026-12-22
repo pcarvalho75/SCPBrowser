@@ -571,7 +571,11 @@ namespace SCPBrowser
 
         private string AutomaticTitle => _grouping == IdentificationGrouping.Plate ? "Plates" : "Biological conditions";
 
-        private string AutomaticYLabel => _isGeneMatrix ? "Genes per sample" : UsePeptides ? "Peptides per run" : "Protein groups per run";
+        // A saved figure carries no caption, so the axis itself says when its counts are those left after background removal.
+        private string AutomaticYLabel => (_isGeneMatrix ? "Genes per sample" : UsePeptides ? "Peptides per run" : "Protein groups per run")
+            + (ShowsAfterRemoval ? ", after background removal" : "");
+
+        private bool ShowsAfterRemoval => ShowAfterRemoval && !ShowingBars;
 
         private bool _syncingStyle;
 
@@ -695,10 +699,13 @@ namespace SCPBrowser
         {
             if (_syncingStyle || BoxFillSlider == null || PointOpacitySlider == null || PointSizeSlider == null)
                 return;
+            // A value between automatic (0) and the smallest one is not kept (see BoxPlotStyle.Clamp): moved down to one,
+            // the slider goes on to automatic, or the arrow keys would never get there.
+            double Kept(Slider slider, double smallest) => ReferenceEquals(slider, sender) && e.NewValue < e.OldValue && slider.Value < smallest ? 0 : slider.Value;
             BoxPlotStyleStore.Update(style =>
             {
-                style.PointSize = PointSizeSlider.Value;
-                style.PointOpacity = PointOpacitySlider.Value / 100.0;
+                style.PointSize = Kept(PointSizeSlider, BoxPlotStyle.SmallestPoint);
+                style.PointOpacity = Kept(PointOpacitySlider, 100 * BoxPlotStyle.LowestOpacity) / 100.0;
                 style.BoxFillOpacity = BoxFillSlider.Value / 100.0;
             });
         }
@@ -767,7 +774,7 @@ namespace SCPBrowser
         }
 
         private string DefaultFileName(string suffix) =>
-            $"{MetricSlug}_by_{(_grouping == IdentificationGrouping.Plate ? "plate" : "condition")}{(ShowingBars ? "_bars" : "")}{suffix}";
+            $"{MetricSlug}_by_{(_grouping == IdentificationGrouping.Plate ? "plate" : "condition")}{(ShowingBars ? "_bars" : "")}{(ShowsAfterRemoval ? "_after_removal" : "")}{suffix}";
 
         /// <summary>Writes the figure as a PNG of the given DPI (the menu's handler, without the file dialog).</summary>
         internal void SavePng(string path, int dpi) =>
@@ -843,14 +850,7 @@ namespace SCPBrowser
             if (_plottedRuns.Count == 0)
                 return;
 
-            try
-            {
-                Clipboard.SetText(BuildValuesText());
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Could not copy the values:\n\n{ex.Message}", "Copy Values", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            AppClipboard.TrySetText(BuildValuesText(), "Copy Values");
         }
 
         /// <summary>

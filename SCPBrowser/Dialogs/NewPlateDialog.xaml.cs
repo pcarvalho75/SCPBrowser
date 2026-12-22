@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -134,7 +135,7 @@ namespace SCPBrowser
             PlateInfo = new PlateInfo
             {
                 PlateName = PlateNameTextBox.Text.Trim(),
-                RunDate = RunDatePicker.SelectedDate?.ToString("yyyy-MM-dd") ?? "",
+                RunDate = RunDatePicker.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
                 InstrumentName = InstrumentNameTextBox.Text.Trim(),
                 OperatorName = OperatorNameTextBox.Text.Trim(),
                 Description = DescriptionTextBox.Text.Trim()

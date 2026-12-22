@@ -3,17 +3,13 @@ using System.Linq;
 
 namespace SCPBrowser
 {
+    /// <summary>What a reference keeps of one row of a count table's cell metadata.</summary>
     public class CellMetadata
     {
         public string CellID { get; set; }
         public string Age { get; set; }
-        public string Sex { get; set; }
         public string Batch { get; set; }
         public string CellType { get; set; }
-        public int? GenesDetected { get; set; }
-        public long? TotalReads { get; set; }
-        public long? MappedReads { get; set; }
-        public double? MappingRate { get; set; }
     }
 
     /// <summary>How a reference stores expression: log2(value + 1), or linear values (counts, TPM, intensities).</summary>
@@ -64,72 +60,6 @@ namespace SCPBrowser
         };
     }
 
-    public class GeneExpressionRecord
-    {
-        public int GeneId { get; set; }
-        public int CellId { get; set; }
-        /// <summary>The value in the count table: a count, or any other non-negative number (decimals included).</summary>
-        public double Count { get; set; }
-    }
-
-    /// <summary>
-    /// Lookup table for genes - converts gene names to integer IDs. Names are compared with
-    /// <see cref="GeneNameUtility.Comparer"/>, as in every reference profile, and keep the case they were first met in.
-    /// </summary>
-    public class GeneLookup
-    {
-        private Dictionary<string, int> _nameToId = new Dictionary<string, int>(GeneNameUtility.Comparer);
-        private Dictionary<int, string> _idToName = new Dictionary<int, string>();
-        private int _nextId = 1;
-
-        public int GetOrAddGeneId(string geneName)
-        {
-            if (_nameToId.TryGetValue(geneName, out int id))
-                return id;
-
-            id = _nextId++;
-            _nameToId[geneName] = id;
-            _idToName[id] = geneName;
-            return id;
-        }
-
-        public string GetGeneName(int geneId)
-        {
-            return _idToName.TryGetValue(geneId, out string name) ? name : null;
-        }
-
-        public int Count => _nameToId.Count;
-    }
-
-    /// <summary>
-    /// Lookup table for the cells of the count table - converts cell IDs to integer IDs (0 for a name it does not hold)
-    /// </summary>
-    public class CellLookup
-    {
-        private Dictionary<string, int> _nameToId = new Dictionary<string, int>();
-        private int _nextId = 1;
-
-        public int GetOrAddCellId(string cellName)
-        {
-            if (_nameToId.TryGetValue(cellName, out int id))
-                return id;
-
-            id = _nextId++;
-            _nameToId[cellName] = id;
-            return id;
-        }
-
-        public int GetCellId(string cellName)
-        {
-            return _nameToId.TryGetValue(cellName, out int id) ? id : 0;
-        }
-
-        /// <summary>The cell names, in the order of the count table.</summary>
-        public IEnumerable<string> Names => _nameToId.Keys;
-
-        public int Count => _nameToId.Count;
-    }
-
     /// <summary>
     /// Result from parsing transcriptomic data - NOW INCLUDES CELL TYPE PROFILES
     /// </summary>
@@ -175,20 +105,14 @@ namespace SCPBrowser
         /// </summary>
         public List<Services.HeldOutCell> HeldOutCells { get; set; }
 
-        // Keep these for backwards compatibility during transition
-        public List<GeneExpressionRecord> ExpressionRecords { get; set; }
+        /// <summary>The cells of the metadata of a count table, those the table does not hold included.</summary>
         public List<CellMetadata> Metadata { get; set; }
-        public GeneLookup GeneLookup { get; set; }
-        public CellLookup CellLookup { get; set; }
 
         public ParsedTranscriptomicData()
         {
             CellTypeProfiles = new List<CellTypeProfile>();
             CellTypeMetadata = new List<CellTypeMetadata>();
-            ExpressionRecords = new List<GeneExpressionRecord>();
             Metadata = new List<CellMetadata>();
-            GeneLookup = new GeneLookup();
-            CellLookup = new CellLookup();
         }
     }
 

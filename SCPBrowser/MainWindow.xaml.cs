@@ -370,7 +370,10 @@ namespace SCPBrowser
                 // The views clear what they kept of the previous project, then its session (path, services, filters)
                 // is dropped here, all at once.
                 if (_session != null)
+                {
                     ResetViewsForProjectSwitch();
+                    DatabaseServiceBase.ReleaseFile(_session.ProjectPath);
+                }
                 _session = new ProjectSession(projectDbPath);
                 // Let the global crash handler name and log beside the project that was actually open;
                 // without this a crash in an OPENED project logs to LocalAppData and reports "none open".
@@ -1458,6 +1461,9 @@ namespace SCPBrowser
             _dataFilterService?.Clear();
             PeptideTicTab.ShowBioTesseraModuleScores(null, null);
 
+            // Nothing of the program holds the project's file from here on, so its folder can be moved or deleted.
+            if (_session != null)
+                DatabaseServiceBase.ReleaseFile(_session.ProjectPath);
             _session = null;
             App.CurrentProjectPath = null;
             SettingsDialog.SetDatabaseService(null);
@@ -1465,6 +1471,7 @@ namespace SCPBrowser
 
             // Reset UI
             WelcomeScreen.Visibility = Visibility.Visible;
+            _ = LoadRecentProjectsUI();   // the project just closed is one of them
             MainTabControl.Visibility = Visibility.Collapsed;
             ImportPlateMetadataMenuItem.IsEnabled = false;
             ImportCellenOneRunMenuItem.IsEnabled = false;
@@ -1954,6 +1961,8 @@ namespace SCPBrowser
                     Title = "Save classification confidence figure"
                 };
                 if (!FilePicker.Show(dlg)) return;
+                string svgPath = System.IO.Path.ChangeExtension(dlg.FileName, ".svg");
+                if (!SecondFile.MayWrite(svgPath)) return;
 
                 // The name carries the cohort and the negative controls, as the benchmark report's does.
                 string html = Services.ConfidenceMapBuilder.BuildHtml(result, map.Value.DatasetName,
@@ -1961,9 +1970,12 @@ namespace SCPBrowser
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
                 // Sibling standalone SVG of the heatmap for vector editing / PNG conversion.
-                string svgPath = System.IO.Path.ChangeExtension(dlg.FileName, ".svg");
                 System.IO.File.WriteAllText(svgPath, Services.ConfidenceMapBuilder.HeatmapStandaloneSvg(result), System.Text.Encoding.UTF8);
 
+                LoadingOverlay.Hide();
+                System.Windows.Input.Mouse.OverrideCursor = null;
+                MessageBox.Show($"The confidence map was saved as:\n{dlg.FileName}\n\nIts heatmap, as a vector image to edit, as:\n{svgPath}",
+                    "Classification Confidence Map", MessageBoxButton.OK, MessageBoxImage.Information);
                 AppShell.Open(dlg.FileName);
             }
             catch (Exception ex)
@@ -3602,7 +3614,7 @@ namespace SCPBrowser
                     FileName = "CellType_Diagnostics"
                 };
 
-                if (!FilePicker.Show(saveDialog))
+                if (!FilePicker.Show(saveDialog) || !SecondFile.MayWrite(GenePresencePath(saveDialog.FileName)))
                     return;
 
                 LoadingOverlay.SetMessage("Exporting Classification Diagnostics");
@@ -3640,12 +3652,15 @@ namespace SCPBrowser
 
             await MainControlTab.ExportClassificationDiagnosticsAsync(path, predictions, proteomicsData, progress);
 
-            var genePresencePath = System.IO.Path.Combine(
-                System.IO.Path.GetDirectoryName(path),
-                System.IO.Path.GetFileNameWithoutExtension(path) + "_GenePresence.tsv");
+            var genePresencePath = GenePresencePath(path);
             await MainControlTab.ExportGenePresenceByCellTypeAsync(genePresencePath, predictions, proteomicsData, progress);
             return genePresencePath;
         }
+
+        /// <summary>The second file of the diagnostics written to <paramref name="path"/>: the gene presence by cell type.</summary>
+        private static string GenePresencePath(string path) => System.IO.Path.Combine(
+            System.IO.Path.GetDirectoryName(path),
+            System.IO.Path.GetFileNameWithoutExtension(path) + "_GenePresence.tsv");
 
         private async void PeptideTicTab_ContaminantRatioCutoffChanged(object? sender, double cutoff)
         {
@@ -4039,61 +4054,47 @@ namespace SCPBrowser
 
         }
 
-        private async Task<List<RecentProjectItem>> GetRecentProjectsAsync()
-        {
-            var recentProjects = new List<RecentProjectItem>();
+        // Counts the listings: one that ends after a newer one began changes nothing on screen.
+        private int _recentProjectsRequest;
 
-            if (Settings.Default.RecentProjects != null)
-            {
-                foreach (string projectPath in Settings.Default.RecentProjects)
-                {
-                    if (File.Exists(projectPath))
-                    {
-                        string description = "";
-                        string name = "";
-                        try
-                        {
-                            var service = new ProjectDatabaseService(projectPath);
-                            var info = await service.GetProjectInfoAsync();
-                            if (info != null)
-                            {
-                                if (!string.IsNullOrEmpty(info.Description))
-                                    description = info.Description;
-                                if (!string.IsNullOrEmpty(info.ProjectName))
-                                    name = info.ProjectName;
-                            }
-                        }
-                        catch { }
-
-                        recentProjects.Add(new RecentProjectItem
-                        {
-                            Path = projectPath,
-                            Name = string.IsNullOrEmpty(name) ? System.IO.Path.GetFileName(projectPath) : name,
-                            Description = string.IsNullOrEmpty(description) ? null : description
-                        });
-                    }
-                }
-            }
-
-            return recentProjects;
-        }
-
+        /// <summary>
+        /// Lists the recent projects of the settings. They are on screen at once, under their folders' names; each is then
+        /// read on a worker thread, because a drive that is not connected answers only after a long wait, and gets its own
+        /// name and description. One that is not found stays in the list, greyed, until the user removes it. The task ends
+        /// when all are read.
+        /// </summary>
         private async Task LoadRecentProjectsUI()
         {
-            var recentProjects = await GetRecentProjectsAsync();
+            int request = ++_recentProjectsRequest;
+            var items = (Settings.Default.RecentProjects?.Cast<string>() ?? Enumerable.Empty<string>())
+                .Select(path => new RecentProjectItem(path)).ToList();
+            RecentProjectsList.ItemsSource = items.Count > 0 ? items : null;
+            NoRecentProjectsText.Visibility = items.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
 
-            if (recentProjects.Count > 0)
+            await Task.WhenAll(items.Select(async item =>
             {
-                RecentProjectsList.ItemsSource = recentProjects;
-                NoRecentProjectsText.Visibility = Visibility.Collapsed;
-            }
-            else
+                var (name, description, missing) = await Task.Run(() => ReadRecentProjectAsync(item.Path));
+                if (request == _recentProjectsRequest)
+                    item.Show(name, description, missing);
+                // Read, not opened: its file is let go again, unless it is the open project's.
+                if (!string.Equals(item.Path, _currentProjectPath, StringComparison.OrdinalIgnoreCase))
+                    DatabaseServiceBase.ReleaseFile(item.Path);
+            }));
+        }
+
+        private static async Task<(string? Name, string? Description, bool Missing)> ReadRecentProjectAsync(string path)
+        {
+            if (!File.Exists(path))
+                return (null, "Not found: the project was moved or deleted, or its drive is not connected.", true);
+            try
             {
-                RecentProjectsList.ItemsSource = null;
-                NoRecentProjectsText.Visibility = Visibility.Visible;
+                var info = await new ProjectDatabaseService(path).GetProjectInfoAsync();
+                return (info?.ProjectName, info?.Description, false);
             }
-
-
+            catch (Exception ex)
+            {
+                return (null, $"The project could not be read: {ex.Message}", false);
+            }
         }
 
         private async void RecentProject_Click(object sender, RoutedEventArgs e)
@@ -4106,7 +4107,7 @@ namespace SCPBrowser
 
 
                     // Check if the file still exists
-                    if (!File.Exists(projectPath))
+                    if (!await Task.Run(() => File.Exists(projectPath)))
                     {
                         var result = MessageBox.Show(
                             $"This project file no longer exists:\n\n{projectPath}\n\nRemove it from recent projects?",
@@ -4187,6 +4188,7 @@ namespace SCPBrowser
                     await service.UpdateProjectInfoAsync(dialog.ProjectName, dialog.ProjectDescription);
                     await LoadRecentProjectsUI();
                 }
+                DatabaseServiceBase.ReleaseFile(item.Path);
             }
             catch (Exception ex)
             {
@@ -4255,6 +4257,15 @@ namespace SCPBrowser
             await ImportFastaFileAsync(dialog.FileName);
         }
 
+        // Reads a FASTA file (project, file, progress) into the project; a test sees where it runs.
+        private Func<string, string, IProgress<string>, Task<int>> _importFasta = async (project, file, progress) =>
+        {
+            var database = new ProjectDatabaseService(project);
+            await database.EnsureProteinAnnotationsTableExistsAsync();
+            await database.MigrateProteinAnnotationsAddSourceColumnAsync();
+            return await new FastaParserService(project).ImportFastaAsync(file, progress);
+        };
+
         /// <summary>Imports the protein annotations of a FASTA file into the open project (File > Import FASTA).</summary>
         private async Task ImportFastaFileAsync(string fileName)
         {
@@ -4264,19 +4275,16 @@ namespace SCPBrowser
                 LoadingOverlay.SetProgress("Parsing protein headers...");
                 LoadingOverlay.Show();
 
-                await _projectDatabaseService.EnsureProteinAnnotationsTableExistsAsync();
-                await _projectDatabaseService.MigrateProteinAnnotationsAddSourceColumnAsync();
-
-                var fastaService = new FastaParserService(_currentProjectPath);
-
                 var progress = new Progress<string>(msg =>
                 {
                     Dispatcher.Invoke(() => LoadingOverlay.SetProgress(msg));
                 });
 
                 // Records the file as the project's FASTA (the coverage viewer's) with its annotations, together; a
-                // file with no protein entry is refused before anything changes.
-                int count = await fastaService.ImportFastaAsync(fileName, progress);
+                // file with no protein entry is refused before anything changes. On a worker thread: the rows of a whole
+                // proteome take seconds to write, and SQLite waits on the thread that calls it.
+                string project = _currentProjectPath;
+                int count = await Task.Run(() => _importFasta(project, fileName, progress));
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);

@@ -55,18 +55,9 @@ namespace SCPBrowser
                     clearExistingData: true,
                     progress: progress);
 
-                var fileInfo = new FileInfo(outputDatabasePath);
-                var fileSizeMB = fileInfo.Length / (1024.0 * 1024.0);
-
                 progress?.ReportMessage("Conversion complete!");
-                progress?.ReportProgress($"Database size: {fileSizeMB:F2} MB");
-
-                // Calculate compression ratio
-                var avgRecordSizeOld = 60.0; // Estimated old size with TEXT
-                var estimatedOldSize = parsedData.ExpressionRecords.Count * avgRecordSizeOld;
-                var compressionRatio = estimatedOldSize / fileInfo.Length;
-
-                progress?.ReportProgress($"Compression ratio: ~{compressionRatio:F1}x smaller than text-based storage");
+                progress?.ReportProgress($"Stored {parsedData.CellTypeProfiles.Count} cell types with " +
+                                         $"{TranscriptomicDatabase.FromParsed(parsedData).TotalGenes:N0} genes");
 
                 return new CountTableImportSummary(parsedData.SkippedValues, parsedData.SkippedValueExamples.ToList(), parsedData.Notes.ToList());
             });

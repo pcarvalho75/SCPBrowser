@@ -120,7 +120,7 @@ namespace SCPBrowser
                 }
                 catch (Exception ex)
                 {
-                    WriteErrorLog(ex, "unhandled exception on script run");
+                    TryWriteErrorLog(ex, "script run");
                     code = 3;
                 }
                 Environment.ExitCode = code;
@@ -151,7 +151,7 @@ namespace SCPBrowser
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
-            string logPath = WriteErrorLog(e.Exception, "unhandled exception on UI thread");
+            string logPath = TryWriteErrorLog(e.Exception, "UI thread");
 
             MessageBox.Show(
                 BuildErrorMessage(e.Exception, logPath, fatal: false),
@@ -172,11 +172,11 @@ namespace SCPBrowser
 
             if (IsShuttingDown())
             {
-                WriteErrorLog(ex, "unhandled exception on background thread during shutdown (no dialog shown)");
+                TryWriteErrorLog(ex, "background thread during shutdown (no dialog shown)");
                 return;
             }
 
-            string logPath = WriteErrorLog(ex, "unhandled exception on background thread");
+            string logPath = TryWriteErrorLog(ex, "background thread");
 
             try
             {
@@ -214,6 +214,8 @@ namespace SCPBrowser
                 : "The action was interrupted part-way. Re-check whatever was running before you continue, and send the log file above with your bug report.");
             return sb.ToString();
         }
+
+        private static string TryWriteErrorLog(Exception ex, string source) => WriteErrorLog(ex, $"unhandled exception on {source}");
 
         /// <summary>
         /// Appends <paramref name="ex"/> to the error log under the line <paramref name="what"/>. Returns the log's path, or an

@@ -312,4 +312,44 @@ public sealed class DeleteImportTests : IDisposable
         Assert.Equal("1 run(s) in this file are already in this project (e.g. r2, in a.parquet). Delete that import first: " +
                      "Utils ▸ Project Browser ▸ Plate Data, \"Delete import...\" beside it.", reason);
     }
+
+    /// <summary>
+    /// The backup yields the screen, so a second delete can be asked while the first is still running. It must not ask,
+    /// must not take another backup, and must leave the first delete as the only change.
+    /// </summary>
+    [Fact]
+    public async Task ASecondDeleteWhileTheFirstRunsDoesNothing()
+    {
+        var (project, a) = await ProjectAsync();
+        int b = int.Parse(Column(project, "SELECT import_id FROM parquet_imports WHERE file_name = 'b.parquet'")[0]);
+        int during = 0, after = 0;
+        using var messages = TestMessages.Start();
+        bool raised = false;
+        List<string> listed = [];
+
+        await Sta.RunAsync(async () =>
+        {
+            var plates = new PlateBrowserControl();
+            await plates.LoadDataAsync(project);
+            plates.ImportDeleted += (_, _) => raised = true;
+            typeof(PlateBrowserControl).GetField("_afterDeleteBackupForTest", Private)!.SetValue(plates, (Func<Task>)(() =>
+                plates.DeleteImportAsync(a, _ => { during++; return true; })));
+            await plates.DeleteImportAsync(a, _ => { during++; return true; });
+            await plates.DeleteImportAsync(b, _ => { after++; return false; });
+            listed = ((ItemsControl)plates.FindName("ImportsList")).Items.Cast<PlateBrowserControl.ImportItem>()
+                .Select(item => item.Text.Split(':')[0]).ToList();
+        });
+        SqlitePools.Release(project);
+
+        Assert.Equal(1, during);
+        Assert.Equal(1, after);
+        Assert.Equal(["Delete Import", "Delete Complete"], messages.Select(message => message.Caption).ToList());
+        Assert.Contains("already running", messages[0].Text);
+        Assert.Contains("'a.parquet' and its 2 runs were deleted", messages[1].Text);
+        Assert.True(raised);
+        Assert.Equal(["b.parquet"], listed);
+        Assert.Equal(["b.parquet"], RunRows(project)["parquet_imports"]);
+        Assert.Equal(["b.parquet"], Directory.GetFiles(Imports).Select(Path.GetFileName));
+        Assert.Single(Backups);
+    }
 }

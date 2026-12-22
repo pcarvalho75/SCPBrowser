@@ -13,7 +13,7 @@ namespace SCPBrowser.Tests.Filters;
 /// the numbers of the release before the filters; read without SCPBrowser's per-row cuts, as DIA2PLP reads a report, the
 /// rule removes exactly DIA2PLP's groups with its histogram; with the cuts, at q 0.01 it removes DIA2PLP's groups among
 /// the groups SCPBrowser keeps, and at 2 peptides those and the groups whose peptides the cuts thin below 2. Each
-/// comparison is written to the data folder's out-SBData/N4 folder.
+/// comparison is written to the data folder's test-output/diann-filters folder.
 /// </summary>
 public sealed class RealDiannFilterTests
 {
@@ -110,7 +110,7 @@ public sealed class RealDiannFilterTests
         }
 
         _output.WriteLine(log.ToString());
-        string folder = TestData.PathOf("out-SBData", "N4");
+        string folder = TestData.PathOf("test-output", "diann-filters");
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, Path.GetFileNameWithoutExtension(file) + ".txt"), log.ToString());
     }

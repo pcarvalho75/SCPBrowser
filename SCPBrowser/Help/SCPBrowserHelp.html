@@ -389,7 +389,7 @@ replaces them with what is on screen.</div>
 <h2 id="qc">Quality control</h2>
 
 <h3>Protein-count filters</h3>
-<p>On the Explorer tab, <b>Min. Proteins G.</b> sets the minimum protein groups a cell must have to enter the
+<p>On the Protein Groups tab, <b>Min. Proteins G.</b> sets the minimum protein groups a cell must have to enter the
 analysis; <b>Max. Proteins G.</b> sets an upper bound (useful for spotting outliers). The minimum is also in
 <span class="path">Utils ▸ Settings</span> and the two stay in step: changing it in either place re-filters
 the open session immediately.</p>
@@ -469,7 +469,7 @@ lists every protein of the selected blanks with how many blanks and cells detect
 cell-to-blank intensity ratio and what the rules do to it; <b>Export CSV</b> saves every row.</p>
 <p>The identifications plot of the Conditions and Plate Data tabs also has a <b>Bars</b> view: one bar per run, the
 protein groups kept at the bottom and those removed as background on top. Click a bar to list that run's proteins,
-removed or kept, each with its intensity against the blank level and the rule that removed it (exportable to CSV).
+removed or kept, each with its intensity against the blank level and the rule that removed it; the rows listed can be exported as CSV.
 Once a removal is applied, the Plate Data run table adds <b>Proteins after removal</b>, <b>Peptides after removal</b>
 and <b>Analysis</b> columns next to the original ones, which stay as loaded.</p>
 <p><b>Choosing k:</b> sort the Blank Proteins table by <b>Cell / blank</b>. Proteins near 1 are background in those
@@ -499,7 +499,12 @@ cleaned data would switch the contaminant cutoff off).</p>
 <p>Classification compares each cell against a reference profile per candidate class.
 <span class="path">Import ▸ Omic Profile (Transcriptomic / Proteomic)…</span> accepts:</p>
 <ul>
-  <li>a transcriptomic matrix (TSV) plus metadata,</li>
+  <li>a transcriptomic count table plus its cell metadata, two tab-separated files. The table has one row per gene and
+    one column per cell. The metadata has one row per cell and the columns <code>CellID</code>, <code>Age</code>,
+    <code>Sex</code>, <code>Batch</code> and <code>CellType</code>, in this order (NA where unknown). Both files must
+    write each cell's name the same way: a cell the table does not hold is left out, and the import says how many were.
+    When no cell matches, nothing is imported and the old reference stays. A gene with several rows, or names that differ
+    only in case, count once, with the larger value of each cell,</li>
   <li>a <code>.pref</code> proteomic reference. Its numbers use a decimal point; a file whose numbers were changed (a
       spreadsheet set to decimal commas does that when it saves the file) is refused, with the first such values named.
       The file gives the cells of the whole reference, not of each type, so each type reads "not recorded",</li>
@@ -548,7 +553,7 @@ earlier version keeps QScore or Standard; results from one method are never disp
       <td>Reproducing analyses made with it.</td></tr>
   <tr><td><b>Standard</b></td>
       <td>Four metrics (correlation, specificity, marker enrichment, marker coverage), each turned into a share
-      across the classes and averaged.</td>
+      across the classes and averaged. A class with no spread in the genes it shares with the cell is not scored.</td>
       <td>Reproducing analyses made with it.</td></tr>
 </table>
 
@@ -564,6 +569,11 @@ measurement, and the export and the hover leave it blank. Reopening the project 
 with the result. New results keep the runner-up and margin where available. The diagnostics export (the button beside
 the legend title, tooltip "Export classification diagnostics to TSV") writes one row per cell with every class's
 score.</p>
+<p>When a new version of the program changes how a method calculates its scores, the calls a project already holds are
+kept as they are. The Explorer's header and the hover then say that they were made with an earlier calculation, and the
+diagnostics export writes <code>yes</code> in its <code>EarlierCalculation</code> column. <b>Reclassify All Cells</b>
+replaces them. This applies to calls of the <b>Standard</b> method made before its enrichment p-value was corrected:
+strong enrichments, below about 1e-10, had been lost to rounding.</p>
 
 <h3>Confidence</h3>
 <ul>
@@ -852,6 +862,10 @@ one you left.</div>
 clustering always records what it was computed on. Clusters are data-driven groupings, not cell-type calls.
 Runs excluded by hand or over the contaminant cutoff take no part in the fit; each is then given the nearest of the
 clusters fitted without it. When every run is excluded, no clusters are made and the line next to the control says so.</p>
+<p>The clusters and their k belong to the project. They are made when you choose K-means, change k, or, in K-means,
+change the axes (the view, log-log, the embedding settings, or hiding grey dots on a PCA or UMAP). Everything else, reopening the project included, shows
+the clusters as they were made: after a filter or an exclusion a run that had no cluster stays uncoloured until you
+cluster again.</p>
 
 <!-- ───────────────────────────── GO ───────────────────────────── -->
 <h2 id="go">GO enrichment</h2>
@@ -899,9 +913,9 @@ omitted.</div>
 <table>
   <tr><th>Setting (as captioned on the page)</th><th>Default</th><th>Effect</th></tr>
   <tr><td>Min. Proteins per Cell</td><td>800</td><td>QC gate for the cells that enter the profile analyses and
-  exports (the marker-panel classifier reads every run that is not excluded). Saving it updates the Explorer's
-  spinner; the page's own note says it takes effect at the next opening, and that changing
-  "Min. Proteins G." on the Explorer re-filters the open session.</td></tr>
+  exports (the marker-panel classifier reads every run that is not excluded). Saving a new value stores it with the
+  project and refilters the open session at once; "Min. Proteins G." on the Protein Groups tab is the same
+  cutoff and shows it too.</td></tr>
   <tr><td>Confidence Threshold (Cell Type Classification)</td><td>10%</td><td>Applies to QScore, Standard and
   marker-panel scores. Profile uses the project's separate margin-percentile threshold, off by default.</td></tr>
 </table>

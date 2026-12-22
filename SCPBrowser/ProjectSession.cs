@@ -132,5 +132,18 @@ namespace SCPBrowser
         }
 
         private Dictionary<string, CellTypePredictionResult>? _predictions;
+
+        /// <summary>
+        /// True once this session changed the data the cells are classified on (the negative controls, the contaminant
+        /// list), until a classification has recomputed them. The project keeps the same mark in its settings, for a
+        /// session that ends before that.
+        /// </summary>
+        public bool ReclassifyPending { get; set; }
+
+        /// <summary>
+        /// True while the stored labels of the marker classes come from data this session has changed since; the next time
+        /// they are shown they are classified again first, also those too old to say what they were made from.
+        /// </summary>
+        public bool MarkerLabelsStale { get; set; }
     }
 }

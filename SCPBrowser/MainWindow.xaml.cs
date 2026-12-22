@@ -40,7 +40,11 @@ namespace SCPBrowser
         private bool _hasOpenProject = false;
         // The project database is also the reference database (one file holds both).
         private string _projectReferenceDatabasePath => _session?.ReferenceDatabasePath;
-        private GoTermResolver _goTermResolver;
+        // The GO terms of the map's proteins, in the species BioTessera is set to (see RefreshMapGoTerms).
+        private readonly GoTermResolver _goTermResolver = new();
+        // The GO database as this window last read it (GoTermResolver.DatabaseStamp).
+        private string _goDatabaseStamp = "";
+        private string? _goTermFailureTold;
         private BioTessera.GO.GoStatusService _goStatusService;
         private bool _bioTesseraNeedsUpdate = false;
         private bool _bioTesseraRefreshing;
@@ -135,7 +139,7 @@ namespace SCPBrowser
             if (_projectChangesHeld == 0)
                 return false;
             MessageBox.Show(
-                $"A change to this project's data is still running (an import, or a delete with its backup). " +
+                $"Work on this project's data is still running (an import, or a delete with its backup). " +
                 $"Wait for it to finish before you {what}.",
                 "Project Busy",
                 MessageBoxButton.OK,
@@ -187,6 +191,8 @@ namespace SCPBrowser
             _defaultBioTesseraSettings = BioTesseraTab.CaptureSettings();
             BioTesseraTab.Engine.HostProgram = ProgramName.WithBuild();
             BioTesseraTab.SettingsChanged += BioTesseraTab_SettingsChanged;
+            // BioTessera opens the GO database manager itself too; this window becomes active again when it closes.
+            Activated += async (_, _) => await RefreshAfterGoDatabaseChangeAsync();
 
             // Migrate settings from previous version after ClickOnce update
             if (Settings.Default.UpgradeRequired)
@@ -249,7 +255,6 @@ namespace SCPBrowser
             SettingsDialog.SettingsSaved += (s, args) => PeptideTicTab.ApplyConfidenceThresholdFromSettings();
             PeptideTicTab.ConfidenceLabelsChanged += (_, _) => _session?.NotifyChanged(SessionChange.View);
 
-            _goTermResolver = new GoTermResolver(9606); // Human default
             UpdateWindowTitle();
 
             // Build the protein-cutoff debounce timer once so rapid slider drags
@@ -636,6 +641,7 @@ namespace SCPBrowser
         /// </summary>
         private async Task RefreshAfterImportAsync()
         {
+            using var hold = HoldProjectForChange();
             try
             {
                 LoadingOverlay.SetMessage("Refreshing Data");
@@ -784,8 +790,8 @@ namespace SCPBrowser
                     ? (await _plateService.GetPlatesAsync())?.Count ?? 0
                     : 0;
 
-                var data = MainControlTab.GetCurrentData();
-                int runCount = data?.RawFileNames?.Count ?? 0;
+                // The runs as loaded: the main tab's current data is the copy the plate bar left, and the strip says totals.
+                int runCount = MainControlTab.LoadedData?.RawFileNames.Count ?? 0;
 
                 bool hasReference = MainControlTab.IsTranscriptomicDatabaseLoaded();
 
@@ -849,7 +855,8 @@ namespace SCPBrowser
                     else
                     {
                         var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(label));
-                        link.Click += (s, ev) => action(s, ev);
+                        // The strip stays in reach of the keyboard while the menu bar is off (see ApplyBusy).
+                        link.Click += (s, ev) => { if (!IsBusy) action(s, ev); };
                         PipelineStatusText.Inlines.Add(link);
                     }
                     if (!last) PipelineStatusText.Inlines.Add(new System.Windows.Documents.Run("     ·     "));
@@ -1090,7 +1097,7 @@ namespace SCPBrowser
             // PCA/UMAP will skip excluded runs via ContaminantRatioExcludedRuns in ScatterPlotOptions.
             var dataForExplorer = _dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData;
             PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
-            PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
+            PeptideTicTab.SetExcludedRuns(_dataFilterService.StoredExclusions);
             PeptideTicTab.UpdateChart(dataForExplorer, clearSelections: false);
 
             _bioTesseraNeedsUpdate = true;
@@ -1153,9 +1160,6 @@ namespace SCPBrowser
                     return;
                 }
 
-                // Resolve GO terms from central database
-                _goTermResolver.ResolveGoTerms(proteins);
-
                 if (hasLasso)
                 {
                     var settings = BioTesseraTab.CaptureSettings();
@@ -1164,7 +1168,10 @@ namespace SCPBrowser
                         BioTesseraTab.ApplySettings(settings with { Mode = ViewMode.Differential });
                 }
 
+                // The terms are read after the proteins are handed over: that settles the species (one no longer installed
+                // is replaced), and the map is only drawn below.
                 BioTesseraTab.LoadProteins(proteins);
+                _goTermResolver.ResolveGoTerms(proteins, BioTesseraTab.SelectedTaxonId);
                 BioTesseraTab.Engine.SetRunMetadata(runs);
                 await BioTesseraTab.GenerateAsync();
             }
@@ -1222,8 +1229,40 @@ namespace SCPBrowser
             PeptideTicTab.ShowBioTesseraModuleScores(cluster.Name, BioTesseraTab.Engine.GetModuleScores(cluster));
         }
 
+        /// <summary>
+        /// Gives the proteins BioTessera holds the GO terms of the species it is set to now, from the GO database as it is
+        /// now; does nothing when they have them. BioTessera redraws its map itself after a change of species.
+        /// </summary>
+        private void RefreshMapGoTerms()
+        {
+            var proteins = BioTesseraTab.Engine.LoadedProteins;
+            int species = BioTesseraTab.SelectedTaxonId;
+            if (proteins.Count == 0 || _goTermResolver.IsCurrentFor(species))
+                return;
+            try
+            {
+                _goTermResolver.ResolveGoTerms(proteins, species);
+                _goTermFailureTold = null;
+            }
+            catch (Exception ex)
+            {
+                // Never the terms of another species: without its own, a protein is left out of the map. Said once, as
+                // every further change of a setting tries again.
+                foreach (var protein in proteins)
+                    protein.GoTerms = new List<string>();
+                string failure = $"{species}|{ex.Message}";
+                if (failure == _goTermFailureTold)
+                    return;
+                _goTermFailureTold = failure;
+                MessageBox.Show(
+                    $"The GO terms of the species chosen could not be read, so proteins matched by their gene name are left out of the map:\n\n{ex.Message}",
+                    "BioTessera", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
         private async void BioTesseraTab_SettingsChanged(object? sender, EventArgs e)
         {
+            RefreshMapGoTerms();
             if (_projectLoadInProgress || !_hasOpenProject || _projectDatabaseService is not { } database)
                 return;
 
@@ -1566,26 +1605,35 @@ namespace SCPBrowser
             }
 
             var dialog = new NewPlateDialog { Owner = this, ExistingPlateNames = PlateFilterControl.PlateNames };
-            if (dialog.ShowDialog() != true)
-                return;
+            if (dialog.ShowDialog() == true)
+                await RegisterPlateAsync(dialog.PlateInfo, dialog.CellenOneRunDir, dialog.CellenOneCellCount);
+        }
 
+        /// <summary>
+        /// Registers <paramref name="plate"/> in the open project, with the cellenONE run in
+        /// <paramref name="cellenOneRunDir"/> when one was attached, and tells the user. No project is opened or closed
+        /// until it ends. A failure is shown, never thrown.
+        /// </summary>
+        private async Task RegisterPlateAsync(PlateInfo plate, string? cellenOneRunDir, int cellenOneCells)
+        {
+            using var hold = HoldProjectForChange();
             try
             {
                 // Persist the plate first so we have a plate_id to attach cellenONE cells to.
-                int plateId = await _plateService.CreatePlateAsync(dialog.PlateInfo);
+                int plateId = await _plateService.CreatePlateAsync(plate);
 
                 // Optionally import the attached cellenONE isolation run (cells + images) against this plate.
                 // A fresh plate can never have a pre-existing run, so the returned id is always a new import.
-                if (!string.IsNullOrEmpty(dialog.CellenOneRunDir))
-                    await RunCellenOneImportAsync(dialog.CellenOneRunDir, plateId, _currentProjectPath);
+                if (!string.IsNullOrEmpty(cellenOneRunDir))
+                    await RunCellenOneImportAsync(cellenOneRunDir, plateId, _currentProjectPath);
 
                 // Refresh the plate filter so the new plate is available immediately.
                 await PlateFilterControl.LoadPlatesAsync(_currentProjectPath);
                 await UpdatePipelineStatusAsync();
 
-                string msg = string.IsNullOrEmpty(dialog.CellenOneRunDir)
-                    ? $"Plate '{dialog.PlateInfo.PlateName}' registered."
-                    : $"Plate '{dialog.PlateInfo.PlateName}' registered with {dialog.CellenOneCellCount} isolated cells.";
+                string msg = string.IsNullOrEmpty(cellenOneRunDir)
+                    ? $"Plate '{plate.PlateName}' registered."
+                    : $"Plate '{plate.PlateName}' registered with {cellenOneCells} isolated cells.";
                 MessageBox.Show(msg, "Plate Registered", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
@@ -1610,10 +1658,8 @@ namespace SCPBrowser
         /// The returned id is an EXISTING id when the importer deduplicated the run instead of writing it, so
         /// callers that report an outcome must compare it against the ids known before the import.
         ///
-        /// The wait screen sits inside the content grid and does NOT cover the menu bar, and the import runs on a
-        /// background thread, so the Import menu items are disabled explicitly for the duration - otherwise a
-        /// second import can start mid-write and the two race on the same SQLite file (and the first to finish
-        /// hides the overlay out from under the other).
+        /// The callers hold the project (<see cref="HoldProjectForChange"/>): the menu bar is off, so no second import
+        /// starts mid-write, and no project is opened or closed until the run is written.
         /// </summary>
         private async Task<int> RunCellenOneImportAsync(string runDir, int plateId, string projectPath)
         {
@@ -1624,8 +1670,6 @@ namespace SCPBrowser
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
 
             _cellenOneImportRunning = true;
-            ImportPlateMetadataMenuItem.IsEnabled = false;
-            ImportCellenOneRunMenuItem.IsEnabled = false;
             var importer = new CellenOneImportService(projectPath);
             int runId;
             try
@@ -1639,8 +1683,6 @@ namespace SCPBrowser
             finally
             {
                 _cellenOneImportRunning = false;
-                ImportPlateMetadataMenuItem.IsEnabled = _hasOpenProject;
-                ImportCellenOneRunMenuItem.IsEnabled = _hasOpenProject;
                 LoadingOverlay.Hide();
             }
 
@@ -1702,30 +1744,17 @@ namespace SCPBrowser
             if (dialog.ShowDialog() != true || string.IsNullOrEmpty(dialog.RunDir))
                 return;
 
-            // Pin the project this import belongs to: the user can close or switch projects while it runs, and the
-            // follow-up UI must not be applied to a different project than the one written to.
-            string projectPath = _currentProjectPath;
             var knownRunIds = dialog.KnownRunIds;
 
+            // No project is opened or closed until the import and what follows it end, so both stay with this project.
+            using var hold = HoldProjectForChange();
             try
             {
-                int runId = await RunCellenOneImportAsync(dialog.RunDir, dialog.SelectedPlateId, projectPath);
+                int runId = await RunCellenOneImportAsync(dialog.RunDir, dialog.SelectedPlateId, _currentProjectPath);
 
                 // The importer returns an EXISTING run id when it deduplicated instead of writing, so report what
                 // actually happened rather than assuming the cells were added.
                 bool wasSkipped = knownRunIds.Contains(runId);
-
-                // Project closed or switched while the import ran (null _currentProjectPath compares unequal here).
-                if (!string.Equals(projectPath, _currentProjectPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    MessageBox.Show(
-                        wasSkipped
-                            ? "That run was already imported, so nothing was added. (The project has since been closed or changed.)"
-                            : $"Imported {dialog.CellCount} isolated cells into '{dialog.SelectedPlateName}'. " +
-                              "(The project has since been closed or changed, so nothing was refreshed here.)",
-                        "cellenONE Import Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-                    return;
-                }
 
                 if (wasSkipped)
                 {
@@ -1881,7 +1910,7 @@ namespace SCPBrowser
         private (ProteomicsData? Data, string? DatasetName) EvaluationCohort()
         {
             var filtered = _dataFilterService?.FilteredData;
-            var analysis = MainControlTab?.AnalysisData ?? MainControlTab?.GetCurrentData();
+            var analysis = MainControlTab?.AnalysisData ?? MainControlTab?.LoadedData;
             if (filtered == null || analysis == null)
                 return (null, null);
 
@@ -1948,8 +1977,14 @@ namespace SCPBrowser
         /// selected classifier, writes a self-contained HTML report + a standalone SVG, and opens the report.
         /// Read-only: builds references in memory, persists nothing.
         /// </summary>
-        private async void ConfidenceMap_Click(object sender, RoutedEventArgs e)
+        private async void ConfidenceMap_Click(object sender, RoutedEventArgs e) => await SaveConfidenceMapAsync();
+
+        /// <summary>What Classification Confidence Map does, to its end. The figure names the project it was computed from.</summary>
+        private async Task SaveConfidenceMapAsync()
         {
+            // The menu bar is off until it ends: a project opened meanwhile gave the figure its search engines.
+            BeginBusy();
+            string? projectPath = _hasOpenProject ? _currentProjectPath : null;
             try
             {
                 System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
@@ -1980,7 +2015,7 @@ namespace SCPBrowser
 
                 // The name carries the cohort and the negative controls, as the benchmark report's does.
                 string html = Services.ConfidenceMapBuilder.BuildHtml(result, map.Value.DatasetName,
-                    await SearchEngines.DescribeForExportAsync(_hasOpenProject ? _currentProjectPath : null));
+                    await SearchEngines.DescribeForExportAsync(projectPath));
                 System.IO.File.WriteAllText(dlg.FileName, html, System.Text.Encoding.UTF8);
 
                 // Sibling standalone SVG of the heatmap for vector editing / PNG conversion.
@@ -1995,7 +2030,12 @@ namespace SCPBrowser
                 MessageBox.Show("Could not build the confidence map:" + Environment.NewLine + Environment.NewLine + ex.Message,
                     "Classification Confidence Map", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-            finally { LoadingOverlay.Hide(); System.Windows.Input.Mouse.OverrideCursor = null; }
+            finally
+            {
+                LoadingOverlay.Hide();
+                System.Windows.Input.Mouse.OverrideCursor = null;
+                EndBusy();
+            }
         }
 
         private async void ImportGeneMatrix_Click(object sender, RoutedEventArgs e)
@@ -2109,7 +2149,7 @@ namespace SCPBrowser
             await loading;
         }
 
-        private void GoDatabase_Click(object sender, RoutedEventArgs e)
+        private async void GoDatabase_Click(object sender, RoutedEventArgs e)
         {
             var manager = new BioTessera.GoAnnotationManager();
             var window = new Window
@@ -2124,8 +2164,30 @@ namespace SCPBrowser
             };
             window.ShowDialog();
 
-            // Refresh status after dialog closes
-            CheckGoStatus();
+            await RefreshAfterGoDatabaseChangeAsync();
+        }
+
+        /// <summary>
+        /// Takes up a GO database set up, updated or extended since this window last read it: the welcome screen's status
+        /// and the BioTessera tab, BioTessera's own status and species list, and the map, whose proteins get the new terms
+        /// at once when it is on screen and otherwise when it is next shown. Does nothing when the file did not change.
+        /// </summary>
+        private async Task RefreshAfterGoDatabaseChangeAsync()
+        {
+            if (GoTermResolver.DatabaseStamp() == _goDatabaseStamp)
+                return;
+            try
+            {
+                CheckGoStatus();
+                BioTesseraTab.RefreshGoStatus();
+                _bioTesseraNeedsUpdate = true;
+                await RefreshBioTesseraWhenVisibleAsync();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"The GO database was changed, but it could not be read again:\n\n{ex.Message}",
+                    "GO Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void Exit_Click(object sender, RoutedEventArgs e)
@@ -2134,19 +2196,20 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Refuses to close silently while a cellenONE import is mid-write. That import writes one transaction
-        /// covering the run, every isolated cell and every image blob; killing the process during it leaves the
-        /// project without the cells the user believes were imported.
+        /// Refuses to close silently while the project is held for a change (<see cref="HoldProjectForChange"/>): an import,
+        /// a condition delete with its backup, a reference import. Ending the process then leaves the project without what
+        /// the user believes was written.
         /// </summary>
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
-            if (_cellenOneImportRunning)
+            if (_projectChangesHeld > 0)
             {
                 var answer = MessageBox.Show(
-                    "A cellenONE import is still writing to this project.\n\n" +
-                    "Closing now can leave the import incomplete: the run may be registered with only part of " +
-                    "its cells and images.\n\nClose anyway?",
-                    "Import in progress",
+                    (_cellenOneImportRunning
+                        ? "A cellenONE import is still writing to this project.\n\nClosing now leaves the project without the cells and images of that run."
+                        : "Work on this project's data is still running (an import, or a delete with its backup).\n\nClosing now can leave it incomplete.")
+                    + "\n\nClose anyway?",
+                    "Work in progress",
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
 
                 if (answer != MessageBoxResult.Yes)
@@ -2425,15 +2488,22 @@ namespace SCPBrowser
             var metadataDialog = new OpenFileDialog
             {
                 Filter = "TSV files (*.tsv)|*.tsv|Text files (*.txt)|*.txt|All files (*.*)|*.*",
-                Title = "Select Cell Metadata TSV File",
+                Title = $"Select Cell Metadata TSV File (columns: {TranscriptomicTsvParser.MetadataColumns})",
                 InitialDirectory = projectDirectory
             };
 
             if (!FilePicker.Show(metadataDialog))
                 return;
 
-            string metadataFilePath = metadataDialog.FileName;
+            await ImportCountTableAsync(expressionFilePath, metadataDialog.FileName);
+        }
 
+        /// <summary>
+        /// Imports a count table and its cell metadata as the project's reference and tells the user what was imported and
+        /// what was left out. Files that give no usable reference are refused before the old one is touched.
+        /// </summary>
+        private async Task ImportCountTableAsync(string expressionFilePath, string metadataFilePath)
+        {
             // The import writes this project's reference and removes its labels: it stays bound to this project, and
             // no project can be opened or closed until it ends.
             var session = _session;
@@ -2453,7 +2523,7 @@ namespace SCPBrowser
                     metadataFilePath,
                     referenceDatabasePath,
                     progressReporter);
-                // Values of the count table that could not be read stay on screen after the wait screen closes.
+                // What could not be read, or was left out, stays on screen after the wait screen closes.
                 string skippedNote = importSummary.Describe() is string skipped ? "\n\n" + skipped : "";
 
                 LoadingOverlay.Hide();
@@ -2476,7 +2546,7 @@ namespace SCPBrowser
                         $"Database: {Path.GetFileName(referenceDatabasePath)}" + skippedNote,
                         "Import Complete",
                         MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                        skippedNote.Length > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
                 }
 
 
@@ -2611,6 +2681,18 @@ namespace SCPBrowser
             return (parsedData, referenceLabels, removalNote);
         }
 
+        /// <summary>
+        /// What a reference built from runs holds. Its proteins are those of all its cell types together, as the other two
+        /// imports count them: a profile holds only the proteins its own type detects.
+        /// </summary>
+        private static string ReferenceBuiltMessage(ParsedTranscriptomicData reference, int runs, string removalNote, string databasePath) =>
+            $"Proteomic reference built successfully!\n\n" +
+            $"Cell Types: {reference.CellTypeProfiles.Count}\n" +
+            $"Total Runs: {runs}\n" +
+            $"Proteins: {TranscriptomicDatabase.FromParsed(reference).TotalGenes:N0}\n\n" +
+            (removalNote.Length > 0 ? removalNote + "\n\n" : "") +
+            $"Database: {Path.GetFileName(databasePath)}";
+
         private async Task ImportOmicProfile_FromParquet(string parquetFilePath)
         {
             var dialog = new ParquetReferenceLabelDialog(parquetFilePath, _currentProjectPath)
@@ -2638,16 +2720,8 @@ namespace SCPBrowser
 
                 LoadingOverlay.Hide();
 
-                int totalProteins = parsedData.CellTypeProfiles.Count > 0
-                    ? parsedData.CellTypeProfiles[0].MedianExpression.Count : 0;
-
                 MessageBox.Show(
-                    $"Proteomic reference built successfully!\n\n" +
-                    $"Cell Types: {parsedData.CellTypeProfiles.Count}\n" +
-                    $"Total Runs: {referenceLabels.Count}\n" +
-                    $"Proteins: {totalProteins:N0}\n\n" +
-                    (removalNote.Length > 0 ? removalNote + "\n\n" : "") +
-                    $"Database: {Path.GetFileName(referenceDatabasePath)}",
+                    ReferenceBuiltMessage(parsedData, referenceLabels.Count, removalNote, referenceDatabasePath),
                     "Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
@@ -2773,7 +2847,7 @@ namespace SCPBrowser
             IsLoadingProjectData = true;
             // Held for the whole load: steps inside it (the saved protein-cutoff filter fires from its debounce
             // timer mid-load) show and hide the screen for their own work, and a hide uncovered the window for most
-            // of the load (RealProject: from 3.7 s to 16.9 s of an 18.6 s open).
+            // of the load (one large project: from 3.7 s to 16.9 s of an 18.6 s open).
             LoadingOverlay.BeginHold();
             // A load, or a rebuild of the analyses from the loaded data, with everything its DataLoaded starts.
             using var perf = PerfLog.Stage("load");
@@ -2805,16 +2879,15 @@ namespace SCPBrowser
         /// <summary>What negative-control background removal did on the last load (null when no negative control applies).</summary>
         public BackgroundRemovalResult? AppliedBackgroundRemoval => MainControlTab.BackgroundRemoval;
 
-        // Set when the negative controls changed the data the cells are classified on, so the next classification
-        // recomputes instead of serving the predictions stored for the old data (the manager reuses stored rows
-        // whenever their count matches the runs). Kept in the project too: closing it before any classification ran
-        // must not let the next session serve the old predictions.
-        private bool _reclassifyAfterNegativeControls;
+        // Set when the negative controls or the contaminants changed the data the cells are classified on, so the next
+        // classification recomputes instead of serving the predictions stored for the old data. It is the open project's
+        // (ProjectSession.ReclassifyPending) and is kept in the project too: closing it before any classification ran must
+        // not let the next session serve the old predictions.
         private const string ReclassifyPendingKey = "negctrl.ReclassifyPending";
 
         private async Task<bool> ReclassifyPendingAsync()
         {
-            if (_reclassifyAfterNegativeControls)
+            if (_session?.ReclassifyPending == true)
                 return true;
             try { return _projectDatabaseService != null && await _projectDatabaseService.GetSettingAsync(ReclassifyPendingKey) == "True"; }
             catch { return false; }
@@ -2822,35 +2895,38 @@ namespace SCPBrowser
 
         private async Task SetReclassifyPendingAsync(bool pending)
         {
-            _reclassifyAfterNegativeControls = pending;
-            try
-            {
-                if (_projectDatabaseService != null)
-                    await _projectDatabaseService.SetSettingAsync(ReclassifyPendingKey, pending ? "True" : "False");
-            }
+            if (_session is not { } session)
+                return;
+            session.ReclassifyPending = pending;
+            try { await session.Database.SetSettingAsync(ReclassifyPendingKey, pending ? "True" : "False"); }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SetReclassifyPendingAsync] {ex.Message}"); }
         }
 
         /// <summary>
         /// Rebuilds the analyses from the loaded data after the negative controls, or the blanks that estimate their
         /// background, changed: the stored labels are marked for reclassification, the saved k-means clusters are
-        /// cleared, the analysis data and every view are rebuilt as after a load, and the marker cells are classified
-        /// again. The wait screen is hidden at the end, also when a step fails (the exception reaches the caller).
+        /// cleared, and the analysis data and every view are rebuilt as after a load, which classifies the cells again
+        /// (the marker cells too, see ShowStoredMarkerLabelsAsync). No project is opened or closed until it ends. The wait
+        /// screen is hidden at the end, also when a step fails (the exception reaches the caller).
         /// </summary>
         private async Task RebuildAnalysisDataAsync()
         {
+            using var hold = HoldProjectForChange();
             try
             {
                 await SetReclassifyPendingAsync(true);
+                if (_session != null)
+                    _session.MarkerLabelsStale = true;
                 MainControlTab.ClearCellTypePredictions();
-                // Saved k-means clusters were found on the earlier data; the reprocess recomputes them in K-means mode.
+                // Saved k-means clusters were found on the earlier data; in K-means mode they are made again below, once
+                // the rebuilt data are on screen.
                 try { await _projectDatabaseService.SaveKMeansAssignmentsAsync(new Dictionary<string, int>(), 0, string.Empty); }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[RebuildAnalysisData] k-means labels: {ex.Message}"); }
                 var applied = await RunProjectLoadAsync(() => MainControlTab.ReapplyNegativeControlsAsync());
                 if (applied.Outcome == DataLoadOutcome.Failed)
                     throw new InvalidOperationException(
                         $"{applied.Error}\n\nNo data is shown until the project data is reloaded (File, Reload Project Data).");
-                await ReclassifyMarkerCellsAfterNegativeControlsAsync();
+                await PeptideTicTab.ClusterAgainAsync();
                 ProjectBrowserDialog.InvalidateMarkerDiagnostics();
                 if (ProjectBrowserDialog.Visibility == Visibility.Visible)
                 {
@@ -2916,7 +2992,7 @@ namespace SCPBrowser
 
                 // Store original data in filter service: the object the load built (a filter pass started during the
                 // load would already have replaced GetCurrentData with its plate-filtered copy of the previous data).
-                var originalData = MainControlTab.AnalysisData ?? MainControlTab.GetCurrentData();
+                var originalData = MainControlTab.AnalysisData ?? MainControlTab.LoadedData;
                 _dataFilterService.SetOriginalData(originalData);
                 _dataFilterService.InvalidatePlateMappingCache();
                 await _dataFilterService.LoadPlateMappingAsync(_parquetService, _plateService);
@@ -2945,7 +3021,7 @@ namespace SCPBrowser
                 // already given the Explorer this data; this call also clears a selection left from before the load.
                 LoadingOverlay.SetProgress("Building the Explorer...");
                 PeptideTicTab.SetContaminantRatioExcludedRuns(_dataFilterService.ContaminantRatioExcludedRuns);
-                PeptideTicTab.SetExcludedRuns(_dataFilterService.ExcludedRuns);
+                PeptideTicTab.SetExcludedRuns(_dataFilterService.StoredExclusions);
                 PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
 
                 // Load raw file ID mapping for exclusion tracking
@@ -2968,8 +3044,8 @@ namespace SCPBrowser
                 bool cellTypeAvailable = MainControlTab.IsTranscriptomicDatabaseLoaded();
                 PeptideTicTab.EnableCellTypeClassification(cellTypeAvailable);
 
-                var currentData = MainControlTab.GetCurrentData();
-                PeptideTicTab.EnableBioConditionClassification(currentData != null && currentData.BiologicalConditionPerFile.Count > 0);
+                // Of the project's runs, not of those the plate bar leaves: with every plate unticked the colouring stays offered.
+                PeptideTicTab.EnableBioConditionClassification(originalData?.BiologicalConditionPerFile.Count > 0);
 
 
 
@@ -3081,10 +3157,27 @@ namespace SCPBrowser
         /// </summary>
         private async Task InvalidateLabelsAfterContaminantsAsync()
         {
+            using var hold = HoldProjectForChange();
             await SetReclassifyPendingAsync(true);
+            // Forgetting the labels turns a Cell Type colouring away; it comes back with the labels, and no other colouring
+            // the user has on is changed.
+            bool colouredByCellType = ExplorerColourMode() == "CellType";
             ForgetCellTypeLabels();
-            await ReclassifyMarkerCellsAfterNegativeControlsAsync("Applying Contaminants...");
-            LoadingOverlay.Hide();
+            try
+            {
+                if (_session is { } session && await StoredLabelsAreMarkerLabelsAsync())
+                {
+                    session.MarkerLabelsStale = true;
+                    LoadingOverlay.SetMessage("Applying Contaminants...");
+                    LoadingOverlay.SetProgress("Classifying cells on their markers again...");
+                    LoadingOverlay.Show();
+                    await ShowStoredMarkerLabelsAsync(selectCellTypeMode: colouredByCellType);
+                }
+            }
+            finally
+            {
+                LoadingOverlay.Hide();
+            }
             await UpdatePipelineStatusAsync();
         }
 
@@ -3418,12 +3511,6 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>
-        /// After a marker-only classification (no reference profile loaded), the results are already saved to
-        /// raw_file_cell_type_classifications. Load them and push them straight into the scatter: this unlocks the
-        /// main-screen "Cell Type" colour option, caches the predictions (so re-selecting it works without a profile),
-        /// auto-selects Cell Type mode, and colours — fixing the "dropdown stays locked after Classify" issue.
-        /// </summary>
         /// <summary>The marker classifier of the project at <paramref name="databasePath"/>, on the data every view shows.</summary>
         private MarkerClassificationService MarkersOnLoadedData(string databasePath) => new(databasePath)
         {
@@ -3432,32 +3519,11 @@ namespace SCPBrowser
         };
 
         /// <summary>
-        /// Marker-only classifications are stored, not recomputed on load, so after the negative controls change the
-        /// data they are classified again from the cleaned data (when the project's classifications are marker-based).
+        /// After a marker-only classification (no reference profile loaded), the results are already saved to
+        /// raw_file_cell_type_classifications. Load them and push them straight into the scatter: this unlocks the
+        /// main-screen "Cell Type" colour option, caches the predictions (so re-selecting it works without a profile),
+        /// auto-selects Cell Type mode, and colours — fixing the "dropdown stays locked after Classify" issue.
         /// </summary>
-        private async Task ReclassifyMarkerCellsAfterNegativeControlsAsync(string waitMessage = "Applying Negative Controls...")
-        {
-            if (string.IsNullOrEmpty(_projectReferenceDatabasePath))
-                return;
-            try
-            {
-                string? method = await new CellTypeClassificationService(_projectReferenceDatabasePath).GetStoredScorerMethodAsync();
-                if (!string.Equals(method, MarkerClassificationService.MarkerScorerMethod, StringComparison.OrdinalIgnoreCase))
-                    return;
-                LoadingOverlay.SetMessage(waitMessage);
-                LoadingOverlay.SetProgress("Classifying cells on their markers again...");
-                LoadingOverlay.Show();
-                var service = MarkersOnLoadedData(_projectReferenceDatabasePath);
-                var summary = await service.ClassifyAndStoreAsync();
-                if (summary.Count > 0)
-                    ProjectBrowserDialog_MarkerCellsClassified(this, EventArgs.Empty);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[ReclassifyMarkerCellsAfterNegativeControls] {ex}");
-            }
-        }
-
         private async void ProjectBrowserDialog_MarkerCellsClassified(object? sender, EventArgs e)
         {
             try
@@ -3476,23 +3542,24 @@ namespace SCPBrowser
         /// and the Explorer's, coloured by marker class, and Cell Type colouring becomes available. With
         /// <paramref name="selectCellTypeMode"/> the Explorer turns to it. False when no labels are stored. Labels made
         /// from another input than the panels' current one (a class or marker switched off, a setting or the data
-        /// changed) are never shown: the cells are classified on the current panels first, and when that stores nothing
-        /// (no class left to score) nothing is shown.
+        /// changed, or the session's <see cref="ProjectSession.MarkerLabelsStale"/>) are never shown: the cells are
+        /// classified on the current panels first, and when that stores nothing (no class left to score) nothing is shown.
         /// </summary>
         private async Task<bool> ShowStoredMarkerLabelsAsync(bool selectCellTypeMode)
         {
             var session = _session;
-            if (session == null || MainControlTab.GetCurrentData() == null) return false;
+            if (session == null || MainControlTab.LoadedData == null) return false;
 
             int? importId = await session.Parquet.GetMostRecentImportIdAsync();
             if (!importId.HasValue || !IsCurrent(session)) return false;
 
             var markers = MarkersOnLoadedData(session.ReferenceDatabasePath);
-            if (!await markers.StoredLabelsMatchCurrentInputAsync())
+            if (session.MarkerLabelsStale || !await markers.StoredLabelsMatchCurrentInputAsync())
             {
                 if (!IsCurrent(session)) return false;
-                await markers.ClassifyAndStoreAsync();
-                if (!IsCurrent(session) || !await markers.StoredLabelsMatchCurrentInputAsync()) return false;
+                bool classified = (await markers.ClassifyAndStoreAsync()).Count > 0;
+                if (!classified || !IsCurrent(session) || !await markers.StoredLabelsMatchCurrentInputAsync()) return false;
+                session.MarkerLabelsStale = false;
             }
             if (!IsCurrent(session)) return false;
 
@@ -3946,6 +4013,12 @@ namespace SCPBrowser
                 throw;
             }
 
+            // Made from the data as it is now: the mark an earlier change of the data left is settled, unless the data
+            // changed again meanwhile.
+            if (predictions.Count > 0 && IsCurrent(session) && ReferenceEquals(proteomicsData, ClassificationData)
+                && await ReclassifyPendingAsync())
+                await SetReclassifyPendingAsync(false);
+
             await ShowPredictionsAsync(session, predictions, MainControlTab.GetCellTypeColorMap());
             return predictions;
         }
@@ -4238,6 +4311,7 @@ namespace SCPBrowser
             // already degrades gracefully without it - so only the GO-dependent surface is gated. Gating Open /
             // New / Recent on it meant a fresh install could not open its own data until an ontology plus species
             // annotations had been downloaded.
+            _goDatabaseStamp = GoTermResolver.DatabaseStamp();
             BioTesseraTabItem.IsEnabled = isReady;
             BioTesseraTabItem.ToolTip = isReady
                 ? null
@@ -4271,6 +4345,8 @@ namespace SCPBrowser
         /// <summary>Imports the protein annotations of a FASTA file into the open project (File > Import FASTA).</summary>
         private async Task ImportFastaFileAsync(string fileName)
         {
+            // Large files take a while: no project is opened or closed until the annotations are in and shown.
+            using var hold = HoldProjectForChange();
             try
             {
                 LoadingOverlay.SetMessage("Importing FASTA Database...");

@@ -25,9 +25,19 @@ namespace SCPBrowser
         private string? _dbPath;
         private CellenOneQueryService? _query;
         private CellRunReconciliationService? _recon;
-        private List<IsolatedCell> _cells = new();
-        private List<RawFileRef> _raws = new();
-        private Dictionary<string, int> _idByName = new();
+
+        /// <summary>A run as read from the project: its cells, the MS runs of its plate and their ids by name.</summary>
+        private sealed record LoadedRun(CellRunSummary Run, List<IsolatedCell> Cells, List<RawFileRef> Raws, Dictionary<string, int> IdByName);
+
+        // The run whose cells the rows show, null while a run is being read. Suggest, Apply and Clear work on this one and
+        // never on what the run list says, so rows, names and the run written to always belong together.
+        private LoadedRun? _shown;
+
+        // Counts the loads: a load that ends after another began shows nothing.
+        private int _loadGeneration;
+
+        // True while links are written and read back; the run list, the rows and the buttons wait.
+        private bool _saving;
 
         public ObservableCollection<ReconRow> Rows { get; } = new();
         public ObservableCollection<string> RawFileNames { get; } = new();
@@ -64,7 +74,7 @@ namespace SCPBrowser
                 {
                     // An empty grid with no message reads as a broken dialog; say what is missing and how to get it.
                     InfoText.Text = "No cellenONE runs in this project - use Import -> Import Plate Metadata... first.";
-                    SetActionsEnabled(false);
+                    UpdateActions();
                     return;
                 }
 
@@ -75,7 +85,7 @@ namespace SCPBrowser
             catch (Exception ex)
             {
                 ReportError("Could not load the cellenONE runs in this project", ex);
-                SetActionsEnabled(false);
+                UpdateActions();
             }
         }
 
@@ -85,39 +95,51 @@ namespace SCPBrowser
             await _runLoad;
         }
 
-        /// <summary>Loads the selected run, reporting a failure in the dialog.</summary>
+        /// <summary>Loads the selected run, reporting a failure in the dialog unless another run was chosen meanwhile.</summary>
         private async Task LoadSelectedRunAsync()
         {
+            var load = LoadRunAsync();
+            int generation = _loadGeneration;   // the number that load took
             try
             {
-                await LoadRunAsync();
+                await load;
             }
             catch (Exception ex)
             {
-                ReportError("Could not load the selected run", ex);
-                SetActionsEnabled(false);
+                if (generation == _loadGeneration)
+                    ReportError("Could not load the selected run", ex);
             }
         }
 
+        /// <summary>
+        /// Reads the selected run and shows it. The rows of the run shown before go at once, so nothing on screen belongs to
+        /// another run than the one selected; a read that ends after another run was chosen is dropped.
+        /// </summary>
         private async Task LoadRunAsync()
         {
+            int generation = ++_loadGeneration;
+            _shown = null;
+            Rows.Clear();
+            UpdateActions();
             if (RunCombo.SelectedItem is not CellRunSummary run || _query == null) return;
+            InfoText.Text = $"Loading the cells of plate \"{run.PlateName}\"...";
             if (_beforeRunReadForTest != null)
                 await _beforeRunReadForTest();
 
-            _cells = await _query.GetCellsAsync(run.CellenOneRunId);
-            _raws = await _query.GetRawFilesForPlateAsync(run.PlateId);
-            _idByName = _raws.Where(r => r.RawFileName != null)
-                             .GroupBy(r => r.RawFileName!)
-                             .ToDictionary(g => g.Key, g => g.First().RawFileId);
-            var nameById = _raws.ToDictionary(r => r.RawFileId, r => r.RawFileName ?? "");
+            var cells = await _query.GetCellsAsync(run.CellenOneRunId);
+            var raws = await _query.GetRawFilesForPlateAsync(run.PlateId);
+            if (generation != _loadGeneration)
+                return;
+            var idByName = raws.Where(r => r.RawFileName != null)
+                               .GroupBy(r => r.RawFileName!)
+                               .ToDictionary(g => g.Key, g => g.First().RawFileId);
+            var nameById = raws.ToDictionary(r => r.RawFileId, r => r.RawFileName ?? "");
 
             RawFileNames.Clear();
             RawFileNames.Add(None);
-            foreach (var r in _raws.Where(r => r.RawFileName != null)) RawFileNames.Add(r.RawFileName!);
+            foreach (var r in raws.Where(r => r.RawFileName != null)) RawFileNames.Add(r.RawFileName!);
 
-            Rows.Clear();
-            foreach (var c in _cells)
+            foreach (var c in cells)
             {
                 var row = new ReconRow
                 {
@@ -131,26 +153,44 @@ namespace SCPBrowser
                     c.LinkMethod ?? "", c.LinkConfidence?.ToString("F2", CultureInfo.InvariantCulture) ?? "");
                 Rows.Add(row);
             }
+            _shown = new LoadedRun(run, cells, raws, idByName);
+            UpdateActions();
 
-            if (_raws.Count == 0)
-            {
-                // Nothing to link to: the plate exists but its DIA-NN report has not been imported yet.
-                InfoText.Text = $"Plate \"{run.PlateName}\" has no MS runs yet: import its search results before reconciling ({_cells.Count} cells waiting).";
-                SetActionsEnabled(false);
-                return;
-            }
-
-            SetActionsEnabled(true);
-            InfoText.Text = $"{_cells.Count} cells · {_raws.Count} MS runs on plate \"{run.PlateName}\"";
+            InfoText.Text = raws.Count == 0
+                // Nothing to link to: the plate exists but its search results have not been imported yet.
+                ? $"Plate \"{run.PlateName}\" has no MS runs yet: import its search results before reconciling ({cells.Count} cells waiting)."
+                : $"{cells.Count} cells · {raws.Count} MS runs on plate \"{run.PlateName}\"";
         }
 
-        private void SetActionsEnabled(bool enabled)
+        /// <summary>
+        /// What can be used now: with a run shown, Suggest and Apply when its plate has MS runs, and Clear whenever it has
+        /// cells (it is the only way to undo links left behind by an earlier reconcile, which is exactly the case when the
+        /// plate's MS runs are gone); nothing while a run is read or links are saved. Close always works.
+        /// </summary>
+        private void UpdateActions()
         {
-            SuggestButton.IsEnabled = enabled;
-            ApplyButton.IsEnabled = enabled;
-            // Clearing stays available whenever the run has cells: it is the only way to undo links left behind
-            // by an earlier reconcile, and that is exactly the case when the plate's raw files are gone.
-            ClearAllButton.IsEnabled = enabled || _cells.Count > 0;
+            bool ready = _shown != null && !_saving;
+            SuggestButton.IsEnabled = ready && _shown!.Raws.Count > 0;
+            ApplyButton.IsEnabled = ready && _shown!.Raws.Count > 0;
+            ClearAllButton.IsEnabled = ready && _shown!.Cells.Count > 0;
+            RunCombo.IsEnabled = !_saving;
+            MatchGrid.IsEnabled = !_saving;
+        }
+
+        /// <summary>Runs <paramref name="work"/>, which writes links of the run shown, with the dialog's controls off until it ends.</summary>
+        private async Task WhileSavingAsync(Func<Task> work)
+        {
+            _saving = true;
+            UpdateActions();
+            try
+            {
+                await work();
+            }
+            finally
+            {
+                _saving = false;
+                UpdateActions();
+            }
         }
 
         /// <summary>Reports a failure in the dialog itself rather than letting it escape an async void handler.</summary>
@@ -169,11 +209,11 @@ namespace SCPBrowser
         /// <summary>Fills every row with the chosen matcher's suggestion, its method and its confidence.</summary>
         public void SuggestMatches()
         {
-            if (_cells.Count == 0) return;
+            if (_shown is not { Cells.Count: > 0 } shown || _saving) return;
             bool byName = StrategyCombo.SelectedIndex == 0;
             var suggestions = byName
-                ? CellRunReconciliationService.SuggestByName(_cells, _raws, null)
-                : CellRunReconciliationService.SuggestByOrdinal(_cells, _raws);
+                ? CellRunReconciliationService.SuggestByName(shown.Cells, shown.Raws, null)
+                : CellRunReconciliationService.SuggestByOrdinal(shown.Cells, shown.Raws);
 
             var byCell = suggestions.ToDictionary(s => s.CellId);
             foreach (var row in Rows)
@@ -200,33 +240,49 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Stores the rows' links for the selected run and reads them back. A row with no method is a manual link and is
-        /// stored with no confidence.
+        /// Stores the rows' links for the run they show and reads them back. Does nothing while a run is being read. A row
+        /// with no method is a manual link and is stored with no confidence.
         /// </summary>
         public async Task ApplyAsync()
         {
-            if (_recon == null || RunCombo.SelectedItem is not CellRunSummary run) return;
+            if (_recon == null || _shown is not { } shown || _saving) return;
 
             var links = Rows.Select(row => new CellLinkSuggestion
             {
                 CellId = row.CellId,
-                RawFileId = row.RawFileName != None && _idByName.TryGetValue(row.RawFileName, out var id) ? id : (int?)null,
+                RawFileId = row.RawFileName != None && shown.IdByName.TryGetValue(row.RawFileName, out var id) ? id : (int?)null,
                 Confidence = double.TryParse(row.ConfidenceText, NumberStyles.Float, CultureInfo.InvariantCulture, out var cf) ? cf : null,
                 Method = string.IsNullOrEmpty(row.Method) ? CellRunReconciliationService.ManualMethod : row.Method
             }).Where(l => l.RawFileId != null).ToList();
 
-            // Clear and re-link in ONE transaction: rows set back to "(none)" must end up unlinked, but a
-            // failure between the two must never leave the run with no links at all.
-            int n = await _recon.ApplyLinksAsync(links, run.CellenOneRunId);
-            await LoadRunAsync();
-            InfoText.Text = $"Applied {n} links.";
+            await WhileSavingAsync(async () =>
+            {
+                // Clear and re-link in ONE transaction: rows set back to "(none)" must end up unlinked, but a
+                // failure between the two must never leave the run with no links at all.
+                int n = await _recon.ApplyLinksAsync(links, shown.Run.CellenOneRunId);
+                await LoadRunAsync();
+                InfoText.Text = $"Applied {n} links.";
+            });
         }
 
         private async void ClearAll_Click(object sender, RoutedEventArgs e)
         {
-            if (_recon == null || RunCombo.SelectedItem is not CellRunSummary run) return;
-
             try
+            {
+                await ClearAllAsync();
+            }
+            catch (Exception ex)
+            {
+                ReportError("Could not clear the links for this run", ex);
+            }
+        }
+
+        /// <summary>Removes every link of the run shown, after asking; the rows are read back.</summary>
+        private async Task ClearAllAsync()
+        {
+            if (_recon == null || _shown is not { } shown || _saving) return;
+            var run = shown.Run;
+            await WhileSavingAsync(async () =>
             {
                 int linked = await _recon.CountLinkedCellsAsync(run.CellenOneRunId);
                 if (linked == 0)
@@ -249,11 +305,7 @@ namespace SCPBrowser
                 await _recon.ClearLinksAsync(run.CellenOneRunId);
                 await LoadRunAsync();
                 InfoText.Text = $"Cleared {linked} links for this run.";
-            }
-            catch (Exception ex)
-            {
-                ReportError("Could not clear the links for this run", ex);
-            }
+            });
         }
 
         private void Close_Click(object sender, RoutedEventArgs e) => DialogResult = true;

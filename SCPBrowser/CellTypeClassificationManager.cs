@@ -319,8 +319,13 @@ namespace SCPBrowser
             var lookupReference = _database;
             string lookupMethod = ClassificationMethod;
             var cached = _cachedPredictions;
+            var lookupClassifier = ClassifierMethods.WithMarkerOptions(_classifier, markerOptions);
             string parametersNow = ClassificationParameters.ForProfileMethod(
-                ClassifierMethods.WithMarkerOptions(_classifier, markerOptions), lookupReference, keyMarkers, excludedCellTypes, priorWeights);
+                lookupClassifier, lookupReference, keyMarkers, excludedCellTypes, priorWeights);
+            // The same settings as an earlier calculation of the method wrote them: its calls are served, and shown as such,
+            // until the user classifies again.
+            string ParametersOf(int calculation) => calculation == 0 ? parametersNow : ClassificationParameters.ForProfileMethod(
+                lookupClassifier, lookupReference, keyMarkers, excludedCellTypes, priorWeights, calculation);
 
             // 1. Check if already in memory cache, but ONLY if it was computed for THIS import and the active method,
             //    from this very data with these parameters.
@@ -335,7 +340,7 @@ namespace SCPBrowser
                 // for project A would be served for project B's import of the same number.
                 && string.Equals(_cachedProjectPath, projectDatabasePath, StringComparison.OrdinalIgnoreCase))
             {
-                bool matches = await InputsMatchAsync(cached, requestedRuns, proteomicsData, parametersNow, lookupReference);
+                bool matches = await InputsMatchAsync(cached, requestedRuns, proteomicsData, ParametersOf, lookupReference);
                 ThrowIfLookupSuperseded(lookupVersion);
                 if (matches)
                     return cached;
@@ -367,7 +372,7 @@ namespace SCPBrowser
                     && requestedRuns.All(run => string.Equals(
                         Services.ProjectClassificationMethod.StoredRowMethod(existingPredictions[run].ScorerMethod) ?? "Standard",
                         lookupMethod, StringComparison.OrdinalIgnoreCase))
-                    && await InputsMatchAsync(existingPredictions, requestedRuns, proteomicsData, parametersNow, lookupReference);
+                    && await InputsMatchAsync(existingPredictions, requestedRuns, proteomicsData, ParametersOf, lookupReference);
                 ThrowIfLookupSuperseded(lookupVersion);
                 if (matches)
                 {
@@ -521,20 +526,27 @@ namespace SCPBrowser
 
         /// <summary>
         /// Whether every stored call to be served for <paramref name="runs"/> was made from the input it would be served
-        /// for: the run's values in <paramref name="data"/>, <paramref name="reference"/> and <paramref name="parameters"/>.
+        /// for: the run's values in <paramref name="data"/>, <paramref name="reference"/> and the parameters, as the
+        /// calculation that made the call writes them (<paramref name="parametersOf"/>).
         /// A wholly legacy cohort keeps its former behaviour. A mixed cohort is recomputed once the files are back.
         /// </summary>
         private async Task<bool> InputsMatchAsync(IReadOnlyDictionary<string, CellTypePredictionResult> stored,
-            IReadOnlyCollection<string> runs, ProteomicsData data, string parameters, TranscriptomicDatabase reference)
+            IReadOnlyCollection<string> runs, ProteomicsData data, Func<int, string> parametersOf, TranscriptomicDatabase reference)
         {
             int fingerprinted = runs.Count(run => stored[run].InputFingerprint != null);
             if (fingerprinted == 0) return true;
             if (fingerprinted != runs.Count) return false;
 
-            var current = await Task.Run(() =>
-                ClassificationInputs.RunFingerprints(data, runs, parameters, ReferenceDigestOf(reference)));
-            return runs.All(run => current.TryGetValue(run, out var fingerprint) &&
-                string.Equals(stored[run].InputFingerprint, fingerprint, StringComparison.Ordinal));
+            foreach (var made in runs.GroupBy(run => stored[run].CalculationVersion))
+            {
+                string parameters = parametersOf(made.Key);
+                var current = await Task.Run(() =>
+                    ClassificationInputs.RunFingerprints(data, made, parameters, ReferenceDigestOf(reference)));
+                if (!made.All(run => current.TryGetValue(run, out var fingerprint) &&
+                        string.Equals(stored[run].InputFingerprint, fingerprint, StringComparison.Ordinal)))
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -1043,7 +1055,8 @@ namespace SCPBrowser
             }
 
             // The Profile call's evidence ledger, last in the row.
-            headerParts.AddRange(new[] { "ProfileMargin", "MarkerEvidence", "PriorEvidence", "Ledger" });
+            // Before it, "yes" for a stored call its method would now compute otherwise.
+            headerParts.AddRange(new[] { "EarlierCalculation", "ProfileMargin", "MarkerEvidence", "PriorEvidence", "Ledger" });
 
             var lines = new List<string> { string.Join("\t", headerParts) };
 
@@ -1101,7 +1114,7 @@ namespace SCPBrowser
                     result.TopScore?.CompositeScore.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     result.TopScore?.SpearmanCorrelation.ToString("F4", CultureInfo.InvariantCulture) ?? "",
                     quant ? "" : (result.TopScore?.SpecificityScore.ToString("F4", CultureInfo.InvariantCulture) ?? ""),
-                    quant ? "" : (result.TopScore?.HypergeometricPValue.ToString("E3", CultureInfo.InvariantCulture) ?? ""),
+                    quant ? "" : (result.TopScore?.PValueText() ?? ""),
                     quant ? "" : (result.TopScore?.MarkerCoverage.ToString("F4", CultureInfo.InvariantCulture) ?? ""),
                     result.TopScore?.KeyMarkerAdjustment.ToString("F3", CultureInfo.InvariantCulture) ?? "",
                     // Blank where the method applies no prior, rather than a zero that was never computed.
@@ -1137,6 +1150,7 @@ namespace SCPBrowser
 
                 // The Profile call's evidence ledger (its sum only when its lines add up to the stored decision margin).
                 // Blank for the other methods; the prior column stays blank because the Profile method applies no prior.
+                rowParts.Add(ClassifierMethods.IsEarlierCalculation(result) ? "yes" : "");
                 rowParts.AddRange(EvidenceLedger.ExportCells(result));
 
                 lines.Add(string.Join("\t", rowParts));

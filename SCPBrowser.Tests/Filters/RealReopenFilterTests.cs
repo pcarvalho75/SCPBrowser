@@ -12,7 +12,7 @@ namespace SCPBrowser.Tests.Filters;
 /// The real files imported at q 0.01, 2 peptides and 3 fragments (opt-in, <see cref="OrionDataFactAttribute"/>): each
 /// reopens to the counts its import stored, and its protein coverage index has no peptides for a group removed and has them
 /// for the groups kept (the first 100 looked up); the import and
-/// reopen times at those values and with every filter off are written to the data folder's out-SBData/N6 folder.
+/// reopen times at those values and with every filter off are written to the data folder's test-output/reopen-filters folder.
 /// </summary>
 public sealed class RealReopenFilterTests(ITestOutputHelper output) : IDisposable
 {
@@ -92,7 +92,7 @@ public sealed class RealReopenFilterTests(ITestOutputHelper output) : IDisposabl
             $"{name}: on (q 0.01, 2 peptides, 3 fragments) {filtered.Reopened.TotalProteinGroups} groups, import {filtered.Import.TotalSeconds:0.00} s, reopen {filtered.Reopen.TotalSeconds:0.00} s; " +
             $"off {plain.Reopened.TotalProteinGroups} groups, import {plain.Import.TotalSeconds:0.00} s, reopen {plain.Reopen.TotalSeconds:0.00} s");
         output.WriteLine(line);
-        string folder = TestData.PathOf("out-SBData", "N6");
+        string folder = TestData.PathOf("test-output", "reopen-filters");
         Directory.CreateDirectory(folder);
         File.AppendAllText(Path.Combine(folder, "reopen.txt"), line + Environment.NewLine);
     }

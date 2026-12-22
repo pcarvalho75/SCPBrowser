@@ -292,6 +292,8 @@ namespace SCPBrowser
             Visibility = Visibility.Collapsed;
             if (ConditionsBrowser.HasPendingNegativeControlChanges)
                 ConditionsBrowser.DiscardNegativeControlChanges();
+            ConditionsBrowser.IdentificationsPlot.ResetForProjectSwitch();
+            PlateBrowser.IdentificationsPlot.ResetForProjectSwitch();
             _databasePath = null;
             _projectDbService = null;
             _omicChanged = false;

@@ -64,22 +64,21 @@ public class BenchmarkTableTests
     }
 
     [Fact]
-    public void AChannelAloneTakesTheBestValueAndEnrichmentTheSmallestPValue()
+    public void AChannelAloneTakesItsLargestValue()
     {
         var p = new CellPrediction
         {
             TrueLabel = "B",
             RawMetrics =
             {
-                ["A"] = [0.5, 3.0, 1e-3, 0.2],
-                ["B"] = [0.7, 1.0, 1e-9, 0.2],
+                ["A"] = [0.5, 3.0, 3.0, 0.2],
+                ["B"] = [0.7, 1.0, 9.0, 0.2],
             }
         };
-        Assert.Equal("B", ClassifierBenchmark.ChannelWinner(p, 0, ClassifierBenchmark.Scorer.QScore));
-        Assert.Equal("A", ClassifierBenchmark.ChannelWinner(p, 1, ClassifierBenchmark.Scorer.Standard));
-        Assert.Equal("B", ClassifierBenchmark.ChannelWinner(p, 2, ClassifierBenchmark.Scorer.Standard));  // smallest p-value
-        Assert.Equal("A", ClassifierBenchmark.ChannelWinner(p, 2, ClassifierBenchmark.Scorer.QScore));    // QScore AUROC: largest
-        Assert.Equal("A", ClassifierBenchmark.ChannelWinner(p, 3, ClassifierBenchmark.Scorer.Standard));  // tie: first name
+        Assert.Equal("B", ClassifierBenchmark.ChannelWinner(p, 0));
+        Assert.Equal("A", ClassifierBenchmark.ChannelWinner(p, 1));
+        Assert.Equal("B", ClassifierBenchmark.ChannelWinner(p, 2));  // the enrichment is -log10 of its p-value
+        Assert.Equal("A", ClassifierBenchmark.ChannelWinner(p, 3));  // tie: first name
     }
 
     [Fact]

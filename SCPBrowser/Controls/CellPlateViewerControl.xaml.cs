@@ -80,6 +80,10 @@ namespace SCPBrowser.Controls
         // Tests only: awaited before a run is read, as a read from a slow disk would wait.
         private Func<Task>? _beforeRunReadForTest;
 
+        // Tests only: awaited before the project is read or written for a button of the viewer, as a busy database would wait.
+        private Func<Task>? _beforeProjectUseForTest;
+        private Task ProjectReadyAsync() => _beforeProjectUseForTest?.Invoke() ?? Task.CompletedTask;
+
         /// <summary>Loads the runs-with-cells for a project and selects the first; the task ends once that run is shown.</summary>
         public async Task Initialize(string projectDbPath)
         {
@@ -139,7 +143,7 @@ namespace SCPBrowser.Controls
                 int outOfZone = (run.EjectionBound != null || run.SedimentationBound != null) ? _cells.Count(c => !WithinBounds(c)) : 0;
                 int unchecked_ = _cells.Count(c => c.BlobCount == null);
                 InfoText.Text = $"{_cells.Count} cells · {linked} linked · plate \"{run.PlateName}\""
-                              + (outOfZone > 0 ? $" · {outOfZone} outside ejection zone" : "")
+                              + (outOfZone > 0 ? $" · {outOfZone} past the farther zone line" : "")
                               + (unchecked_ > 0 ? $" · {unchecked_} not checked for doublets" : "");
 
                 RenderGrid();
@@ -295,11 +299,20 @@ namespace SCPBrowser.Controls
 
         private async void GatingChart_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            var pts = _cells.Where(c => _xGet(c).HasValue && _yGet(c).HasValue).ToList();
-            if (pts.Count == 0) return;
+            if (CellNearest(e) is IsolatedCell cell) await SelectCellAsync(cell);
+        }
 
-            var p = e.GetPosition(GatingChart);
-            Coordinates coords = GatingChart.Plot.GetCoordinates(new Pixel((float)p.X, (float)p.Y));
+        /// <summary>
+        /// The cell of the scatter nearest to the mouse, or null when it draws none. The plot is drawn in device pixels
+        /// and WPF gives the mouse position in units of 1/96 inch, which are the same only at a display scale of 100%:
+        /// the chart's own conversion is used.
+        /// </summary>
+        private IsolatedCell? CellNearest(MouseEventArgs e)
+        {
+            var pts = _cells.Where(c => _xGet(c).HasValue && _yGet(c).HasValue).ToList();
+            if (pts.Count == 0) return null;
+
+            Coordinates coords = GatingChart.Plot.GetCoordinates(GatingChart.GetPlotPixelPosition(e));
 
             double xr = Math.Max(1e-9, pts.Max(c => _xGet(c)!.Value) - pts.Min(c => _xGet(c)!.Value));
             double yr = Math.Max(1e-9, pts.Max(c => _yGet(c)!.Value) - pts.Min(c => _yGet(c)!.Value));
@@ -313,7 +326,7 @@ namespace SCPBrowser.Controls
                 double d = dx * dx + dy * dy;
                 if (d < bestDist) { bestDist = d; best = c; }
             }
-            if (best != null) await SelectCellAsync(best);
+            return best;
         }
 
         /// <summary>Selects <paramref name="cell"/> and shows its details; the task ends once its images are shown.</summary>
@@ -649,7 +662,7 @@ namespace SCPBrowser.Controls
             var cell = _selected;
             string? note = string.IsNullOrWhiteSpace(ReviewNoteBox.Text) ? null : ReviewNoteBox.Text.Trim();
 
-            try { await _query.SetReviewStatusAsync(cell.CellId, status, note); }
+            try { await ProjectReadyAsync(); await _query.SetReviewStatusAsync(cell.CellId, status, note); }
             catch (Exception ex)
             {
                 InfoText.Text = "Review save failed; the cell keeps its previous review: " + ex.Message;
@@ -660,6 +673,7 @@ namespace SCPBrowser.Controls
             cell.ReviewStatus = status;
             cell.ReviewNote = note;
 
+            // Another cell may have been chosen meanwhile: the detail panel is that cell's.
             if (_tiles.TryGetValue(cell.CellId, out var tile))
             {
                 StyleTile(cell, tile);
@@ -670,7 +684,8 @@ namespace SCPBrowser.Controls
                     tile.BorderThickness = new Thickness(3);
                 }
             }
-            UpdateReviewDetail(cell);
+            if (ReferenceEquals(_selected, cell))
+                UpdateReviewDetail(cell);
             RefreshFilterAndCounts();
         }
 
@@ -714,11 +729,15 @@ namespace SCPBrowser.Controls
         private async void ApplyDiscardsButton_Click(object sender, RoutedEventArgs e)
         {
             if (_projectDbPath == null || _query == null || _currentRun == null) return;
+            var run = _currentRun;
 
             ApplyDiscardsButton.IsEnabled = false;
             try
             {
-                var toExclude = await _query.GetDiscardedRawFileIdsAsync(_currentRun.CellenOneRunId);
+                await ProjectReadyAsync();
+                var toExclude = await _query.GetDiscardedRawFileIdsAsync(run.CellenOneRunId);
+                if (!ReferenceEquals(run, _currentRun))
+                    return; // another run is on screen: the question would be about cells no longer shown
                 if (toExclude.Count == 0)
                 {
                     MessageBox.Show(
@@ -742,14 +761,22 @@ namespace SCPBrowser.Controls
                         "Apply discards as run exclusions", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                     return;
 
+                await ProjectReadyAsync();
                 // All of them in one transaction, or none: the host is told only of exclusions that were all written.
                 await parquet.ExcludeRunsAsync(toExclude, "cellenONE QC: discarded");
                 RunsExcluded?.Invoke(this, EventArgs.Empty);
 
-                InfoText.Text = $"Excluded {fresh} run(s) from discarded cells ({toExclude.Count - fresh} were already excluded).";
+                if (ReferenceEquals(run, _currentRun))
+                    InfoText.Text = $"Excluded {fresh} run(s) from discarded cells ({toExclude.Count - fresh} were already excluded).";
             }
-            catch (Exception ex) { InfoText.Text = "Apply discards failed; no run was excluded: " + ex.Message; }
-            finally { RefreshFilterAndCounts(); } // restores the button's enabled state from the current counts
+            // A failure is told whatever is on screen by now, so it names its plate.
+            catch (Exception ex) { InfoText.Text = $"Apply discards of plate \"{run.PlateName}\" failed; no run was excluded: " + ex.Message; }
+            finally
+            {
+                // Restores the button's enabled state from the current counts; the load of another run has done that.
+                if (ReferenceEquals(run, _currentRun))
+                    RefreshFilterAndCounts();
+            }
         }
 
         private void ReviewFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -803,12 +830,16 @@ namespace SCPBrowser.Controls
 
         // ----- ejection / sedimentation zone boundaries -----
 
-        /// <summary>A cell is "within bounds" if its detected X (along-channel) position lies between the sedimentation and ejection boundaries. Cells with unknown position, or runs with no bounds, are not excluded.</summary>
+        /// <summary>
+        /// A cell is within bounds when its detected X (along the channel) is at or before the farther of the ejection and
+        /// sedimentation lines, whichever that is, or before the one line the run has. There is no lower limit: real cells
+        /// sit before the nearer line too. A cell whose position is unknown, and every cell of a run without lines, is within.
+        /// </summary>
         private bool WithinBounds(IsolatedCell c)
         {
             int? ej = _currentRun?.EjectionBound, sed = _currentRun?.SedimentationBound;
             int? cutoff = ej.HasValue && sed.HasValue ? Math.Max(ej.Value, sed.Value) : (ej ?? sed);
-            if (cutoff == null || c.ImageX == null) return true; // a cell is valid if it sits at/before the ejection line
+            if (cutoff == null || c.ImageX == null) return true;
             return c.ImageX.Value <= cutoff.Value;
         }
 
@@ -867,20 +898,25 @@ namespace SCPBrowser.Controls
             int? ej = EjBoundBox.Value, sed = SedBoundBox.Value;
             try
             {
+                await ProjectReadyAsync();
                 await _query.SetRunBoundsAsync(run.CellenOneRunId, ej, sed);
                 run.EjectionBound = ej;
                 run.SedimentationBound = sed;
-                InfoText.Text = $"Saved zones for \"{run.PlateName}\": ejection {ej?.ToString() ?? "none"}, sedimentation {sed?.ToString() ?? "none"} px.";
+                if (ReferenceEquals(run, _currentRun))
+                    InfoText.Text = $"Saved zones for \"{run.PlateName}\": ejection {ej?.ToString() ?? "none"}, sedimentation {sed?.ToString() ?? "none"} px.";
             }
             catch (Exception ex)
             {
-                InfoText.Text = "Save zones failed; the run keeps its saved zones: " + ex.Message;
+                // Told whatever is on screen by now, so it names its plate.
+                InfoText.Text = $"Save zones of plate \"{run.PlateName}\" failed; it keeps its saved zones: " + ex.Message;
                 if (ReferenceEquals(run, _currentRun))
                 {
                     EjBoundBox.Value = run.EjectionBound;
                     SedBoundBox.Value = run.SedimentationBound;
                 }
             }
+            if (!ReferenceEquals(run, _currentRun))
+                return; // the images and counts on screen are another run's
             RefreshDetailImages();
             RefreshFilterAndCounts();
         }

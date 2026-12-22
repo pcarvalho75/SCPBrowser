@@ -13,35 +13,14 @@ namespace TransmutationLearning
     public class ProteomicsReferenceExporter
     {
         /// <summary>
-        /// Build a proteomics reference from feature selection results
+        /// Build a proteomics reference from feature selection results. Everything the file states about its origin comes
+        /// from the result itself, never from what the window shows now.
         /// </summary>
-        public ProteomicsReference BuildReference(
-            FeatureSelectionResult featureResult,
-            FilteredDataset filteredData,
-            TransmutationDataset dataset,
-            string sourceDatasetName,
-            string classificationSourceName,
-            DistilledDataset distilledData = null)
+        public ProteomicsReference BuildReference(FeatureSelectionResult featureResult)
         {
             var reference = new ProteomicsReference();
-
-            // Get ordered cell types - use distilled labels if available
-            List<string> cellTypes;
-            if (distilledData != null && distilledData.DistillationApplied)
-            {
-                cellTypes = distilledData.DistilledLabels.Values
-                    .Distinct()
-                    .OrderBy(c => c)
-                    .ToList();
-            }
-            else
-            {
-                cellTypes = filteredData.RetainedCells
-                    .Select(c => c.Labels)
-                    .Distinct()
-                    .OrderBy(c => c)
-                    .ToList();
-            }
+            var source = featureResult.Source;
+            var cellTypes = source.CellTypes.ToList();
 
             // Build metadata
             reference.Metadata = new ProteomicsReferenceMetadata
@@ -49,17 +28,17 @@ namespace TransmutationLearning
                 Version = "1.0",
                 GeneratedBy = "TransmutationLearning",
                 GeneratedDate = DateTime.Now,
-                SourceDataset = sourceDatasetName,
-                ClassificationSource = classificationSourceName,
-                DeltaThreshold = filteredData.DeltaThreshold,
-                TotalCellsRetained = filteredData.TotalRetained,
+                SourceDataset = source.DataFile,
+                ClassificationSource = source.ClassificationFile,
+                DeltaThreshold = source.DeltaThreshold,
+                TotalCellsRetained = source.CellCount,
                 FeatureCount = featureResult.TotalMarkersSelected,
                 CellTypes = cellTypes,
                 SelectionCriteria = FormatCriteria(featureResult.Criteria),
                 // Distillation info
-                DistillationApplied = distilledData?.DistillationApplied ?? false,
-                DistillationSensitivity = distilledData?.Sensitivity ?? 0,
-                CellsReclassified = distilledData?.ReclassifiedCount ?? 0
+                DistillationApplied = source.DistillationApplied,
+                DistillationSensitivity = source.DistillationSensitivity,
+                CellsReclassified = source.CellsReclassified
             };
 
             // Copy marker stats
@@ -93,29 +72,33 @@ namespace TransmutationLearning
         }
 
         /// <summary>
-        /// Export reference to .pref file
+        /// Export reference to .pref file. The file is the same on every Windows: its numbers and dates are written in the
+        /// invariant culture (a decimal point, no thousands separator).
         /// </summary>
-        public void Export(ProteomicsReference reference, string filePath)
+        public void Export(ProteomicsReference reference, string filePath) => File.WriteAllText(filePath, Format(reference));
+
+        internal static string Format(ProteomicsReference reference)
         {
             var sb = new StringBuilder();
+            void Line(FormattableString text) => sb.AppendLine(FormattableString.Invariant(text));
 
             // Write header/metadata
             sb.AppendLine("##PROTEOMICS_REFERENCE_FORMAT");
-            sb.AppendLine($"##Version:{reference.Metadata.Version}");
-            sb.AppendLine($"##GeneratedBy:{reference.Metadata.GeneratedBy}");
-            sb.AppendLine($"##GeneratedDate:{reference.Metadata.GeneratedDate:yyyy-MM-dd HH:mm:ss}");
-            sb.AppendLine($"##SourceDataset:{reference.Metadata.SourceDataset}");
-            sb.AppendLine($"##ClassificationSource:{reference.Metadata.ClassificationSource}");
-            sb.AppendLine($"##DeltaThreshold:{reference.Metadata.DeltaThreshold:F4}");
-            sb.AppendLine($"##TotalCellsRetained:{reference.Metadata.TotalCellsRetained}");
-            sb.AppendLine($"##FeatureCount:{reference.Metadata.FeatureCount}");
-            sb.AppendLine($"##CellTypes:{string.Join(",", reference.Metadata.CellTypes)}");
-            sb.AppendLine($"##SelectionCriteria:{reference.Metadata.SelectionCriteria}");
-            sb.AppendLine($"##DistillationApplied:{reference.Metadata.DistillationApplied}");
+            Line($"##Version:{reference.Metadata.Version}");
+            Line($"##GeneratedBy:{reference.Metadata.GeneratedBy}");
+            Line($"##GeneratedDate:{reference.Metadata.GeneratedDate:yyyy-MM-dd HH:mm:ss}");
+            Line($"##SourceDataset:{reference.Metadata.SourceDataset}");
+            Line($"##ClassificationSource:{reference.Metadata.ClassificationSource}");
+            Line($"##DeltaThreshold:{reference.Metadata.DeltaThreshold:F4}");
+            Line($"##TotalCellsRetained:{reference.Metadata.TotalCellsRetained}");
+            Line($"##FeatureCount:{reference.Metadata.FeatureCount}");
+            Line($"##CellTypes:{string.Join(",", reference.Metadata.CellTypes)}");
+            Line($"##SelectionCriteria:{reference.Metadata.SelectionCriteria}");
+            Line($"##DistillationApplied:{reference.Metadata.DistillationApplied}");
             if (reference.Metadata.DistillationApplied)
             {
-                sb.AppendLine($"##DistillationSensitivity:{reference.Metadata.DistillationSensitivity:F2}");
-                sb.AppendLine($"##CellsReclassified:{reference.Metadata.CellsReclassified}");
+                Line($"##DistillationSensitivity:{reference.Metadata.DistillationSensitivity:F2}");
+                Line($"##CellsReclassified:{reference.Metadata.CellsReclassified}");
             }
             sb.AppendLine();
 
@@ -173,13 +156,13 @@ namespace TransmutationLearning
                 }
             }
 
-            File.WriteAllText(filePath, sb.ToString());
+            return sb.ToString();
         }
 
         /// <summary>
         /// Format criteria for metadata
         /// </summary>
-        private string FormatCriteria(FeatureSelectionCriteria criteria)
+        private static string FormatCriteria(FeatureSelectionCriteria criteria)
         {
             if (criteria == null)
                 return "default";
@@ -187,13 +170,13 @@ namespace TransmutationLearning
             var parts = new List<string>();
 
             if (criteria.MaxPValue < 1)
-                parts.Add($"p<{criteria.MaxPValue}");
+                parts.Add(FormattableString.Invariant($"p<{criteria.MaxPValue}"));
 
             if (criteria.MinDetectionRate > 0)
-                parts.Add($"det>={criteria.MinDetectionRate:P0}");
+                parts.Add(FormattableString.Invariant($"det>={criteria.MinDetectionRate * 100:0}%"));
 
             if (criteria.MinSpecificityDelta > 0)
-                parts.Add($"delta>={criteria.MinSpecificityDelta:F2}");
+                parts.Add(FormattableString.Invariant($"delta>={criteria.MinSpecificityDelta:F2}"));
 
             if (criteria.RequireRobustness)
                 parts.Add("robust");

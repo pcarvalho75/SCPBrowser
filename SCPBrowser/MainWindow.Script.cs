@@ -114,7 +114,7 @@ namespace SCPBrowser
                 case "reclassify":
                     // What closing the Project Browser after editing markers or priors sends.
                     NeedProject();
-                    ProjectBrowserDialog_ReclassifyRequested(ProjectBrowserDialog, new ReclassifyRequestedEventArgs
+                    await ReclassifyFromBrowserAsync(new ReclassifyRequestedEventArgs
                     {
                         ApplyKeyMarkers = true,
                         PriorWeights = ProjectBrowserDialog.GetPriorWeights(),
@@ -128,6 +128,8 @@ namespace SCPBrowser
                     var tab = MainTabControl.Items.OfType<TabItem>()
                         .FirstOrDefault(t => string.Equals(t.Header?.ToString(), header, StringComparison.OrdinalIgnoreCase))
                         ?? throw new ScriptException($"No tab is named '{header}'.");
+                    if (!tab.IsEnabled)
+                        throw new ScriptException($"The tab '{header}' is off: {tab.ToolTip}");
                     tab.IsSelected = true;
                     break;
 
@@ -147,12 +149,14 @@ namespace SCPBrowser
                 case "openprojectbrowser":
                     // Utils > Project Browser.
                     NeedProject();
+                    BringPanelToFront(ProjectBrowserDialog);
                     await ProjectBrowserDialog.ShowWithDatabaseAsync(_projectReferenceDatabasePath);
                     break;
 
                 case "openexportpanel":
                     // Utils > Export to PatternLab (PLP).
                     NeedProject();
+                    BringPanelToFront(ExportPLPControl);
                     if (!await ExportPLPControl.OpenAsync())
                         throw new ScriptException("The export panel has no data.");
                     break;
@@ -249,7 +253,7 @@ namespace SCPBrowser
         /// <summary>
         /// The pictures a script run saves, in order: each tab of the main window, then the Project Browser and the export
         /// panel. Each entry brings its view on screen and returns what to draw, the whole window content as the user
-        /// would see it (null when the view has nothing to show).
+        /// would see it (null when the view has nothing to show, as BioTessera without a GO database).
         /// </summary>
         internal IEnumerable<(string Name, Func<Task<FrameworkElement?>> Show)> ScriptPictures()
         {
@@ -257,6 +261,8 @@ namespace SCPBrowser
             {
                 yield return (tab.Header?.ToString() ?? "Tab", async () =>
                 {
+                    if (!tab.IsEnabled)
+                        return null;
                     ProjectBrowserDialog.Visibility = Visibility.Collapsed;
                     ExportPLPControl.Visibility = Visibility.Collapsed;
                     tab.IsSelected = true;

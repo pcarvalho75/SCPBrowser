@@ -112,19 +112,8 @@ namespace SCPBrowser.Services
             return proteins;
         }
 
-        private static string? GetGeneName(ProteomicsData data, string proteinId)
-        {
-            if (data.ProteinToGeneMap != null
-                && data.ProteinToGeneMap.TryGetValue(proteinId, out var mappedGene)
-                && !string.IsNullOrWhiteSpace(mappedGene))
-            {
-                string? gene = GeneNameUtility.ExtractGeneNamesFromGroup(mappedGene).FirstOrDefault();
-                if (!string.IsNullOrEmpty(gene))
-                    return gene;
-            }
-
-            return GeneNameUtility.ExtractGeneNamesFromGroup(proteinId).FirstOrDefault();
-        }
+        private static string? GetGeneName(ProteomicsData data, string proteinId) =>
+            GeneNameUtility.ExtractGeneNames(data, proteinId).FirstOrDefault();
 
         /// <summary>
         /// Builds a mapping from biological condition to list of run names.

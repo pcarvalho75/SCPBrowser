@@ -1368,12 +1368,11 @@ namespace SCPBrowser
 
         /// <summary>
         /// The one point builder of the three views: a point for each placed run, styled by
-        /// <see cref="ResolvePointStyle"/>, with the run's numbers. A Peptide/TIC point starts in its colour, as
-        /// included; an embedding point starts grey until the selection styles it.
+        /// <see cref="ResolvePointStyle"/>, with the run's numbers. Every point starts in its colour, as included: a plot
+        /// that is given no filter shows all of them, in every view, and the selection greys the others.
         /// </summary>
         private static List<DataPoint> DrawPoints(IEnumerable<PlacedRun> runs, PointView view, ProteomicsData data, ScatterPlotOptions options, double maxContaminantRatio)
         {
-            bool embedding = view == PointView.Embedding;
             var points = new List<DataPoint>();
             foreach (var placed in runs)
             {
@@ -1393,12 +1392,12 @@ namespace SCPBrowser
                     TicValue = ticValue,
                     ProteinCount = proteinCount,
                     ContaminantRatio = contaminantRatio,
-                    FillColor = embedding ? UnselectedGray : style.Colour,
-                    StrokeColor = embedding ? UnselectedGray : PointLayer.Outline,
-                    Opacity = embedding ? UnselectedOpacity : 1.0,
+                    FillColor = style.Colour,
+                    StrokeColor = PointLayer.Outline,
+                    Opacity = 1.0,
                     Diameter = PointDiameter,
                     BaseColor = style.Colour,
-                    IsSelected = !embedding,
+                    IsSelected = true,
                     PredictedCellType = style.CellType,
                     PredictionScore = style.Score,
                     BiologicalCondition = style.Condition,
@@ -1538,18 +1537,31 @@ namespace SCPBrowser
 
         private void PlotCanvas_MouseMove(object sender, MouseEventArgs e)
         {
-            var mousePos = e.GetPosition(PlotCanvas);
-            UpdatePointCursor(mousePos);
+            HoverAt(e.GetPosition(PlotCanvas));
+        }
 
+        // The point the tooltip on screen describes.
+        private DataPoint _describedPoint;
+
+        /// <summary>
+        /// What the mouse at <paramref name="mousePos"/> does: draws the lasso on, or marks and describes the point under
+        /// it. The point is looked for once, and its description is written when the mouse comes to it, not at each move.
+        /// </summary>
+        private void HoverAt(Point mousePos)
+        {
             if (_selectionManager.IsDrawing)
             {
                 _selectionManager.UpdateDrawing(mousePos);
                 return;
             }
 
-            if (PointAt(mousePos) is { } closest)
+            var under = PointAt(mousePos);
+            UpdatePointCursor(under, mousePos);
+            if (under is { } closest)
             {
-                ShowHoverEffectAndTooltip(closest, mousePos);
+                if (!ReferenceEquals(closest, _describedPoint) || TooltipBorder.Visibility != Visibility.Visible)
+                    ShowHoverEffectAndTooltip(closest, mousePos);
+                _describedPoint = closest;
                 PointHovered?.Invoke(this, new PointInteractionEventArgs { DataPoint = closest });
             }
             else
@@ -1563,11 +1575,11 @@ namespace SCPBrowser
         /// As the point shapes did: a hand over a drawn point of the PCA and UMAP views (within its outline), the
         /// default cursor elsewhere and over the Peptide/TIC points.
         /// </summary>
-        private void UpdatePointCursor(Point position)
+        private void UpdatePointCursor(DataPoint under, Point position)
         {
             bool embedding = _currentOptions?.UsePcaView == true || _currentOptions?.UseUmapView == true;
             bool overPoint = false;
-            if (embedding && PointAt(position) is { } nearest)
+            if (embedding && under is { } nearest)
             {
                 double dx = nearest.XScreen - position.X, dy = nearest.YScreen - position.Y, r = nearest.Diameter / 2;
                 overPoint = dx * dx + dy * dy <= r * r;
@@ -1734,7 +1746,13 @@ namespace SCPBrowser
         /// cells in the embedding), the plot as drawn, and the legend beside it. Laid out and ready to render; null when
         /// the plot has no size.
         /// </summary>
-        public FrameworkElement BuildExportFigure()
+        public FrameworkElement BuildExportFigure() => BuildExportFigure(drawPlot: true);
+
+        /// <summary>
+        /// As <see cref="BuildExportFigure()"/>. Without <paramref name="drawPlot"/> the plot's place is left empty, in its
+        /// size: the SVG draws it there from the canvas itself, so no large picture is made to be thrown away.
+        /// </summary>
+        private FrameworkElement BuildExportFigure(bool drawPlot)
         {
             int width = (int)PlotCanvas.ActualWidth;
             int height = (int)PlotCanvas.ActualHeight;
@@ -1743,27 +1761,9 @@ namespace SCPBrowser
 
             var info = ExportInfoProvider?.Invoke() ?? new PlotExportInfo();
 
-            // The plot as drawn, at the export resolution, without the hover tooltip and ring, its numbers written the
-            // same on every machine; the screen keeps its own number format.
-            var previousVisibility = TooltipBorder.Visibility;
-            var previousRing = _hoverRing.Visibility;
-            TooltipBorder.Visibility = Visibility.Collapsed;
-            _hoverRing.Visibility = Visibility.Collapsed;
-            var plotBitmap = new RenderTargetBitmap(
-                width * ExportScale, height * ExportScale, 96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
-            var exportedLabels = new List<string>();
-            var restoreLabels = ExportLabel.Apply(PlotCanvas, exportedLabels);
-            try
-            {
-                plotBitmap.Render(PlotCanvas);
-            }
-            finally
-            {
-                restoreLabels();
-                TooltipBorder.Visibility = previousVisibility;
-                _hoverRing.Visibility = previousRing;
-            }
-            LastExportLabels = exportedLabels;
+            ImageSource plotPicture = drawPlot
+                ? DrawPlotForExport(width, height)
+                : new DrawingImage(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, width, height))));
 
             var legend = new StackPanel { Margin = new Thickness(12, 8, 12, 8), MinWidth = 120 };
             if (!string.IsNullOrWhiteSpace(info.LegendTitle))
@@ -1799,7 +1799,7 @@ namespace SCPBrowser
             figure.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             figure.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             figure.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var plotImage = new Image { Source = plotBitmap, Width = width, Height = height };
+            var plotImage = new Image { Source = plotPicture, Width = width, Height = height };
             Grid.SetRow(header, 0);
             Grid.SetColumnSpan(header, 2);
             Grid.SetRow(plotImage, 1);
@@ -1816,6 +1816,39 @@ namespace SCPBrowser
             figure.Arrange(new Rect(figure.DesiredSize));
             figure.UpdateLayout();
             return figure;
+        }
+
+        /// <summary>
+        /// The plot as drawn, at the export resolution, without the hover tooltip and ring, its numbers written the same on
+        /// every machine; the screen keeps its own number format.
+        /// </summary>
+        private RenderTargetBitmap DrawPlotForExport(int width, int height)
+        {
+            var bitmap = new RenderTargetBitmap(
+                width * ExportScale, height * ExportScale, 96 * ExportScale, 96 * ExportScale, PixelFormats.Pbgra32);
+            return WithExportLabels(() => { bitmap.Render(PlotCanvas); return bitmap; });
+        }
+
+        /// <summary>Runs <paramref name="write"/> while the canvas shows its labels in their exported form and no tooltip or hover ring.</summary>
+        private T WithExportLabels<T>(Func<T> write)
+        {
+            var previousVisibility = TooltipBorder.Visibility;
+            var previousRing = _hoverRing.Visibility;
+            TooltipBorder.Visibility = Visibility.Collapsed;
+            _hoverRing.Visibility = Visibility.Collapsed;
+            var exportedLabels = new List<string>();
+            var restoreLabels = ExportLabel.Apply(PlotCanvas, exportedLabels);
+            LastExportLabels = exportedLabels;
+            try
+            {
+                return write();
+            }
+            finally
+            {
+                restoreLabels();
+                TooltipBorder.Visibility = previousVisibility;
+                _hoverRing.Visibility = previousRing;
+            }
         }
 
         /// <summary>The numeric labels of the plot as the last exported figure wrote them (for checking what a saved image says).</summary>
@@ -1845,22 +1878,11 @@ namespace SCPBrowser
         /// </summary>
         public string BuildExportSvg()
         {
-            var figure = BuildExportFigure();
+            var figure = BuildExportFigure(drawPlot: false);
             if (figure == null)
                 return null;
             var plotImage = ((Panel)figure).Children.OfType<Image>().Single();
-            var previousRing = _hoverRing.Visibility;
-            _hoverRing.Visibility = Visibility.Collapsed;
-            var restoreLabels = ExportLabel.Apply(PlotCanvas, new List<string>());
-            try
-            {
-                return PlotSvg.Write(figure, plotImage, PlotCanvas);
-            }
-            finally
-            {
-                restoreLabels();
-                _hoverRing.Visibility = previousRing;
-            }
+            return WithExportLabels(() => PlotSvg.Write(figure, plotImage, PlotCanvas));
         }
 
         private void MenuSavePlotSvg_Click(object sender, RoutedEventArgs e)

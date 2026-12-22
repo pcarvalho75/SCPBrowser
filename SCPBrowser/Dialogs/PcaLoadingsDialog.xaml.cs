@@ -24,6 +24,11 @@ namespace SCPBrowser
         // Cancelled when the dialog closes, so no lookup goes on for a window that is gone.
         private readonly System.Threading.CancellationTokenSource _closing = new();
 
+        // The lookup of the proteins shown now; another number of proteins ends it. Its outcome stays on screen for two
+        // seconds after it, unless another lookup began.
+        private System.Threading.CancellationTokenSource _fetching;
+        private readonly System.Windows.Threading.DispatcherTimer _hideStatus = new() { Interval = TimeSpan.FromSeconds(2) };
+
         /// <summary>
         /// Shows the loadings and looks their proteins up in UniProt, through <paramref name="uniProt"/> when given (a test
         /// gives one that answers without the network).
@@ -36,7 +41,17 @@ namespace SCPBrowser
             _loadings = loadings;
             _varianceExplained = varianceExplained;
             _uniProtService = uniProt ?? new UniProtService();
-            Closed += (_, _) => _closing.Cancel();
+            Closed += (_, _) =>
+            {
+                _closing.Cancel();
+                _closing.Dispose();
+                _hideStatus.Stop();
+            };
+            _hideStatus.Tick += (_, _) =>
+            {
+                _hideStatus.Stop();
+                FetchStatusText.Visibility = Visibility.Collapsed;
+            };
 
             // Display variance explained
             VarianceText.Text = VarianceLine(varianceExplained, Components(loadings, varianceExplained));
@@ -73,10 +88,49 @@ namespace SCPBrowser
         public static int Components(double[,] loadings, double[] varianceExplained) =>
             Math.Min(loadings?.GetLength(1) ?? 0, varianceExplained?.Length ?? 0);
 
-        /// <summary>The variance explained by PC1 and PC2, or by PC1 alone when there is no second component.</summary>
-        public static string VarianceLine(double[] varianceExplained, int components) => components >= 2
-            ? $"Variance explained: PC1 = {varianceExplained[0]:P1}, PC2 = {varianceExplained[1]:P1}"
-            : $"Variance explained: PC1 = {varianceExplained[0]:P1}; no PC2 (the PCA has one component)";
+        /// <summary>
+        /// The variance explained by PC1 and PC2, or by PC1 alone when there is no second component, written for
+        /// <paramref name="culture"/> (the user's when none is given).
+        /// </summary>
+        public static string VarianceLine(double[] varianceExplained, int components, IFormatProvider culture = null)
+        {
+            culture ??= System.Globalization.CultureInfo.CurrentCulture;
+            return components >= 2
+                ? string.Create(culture, $"Variance explained: PC1 = {varianceExplained[0]:P1}, PC2 = {varianceExplained[1]:P1}")
+                : string.Create(culture, $"Variance explained: PC1 = {varianceExplained[0]:P1}; no PC2 (the PCA has one component)");
+        }
+
+        /// <summary>
+        /// The top loadings as Copy puts them on the clipboard: tab-separated, with a decimal point on every Windows, so a
+        /// spreadsheet, R or Python reads the same numbers everywhere.
+        /// </summary>
+        public static string CopyText(List<string> proteinNames, double[,] loadings, double[] varianceExplained, int topN,
+            IReadOnlyDictionary<string, UniProtEntry> proteinInfo)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            int components = Components(loadings, varianceExplained);
+            var lines = new List<string>
+            {
+                $"PCA Loadings Analysis - Top {topN} proteins",
+                VarianceLine(varianceExplained, components, inv),
+                "",
+            };
+            for (int component = 0; component < 2; component++)
+            {
+                if (component > 0)
+                    lines.Add("");
+                lines.Add(component < Math.Max(1, components) ? $"PC{component + 1} Loadings:" : NoSecondComponent);
+                lines.Add("Protein\tGene\tLoading\tDescription");
+                if (component > 0 && components < 2)
+                    continue;
+                foreach (var (protein, loading) in TopLoadings(proteinNames, loadings, component, topN))
+                {
+                    proteinInfo.TryGetValue(protein, out var info);
+                    lines.Add(string.Create(inv, $"{protein}\t{info?.GeneName}\t{loading:F4}\t{info?.ProteinName}"));
+                }
+            }
+            return string.Join("\n", lines);
+        }
 
         /// <summary>
         /// The <paramref name="topN"/> proteins with the largest absolute loading on <paramref name="component"/> (0 for
@@ -118,11 +172,19 @@ namespace SCPBrowser
 
             // Fetch UniProt info for displayed proteins
             var allProteins = topPc1.Select(x => x.Protein).Union(topPc2.Select(x => x.Protein)).Distinct().ToList();
-            return Fetching = FetchProteinInfoAsync(allProteins, pc1Items, pc2Items);
+            _hideStatus.Stop();
+            _fetching?.Cancel();
+            _fetching = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+            Fetching = FetchProteinInfoAsync(allProteins, pc1Items, pc2Items, _fetching);
+            // Its failure is shown by the lookup itself; nobody has to wait for it to have it observed.
+            Fetching.ContinueWith(fetch => _ = fetch.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            return Fetching;
         }
 
-        private async Task FetchProteinInfoAsync(List<string> proteinIds, List<LoadingDisplayItem> pc1Items, List<LoadingDisplayItem> pc2Items)
+        private async Task FetchProteinInfoAsync(List<string> proteinIds, List<LoadingDisplayItem> pc1Items, List<LoadingDisplayItem> pc2Items,
+            System.Threading.CancellationTokenSource fetching)
         {
+            var cancel = fetching.Token;
             FetchStatusText.Text = "Fetching protein information from UniProt...";
             FetchStatusText.Visibility = Visibility.Visible;
 
@@ -130,10 +192,13 @@ namespace SCPBrowser
             {
                 var progress = new Progress<(int Current, int Total, string ProteinId)>(p =>
                 {
-                    FetchStatusText.Text = $"Fetching protein info: {p.Current}/{p.Total}...";
+                    // A report reaches the screen a little later: one of a lookup that has ended would replace its outcome.
+                    if (ReferenceEquals(_fetching, fetching))
+                        FetchStatusText.Text = $"Fetching protein info: {p.Current}/{p.Total}...";
                 });
 
-                var results = await _uniProtService.GetProteinInfoBatchAsync(proteinIds, progress, _closing.Token).ConfigureAwait(true);
+                var results = await _uniProtService.GetProteinInfoBatchAsync(proteinIds, progress, cancel).ConfigureAwait(true);
+                cancel.ThrowIfCancellationRequested();
 
                 // Update cache
                 foreach (var kvp in results.Found)
@@ -148,6 +213,10 @@ namespace SCPBrowser
                     {
                         item.UpdateFromUniProt(entry);
                     }
+                    else
+                    {
+                        item.UpdateWithoutUniProt(results.Failed.ContainsKey(item.ProteinId));
+                    }
                 }
 
                 // Refresh the ItemsSource to update tooltips
@@ -159,23 +228,22 @@ namespace SCPBrowser
                 if (results.Failed.Count > 0)
                     throw new InvalidOperationException(results.Describe());
 
-                // Hide status after 2 seconds; the lookup itself is over.
-                var hide = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-                hide.Tick += (_, _) =>
-                {
-                    hide.Stop();
-                    FetchStatusText.Visibility = Visibility.Collapsed;
-                };
-                hide.Start();
+                _hideStatus.Start();
             }
-            catch (OperationCanceledException) when (_closing.IsCancellationRequested)
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested)
             {
-                // The dialog closed.
+                // The dialog closed, or another lookup took its place.
             }
             catch (Exception ex)
             {
                 FetchStatusText.Text = $"Error fetching protein info: {ex.Message}";
                 throw;
+            }
+            finally
+            {
+                if (ReferenceEquals(_fetching, fetching))
+                    _fetching = null;
+                fetching.Dispose();
             }
         }
 
@@ -194,36 +262,16 @@ namespace SCPBrowser
         {
             if (TopNComboBox.SelectedItem is ComboBoxItem item && int.TryParse(item.Content.ToString(), out int topN))
             {
-                int components = Components(_loadings, _varianceExplained);
-                var lines = new List<string>
+                try
                 {
-                    $"PCA Loadings Analysis - Top {topN} proteins",
-                    VarianceLine(_varianceExplained, components),
-                    "",
-                    "PC1 Loadings:",
-                    "Protein\tGene\tLoading\tDescription"
-                };
-
-                var topPc1 = TopLoadings(_proteinNames, _loadings, 0, topN);
-                var topPc2 = components >= 2 ? TopLoadings(_proteinNames, _loadings, 1, topN) : new List<(string Protein, double Loading)>();
-
-                foreach (var p in topPc1)
-                {
-                    _proteinInfo.TryGetValue(p.Protein, out var info);
-                    lines.Add($"{p.Protein}\t{info?.GeneName ?? ""}\t{p.Loading:F4}\t{info?.ProteinName ?? ""}");
+                    Clipboard.SetText(CopyText(_proteinNames, _loadings, _varianceExplained, topN, _proteinInfo));
                 }
-
-                lines.Add("");
-                lines.Add(components >= 2 ? "PC2 Loadings:" : NoSecondComponent);
-                lines.Add("Protein\tGene\tLoading\tDescription");
-
-                foreach (var p in topPc2)
+                catch (Exception ex)
                 {
-                    _proteinInfo.TryGetValue(p.Protein, out var info);
-                    lines.Add($"{p.Protein}\t{info?.GeneName ?? ""}\t{p.Loading:F4}\t{info?.ProteinName ?? ""}");
+                    // The clipboard can be held by another program for a moment.
+                    MessageBox.Show($"The loadings could not be copied:\n\n{ex.Message}", "Copy", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
                 }
-
-                Clipboard.SetText(string.Join("\n", lines));
 
                 MessageBox.Show("Loadings copied to clipboard!", "Copied", MessageBoxButton.OK, MessageBoxImage.Information);
             }
@@ -264,12 +312,12 @@ namespace SCPBrowser
                 // Default display until UniProt info is fetched
                 ProteinName = GeneNameExtractor.Extract(protein) ?? protein;
                 GeneName = null;
-                Tooltip = $"{protein}\nLoading: {loading:F4}\n\nClick to open in UniProt\n(Fetching details...)";
+                Tooltip = $"{protein}\nLoading: {loading:F4}\n\nLooking it up in UniProt...";
                 UniProtUrl = null;
             }
 
             // Scale bar width (max 150 pixels)
-            double normalizedWidth = Math.Abs(loading) / maxAbsLoading * 150;
+            double normalizedWidth = maxAbsLoading > 0 ? Math.Abs(loading) / maxAbsLoading * 150 : 0;
             BarWidth = Math.Max(2, normalizedWidth);
 
             // Color: positive = blue, negative = red
@@ -284,6 +332,10 @@ namespace SCPBrowser
                 BarAlignment = HorizontalAlignment.Right;
             }
         }
+
+        /// <summary>Says that there is no UniProt page to open: UniProt does not have the protein, or did not answer.</summary>
+        public void UpdateWithoutUniProt(bool failed) =>
+            Tooltip = $"{ProteinId}\nLoading: {Loading:F4}\n\n" + (failed ? "UniProt could not be asked for it." : "UniProt has no entry for it.");
 
         public void UpdateFromUniProt(UniProtEntry entry)
         {

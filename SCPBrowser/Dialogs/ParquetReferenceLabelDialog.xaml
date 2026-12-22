@@ -7,6 +7,8 @@
         Title="Build Proteomic Reference from Parquet" 
         Height="700" 
         Width="900"
+        MinHeight="480"
+        MinWidth="640"
         WindowStartupLocation="CenterOwner"
         Background="#f8fafc">
 
@@ -242,7 +244,7 @@
                     Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"
                     Click="Build_Click"/>
             <Button Content="Cancel" Style="{StaticResource SecondaryButton}"
-                    Click="Cancel_Click"/>
+                    IsCancel="True" Click="Cancel_Click"/>
         </StackPanel>
     </Grid>
 </Window>

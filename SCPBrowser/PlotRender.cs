@@ -268,7 +268,7 @@ namespace SCPBrowser
                 RenderTransform = new RotateTransform(-90)
             };
             yLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Canvas.SetLeft(yLabel, 15);
+            Canvas.SetLeft(yLabel, 9);   // clear of the widest number of the axis, "1.0E+007"
             Canvas.SetTop(yLabel, PlotMarginTop + plotHeight / 2 + yLabel.DesiredSize.Width / 2);
             canvas.Children.Add(yLabel);
         }

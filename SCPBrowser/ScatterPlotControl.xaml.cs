@@ -535,6 +535,9 @@ namespace SCPBrowser
             return share is double value && double.IsFinite(value) && value >= 0 ? value : null;
         }
 
+        /// <summary>The colour of a cell without a score for the module shown.</summary>
+        public static Color NoModuleScoreColour => UnselectedGray;
+
         public static Color GetModuleScaleColor(double fraction)
         {
             double band = Math.Round(Math.Clamp(fraction, 0, 1) * 4) / 4;
@@ -863,6 +866,12 @@ namespace SCPBrowser
             public double DepthPcCorrelation => _embedding?.DepthPcCorrelation ?? double.NaN;
             /// <summary>Set when batch correction was skipped, fell back to plate-only, or failed in the stored embedding.</summary>
             public string BatchCorrectionWarning => _embedding?.BatchCorrectionWarning;
+            /// <summary>The plates whose offsets were removed from the stored embedding; 0 when batch correction did nothing.</summary>
+            public int BatchesCorrected => _embedding?.BatchesCorrected ?? 0;
+            /// <summary>The cell types the stored UMAP layout was guided by; none when it was not guided.</summary>
+            public IReadOnlyList<string> GuidedClasses => _embedding?.GuidedClasses ?? Array.Empty<string>();
+            /// <summary>Set when a guided layout was asked for and the stored one had nothing to guide it by.</summary>
+            public string GuidanceWarning => _embedding?.GuidanceWarning;
             /// <summary>Cells the HVP ranking of the stored embedding was computed on; 0 without the HVP filter.</summary>
             public int HvpRankedOnCells => _embedding?.HvpRankedOnCells ?? 0;
 
@@ -982,7 +991,7 @@ namespace SCPBrowser
             _viewTransform = transform;
 
             _dataPoints = DrawPoints(rawFiles.Select((run, i) => new PlacedRun(run, xs[i], ys[i], transform.DataToScreen(xs[i], ys[i]))),
-                PointView.Embedding, data, options, MaxContaminantRatio(rawFiles, data));
+                PointView.Embedding, data, options, ContaminantScaleMaximum = MaxContaminantRatio(rawFiles, data));
         }
 
         /// <summary>
@@ -1274,7 +1283,7 @@ namespace SCPBrowser
             _plotRenderer.DrawAxesAndGrid(PlotCanvas, canvasWidth, canvasHeight);
 
             var placed = drawn.Select(i => new PlacedRun(rawFiles[i], 0, 0, _viewTransform.DataToScreen(peptideCounts[i], ticValues[i])));
-            _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, MaxContaminantRatio(rawFiles, data));
+            _dataPoints = DrawPoints(placed, PointView.PeptideTic, data, options, ContaminantScaleMaximum = MaxContaminantRatio(rawFiles, data));
             ShowPoints();
         }
 
@@ -1315,6 +1324,12 @@ namespace SCPBrowser
         private static readonly Color UnassignedPeptideTicColour = Color.FromRgb(200, 200, 200);
         private static readonly Color UnassignedEmbeddingColour = Color.FromRgb(100, 149, 237);
         private static readonly Color KMeansPendingColour = Color.FromRgb(150, 150, 160);
+
+        /// <summary>
+        /// The ratio at the top of the contaminant colour scale of the points on screen, for the legend beside them: it
+        /// depends on the runs the view draws, so nothing else computes it. 0 before the first draw.
+        /// </summary>
+        public double ContaminantScaleMaximum { get; private set; }
 
         /// <summary>The top of the contaminant colour scale: the largest ratio among <paramref name="runs"/>, or 5% when all are below 1%.</summary>
         private static double MaxContaminantRatio(IEnumerable<string> runs, ProteomicsData data)

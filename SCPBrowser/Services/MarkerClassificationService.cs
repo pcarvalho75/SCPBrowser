@@ -70,12 +70,30 @@ namespace SCPBrowser.Services
             return classes;
         }
 
-        public async Task SaveClassAsync(MarkerClass cls)
+        /// <summary>
+        /// Saves a class: a new one, or the markers of the one with its name. With <paramref name="renamedFrom"/>, the class
+        /// of that name takes the new name first, in the same transaction, so it is still one class, with its markers
+        /// switched off and on as they were.
+        /// </summary>
+        public async Task SaveClassAsync(MarkerClass cls, string? renamedFrom = null)
         {
             await new ProjectDatabaseService(_projectDbPath).EnsureMarkerClassesTablesExistAsync();
             await WithConnectionAsync(async conn =>
             {
                 using var tx = conn.BeginTransaction();
+
+                if (renamedFrom != null && !string.Equals(renamedFrom, cls.Name, StringComparison.Ordinal))
+                {
+                    foreach (var table in new[] { "marker_classes", "marker_class_genes" })
+                    {
+                        using var rename = conn.CreateCommand();
+                        rename.Transaction = tx;
+                        rename.CommandText = $"UPDATE {table} SET class_name = @new WHERE class_name = @old";
+                        rename.Parameters.AddWithValue("@new", cls.Name);
+                        rename.Parameters.AddWithValue("@old", renamedFrom);
+                        await rename.ExecuteNonQueryAsync();
+                    }
+                }
 
                 // Preserve which markers were disabled, so editing the gene-list text doesn't silently re-enable them.
                 var disabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -567,7 +585,8 @@ namespace SCPBrowser.Services
                     bool enabled = !c.DisabledGenes.Contains(gene);
                     int det = geneDet.GetValueOrDefault(gene, 0);
                     int high = geneHigh.GetValueOrDefault(gene, 0);
-                    int hits = assignedHit.GetValueOrDefault((c.Name, gene), 0);
+                    // A marker switched off took no part in the scoring, so no cell is credited to it.
+                    int hits = enabled ? assignedHit.GetValueOrDefault((c.Name, gene), 0) : 0;
                     diag.Markers.Add(new MarkerStat
                     {
                         ClassName = c.Name,

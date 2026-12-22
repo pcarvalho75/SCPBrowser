@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using SCPBrowser.Controls;
 using SCPBrowser.Models;
@@ -568,7 +569,7 @@ namespace SCPBrowser
         /// <summary>A report's preview as one value: its runs for the grid, their names, and its protein groups.</summary>
         private sealed record ParquetPreview(List<RawFileInfo> Rows, HashSet<string> RunNames, int ProteinGroups,
             string Engine, string EngineDetails, double? SearchQ, bool HasProvenance,
-            ProteinGroupFilter? ProteinFilter, int RunMinimum);
+            ProteinGroupFilter? ProteinFilter, int RunMinimum, ProteinFilterValues CountedWith);
 
         /// <summary>
         /// Reads <paramref name="filePath"/>, a result of <paramref name="engine"/>, into a preview; throws when it cannot
@@ -581,6 +582,7 @@ namespace SCPBrowser
             var description = orion ? await Task.Run(() => OrionResultReader.Describe(filePath)) : null;
             double? searchQ = description?.IdentificationQ;
             bool provenance = description?.HasProvenance == true;
+            var countedWith = SelectedProteinFilters(engine);   // the values the file is read with, whatever is typed meanwhile
             var options = OptionsForImport(engine, searchQ, provenance && excludeParallaxAdded);
             var data = await _parquetService.ReadImportPreviewAsync(filePath, engine, options);
             string details = description != null
@@ -615,7 +617,7 @@ namespace SCPBrowser
                 });
             }
             return new ParquetPreview(rows, new HashSet<string>(data.RawFileNames, StringComparer.Ordinal), data.TotalProteinGroups,
-                engine, details, searchQ, provenance, data.ProteinFilter, runMinimum);
+                engine, details, searchQ, provenance, data.ProteinFilter, runMinimum, countedWith);
         }
 
         /// <summary>
@@ -642,14 +644,87 @@ namespace SCPBrowser
             new((double)ProteinGroupQEditor.Value, (int)MinimumPeptidesEditor.Value,
                 engine == SearchEngines.Orion ? (int)MinimumFragmentsEditor.Value : ProteinFilterValues.FragmentsOff);
 
-        private void ProteinFilterValueChanged(object? sender, EventArgs e) => UpdateProteinFilterCounts();
+        private void ProteinFilterValueChanged(object? sender, EventArgs e)
+        {
+            UpdateProteinFilterCounts();
+            QueueRecount();
+        }
+
+        // The filter values the peptides and the signal of the grid were counted with. The protein groups follow a value at
+        // once, from memory; which peptides and precursors stay is known only by reading the file with it, so those two
+        // columns are dimmed until the file has been read again, a moment after the last change.
+        private ProteinFilterValues? _countedWith;
+        private DispatcherTimer? _recountTimer;
+        private int _recountGeneration;
+
+        private void QueueRecount()
+        {
+            _recountGeneration++;   // a count still running was asked with other values: it shows nothing
+            _recountTimer?.Stop();
+            bool pending = _previewProteinFilter != null && _countedWith != null && !SelectedProteinFilters(_pickedEngine).Equals(_countedWith);
+            ShowRecountPending(pending);
+            if (!pending || _importing)
+                return;
+            if (_recountTimer == null)
+            {
+                _recountTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                _recountTimer.Tick += async (_, _) => await RecountAsync();
+            }
+            _recountTimer.Start();
+        }
+
+        /// <summary>Reads the picked file with the values shown and gives the grid the peptides and the signal the import will store.</summary>
+        private async System.Threading.Tasks.Task RecountAsync()
+        {
+            _recountTimer?.Stop();
+            if (_importing || _rereadingParallax || _selectedParquetPath is not string path)
+                return;
+            int generation = _previewGeneration, recount = _recountGeneration;
+            try
+            {
+                var preview = await BuildPreviewAsync(path, _pickedEngine, _pickedHasProvenance && ExcludeParallaxCheckBox.IsChecked == true);
+                if (!IsCurrentPick(generation) || recount != _recountGeneration || path != _selectedParquetPath)
+                    return;
+                TakeCounts(preview);
+                _countedWith = preview.CountedWith;
+                ShowRecountPending(false);
+            }
+            catch (Exception ex)
+            {
+                // The columns stay dimmed with their note; the import counts again and says what is wrong with the file.
+                System.Diagnostics.Debug.WriteLine($"[RecountAsync] {ex.Message}");
+            }
+        }
+
+        private void ShowRecountPending(bool pending)
+        {
+            PeptidesColumn.ElementStyle = pending ? (Style)FindResource("PendingCount") : (Style)FindResource("RunCount");
+            SignalColumn.ElementStyle = PeptidesColumn.ElementStyle;
+            RecountNote.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>Puts the counts of a preview of the same file on the rows of the grid; their conditions and plates stay.</summary>
+        private void TakeCounts(ParquetPreview preview)
+        {
+            var counted = preview.Rows.ToDictionary(row => row.RawFileName, StringComparer.Ordinal);
+            foreach (var row in RawFiles)
+            {
+                if (!counted.TryGetValue(row.RawFileName, out var fresh))
+                    continue;
+                row.ProteinCount = fresh.ProteinCount;
+                row.PeptideCount = fresh.PeptideCount;
+                row.TotalIonCurrent = fresh.TotalIonCurrent;
+            }
+        }
 
         private void AdoptProteinFilter(ParquetPreview preview)
         {
             _previewProteinFilter = preview.ProteinFilter;
             _previewRunMinimum = preview.RunMinimum;
+            _countedWith = preview.CountedWith;
             UpdateProteinFilterEditors(preview.Engine, _previewProteinFilter?.HasFragmentCounts == true);
             UpdateProteinFilterCounts();
+            QueueRecount();   // a value may have changed while the file was read
         }
 
         private void UpdateProteinFilterCounts()
@@ -740,15 +815,7 @@ namespace SCPBrowser
                 var preview = await BuildPreviewAsync(path, SearchEngines.Orion, exclude);
                 if (!IsCurrentPick(generation) || path != _selectedParquetPath)
                     return;
-                var counted = preview.Rows.ToDictionary(row => row.RawFileName, StringComparer.Ordinal);
-                foreach (var row in RawFiles)
-                {
-                    if (!counted.TryGetValue(row.RawFileName, out var fresh))
-                        continue;
-                    row.ProteinCount = fresh.ProteinCount;
-                    row.PeptideCount = fresh.PeptideCount;
-                    row.TotalIonCurrent = fresh.TotalIonCurrent;
-                }
+                TakeCounts(preview);
                 _previewProteinGroups = preview.ProteinGroups;
                 AdoptProteinFilter(preview);
                 EngineDetails.Text = preview.EngineDetails;
@@ -873,7 +940,9 @@ namespace SCPBrowser
             _previewRunNames = null;
             _previewProteinGroups = 0;
             _previewProteinFilter = null;
+            _countedWith = null;
             UpdateProteinFilterCounts();
+            QueueRecount();
             _conflictingRunNames.Clear();
             FilePathTextBox.Text = string.Empty;
             FileValidationText.Visibility = Visibility.Collapsed;

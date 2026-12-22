@@ -931,6 +931,29 @@ namespace SCPBrowser.Services
                 });
 
         /// <summary>
+        /// A result read for a reference profile. A file whose contents this project imported, whatever its name or folder
+        /// now, is read as that import read it (its protein filters, its q-value cutoffs, its choice about Parallax's
+        /// identifications), so that the reference holds what the cells it will classify can have; the import is named in
+        /// the answer. Any other file is read as a new one: no filter, this service's cutoffs.
+        /// </summary>
+        public async Task<(ProteomicsData Data, string ReadAsImport)> LoadForReferenceAsync(string path, string engine)
+        {
+            ParquetImportInfo import = null;
+            if (!string.IsNullOrEmpty(DatabasePath) && File.Exists(DatabasePath))
+            {
+                string hash = await Task.Run(() => CalculateFileHash(path));
+                import = (await GetImportRecordsAsync()).LastOrDefault(record =>
+                    record.Engine == engine && string.Equals(record.FileHash, hash, StringComparison.OrdinalIgnoreCase));
+            }
+            var options = ImportOptions.FromJson(import?.ImportOptionsJson);
+            var data = engine == SearchEngines.Orion
+                ? await OrionResultReader.ReadAsync(path, options)
+                : await Task.Run(() => ParquetReadLimit.ReportAsync(() =>
+                    ReadParquetFileAsync(path, ColumnMapping.CreateDiannDefault(), options, keepFilter: false)));
+            return (data, import?.FileName);
+        }
+
+        /// <summary>
         /// Reads a picked file for the import dialog, as the import will read it: an Orion result or a DIA-NN report (as
         /// <paramref name="engine"/> says) with <paramref name="options"/>, the protein filters included, whatever this
         /// service's project records. The data carries the file's protein groups as recorded for the filters
@@ -2273,17 +2296,14 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// Excludes a run from BioTessera selection
+        /// Excludes every run of <paramref name="rawFileIds"/> with <paramref name="reason"/>, in one transaction: all of
+        /// them, or none when any write fails. A run already excluded keeps the reason it has
+        /// (<see cref="ProjectDatabaseService.KeepFirstExclusionReason"/>).
         /// </summary>
         /// <param name="reason">
-        /// Why the run is being excluded (e.g. "cellenONE QC: discarded"). Recorded so an automated QC exclusion
-        /// can later be told apart from a manual one - otherwise the reason a cell is absent from a figure cannot
-        /// be reconstructed. Optional; existing callers keep their previous behaviour.
+        /// Why the runs are excluded ("cellenONE QC: discarded"), recorded so that an exclusion by image QC can later be told
+        /// from one made by hand; without it the reason a cell is absent from a figure cannot be reconstructed.
         /// </param>
-        /// <summary>
-        /// Excludes every run of <paramref name="rawFileIds"/> with <paramref name="reason"/>, in one transaction: all of
-        /// them, or none when any write fails. A run already excluded keeps the reason it has.
-        /// </summary>
         public async Task ExcludeRunsAsync(IReadOnlyCollection<int> rawFileIds, string reason)
         {
             await WithConnectionAsync(async connection =>
@@ -2295,9 +2315,7 @@ namespace SCPBrowser.Services
                     command.Transaction = transaction;
                     command.CommandText = @"
                         INSERT INTO excluded_runs (raw_file_id, excluded_at, exclusion_reason)
-                        VALUES (@rawFileId, @excludedAt, @reason)
-                        ON CONFLICT(raw_file_id) DO UPDATE SET
-                            exclusion_reason = COALESCE(excluded.exclusion_reason, excluded_runs.exclusion_reason)";
+                        VALUES (@rawFileId, @excludedAt, @reason)" + ProjectDatabaseService.KeepFirstExclusionReason;
                     var id = command.Parameters.Add("@rawFileId", SqliteType.Integer);
                     command.Parameters.AddWithValue("@excludedAt", DateTime.Now.ToString("o"));
                     command.Parameters.AddWithValue("@reason", (object)reason ?? DBNull.Value);
@@ -2314,21 +2332,6 @@ namespace SCPBrowser.Services
                     throw;
                 }
             });
-        }
-
-        public async Task ExcludeRunAsync(int rawFileId, string reason = null)
-        {
-            await ExecuteNonQueryAsync(@"
-                INSERT INTO excluded_runs (raw_file_id, excluded_at, exclusion_reason)
-                VALUES (@rawFileId, @excludedAt, @reason)
-                ON CONFLICT(raw_file_id) DO UPDATE SET
-                    exclusion_reason = COALESCE(excluded.exclusion_reason, excluded_runs.exclusion_reason)",
-                cmd =>
-                {
-                    cmd.Parameters.AddWithValue("@rawFileId", rawFileId);
-                    cmd.Parameters.AddWithValue("@excludedAt", DateTime.Now.ToString("o"));
-                    cmd.Parameters.AddWithValue("@reason", (object)reason ?? DBNull.Value);
-                });
         }
 
         /// <summary>

@@ -23,7 +23,7 @@ public sealed class StoredExclusionTests : IDisposable
         var parquet = new ParquetDataService(project);
         await new ProjectDatabaseService(project).EnsureExcludedRunsTableExistsAsync();
         int id = (await parquet.GetRawFileNameToIdMappingAsync())[Run];
-        await parquet.ExcludeRunAsync(id, "excluded by hand for a test");
+        await parquet.ExcludeRunsAsync([id], "excluded by hand for a test");
 
         var filter = new DataFilterService { SelectedPlateIds = [1] };
         filter.SetOriginalData(GroundTruth2.Data);
@@ -35,7 +35,31 @@ public sealed class StoredExclusionTests : IDisposable
         Assert.Contains(Run, filter.ProteinCutoffFilteredData.RawFileNames);   // still there for a view to draw grey
         Assert.Equal([Run], filter.StoredExclusionExcludedRuns);
         Assert.Equal(GroundTruth2.Data.RawFileNames.Count - 1, filter.FilteredData.RawFileNames.Count);
-        Assert.Contains("1 runs excluded by hand", filter.DescribeCohort());
+        Assert.EndsWith("; 1 run excluded: 1 \"excluded by hand for a test\")", filter.DescribeCohort());
+    }
+
+    /// <summary>
+    /// A run excluded by hand whose cell is later discarded in the Cell Plate Viewer keeps the reason it was excluded for,
+    /// as every writer of the table keeps it; one never excluded gets the new reason.
+    /// </summary>
+    [Fact]
+    public async Task ApplyingDiscardsKeepsTheReasonOfARunAlreadyExcluded()
+    {
+        string project = Path.Combine(_folder, "reasons.db");
+        var database = new ProjectDatabaseService(project);
+        await database.CreateProjectAsync("reasons", "");
+        await database.EnsureExcludedRunsTableExistsAsync();
+        int plate = await new PlateService(project).CreatePlateAsync(new Models.PlateInfo { PlateName = "Plate 1" });
+        var runs = await Views.SyntheticReport.StoreImportAsync(project, "report.parquet", plate,
+            new Dictionary<string, int> { ["byhand"] = plate, ["discarded"] = plate });
+        Assert.True(await database.ExcludeRunAsync("byhand", DataFilterService.ExcludedByHandReason));
+
+        await new ParquetDataService(project).ExcludeRunsAsync(runs.Select(run => run.RawFileId).ToList(), "cellenONE QC: discarded");
+        Assert.True(await database.ExcludeRunAsync("discarded", DataFilterService.ExcludedByHandReason));
+
+        var reasons = await database.LoadExcludedRunsAsync();
+        SqlitePools.Release(project);
+        Assert.Equal(new Dictionary<string, string> { ["byhand"] = "excluded by hand", ["discarded"] = "cellenONE QC: discarded" }, reasons);
     }
 
     /// <summary>Untick a run in the Explorer's Selected Points grid, open the project again: the run is not in the filtered data.</summary>

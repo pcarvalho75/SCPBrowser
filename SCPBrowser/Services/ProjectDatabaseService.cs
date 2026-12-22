@@ -817,8 +817,16 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// What excluding a run that is already excluded does, for every writer of excluded_runs: the reason it was
+        /// excluded for stays; a new one is written only when none was.
+        /// </summary>
+        internal const string KeepFirstExclusionReason = @"
+                ON CONFLICT(raw_file_id) DO UPDATE SET
+                    exclusion_reason = COALESCE(excluded_runs.exclusion_reason, excluded.exclusion_reason)";
+
+        /// <summary>
         /// Records the run named <paramref name="runName"/> as excluded. A run already excluded keeps the reason it was
-        /// excluded for; the given one is written only when none was. False when the project has no run of that name.
+        /// excluded for (<see cref="KeepFirstExclusionReason"/>). False when the project has no run of that name.
         /// </summary>
         public async Task<bool> ExcludeRunAsync(string runName, string reason)
         {
@@ -827,9 +835,7 @@ namespace SCPBrowser.Services
             using var command = connection.CreateCommand();
             command.CommandText = @"
                 INSERT INTO excluded_runs (raw_file_id, excluded_at, exclusion_reason)
-                SELECT raw_file_id, @at, @reason FROM raw_files WHERE raw_file_name = @run
-                ON CONFLICT(raw_file_id) DO UPDATE SET
-                    exclusion_reason = COALESCE(excluded_runs.exclusion_reason, excluded.exclusion_reason)";
+                SELECT raw_file_id, @at, @reason FROM raw_files WHERE raw_file_name = @run" + KeepFirstExclusionReason;
             command.Parameters.AddWithValue("@run", runName);
             command.Parameters.AddWithValue("@at", DateTime.Now.ToString("o"));
             command.Parameters.AddWithValue("@reason", (object?)reason ?? DBNull.Value);

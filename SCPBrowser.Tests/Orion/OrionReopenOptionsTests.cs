@@ -164,7 +164,7 @@ public sealed class OrionReopenOptionsTests : IDisposable
     }
 
     [Fact]
-    public async Task ChangingAStoredOptionMarksStoredLabelsStaleOnReopen()
+    public async Task ChangingAStoredOptionKeepsTheStoredCallsAndSaysTheyWereMadeOtherwise()
     {
         // At least 50 genes are needed for the profile classifier's overlap check; run 3 gets one extra Parallax-added protein.
         const int genes = 55;
@@ -221,15 +221,16 @@ public sealed class OrionReopenOptionsTests : IDisposable
         await unchangedManager.GetOrComputePredictionsAsync(unchangedData, project, importId: 1, served);
         Assert.False(served.Classified);
 
-        // Change the stored option and reopen: run 3's input fingerprint changes, so the stored labels are stale and recomputed.
+        // Change the stored option and reopen: run 3's input fingerprint changes, so the stored calls stay and are named as made from other values.
         UpdateStoredOptions(project, Excluding);
         var changedData = await new ParquetDataService(project).LoadParquetFileAsync(orn, ColumnMapping.CreateDiannDefault());
         var changedManager = new CellTypeClassificationManager();
         await changedManager.LoadDatabaseAsync(project);
         var recomputed = new ProgressRecorder();
-        await changedManager.GetOrComputePredictionsAsync(changedData, project, importId: 1, recomputed);
+        var kept = await changedManager.GetOrComputePredictionsAsync(changedData, project, importId: 1, recomputed);
         SqlitePools.Release(project);
 
-        Assert.True(recomputed.Classified);
+        Assert.False(recomputed.Classified);
+        Assert.NotEqual("", ClassifierMethods.StoredCallsNote(kept.Values));
     }
 }

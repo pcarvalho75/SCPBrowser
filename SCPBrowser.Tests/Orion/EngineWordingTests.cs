@@ -128,7 +128,6 @@ public sealed class EngineWordingTests
     [Fact]
     public void TheMenusTheAboutBoxAndTheLoadingHintsNameDiannOnlyWhereTheyMeanIt()
     {
-        using var messages = TestMessages.Start();
         var (menuTexts, about) = Sta.Run(() =>
         {
             var window = new MainWindow();
@@ -139,11 +138,8 @@ public sealed class EngineWordingTests
                 foreach (var item in menu.Items.OfType<MenuItem>())
                     texts.AddRange(item.Items.OfType<MenuItem>().SelectMany(ScreenText.Of));
 
-                int seen = messages.Count;
-                var aboutItem = menu.Items.OfType<MenuItem>().SelectMany(item => item.Items.OfType<MenuItem>())
-                    .Single(item => (string)item.Header == "_About");
-                aboutItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, aboutItem));
-                return (texts, messages.Skip(seen).Single().Text);
+                Assert.Single(menu.Items.OfType<MenuItem>().SelectMany(item => item.Items.OfType<MenuItem>()), item => (string)item.Header == "_About");
+                return (texts, string.Join("\n", ScreenText.Of(new AboutDialog())));
             }
             finally
             {
@@ -157,7 +153,7 @@ public sealed class EngineWordingTests
              "Search _Results (Orion or DIA-NN)..."],
             menuTexts.Where(text => text.Contains("DIA-NN", StringComparison.Ordinal)).Distinct().Order(StringComparer.Ordinal));
         Assert.Contains("Match isolated cells to their MS runs", menuTexts);
-        Assert.Contains("A tool for analyzing Orion and DIA-NN search results from single-cell proteomics experiments.", about);
+        Assert.Contains("a tool for analyzing Orion and DIA-NN search results from single-cell proteomics experiments.", about);
         Assert.Equal(
             ["Import a DIA-NN gene matrix straight from Excel via Import → Excel Gene Matrix; the cell type is read from each sample’s folder."],
             hints.Where(hint => hint.Contains("DIA-NN", StringComparison.Ordinal)));

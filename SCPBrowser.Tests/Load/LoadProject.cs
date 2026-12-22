@@ -108,11 +108,11 @@ internal static class LoadProject
 
     /// <summary>
     /// Gives every run of the project's reports a stored call, as the load after their import does: an open shows the calls
-    /// a project holds and makes none.
+    /// a project holds and makes none. <paramref name="data"/> stands in for the reports of a project that has none.
     /// </summary>
-    public static async Task ClassifyAsImportedAsync(string project)
+    public static async Task ClassifyAsImportedAsync(string project, ProteomicsData? data = null)
     {
-        var data = await ReportsAsync(project);
+        data ??= await ReportsAsync(project);
         var settings = await ClassificationSettingsStore.LoadAsync(project);
         var manager = new CellTypeClassificationManager();
         await manager.LoadDatabaseAsync(project);

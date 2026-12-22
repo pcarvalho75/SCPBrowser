@@ -132,7 +132,7 @@ public sealed class RunListFilterTests(ITestOutputHelper output) : IDisposable
         var expected = Enumerable.Range(0, Runs).Where(i => i % 10 == 5).Select(Run).ToList();
         Assert.Equal(expected, result.Treated);
         Assert.Equal(expected, result.OnPlate2);
-        Assert.Equal($"300 of {Runs} raw files shown", result.Status);
+        Assert.Equal($"300 of {Runs} runs shown", result.Status);
         Assert.Equal(["Preview Batch Assignment", "Clear Filter", "Preview Batch Assignment", "Preview Batch Assignment"], result.captions);
         Assert.Equal(Runs, result.Control);
     }

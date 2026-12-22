@@ -66,7 +66,7 @@ public sealed class ReferenceReadAsImportedTests(ITestOutputHelper output) : IDi
 
         var (data, info) = await LabelAsync(report, project);
         Assert.Equal(["P1"], data.ProteinQuantMatrix.Keys);
-        Assert.Equal("elsewhere.parquet: 1 runs, 1 proteins, read with the filters of this project's import imported.parquet", info);
+        Assert.Equal("elsewhere.parquet  |  1 run, 1 protein group, read with the filters of this project's import imported.parquet", info);
 
         // The same file for a project that did not import it, and another file for this one: no filter.
         string other = Path.Combine(_scratch.Path, "other.parquet");
@@ -74,7 +74,7 @@ public sealed class ReferenceReadAsImportedTests(ITestOutputHelper output) : IDi
         Assert.Equal(["P1", "P2"], (await LabelAsync(report, null)).Data.ProteinQuantMatrix.Keys);
         var (unfiltered, plain) = await LabelAsync(other, project);
         Assert.Equal(["P1", "P2"], unfiltered.ProteinQuantMatrix.Keys);
-        Assert.Equal("other.parquet: 1 runs, 2 proteins", plain);
+        Assert.Equal("other.parquet  |  1 run, 2 protein groups", plain);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using SCPBrowser.Tests.Load;
 using System.Reflection;
 using System.Windows.Controls;
 using SCPBrowser.Services;
@@ -28,6 +29,7 @@ public sealed class ClearClassificationsTests : IDisposable
     {
         string project = ProjectWindow.CopyGroundTruth2(_folder);
         await ProjectWindow.WriteGroundTruth2ReferenceAsync(_folder, project);
+        await LoadProject.ClassifyAsImportedAsync(project, Classification.GroundTruth2.Data);
 
         long storedAtOpen = 0, storedAfterClear = -1, storedAfterChoosing = 0, storedAfterSecondClear = -1, storedAfterReopen = 0;
         bool cellTypeChoosableAfterClear = false;
@@ -79,8 +81,8 @@ public sealed class ClearClassificationsTests : IDisposable
         Assert.Equal(System.Windows.MessageBoxImage.Question, confirmation.Icon);
         Assert.Equal(System.Windows.MessageBoxResult.Yes, confirmation.Answer);
         Assert.Contains("when you choose Cell Type in the Explorer's Color by list", confirmation.Text);
-        Assert.Contains("automatically the next time the project is opened", confirmation.Text);
-        Assert.Contains("automatically the next time the project is opened", cleared[1].Text);
+        Assert.Contains("press Reclassify All Cells", confirmation.Text);
+        Assert.DoesNotContain("automatically", confirmation.Text + cleared[1].Text);
 
         Assert.True(storedAtOpen > 0, "The project opened with no stored labels, so there was nothing to clear.");
         Assert.Equal("CellType", modeAtOpen);
@@ -92,6 +94,6 @@ public sealed class ClearClassificationsTests : IDisposable
         Assert.Equal("CellType", modeAfterChoosing);
 
         Assert.Equal(0, storedAfterSecondClear);
-        Assert.Equal(storedAtOpen, storedAfterReopen);
+        Assert.Equal(0, storedAfterReopen);   // an open makes no call
     }
 }

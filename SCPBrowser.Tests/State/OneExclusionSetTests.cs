@@ -1,3 +1,4 @@
+using SCPBrowser.Tests.Load;
 using System.Windows.Media;
 using SCPBrowser.Controls;
 using SCPBrowser.Models;
@@ -72,6 +73,7 @@ public sealed class OneExclusionSetTests : IDisposable
     {
         string project = ProjectWindow.CopyGroundTruth2(_folder);
         await ProjectWindow.WriteGroundTruth2ReferenceAsync(_folder, project);
+        await LoadProject.ClassifyAsImportedAsync(project, Classification.GroundTruth2.Data);
         Seen before = null!, unticked = null!, reopened = null!, tickedBack = null!;
         AppMessageBox.ClearRecorded();
 

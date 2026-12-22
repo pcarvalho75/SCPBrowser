@@ -22,7 +22,8 @@ public sealed class QuantityNameTests
         Assert.DoesNotContain("Total TIC", plate);
 
         string tip = Source(Path.Combine("SCPBrowser", "ScatterPlotControl.xaml.cs"));
-        Assert.Contains("Summed Precursor Quantity: {point.TicValue:E2}", tip);
+        Assert.Contains("{SummedSignal.PrecursorName}: {point.TicValue:E2}", tip);
+        Assert.Equal("Summed Precursor Quantity", SCPBrowser.Services.SummedSignal.PrecursorName);
         Assert.DoesNotContain("TIC: {point.TicValue", tip);
 
         string guide = Source(Path.Combine("SCPBrowser", "Help", "SCPBrowserHelp.html"));

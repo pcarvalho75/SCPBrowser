@@ -121,7 +121,7 @@ public class KMeansFitEligibilityTests
         Sta.Run(() =>
         {
             var box = control.FindName("KValueBox");
-            box.GetType().GetProperty("Value")!.SetValue(box, (int?)k);
+            box.GetType().GetProperty("Value")!.SetValue(box, (double?)k);
             var colour = (ComboBox)control.FindName("ColorModeComboBox");
             colour.SelectedItem = colour.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == "KMeans");
         });

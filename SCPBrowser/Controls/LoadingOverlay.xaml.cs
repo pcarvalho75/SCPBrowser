@@ -16,7 +16,7 @@ namespace SCPBrowser
         // Rotating hints shown while the app is busy — turns dead wait time into feature discovery.
         private static readonly string[] Hints =
         {
-            "Colour the Explorer by biological condition, predicted cell type, plate, or k-means cluster from the “Color by” menu.",
+            "Color the Explorer by biological condition, predicted cell type, plate, or k-means cluster from the “Color by” menu.",
             "The QScore classifier scores quantitative marker abundance and rank, so it separates cells that presence/absence markers miss.",
             "Guide classification with domain knowledge: define key marker genes, set expected population frequencies, or exclude unlikely cell types.",
             "Utils → Evaluate Classifier runs a cross-validated benchmark of your classifier against the known conditions; nothing is saved to the project.",
@@ -30,7 +30,7 @@ namespace SCPBrowser
             "Hover any point in the Explorer to see its full classification scores and marker evidence.",
             "Uncheck rows in Selected Points to drop those cells from downstream analysis and export.",
             "Once the embedding looks right, use marker classification and GO enrichment to interpret each cluster.",
-            "Export annotated datasets to PatternLab / BioTessera for differential analysis.",
+            "Export annotated datasets to PatternLab for differential analysis, or open the BioTessera tab to compare whole proteomes as maps.",
         };
 
         private readonly DispatcherTimer _hintTimer;

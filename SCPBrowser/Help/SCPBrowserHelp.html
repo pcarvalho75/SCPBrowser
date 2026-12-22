@@ -384,8 +384,8 @@ replaces them with what is on screen.</div>
 <h2 id="qc">Quality control</h2>
 
 <h3>Protein-count filters</h3>
-<p>On the Protein Groups tab, <b>Min. Proteins G.</b> sets the minimum protein groups a cell must have to enter the
-analysis; <b>Max. Proteins G.</b> sets an upper bound (useful for spotting outliers). The minimum is also in
+<p>On the Explorer tab, <b>Min protein groups</b> sets the minimum protein groups a cell must have to enter the
+analysis; <b>Max protein groups</b> sets an upper bound (useful for spotting outliers). The minimum is also in
 <span class="path">Utils ▸ Settings</span> and the two stay in step: changing it in either place re-filters
 the open session immediately.</p>
 
@@ -847,7 +847,7 @@ rather than a shared decomposition, so hiding cells there is purely cosmetic and
 
 <div class="ok"><b>The choice is remembered</b>
 <b>Hide Grey Dots</b> is saved with the project alongside the legend's checked sets, because together they define
-which cells the embedding is built from. The view mode (Peptide vs TIC, PCA or UMAP) and the Color-by mode are
+which cells the embedding is built from. The view mode (Peptides vs TIC, PCA or UMAP) and the Color-by mode are
 saved too. Reopening the project restores the same cohort and the same view, so a figure you come back to is the
 one you left.</div>
 
@@ -909,7 +909,7 @@ omitted.</div>
   <tr><th>Setting (as captioned on the page)</th><th>Default</th><th>Effect</th></tr>
   <tr><td>Min. Proteins per Cell</td><td>800</td><td>QC gate for the cells that enter the profile analyses and
   exports (the marker-panel classifier reads every run that is not excluded). Saving a new value stores it with the
-  project and refilters the open session at once; "Min. Proteins G." on the Protein Groups tab is the same
+  project and refilters the open session at once; "Min protein groups" on the Protein Groups tab is the same
   cutoff and shows it too.</td></tr>
   <tr><td>Confidence Threshold (Cell Type Classification)</td><td>10%</td><td>Applies to QScore, Standard and
   marker-panel scores. Profile uses the project's separate margin-percentile threshold, off by default.</td></tr>

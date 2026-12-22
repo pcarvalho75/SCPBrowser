@@ -3055,7 +3055,6 @@ namespace SCPBrowser
                 await TakePendingProteinCutoffsAsync();
                 if (saved.ContaminantCutoff is double contaminantCutoff)
                     _dataFilterService.ContaminantRatioCutoff = contaminantCutoff;
-                MainControlTab.SetDatabaseService(_projectDatabaseService);
                 // The Explorer's embedding settings and confidence thresholds are in place before anything is drawn or
                 // classified with them.
                 await PeptideTicTab.SetDatabaseService(_projectDatabaseService);

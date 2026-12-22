@@ -411,11 +411,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Restores the "Hide Grey Dots" state saved with the project. Applied without firing the change handler,
-        /// because the caller restores this during project load and the chart is drawn afterwards anyway -
-        /// letting the handler run here would kick off a redundant embedding recompute mid-load.
-        /// </summary>
-        /// <summary>
         /// Restores the view mode (Peptides vs TIC / PCA / UMAP) and the Color-by mode saved with the project.
         ///
         /// Without this the Explorer always reopened on Peptides vs TIC coloured by biological condition, so a
@@ -473,6 +468,11 @@ namespace SCPBrowser
                 ContaminantCutoffSlider.Value = percent;
         }
 
+        /// <summary>
+        /// Restores the "Hide Grey Dots" state saved with the project. Applied without firing the change handler,
+        /// because the caller restores this during project load and the chart is drawn afterwards anyway:
+        /// letting the handler run here would kick off a redundant embedding recompute mid-load.
+        /// </summary>
         public void RestoreHideGreyDots(bool hide)
         {
             _suppressCheckboxEvents = true;
@@ -533,10 +533,9 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Updates the plate color map and refreshes the chart and legend.
-        /// Called when the user changes a plate color via the PlateFilterControl.
+        /// Takes the plates' colours, redraws the chart and the legend with them, and saves them; the task ends once they are
+        /// saved. Called when the user changes a plate's colour on the plate bar.
         /// </summary>
-        /// <summary>Takes the plates' colours, redraws with them, and saves them; the task ends once they are saved.</summary>
         public async Task UpdatePlateColors(Dictionary<string, Color> colorMap)
         {
             _plateColorMap = colorMap;
@@ -635,9 +634,6 @@ namespace SCPBrowser
                 foreach (var kvp in plateIdToName)
                     _plateIdToName[kvp.Key] = kvp.Value;
         }
-
-        /// <summary>The plate name of each run, as the Explorer colours, filters and lists it.</summary>
-        public Dictionary<string, string> GetPlateNamePerRun() => GeneratePlatePerFile();
 
         /// <summary>
         /// Name shown for a plate id: its registered name, or "Plate {id}" when the id has none (the rule the
@@ -1187,6 +1183,7 @@ namespace SCPBrowser
             }
 
             _currentData = data;
+            PeptideTicViewItem.Content = XyAxisLabel();   // the list names the view as the header does
 
             // A gene matrix has no peptide dimension — hide the redundant "Peptides" column in the selected-points grid.
             SelectedPointsGridPanel.SetGeneMatrixMode(data?.IsGeneMatrix == true);
@@ -1985,29 +1982,7 @@ namespace SCPBrowser
             PopulateColorCheckboxes(colorMap, _checkedBioConditions, counts, recolourable: true);
         }
 
-        private static readonly Color[] _colorPalette = new Color[]
-        {
-            Color.FromRgb(231, 76, 60),    // Red
-            Color.FromRgb(230, 126, 34),   // Orange
-            Color.FromRgb(241, 196, 15),   // Yellow
-            Color.FromRgb(46, 204, 113),   // Green
-            Color.FromRgb(26, 188, 156),   // Teal
-            Color.FromRgb(52, 152, 219),   // Blue
-            Color.FromRgb(41, 128, 185),   // Dark Blue
-            Color.FromRgb(155, 89, 182),   // Purple
-            Color.FromRgb(142, 68, 173),   // Dark Purple
-            Color.FromRgb(233, 30, 99),    // Pink
-            Color.FromRgb(0, 150, 136),    // Dark Teal
-            Color.FromRgb(76, 175, 80),    // Medium Green
-            Color.FromRgb(255, 152, 0),    // Amber
-            Color.FromRgb(121, 85, 72),    // Brown
-            Color.FromRgb(96, 125, 139),   // Blue Grey
-            Color.FromRgb(244, 67, 54),    // Bright Red
-            Color.FromRgb(0, 188, 212),    // Cyan
-            Color.FromRgb(63, 81, 181),    // Indigo
-            Color.FromRgb(205, 220, 57),   // Lime
-            Color.FromRgb(180, 180, 180),  // Grey
-        };
+        private static readonly Color[] _colorPalette = ColourSwatches.Automatic;
 
         /// <summary>
         /// The legend's rows, one per value of <paramref name="colorMap"/>: the most runs in <paramref name="counts"/>
@@ -2112,8 +2087,6 @@ namespace SCPBrowser
             }
         }
 
-        private Popup _colorPickerPopup;
-
         private Brush GetCellTypeBrush(string cellType)
         {
             if (string.IsNullOrEmpty(cellType) || _cellTypeColorMap == null)
@@ -2127,68 +2100,17 @@ namespace SCPBrowser
 
         private void ShowColorPicker(Rectangle targetRect, string itemKey, Dictionary<string, Color> colorMap)
         {
-            // Close any existing popup
-            if (_colorPickerPopup != null)
-                _colorPickerPopup.IsOpen = false;
-
-            var wrapPanel = new WrapPanel { Width = 120, Margin = new Thickness(4) };
-
-            foreach (var paletteColor in _colorPalette)
+            var menu = ColourSwatches.Menu(itemKey, colorMap.TryGetValue(itemKey, out var current) ? current : null, async color =>
             {
-                var swatch = new Rectangle
-                {
-                    Width = 18,
-                    Height = 18,
-                    Fill = new SolidColorBrush(paletteColor),
-                    Stroke = new SolidColorBrush(Colors.DarkGray),
-                    StrokeThickness = 1,
-                    Margin = new Thickness(2),
-                    Cursor = Cursors.Hand
-                };
-
-                Color capturedColor = paletteColor;
-                swatch.MouseLeftButtonUp += async (s, e) =>
-                {
-                    // Update the color map
-                    colorMap[itemKey] = capturedColor;
-
-                    // Update the rectangle in the legend
-                    targetRect.Fill = new SolidColorBrush(capturedColor);
-
-                    // Close popup and refresh chart
-                    _colorPickerPopup.IsOpen = false;
-                    if (_currentData != null)
-                        RefreshChart();
-                    await SaveColorMapsAsync();
-                };
-
-                // Hover highlight
-                swatch.MouseEnter += (s, e) => swatch.StrokeThickness = 2;
-                swatch.MouseLeave += (s, e) => swatch.StrokeThickness = 1;
-
-                wrapPanel.Children.Add(swatch);
-            }
-
-            var border = new Border
-            {
-                Background = new SolidColorBrush(Color.FromRgb(27, 27, 47)),  // #1B1B2F
-                BorderBrush = new SolidColorBrush(Color.FromRgb(108, 99, 255)), // #6C63FF
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(4),
-                Child = wrapPanel
-            };
-
-            _colorPickerPopup = new Popup
-            {
-                PlacementTarget = targetRect,
-                Placement = PlacementMode.Right,
-                StaysOpen = false,
-                AllowsTransparency = true,
-                Child = border
-            };
-
-            _colorPickerPopup.IsOpen = true;
+                colorMap[itemKey] = color;
+                targetRect.Fill = new SolidColorBrush(color);
+                if (_currentData != null)
+                    RefreshChart();
+                await SaveColorMapsAsync();
+            });
+            menu.PlacementTarget = targetRect;
+            menu.Placement = PlacementMode.Right;
+            menu.IsOpen = true;
         }
         /// <summary>
         /// Fire-and-forget refresh, as used by the many UI handlers that do not need to await it. A project load waits
@@ -3049,9 +2971,9 @@ namespace SCPBrowser
         /// <summary>
         /// After a legend tick changed which populations are checked. With grey dots hidden in PCA or UMAP the checked
         /// populations decide which cells build the embedding, so the change goes through the refresh path, which
-        /// recomputes the embedding from the cells left; otherwise only the greying changes.
+        /// recomputes the embedding from the cells left; otherwise only the greying changes. The task ends once the ticks
+        /// are saved.
         /// </summary>
-        /// <summary>Applies a legend tick and saves the ticks; the task ends once they are saved.</summary>
         private async Task OnLegendChecksChanged()
         {
             if (LegendChecksDefineEmbeddingCohort())

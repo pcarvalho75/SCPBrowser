@@ -240,7 +240,7 @@ namespace SCPBrowser.Controls
                 int total = summary.Values.Sum();
                 var parts = summary.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key}={kv.Value}");
                 SummaryText.Text = $"Classified {total} cells:  {string.Join(",  ", parts)}\n" +
-                                   "Saved. The main-screen \"Cell Type\" colour mode is now unlocked and showing these assignments.";
+                                   "Saved. The main-screen \"Cell Type\" color mode is now unlocked and showing these assignments.";
                 StatusText.Text = "Done.";
                 InvalidateDiagnostics();
                 CellsClassified?.Invoke(this, EventArgs.Empty); // unlock + colour the main-screen scatter

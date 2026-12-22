@@ -39,13 +39,13 @@ namespace SCPBrowser
             "Out of date: the negative-control settings, the data or the project changed since this list was made, so it " +
             "is no longer what it says. Open it again from the plot.";
 
+        /// <summary>The search engines of the project's imports, for the suggested name of the CSV export; none when null.</summary>
+        public Func<Task<string>>? SearchEnginesSource { get; init; }
+
         /// <param name="stillCurrent">
         /// Whether what the list was made from (the data, the negative-control settings, the applied removal) is still in
         /// force; when it is not, the window says it is out of date and exports nothing. Null: always current.
         /// </param>
-        /// <summary>The search engines of the project's imports, for the suggested name of the CSV export; none when null.</summary>
-        public Func<Task<string>>? SearchEnginesSource { get; init; }
-
         public RunProteinsWindow(string run, List<RunProteinRow> rows, bool showRemoved, string scopeNote, Func<bool>? stillCurrent = null)
         {
             _run = run;

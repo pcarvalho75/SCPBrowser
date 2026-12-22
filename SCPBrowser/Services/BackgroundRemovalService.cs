@@ -436,7 +436,7 @@ namespace SCPBrowser.Services
                 stats.Fraction = n > 0 ? stats.Detections / (double)n : 0;
                 var values = intensities[protein];
                 if (values.Count > 0)
-                    stats.Level = settings.BlankLevel == BlankLevelStatistic.Max ? values.Max() : Median(values);
+                    stats.Level = settings.BlankLevel == BlankLevelStatistic.Max ? values.Max() : RobustStats.Median(values);
                 // A small tolerance so "50% of 4 blanks" keeps 2 of 4 whatever the rounding of 0.5 * 4.
                 if (settings.UseFrequency && stats.Fraction >= settings.MinFraction - 1e-9)
                     scope.FrequentProteins.Add(protein);
@@ -447,13 +447,6 @@ namespace SCPBrowser.Services
         {
             value = 0;
             return data.ProteinQuantMatrix.TryGetValue(protein, out var row) && row.TryGetValue(run, out value);
-        }
-
-        private static double Median(List<double> values)
-        {
-            var sorted = values.OrderBy(v => v).ToList();
-            int m = sorted.Count / 2;
-            return sorted.Count % 2 == 1 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2;
         }
 
         private enum Decision { Kept, Frequency, Intensity }
@@ -767,7 +760,7 @@ namespace SCPBrowser.Services
                             row.CellKept++;
                     }
                     if (ratios.Count > 0)
-                        row.MedianCellToBlank = Median(ratios);
+                        row.MedianCellToBlank = RobustStats.Median(ratios);
                     bool alwaysRemoved = scope.FrequentProteins.Contains(protein) && !(settings.UseIntensity && settings.RequireBothRules);
                     row.Status = !settings.RemovesBackground ? "Not applied"
                         : alwaysRemoved || (row.CellDetections > 0 && row.CellKept == 0) ? "Removed"

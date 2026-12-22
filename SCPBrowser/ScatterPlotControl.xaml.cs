@@ -218,7 +218,6 @@ namespace SCPBrowser
         private int _updateGeneration;
 
         public event EventHandler<PlotSelectionChangedEventArgs> SelectionChanged;
-        public event EventHandler<PointInteractionEventArgs> PointHovered;
         public event EventHandler<PointInteractionEventArgs> PointClicked;
         /// <summary>The label purity of the layout on screen for the labels on screen (see EmbeddingEngine.LabelPurityFor).</summary>
         public double? LabelPurity => _embedding?.LabelPurityFor(_currentOptions?.CellTypePredictions);
@@ -1577,7 +1576,6 @@ namespace SCPBrowser
                 if (!ReferenceEquals(closest, _describedPoint) || TooltipBorder.Visibility != Visibility.Visible)
                     ShowHoverEffectAndTooltip(closest, mousePos);
                 _describedPoint = closest;
-                PointHovered?.Invoke(this, new PointInteractionEventArgs { DataPoint = closest });
             }
             else
             {

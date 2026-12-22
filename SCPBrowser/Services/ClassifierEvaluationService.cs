@@ -982,7 +982,7 @@ namespace SCPBrowser.Services
                                       .OrderBy(g => g.Key, StringComparer.Ordinal)
                                       .ToDictionary(g => g.Key, g => g.Count()),
                     Measure = measure,
-                    MedianConfidence = Median(unknownConfidence),
+                    MedianConfidence = RobustStats.Median(unknownConfidence),
                     // 0.9 is a probability; a margin or a score above it means nothing.
                     ShareAbove09 = measure == ConfidenceMeasure.Probability
                         ? (double)unknown.Count(p => p.Confidence > 0.9) / unknown.Count
@@ -1014,13 +1014,6 @@ namespace SCPBrowser.Services
             measure == ConfidenceMeasure.DecisionMargin && double.IsNaN(value)
                 ? "unavailable"
                 : value.ToString("F2", CultureInfo.InvariantCulture);
-
-        private static double Median(IEnumerable<double> values)
-        {
-            var s = values.OrderBy(v => v).ToList();
-            if (s.Count == 0) return double.NaN;
-            return s.Count % 2 == 1 ? s[s.Count / 2] : (s[s.Count / 2 - 1] + s[s.Count / 2]) / 2.0;
-        }
 
         private static void ComputePrimaryMetrics(Report report, List<CellPrediction> all, List<string> labels, int repeats)
         {

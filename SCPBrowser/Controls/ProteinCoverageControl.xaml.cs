@@ -207,12 +207,16 @@ namespace SCPBrowser.Controls
             PopulateProteinList();
         }
 
+        /// <summary>The first protein group of the list with each gene name, as the list shows them.</summary>
+        private readonly Dictionary<string, string> _groupOfGene = new(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// Populates the protein combo box with proteins present in the selected runs.
         /// </summary>
         public void PopulateProteinList()
         {
             ProteinComboBox.Items.Clear();
+            _groupOfGene.Clear();
 
             if (_proteomicsData?.ProteinQuantMatrix == null)
                 return;
@@ -240,6 +244,8 @@ namespace SCPBrowser.Controls
                     if (acc != null && _annotations.TryGetValue(acc, out var ann))
                     {
                         string gene = !string.IsNullOrEmpty(ann.GeneName) ? $" [{ann.GeneName}]" : "";
+                        if (gene.Length > 0)
+                            _groupOfGene.TryAdd(ann.GeneName, protein);
                         string name = !string.IsNullOrEmpty(ann.ProteinName) 
                             ? (ann.ProteinName.Length > 40 ? ann.ProteinName.Substring(0, 37) + "..." : ann.ProteinName) 
                             : "";
@@ -406,7 +412,13 @@ namespace SCPBrowser.Controls
 
             string proteinGroup = GetSelectedProteinGroup();
             if (string.IsNullOrEmpty(proteinGroup))
+            {
+                string typed = ProteinComboBox.Text?.Trim();
+                ProteinInfoText.Text = string.IsNullOrEmpty(typed)
+                    ? "Choose a protein in the list, or type its accession or gene name, then press Load."
+                    : $"No protein or gene in the list matches \"{typed}\".";
                 return;
+            }
 
             if (string.IsNullOrEmpty(_fastaPath) || _parquetPaths == null || _parquetPaths.Count == 0)
             {
@@ -456,7 +468,6 @@ namespace SCPBrowser.Controls
 
                 _currentResult = result;
                 _currentFeatures = null;
-                int generation = requestGeneration;
                 DomainCanvas.Children.Clear();
                 DomainLegendPanel.Children.Clear();
                 _loadedProteinGroup = proteinGroup;
@@ -490,7 +501,7 @@ namespace SCPBrowser.Controls
                 RedrawAll();
 
                 // Fetch UniProt features in background
-                _ = FetchDomainFeaturesAsync(accession, generation);
+                _ = FetchDomainFeaturesAsync(accession, result);
             }
             catch (Exception ex)
             {
@@ -515,12 +526,18 @@ namespace SCPBrowser.Controls
             if (string.IsNullOrEmpty(text))
                 return null;
 
-            // Look for exact match in items
+            // The accession as it is, then a gene name, then the beginning of an entry.
             foreach (ComboBoxItem ci in ProteinComboBox.Items)
             {
                 string pg = ci.Tag?.ToString();
                 if (string.Equals(pg, text, StringComparison.OrdinalIgnoreCase))
                     return pg;
+            }
+            if (_groupOfGene.TryGetValue(text, out string withGene))
+                return withGene;
+            foreach (ComboBoxItem ci in ProteinComboBox.Items)
+            {
+                string pg = ci.Tag?.ToString();
                 if (ci.Content?.ToString()?.StartsWith(text, StringComparison.OrdinalIgnoreCase) == true)
                     return pg;
             }
@@ -533,11 +550,12 @@ namespace SCPBrowser.Controls
         }
 
         /// <summary>
-        /// Fetches the features of the drawn protein and draws them. A response for an earlier drawing (another protein
-        /// was loaded, or the data replaced, while it was on its way) is dropped, so features are never shown or
-        /// exported under another protein.
+        /// Fetches the features of the drawn protein and draws them. A response for an earlier <paramref name="drawing"/>
+        /// (another protein was drawn, or the data replaced, while it was on its way) is dropped, so features are never
+        /// shown or exported under another protein. A load that fails draws nothing, so the features still belong to the
+        /// protein on screen.
         /// </summary>
-        private async Task FetchDomainFeaturesAsync(string accession, int generation)
+        private async Task FetchDomainFeaturesAsync(string accession, ProteinCoverageResult drawing)
         {
             try
             {
@@ -548,7 +566,7 @@ namespace SCPBrowser.Controls
                 });
 
                 var features = FeatureSource == null ? null : await FeatureSource(accession);
-                if (generation != _loadGeneration)
+                if (!ReferenceEquals(drawing, _currentResult))
                     return;
 
                 if (features != null && features.Count > 0)
@@ -571,7 +589,7 @@ namespace SCPBrowser.Controls
             }
             catch
             {
-                if (generation != _loadGeneration)
+                if (!ReferenceEquals(drawing, _currentResult))
                     return;
                 Dispatcher.Invoke(() =>
                 {

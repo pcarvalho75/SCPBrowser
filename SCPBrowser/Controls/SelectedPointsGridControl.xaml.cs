@@ -65,9 +65,9 @@ namespace SCPBrowser
             int listed = _currentGridData?.Count ?? 0;
             int leftOut = _currentGridData?.Count(d => !d.IsIncluded) ?? 0;
             SelectionStatusText.Text = listed == 0
-                ? "Click a point or drag to select multiple points. Right-click a point to view details."
+                ? "Draw a lasso to select cells. Hover over a point for its details; click it to open its map."
                 : (leftOut == 0 ? $"{listed} selected {(listed == 1 ? "run" : "runs")}" : $"{listed - leftOut} of {listed} selected {(listed == 1 ? "run" : "runs")}, {leftOut} left out")
-                  + ". Click a row to view details. Uncheck to leave the run out of the analyses.";
+                  + ". Click a row to find its point in the plot. Uncheck to leave the run out of the analyses.";
         }
 
         public void UpdateSelectionRuleText(string ruleText)

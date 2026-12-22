@@ -50,6 +50,17 @@
                   HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                   RowHeight="30" BorderBrush="#e2e8f0" BorderThickness="1"
                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsRepeated}" Value="True">
+                            <Setter Property="Background" Value="#fee2e2"/>
+                            <Setter Property="Foreground" Value="#b91c1c"/>
+                            <Setter Property="ToolTip" Value="This MS run is also chosen for a cell of another well"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowStyle>
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Drop #" Binding="{Binding DropNo}" Width="70" IsReadOnly="True"/>
                 <DataGridTextColumn Header="Well" Binding="{Binding Well}" Width="70" IsReadOnly="True"/>

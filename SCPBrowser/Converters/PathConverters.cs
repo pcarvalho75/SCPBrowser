@@ -80,9 +80,11 @@ namespace SCPBrowser.Converters
                 byte r = (byte)(255 - (int)(ratio * 130)); // 255 → 125
                 byte g = (byte)(255 - (int)(ratio * 25));   // 255 → 230
                 byte b = (byte)(255 - (int)(ratio * 130)); // 255 → 125
-                return new SolidColorBrush(Color.FromRgb(r, g, b));
+                var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+                brush.Freeze();
+                return brush;
             }
-            return new SolidColorBrush(Colors.White);
+            return Brushes.White;
         }
 
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)

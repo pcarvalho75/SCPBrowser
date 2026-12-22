@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Import Excel Gene Matrix"
         Height="680" Width="900"
+        MinHeight="440" MinWidth="600"
         WindowStartupLocation="CenterOwner"
         Background="#f8fafc">
 
@@ -89,7 +90,7 @@
                 <Border Grid.Row="0" Grid.Column="1" Height="28" Background="#f8fafc" BorderBrush="#cbd5e1" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,0,8,0">
                     <TextBlock x:Name="FilePathTextBox" VerticalAlignment="Center" Text="" TextTrimming="CharacterEllipsis" Foreground="#334155"/>
                 </Border>
-                <Button x:Name="BrowseButton" Grid.Row="0" Grid.Column="2" Content="Browse..." Click="BrowseFile_Click" Padding="12,6" Height="28"/>
+                <Button x:Name="BrowseButton" Grid.Row="0" Grid.Column="2" Content="Browse..." Click="BrowseFile_Click" Padding="12,4" MinHeight="28" VerticalAlignment="Center"/>
 
                 <TextBlock Grid.Row="1" Grid.Column="0" Text="🧪 Plate:" Style="{StaticResource LabelText}" Margin="0,8,0,0"/>
                 <ComboBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="PlateComboBox"

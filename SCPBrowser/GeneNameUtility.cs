@@ -69,12 +69,15 @@ namespace SCPBrowser
 
         /// <summary>
         /// Extracts gene names from a protein group using the ProteinToGeneMap when available,
-        /// falling back to parsing the protein group ID directly.
+        /// falling back to parsing the protein group ID directly when it holds no name for it (a blank entry included).
         /// </summary>
         public static List<string> ExtractGeneNames(ProteomicsData proteomicsData, string proteinGroup)
         {
-            if (proteomicsData.ProteinToGeneMap.TryGetValue(proteinGroup, out string genesString))
-                return ExtractGeneNamesFromGroup(genesString);
+            if (proteomicsData.ProteinToGeneMap != null
+                && proteomicsData.ProteinToGeneMap.TryGetValue(proteinGroup, out string genesString)
+                && !string.IsNullOrWhiteSpace(genesString)
+                && ExtractGeneNamesFromGroup(genesString) is { Count: > 0 } mapped)
+                return mapped;
 
             return ExtractGeneNamesFromGroup(proteinGroup);
         }

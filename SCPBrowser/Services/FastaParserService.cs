@@ -253,23 +253,7 @@ namespace SCPBrowser.Services
                         }
 
                         _beforeFastaPathRecordedForTest?.Invoke();
-                        using (var pathCmd = connection.CreateCommand())
-                        {
-                            pathCmd.CommandText = @"
-                                CREATE TABLE IF NOT EXISTS project_settings (
-                                    setting_key TEXT PRIMARY KEY,
-                                    setting_value TEXT NOT NULL,
-                                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-                                );
-                                INSERT INTO project_settings (setting_key, setting_value, updated_at)
-                                VALUES ('fasta_path', @path, @timestamp)
-                                ON CONFLICT(setting_key) DO UPDATE SET
-                                    setting_value = @path,
-                                    updated_at = @timestamp";
-                            pathCmd.Parameters.AddWithValue("@path", fastaPath);
-                            pathCmd.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
-                            await pathCmd.ExecuteNonQueryAsync();
-                        }
+                        await ProjectDatabaseService.WriteSettingAsync(connection, transaction, ProjectDatabaseService.FastaPathSetting, fastaPath);
 
                         await transaction.CommitAsync();
                     }

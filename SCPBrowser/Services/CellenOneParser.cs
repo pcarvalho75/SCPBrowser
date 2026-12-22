@@ -344,7 +344,8 @@ namespace SCPBrowser.Services
         private static string? FindFirst(string dir, string pattern)
             => Directory.GetFiles(dir, pattern, SearchOption.TopDirectoryOnly).FirstOrDefault();
 
-        private static string? FindIsolatedXls(string dir)
+        /// <summary>The isolation sheet of a run folder, the one its cells are read from and the run is recognised by; null when it has none.</summary>
+        internal static string? FindIsolatedXls(string dir)
         {
             var matches = Directory.GetFiles(dir, "*_isolated.xls", SearchOption.TopDirectoryOnly);
             // Prefer the canonical file over the "Reordered_*" variant (same data, sorted by well).

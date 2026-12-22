@@ -81,8 +81,8 @@ namespace SCPBrowser
 
             // Configure the upper limit control
             MaxProteinCutoffControl.Label = "Max. Proteins G.";
-            MaxProteinCutoffControl.Maximum = 99999;
-            MaxProteinCutoffControl.Value = 99999;
+            MaxProteinCutoffControl.Maximum = DataFilterService.NoUpperProteinCutoff;
+            MaxProteinCutoffControl.Value = DataFilterService.NoUpperProteinCutoff;
             MaxProteinCutoffControl.Minimum = 0;
             MaxProteinCutoffControl.Increment = 50;
             MaxProteinCutoffControl.ShowInfinityAtMax = true;
@@ -320,7 +320,7 @@ namespace SCPBrowser
 
 
         /// <summary>
-        /// Builds ProteomicsData from one or more Excel gene-matrix files (unioning genes/runs if several). Each file is read
+        /// Builds ProteomicsData from one or more Excel gene-matrix files (<see cref="ProteomicsMerge"/>). Each file is read
         /// the way its import recorded, <paramref name="readings"/>, so that its stored quantities agree; what an earlier
         /// way of reading leaves out or keeps is told to the user through <paramref name="keptGenes"/> (its repeated genes)
         /// and <paramref name="keptUnread"/> and <paramref name="keptOther"/> (a message per file).
@@ -344,34 +344,11 @@ namespace SCPBrowser
                 return d;
             }
 
-            if (paths.Count == 1)
-                return Read(paths[0]);
-
-            var merged = new ProteomicsData { IsGeneMatrix = true };
-            foreach (var p in paths)
-            {
-                var d = Read(p);
-                merged.RowsAreProteinGroups |= d.RowsAreProteinGroups;
-                foreach (var run in d.RawFileNames)
-                    if (!merged.RawFileNames.Contains(run)) merged.RawFileNames.Add(run);
-                foreach (var kv in d.ProteinCountPerFile) merged.ProteinCountPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.PeptideCountPerFile) merged.PeptideCountPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.ProteinsPerFile) merged.ProteinsPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.TotalIonCurrentPerFile) merged.TotalIonCurrentPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.BiologicalConditionPerFile) merged.BiologicalConditionPerFile[kv.Key] = kv.Value;
-                foreach (var kv in d.ProteinToGeneMap) merged.ProteinToGeneMap[kv.Key] = kv.Value;
-                foreach (var kv in d.ProteinQuantMatrix)
-                {
-                    if (!merged.ProteinQuantMatrix.TryGetValue(kv.Key, out var inner))
-                    { inner = new Dictionary<string, double>(); merged.ProteinQuantMatrix[kv.Key] = inner; }
-                    foreach (var rv in kv.Value) inner[rv.Key] = rv.Value;
-                }
-            }
-            merged.RawFileNames.Sort(StringComparer.Ordinal);
-            merged.TotalRawFiles = merged.RawFileNames.Count;
-            merged.TotalProteinGroups = merged.ProteinQuantMatrix.Count;
-            merged.TotalPeptides = merged.TotalProteinGroups;
-            return merged;
+            var merge = new ProteomicsMerge();
+            foreach (var path in paths)
+                merge.Add(Path.GetFileName(path), Read(path));
+            merge.Data.RawFileNames.Sort(StringComparer.Ordinal);
+            return merge.Data;
         }
 
         private async System.Threading.Tasks.Task<DataLoadResult> LoadDataAsync()

@@ -330,11 +330,8 @@ namespace SCPBrowser.Services
 
         private static string? FindCanonicalFile(string runDir)
         {
-            foreach (var f in Directory.GetFiles(runDir, "*_isolated.xls", SearchOption.TopDirectoryOnly))
-                if (!Path.GetFileName(f).StartsWith("Reordered", StringComparison.OrdinalIgnoreCase))
-                    return f;
-            var any = Directory.GetFiles(runDir, "*_isolated.xls", SearchOption.TopDirectoryOnly);
-            if (any.Length > 0) return any[0];
+            if (CellenOneParser.FindIsolatedXls(runDir) is { } sheet)
+                return sheet;   // the file the parser reads the cells from
             var log = Directory.GetFiles(runDir, "*_Logfile.log", SearchOption.TopDirectoryOnly);
             return log.Length > 0 ? log[0] : null;
         }

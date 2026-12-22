@@ -458,16 +458,16 @@ namespace SCPBrowser
                 _dataFilterService.FilteredDataChanged += DataFilterService_FilteredDataChanged;
 
                 // Load saved protein cutoff
-                var savedCutoff = await _projectDatabaseService.GetSettingAsync(SETTING_PROTEIN_CUTOFF, "800");
-                if (int.TryParse(savedCutoff, out int cutoffValue))
+                var savedCutoff = await _projectDatabaseService.GetSettingAsync(SETTING_PROTEIN_CUTOFF);
+                if (int.TryParse(savedCutoff ?? DataFilterService.DefaultProteinCutoff.ToString(), out int cutoffValue))
                 {
                     MainControlTab.ProteinCutoff = cutoffValue;
                     _dataFilterService.ProteinCutoff = cutoffValue;
                 }
 
                 // Load saved upper protein cutoff
-                var savedUpperCutoff = await _projectDatabaseService.GetSettingAsync(SETTING_UPPER_PROTEIN_CUTOFF, "99999");
-                if (int.TryParse(savedUpperCutoff, out int upperCutoffValue))
+                var savedUpperCutoff = await _projectDatabaseService.GetSettingAsync(SETTING_UPPER_PROTEIN_CUTOFF);
+                if (int.TryParse(savedUpperCutoff ?? DataFilterService.NoUpperProteinCutoff.ToString(), out int upperCutoffValue))
                 {
                     MainControlTab.MaxProteinCutoff = upperCutoffValue;
                     _dataFilterService.UpperProteinCutoff = upperCutoffValue;

@@ -559,64 +559,26 @@ namespace SCPBrowser.Services
                 string key = ReportKey(parquetPath, fileStream) + (filters == null ? "" : ":opts=" + filters.ToJson());
                 await using (var parquetReader = await ParquetReader.CreateAsync(fileStream))
                 {
-                    var dataFields = parquetReader.Schema.GetDataFields();
-
-                    var runField = dataFields.FirstOrDefault(f => f.Name == "Run");
-                    var proteinGroupField = dataFields.FirstOrDefault(f => f.Name == "Protein.Group");
-                    var strippedSeqField = dataFields.FirstOrDefault(f => f.Name == "Stripped.Sequence");
-                    var quantField = dataFields.FirstOrDefault(f => f.Name == "Precursor.Quantity");
-                    var qValueField = dataFields.FirstOrDefault(f => f.Name == "Q.Value");
-                    var pgQValueField = dataFields.FirstOrDefault(f => f.Name == "PG.Q.Value");
-
-                    if (runField == null || proteinGroupField == null || strippedSeqField == null)
+                    var names = parquetReader.Schema.GetDataFields().Select(f => f.Name).ToList();
+                    if (!names.Contains("Run") || !names.Contains("Protein.Group") || !names.Contains("Stripped.Sequence"))
                         return key;
+                    var columns = new DiannReportRows.Columns("Run", "Protein.Group", "Stripped.Sequence",
+                            Quantity: names.Contains("Precursor.Quantity") ? "Precursor.Quantity" : null)
+                        .WithCuts(names, qValueThreshold, proteinQValueThreshold);
 
-                    var stringPool = new StringPool();   // one string per distinct text value in this file
-                    for (int i = 0; i < parquetReader.RowGroupCount; i++)
-                    {
-                        using (var groupReader = parquetReader.OpenRowGroupReader(i))
+                    await foreach (var rows in DiannReportRows.ReadAsync(parquetPath, parquetReader.RowGroupCount, columns,
+                                       qValueThreshold, proteinQValueThreshold, new StringPool()))
+                        for (int row = 0; row < rows.Runs.Length; row++)
                         {
-                            var runData = await ParquetColumnReader.ReadAsync(groupReader, runField, stringPool);
-                            var proteinData = await ParquetColumnReader.ReadAsync(groupReader, proteinGroupField, stringPool);
-                            var seqData = await ParquetColumnReader.ReadAsync(groupReader, strippedSeqField, stringPool);
-                            Array? quantData = quantField != null
-                                ? await ParquetColumnReader.ReadAsync(groupReader, quantField, stringPool)
-                                : null;
-
-                            // The report reader's row test: identifications above its q-value thresholds are dropped.
-                            bool[]? qPass = qValueField != null && qValueThreshold > 0
-                                ? ParquetDataService.PassFlags(await ParquetColumnReader.ReadAsync(groupReader, qValueField, stringPool), qValueThreshold)
-                                : null;
-                            bool[]? pgQPass = pgQValueField != null && proteinQValueThreshold > 0
-                                ? ParquetDataService.PassFlags(await ParquetColumnReader.ReadAsync(groupReader, pgQValueField, stringPool), proteinQValueThreshold)
-                                : null;
-
-                            for (int row = 0; row < runData.Length; row++)
-                            {
-                                if ((qPass != null && !qPass[row]) || (pgQPass != null && !pgQPass[row]))
-                                    continue;
-
-                                var run = runData.GetValue(row)?.ToString();
-                                var protein = proteinData.GetValue(row)?.ToString();
-                                var peptide = seqData.GetValue(row)?.ToString();
-
-                                if (string.IsNullOrEmpty(run) || string.IsNullOrEmpty(protein) || string.IsNullOrEmpty(peptide))
-                                    continue;
-                                if (excluded != null && excluded.Contains(protein))
-                                    continue;
-
-                                double intensity = 0;
-                                if (quantData != null)
-                                {
-                                    // A quantity stored as text is read invariantly, as the report reader reads it.
-                                    if (!MachineText.TryParseQuantity(quantData.GetValue(row), out intensity))
-                                        intensity = 0;
-                                }
-
-                                onRow(run, protein, peptide, intensity);
-                            }
+                            if (!rows.Passes(row))
+                                continue;
+                            string? run = rows.Runs[row], protein = rows.Proteins[row], peptide = rows.Peptides[row];
+                            if (string.IsNullOrEmpty(run) || string.IsNullOrEmpty(protein) || string.IsNullOrEmpty(peptide))
+                                continue;
+                            if (excluded != null && excluded.Contains(protein))
+                                continue;
+                            onRow(run, protein, peptide, columns.Quantity != null && rows.QuantityParsed[row] ? rows.Quantities[row] : 0);
                         }
-                    }
                 }
                 return key;
             }

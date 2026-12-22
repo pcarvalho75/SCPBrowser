@@ -12,7 +12,7 @@ namespace SCPBrowser.Controls
     public partial class ProteinHistogramControl : UserControl
     {
         private int _currentCutoff = 800;
-        private int _currentUpperCutoff = 99999;
+        private int _currentUpperCutoff = DataFilterService.NoUpperProteinCutoff;
 
         // Tooltip and bar tracking data
         private double[] _barPositions;
@@ -97,7 +97,7 @@ namespace SCPBrowser.Controls
             var counts = _cachedData.ProteinCountPerFile;
             state.RunsShown = Models.ViewState.Sorted(counts.Keys);
             var outside = counts
-                .Where(kv => kv.Value < _currentCutoff || (_currentUpperCutoff < 99999 && kv.Value > _currentUpperCutoff))
+                .Where(kv => kv.Value < _currentCutoff || (_currentUpperCutoff < DataFilterService.NoUpperProteinCutoff && kv.Value > _currentUpperCutoff))
                 .Select(kv => kv.Key);
             state.RunSets["outsideProteinRange"] = Models.ViewState.Sorted(outside);
             state.RunSets["excludedByHand"] = Models.ViewState.Sorted(_excludedRuns);
@@ -324,7 +324,7 @@ namespace SCPBrowser.Controls
             _lowerOverlay.LineWidth = 0;
 
             // Draw red overlay rectangle (above upper cutoff region)
-            if (upperCutoff < 99999)
+            if (upperCutoff < DataFilterService.NoUpperProteinCutoff)
             {
                 double maxValue = _barValues.Max();
                 _upperOverlay = ProteinChart.Plot.Add.Rectangle(xMin, xMax, upperCutoff, maxValue * 1.1);
@@ -343,7 +343,7 @@ namespace SCPBrowser.Controls
             _lowerLine.LinePattern = LinePattern.Dashed;
 
             // Draw upper cutoff line (dashed, red)
-            if (upperCutoff < 99999)
+            if (upperCutoff < DataFilterService.NoUpperProteinCutoff)
             {
                 _upperLine = ProteinChart.Plot.Add.HorizontalLine(upperCutoff);
                 _upperLine.Color = ScottPlot.Color.FromHex("#dc2626");
@@ -382,7 +382,7 @@ namespace SCPBrowser.Controls
             if (_barPlot == null || data == null || _barLabels == null
                 || !ReferenceEquals(rawFileToPlateId, _cachedRawFileToPlateId)
                 || !ReferenceEquals(plateIdToName, _cachedPlateIdToName)
-                || (upperCutoff < 99999) != (_upperLine != null)
+                || (upperCutoff < DataFilterService.NoUpperProteinCutoff) != (_upperLine != null)
                 || data.ProteinCountPerFile.Count != _barLabels.Length)
                 return false;
             for (int i = 0; i < _barLabels.Length; i++)

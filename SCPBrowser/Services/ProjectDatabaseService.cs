@@ -338,6 +338,12 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
+        /// Project setting holding the path of the search database as it was when it was imported. To read the file, ask
+        /// <see cref="GetFastaPathAsync"/>, which finds it in a project that was moved too.
+        /// </summary>
+        internal const string FastaPathSetting = "fasta_path";
+
+        /// <summary>
         /// The project's search database (FASTA) as a file to read: the path the project recorded (setting fasta_path)
         /// when that file is there; else the file of the same name in the imports folder beside the project, where an Orion
         /// import puts the search database it carries, so a project folder that was moved or copied keeps it; else the
@@ -345,7 +351,7 @@ namespace SCPBrowser.Services
         /// </summary>
         public async Task<string> GetFastaPathAsync()
         {
-            string recorded = await GetSettingAsync("fasta_path", "") ?? "";
+            string recorded = await GetSettingAsync(FastaPathSetting, "") ?? "";
             if (recorded.Length == 0 || System.IO.File.Exists(recorded))
                 return recorded;
             string? projectFolder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(DatabasePath));
@@ -380,29 +386,36 @@ namespace SCPBrowser.Services
             using var connection = await OpenSettingsConnectionAsync();
             int connectionsOpened = 1;   // this save's own; the service may open others for other calls meanwhile
             using var transaction = connection.BeginTransaction();
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = @"
-                INSERT INTO project_settings (setting_key, setting_value, updated_at)
-                VALUES (@key, @value, @timestamp)
-                ON CONFLICT(setting_key) DO UPDATE SET 
-                    setting_value = @value,
-                    updated_at = @timestamp
-            ";
-            var key = command.Parameters.Add("@key", SqliteType.Text);
-            var value = command.Parameters.Add("@value", SqliteType.Text);
-            command.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
             foreach (var (name, text) in settings)
             {
-                key.Value = name;
-                value.Value = (object)text ?? DBNull.Value;
-                await command.ExecuteNonQueryAsync();
+                await WriteSettingAsync(connection, transaction, name, text);
                 keys++;
             }
             transaction.Commit();
             perf.Detail = $"keys={keys} connections={connectionsOpened}";
         }
 
+
+        /// <summary>
+        /// Writes one project setting on <paramref name="connection"/> in its open <paramref name="transaction"/>, for a
+        /// change that records a setting together with its other rows. The settings table is there: every open makes it, and
+        /// this makes it when a file was not opened first.
+        /// </summary>
+        internal static async Task WriteSettingAsync(SqliteConnection connection, SqliteTransaction transaction, string name, string text)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = ProjectSettingsTableSql + @"
+                INSERT INTO project_settings (setting_key, setting_value, updated_at)
+                VALUES (@key, @value, @timestamp)
+                ON CONFLICT(setting_key) DO UPDATE SET
+                    setting_value = @value,
+                    updated_at = @timestamp";
+            command.Parameters.AddWithValue("@key", name);
+            command.Parameters.AddWithValue("@value", (object)text ?? DBNull.Value);
+            command.Parameters.AddWithValue("@timestamp", DateTime.Now.ToString("o"));
+            await command.ExecuteNonQueryAsync();
+        }
 
         /// <summary>
         /// The columns of an import's record that came after release 1.0.0.22: the search engine that made the file, the

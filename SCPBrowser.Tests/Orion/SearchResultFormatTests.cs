@@ -87,6 +87,25 @@ public sealed class SearchResultFormatTests : IDisposable
         Assert.Null(SearchResultFormat.Detect(orn).Engine);
     }
 
+    /// <summary>A report copied in part is a damaged report, not another kind of file: the user is not sent looking for one.</summary>
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(0.01)]
+    public async Task AReportCutShortIsSaidToBeDamaged(double kept)
+    {
+        string whole = PathOf("whole.parquet"), cut = PathOf("cut.parquet");
+        await SyntheticReport.WriteAsync(whole, [new("Cell_01", "P1", "PEPTIDEK", 100)]);
+        byte[] bytes = File.ReadAllBytes(whole);
+        File.WriteAllBytes(cut, bytes[..Math.Max(8, (int)(bytes.Length * kept))]);
+
+        var format = SearchResultFormat.Detect(cut);
+
+        Assert.Null(format.Engine);
+        Assert.StartsWith($"{cut} is a Parquet file that cannot be read, so it may be damaged or only part of it may have been copied. " +
+                          "Copy it again, or write it again with the search engine. The reader says: ", format.Refusal);
+        Assert.DoesNotContain("not a Parquet file", format.Refusal);
+    }
+
     [Fact]
     public async Task AParquetFileWithoutDiannsColumnsIsRefusedWithWhatItHas()
     {

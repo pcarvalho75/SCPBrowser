@@ -307,6 +307,8 @@ namespace SCPBrowser
                 {
                     string projectDbPath = Path.Combine(dialog.ProjectLocation, "project.db");
                     await OpenProjectAsync(projectDbPath);
+                    if (!_hasOpenProject || !string.Equals(_currentProjectPath, projectDbPath, StringComparison.OrdinalIgnoreCase))
+                        return;
 
                     MessageBox.Show(
                         $"Project '{dialog.ProjectName}' created successfully!",
@@ -1546,9 +1548,7 @@ namespace SCPBrowser
 
         private void UpdateWindowTitle(string projectName = null)
         {
-            string version = Environment.GetEnvironmentVariable("ClickOnce_CurrentVersion")
-                ?? System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString()
-                ?? "?";
+            string version = ProgramName.Version;
 
             string name = projectName ?? _currentProjectName;
 
@@ -1684,7 +1684,7 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Attaches a cellenONE isolation run to a plate that already exists — the route for when the isolation
+        /// Attaches a cellenONE isolation run to a plate that already exists. Use this when the isolation
         /// data arrives after the plate was registered (NewPlateDialog can only attach a run at creation time).
         /// </summary>
         private async void ImportCellenOneRun_Click(object sender, RoutedEventArgs e)
@@ -2418,7 +2418,7 @@ namespace SCPBrowser
         {
             MessageBox.Show(
                 "SCP Browser - Single Cell Proteomics Analysis Platform\n\n" +
-                "Version 1.0\n" +
+                $"Version {ProgramName.VersionWithBuild}\n" +
                 "A tool for analyzing Orion and DIA-NN search results from single-cell proteomics experiments.",
                 "About SCP Browser",
                 MessageBoxButton.OK,
@@ -2487,7 +2487,7 @@ namespace SCPBrowser
                 default:
                     MessageBox.Show(
                         $"Unrecognized file extension '{extension}'.\n\n" +
-                        "Supported formats: .tsv, .txt (transcriptomic/metabolomic), .parquet (proteomic), .pref (proteomics reference).",
+                        "Choose a count table (.tsv or .txt), an Orion result (.orn), a DIA-NN report (.parquet), or a proteomics reference (.pref).",
                         "Unsupported File",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
@@ -2889,9 +2889,6 @@ namespace SCPBrowser
             }
         }
 
-        /// <summary>What negative-control background removal did on the last load (null when no negative control applies).</summary>
-        public BackgroundRemovalResult? AppliedBackgroundRemoval => MainControlTab.BackgroundRemoval;
-
         // Set when the negative controls or the contaminants changed the data the cells are classified on, so the next
         // classification recomputes instead of serving the predictions stored for the old data. It is the open project's
         // (ProjectSession.ReclassifyPending) and is kept in the project too: closing it before any classification ran must
@@ -3152,11 +3149,9 @@ namespace SCPBrowser
 
             SetContaminantRatios(originalData);
 
-            // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants
+            // Re-apply filters so PCA/UMAP/classification/HVP exclude contaminants. The pass's event draws the Explorer again
+            // with the new ratios (excluded runs stay in it, grey) and keeps what is selected there.
             await ApplyFiltersWithWaitScreenAsync(_dataFilterService, _parquetService, "the contaminant list");
-
-            // Refresh the Explorer chart with updated ratios (excluded runs stay in it, drawn grey)
-            PeptideTicTab.UpdateChart(_dataFilterService.ProteinCutoffFilteredData ?? _dataFilterService.FilteredData);
 
             // The classifiers read the data without the contaminants, so labels made with the earlier list are stale: they
             // are no longer shown or exported, and the next classification recomputes them (marker labels at once).
@@ -3537,7 +3532,7 @@ namespace SCPBrowser
         /// After a marker-only classification (no reference profile loaded), the results are already saved to
         /// raw_file_cell_type_classifications. Load them and push them straight into the scatter: this unlocks the
         /// main-screen "Cell Type" colour option, caches the predictions (so re-selecting it works without a profile),
-        /// auto-selects Cell Type mode, and colours — fixing the "dropdown stays locked after Classify" issue.
+        /// and selects Cell Type mode.
         /// </summary>
         private async void ProjectBrowserDialog_MarkerCellsClassified(object? sender, EventArgs e)
         {
@@ -4316,24 +4311,22 @@ namespace SCPBrowser
             if (!_goStatusService.DatabaseExists || !_goStatusService.HasOntology)
             {
                 GoStatusPanel.Visibility = Visibility.Visible;
-                GoStatusTitle.Text = "⚠️ Gene Ontology database required";
-                GoStatusMessage.Text = "Set up GO database to enable analysis";
+                GoStatusTitle.Text = "BioTessera needs a Gene Ontology database";
+                GoStatusMessage.Text = "You can open projects and explore data without it.";
             }
             else if (_goStatusService.InstalledSpecies == null || _goStatusService.InstalledSpecies.Count == 0)
             {
                 GoStatusPanel.Visibility = Visibility.Visible;
-                GoStatusTitle.Text = "⚠️ No species annotations";
-                GoStatusMessage.Text = "Add at least one species to enable GO enrichment";
+                GoStatusTitle.Text = "BioTessera needs species annotations";
+                GoStatusMessage.Text = "Add at least one species to the Gene Ontology database to enable this tab.";
             }
             else
             {
                 GoStatusPanel.Visibility = Visibility.Collapsed;
             }
 
-            // GO is one optional colouring mode plus the BioTessera tab, and MainControl.LoadGoEnrichmentAsync
-            // already degrades gracefully without it - so only the GO-dependent surface is gated. Gating Open /
-            // New / Recent on it meant a fresh install could not open its own data until an ontology plus species
-            // annotations had been downloaded.
+            // GO serves the BioTessera tab alone, so only that tab is gated. Gating Open / New / Recent on it meant a fresh
+            // install could not open its own data until an ontology plus species annotations had been downloaded.
             _goDatabaseStamp = GoTermResolver.DatabaseStamp();
             BioTesseraTabItem.IsEnabled = isReady;
             BioTesseraTabItem.ToolTip = isReady

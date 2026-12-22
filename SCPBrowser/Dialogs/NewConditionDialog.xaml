@@ -10,82 +10,12 @@
         Background="#f8fafc">
 
     <Window.Resources>
-        <Style x:Key="SectionHeader" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="16"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#0f172a"/>
-            <Setter Property="Margin" Value="0,0,0,15"/>
-        </Style>
-
-        <Style x:Key="LabelText" TargetType="TextBlock">
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Foreground" Value="#475569"/>
-        </Style>
-
-        <Style x:Key="HelpText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="Foreground" Value="#64748b"/>
-            <Setter Property="FontStyle" Value="Italic"/>
-        </Style>
-
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="Background" Value="#2563eb"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Padding" Value="20,10"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" 
-                                            VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#1d4ed8"/>
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Background" Value="#cbd5e1"/>
-                    <Setter Property="Cursor" Value="Arrow"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <Style x:Key="SecondaryButton" TargetType="Button">
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="Foreground" Value="#475569"/>
-            <Setter Property="Padding" Value="20,10"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#cbd5e1"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" 
-                                            VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#f1f5f9"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/SCPBrowser;component/Dialogs/DialogStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <CornerRadius x:Key="DialogButtonRadius">6</CornerRadius>
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid Margin="20">
@@ -98,11 +28,11 @@
 
         <!-- Header -->
         <StackPanel Grid.Row="0" Margin="0,0,0,20">
-            <TextBlock Text="Add New Biological Condition" 
+            <TextBlock x:Name="HeadingText" Text="Add New Biological Condition"
                        FontSize="18" 
                        FontWeight="Bold"
                        Foreground="#0f172a"/>
-            <TextBlock Text="Enter a name for the new biological condition" 
+            <TextBlock x:Name="PromptText" Text="Enter a name for the new biological condition"
                        FontSize="12"
                        Foreground="#64748b"
                        Margin="0,5,0,0"/>
@@ -121,9 +51,9 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Column="0" 
+                <TextBlock Grid.Column="0" x:Name="NameLabel"
                            Text="Condition Name:*" 
-                           Style="{StaticResource LabelText}"/>
+                           Style="{StaticResource LabelText}" FontSize="13" Foreground="#475569" FontWeight="Normal"/>
                 <TextBox Grid.Column="1" 
                          x:Name="ConditionNameTextBox"
                          Padding="8"
@@ -145,13 +75,13 @@
                     x:Name="AddButton"
                     Click="Add_Click"
                     IsDefault="True"
-                    Style="{StaticResource PrimaryButton}"
+                    Style="{StaticResource PrimaryButton}" Padding="20,10"
                     IsEnabled="False"
                     Margin="0,0,10,0"/>
             <Button Content="Cancel" 
                     Click="Cancel_Click"
                     IsCancel="True"
-                    Style="{StaticResource SecondaryButton}"/>
+                    Style="{StaticResource OutlinedButton}" Padding="20,10"/>
         </StackPanel>
     </Grid>
 </Window>

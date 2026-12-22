@@ -10,7 +10,6 @@
         mc:Ignorable="d"
         Title="SCP Browser" Height="900" Width="1400" MinHeight="640" MinWidth="900">
     <Window.Resources>
-        <converters:FileNameConverter x:Key="FileNameConverter"/>
         <converters:DirectoryConverter x:Key="DirectoryConverter"/>
     </Window.Resources>
     <Window.InputBindings>
@@ -170,7 +169,7 @@
                     <TextBlock x:Name="PipelineStatusText"
                                FontSize="11"
                                Foreground="#475569"
-                               TextTrimming="CharacterEllipsis"
+                               TextWrapping="Wrap"
                                ToolTip="What this project contains. These are project totals: they are not affected by the plate filter or the protein-count cutoff."/>
                 </Border>
             </StackPanel>
@@ -260,14 +259,16 @@
         Visibility="Collapsed">
                                     <StackPanel>
                                         <TextBlock x:Name="GoStatusTitle"
-                   Text="⚠️ Gene Ontology database required"
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
                    FontSize="14"
                    FontWeight="SemiBold"
                    Foreground="#DC2626"
                    HorizontalAlignment="Center"
                    Margin="0,0,0,4"/>
                                         <TextBlock x:Name="GoStatusMessage"
-                   Text="Set up GO database to enable analysis"
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
                    FontSize="12"
                    Foreground="#B91C1C"
                    HorizontalAlignment="Center"

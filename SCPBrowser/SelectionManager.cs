@@ -150,11 +150,6 @@ namespace SCPBrowser
             _startPointIndicator.Visibility = Visibility.Collapsed;
         }
 
-        public void StoreDataCoordinates(List<Point> dataPoints)
-        {
-            SetPolygonPointsData(dataPoints);
-        }
-
         /// <summary>Sets a finished outline from screen points, as a completed drawing does (without simplifying).</summary>
         public void SetScreenPolygon(IReadOnlyList<Point> screenPoints)
         {

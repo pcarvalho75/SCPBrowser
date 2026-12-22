@@ -120,7 +120,7 @@ namespace SCPBrowser
             var chosen = _conditions.Where(c => c.IsIncluded).Select(c => c.Name).ToList();
             if (chosen.Count < 2)
             {
-                MessageBox.Show("Select at least two conditions — a classifier needs something to discriminate between.",
+                MessageBox.Show("Select at least two conditions to compare.",
                     "Evaluate Classifier", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }

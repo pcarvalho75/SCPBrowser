@@ -243,7 +243,7 @@ namespace SCPBrowser
             bool confirmed = _confirmOverwriteForTest?.Invoke() ?? MessageBox.Show(
                 $"A project already exists in this folder:\n\n{projectDbPath}\n\n" +
                 $"Creating a new project here DELETES it, including:\n\n{contents}\n\n" +
-                $"A full backup (project.db + imports, about {FormatSize(projectSize)}) will be written first to:\n" +
+                $"A full backup (project.db + imports, about {ByteSize.Describe(projectSize, projectBackup: true)}) will be written first to:\n" +
                 $"{(string.IsNullOrEmpty(backupPath) ? "(a backup location could not be resolved)" : backupPath)}\n\n" +
                 "The imports folder itself is left in place, so its result files remain behind as orphans of the deleted project.\n\n" +
                 "Choose No to keep the existing project - you can open it from the Recent Projects list instead.\n\n" +
@@ -290,7 +290,7 @@ namespace SCPBrowser
 
             MessageBox.Show(
                 $"The existing project was backed up to:\n\n{backupResult.BackupPath}\n\n" +
-                $"({FormatSize(backupResult.BytesCopied)} copied)\n\n" +
+                $"({ByteSize.Describe(backupResult.BytesCopied, projectBackup: true)} copied)\n\n" +
                 "It will now be deleted from the project folder.",
                 "Backup Complete",
                 MessageBoxButton.OK,
@@ -386,14 +386,6 @@ namespace SCPBrowser
             {
                 return string.Empty;
             }
-        }
-
-        private static string FormatSize(long bytes)
-        {
-            if (bytes <= 0) return "unknown size";
-            if (bytes < 1024L * 1024L) return $"{bytes / 1024.0:F1} KB";
-            if (bytes < 1024L * 1024L * 1024L) return $"{bytes / (1024.0 * 1024.0):F1} MB";
-            return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e)

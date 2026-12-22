@@ -156,7 +156,7 @@ public sealed class DialogLoadTaskTests : IDisposable
             }
         });
 
-        Assert.Contains("Error loading parquet file", message);
+        Assert.Contains("The search results could not be read", message);
     }
 
     private sealed class FailingUniProt : HttpMessageHandler

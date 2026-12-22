@@ -1,7 +1,5 @@
 ﻿using SCPBrowser.Services;
-using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -41,10 +39,8 @@ namespace SCPBrowser
                     metadataTsvPath,
                     progress);
 
-                // Create the database using ProjectDatabaseService since it has the schema. Schema ONLY: this is a
-                // standalone reference file, not a project, and writing a project_info row here made it openable
-                // as a project that then appeared to contain no data.
-                progress?.ReportMessage("Creating SQLite database...");
+                // The output can be a project or a standalone reference. Never add a project_info row here.
+                progress?.ReportMessage("Preparing the reference tables...");
                 var projectService = new ProjectDatabaseService(outputDatabasePath);
                 await projectService.CreateSchemaOnlyAsync();
 
@@ -55,19 +51,7 @@ namespace SCPBrowser
                     clearExistingData: true,
                     progress: progress);
 
-                var fileInfo = new FileInfo(outputDatabasePath);
-                var fileSizeMB = fileInfo.Length / (1024.0 * 1024.0);
-
                 progress?.ReportMessage("Conversion complete!");
-                progress?.ReportProgress($"Database size: {fileSizeMB:F2} MB");
-
-                // Calculate compression ratio
-                var avgRecordSizeOld = 60.0; // Estimated old size with TEXT
-                var estimatedOldSize = parsedData.ExpressionRecords.Count * avgRecordSizeOld;
-                var compressionRatio = estimatedOldSize / fileInfo.Length;
-
-                progress?.ReportProgress($"Compression ratio: ~{compressionRatio:F1}x smaller than text-based storage");
-
                 return new CountTableImportSummary(parsedData.SkippedValues, parsedData.SkippedValueExamples.ToList(), parsedData.Notes.ToList());
             });
         }

@@ -10,10 +10,6 @@ namespace SCPBrowser
         public string Sex { get; set; }
         public string Batch { get; set; }
         public string CellType { get; set; }
-        public int? GenesDetected { get; set; }
-        public long? TotalReads { get; set; }
-        public long? MappedReads { get; set; }
-        public double? MappingRate { get; set; }
     }
 
     /// <summary>How a reference stores expression: log2(value + 1), or linear values (counts, TPM, intensities).</summary>

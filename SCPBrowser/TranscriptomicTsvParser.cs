@@ -479,30 +479,6 @@ namespace SCPBrowser
 
                 if (cell.CellType == "NA") cell.CellType = null;
 
-                if (parts.Length > 5 && parts[5] != "NA")
-                {
-                    if (int.TryParse(parts[5], out int genesDetected))
-                        cell.GenesDetected = genesDetected;
-                }
-
-                if (parts.Length > 6 && parts[6] != "NA")
-                {
-                    if (long.TryParse(parts[6], out long totalReads))
-                        cell.TotalReads = totalReads;
-                }
-
-                if (parts.Length > 7 && parts[7] != "NA")
-                {
-                    if (long.TryParse(parts[7], out long mappedReads))
-                        cell.MappedReads = mappedReads;
-                }
-
-                if (parts.Length > 8 && parts[8] != "NA")
-                {
-                    if (double.TryParse(parts[8], NumberStyles.Float, CultureInfo.InvariantCulture, out double mappingRate))
-                        cell.MappingRate = mappingRate;
-                }
-
                 metadata.Add(cell);
 
                 if ((i - startIndex) % 1000 == 0)

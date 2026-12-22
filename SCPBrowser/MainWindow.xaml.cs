@@ -2523,7 +2523,7 @@ namespace SCPBrowser
                     MessageBox.Show(
                         $"Reference data imported successfully!\n\n" +
                         $"Cell Types: {loadedDatabase.TotalCellTypes}\n" +
-                        $"Total Cells: {loadedDatabase.TotalCells:N0}\n" +
+                        $"Total Cells: {loadedDatabase.TotalCellsText}\n" +
                         $"Unique Features: {loadedDatabase.TotalGenes:N0}\n\n" +
                         $"Database: {Path.GetFileName(referenceDatabasePath)}" + skippedNote,
                         "Import Complete",
@@ -2578,7 +2578,7 @@ namespace SCPBrowser
                 MessageBox.Show(
                     $"Proteomics reference imported successfully!\n\n" +
                     $"Cell Types: {loadedDatabase.TotalCellTypes}\n" +
-                    $"Total Cells: {loadedDatabase.TotalCells:N0}\n" +
+                    $"Total Cells: {loadedDatabase.TotalCellsText}\n" +
                     $"Proteins: {loadedDatabase.TotalGenes:N0}\n\n" +
                     $"Database: {Path.GetFileName(referenceDatabasePath)}",
                     "Import Complete",

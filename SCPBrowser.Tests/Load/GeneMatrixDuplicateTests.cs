@@ -68,20 +68,20 @@ public sealed class GeneMatrixDuplicateTests
             ["GENE1", 30.0, 10.0],
         ]);
 
-        var merged = new List<string>();
-        var data = XlsxGeneMatrixParser.Parse(path, merged);
-        Assert.Empty(merged);
+        var notes = new GeneMatrixNotes();
+        var data = XlsxGeneMatrixParser.Parse(path, notes);
+        Assert.Empty(notes.RepeatedGenes);
         Assert.Equal(10.0, data.ProteinQuantMatrix["GENE1"]["run1.raw"]);
     }
 
     [Fact]
     public void TheImportNamesTheGenesWhoseRowsWereAdded()
     {
-        var merged = new List<string>();
-        XlsxGeneMatrixParser.Parse(MatrixWithARepeatedGene(), merged);
+        var notes = new GeneMatrixNotes();
+        XlsxGeneMatrixParser.Parse(MatrixWithARepeatedGene(), notes);
 
-        Assert.Equal(["GENE1"], merged);
-        string message = ImportGeneMatrixDialog.MergedGenesMessage(merged);
+        Assert.Equal(["GENE1"], notes.RepeatedGenes);
+        string message = ImportGeneMatrixDialog.MergedGenesMessage(notes.RepeatedGenes);
         Assert.StartsWith("1 gene(s) have more than one row", message);
         Assert.EndsWith("GENE1.", message);
     }

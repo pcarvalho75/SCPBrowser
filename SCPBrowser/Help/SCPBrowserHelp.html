@@ -337,7 +337,9 @@ minimum. Use <b>Save PNG</b> on a histogram to export it at 300 DPI.</p>
 <p><span class="path">Import ▸ Excel Gene Matrix…</span> for a gene- or protein-group matrix. Cell type is
 auto-detected from each sample's folder path. Gene-matrix projects have no peptide dimension: each run's
 peptide count is filled with its protein count. The Selected Points grid hides its Peptides column; the other
-Peptides columns show that copied count.</p>
+Peptides columns show that copied count. A number stored as text may have a decimal point or a decimal comma. Text
+that could be two numbers ("1.234,5", or "1,234" in a file with no other decimal comma) is not guessed: the import
+counts such cells, names their samples, and reads those genes as not detected there.</p>
 
 <div class="warn"><b>Formats cannot be mixed</b>
 Search results and Excel intensities are not comparable, so a project holds one or the other. SCPBrowser refuses the
@@ -480,7 +482,9 @@ cleaned data would switch the contaminant cutoff off).</p>
 <span class="path">Import ▸ Omic Profile (Transcriptomic / Proteomic)…</span> accepts:</p>
 <ul>
   <li>a transcriptomic matrix (TSV) plus metadata,</li>
-  <li>a <code>.pref</code> proteomic reference,</li>
+  <li>a <code>.pref</code> proteomic reference. Its numbers use a decimal point; a file whose numbers were changed (a
+      spreadsheet set to decimal commas does that when it saves the file) is refused, with the first such values named.
+      The file gives the cells of the whole reference, not of each type, so each type reads "not recorded",</li>
   <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.</li>
 </ul>
 

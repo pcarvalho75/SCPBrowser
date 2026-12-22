@@ -93,7 +93,7 @@ namespace TransmutationLearning
             Line($"##DeltaThreshold:{reference.Metadata.DeltaThreshold:F4}");
             Line($"##TotalCellsRetained:{reference.Metadata.TotalCellsRetained}");
             Line($"##FeatureCount:{reference.Metadata.FeatureCount}");
-            Line($"##CellTypes:{string.Join(",", reference.Metadata.CellTypes)}");
+            Line($"##CellTypes:{string.Join("\t", reference.Metadata.CellTypes)}"); // a name may hold a comma, but no tab
             Line($"##SelectionCriteria:{reference.Metadata.SelectionCriteria}");
             Line($"##DistillationApplied:{reference.Metadata.DistillationApplied}");
             if (reference.Metadata.DistillationApplied)

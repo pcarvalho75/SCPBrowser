@@ -233,28 +233,6 @@ namespace TransmutationLearning.Services
         }
 
         /// <summary>
-        /// Check if two proteins interact (using gene symbols).
-        /// Returns true if they are known physical interactors.
-        /// </summary>
-        public bool AreInteracting(string gene1, string gene2)
-        {
-            if (!IsLoaded || !HasAliases)
-                return false;
-
-            // Map gene symbols to ENSP IDs
-            if (!_geneToEnsp.TryGetValue(gene1, out string ensp1))
-                return false;
-            if (!_geneToEnsp.TryGetValue(gene2, out string ensp2))
-                return false;
-
-            // Check interaction
-            if (_interactions.TryGetValue(ensp1, out var partners))
-                return partners.Contains(ensp2);
-
-            return false;
-        }
-
-        /// <summary>
         /// Get all known interactors for a protein (using gene symbol).
         /// Returns gene symbols of interacting proteins.
         /// </summary>
@@ -325,25 +303,6 @@ namespace TransmutationLearning.Services
 
             // Clamp to [0, 1]
             return Math.Min(1.0, rawBoost);
-        }
-
-        /// <summary>
-        /// Get statistics about loaded data
-        /// </summary>
-        public string GetStatusSummary()
-        {
-            if (!IsLoaded)
-                return "PPI data not loaded";
-
-            var sb = new System.Text.StringBuilder();
-            sb.Append($"{TotalProteins:N0} proteins, {TotalInteractions:N0} interactions");
-
-            if (HasAliases)
-                sb.Append($", {_geneToEnsp.Count:N0} gene mappings");
-            else
-                sb.Append(" (no gene mapping)");
-
-            return sb.ToString();
         }
 
         /// <summary>
@@ -573,14 +532,6 @@ namespace TransmutationLearning.Services
         #endregion
 
         #region PPI Boost Alias
-
-        /// <summary>
-        /// Compute PPI boost between two cells (alias for CalculatePPIBoost)
-        /// </summary>
-        public double ComputePPIBoost(HashSet<string> proteinsCell1, HashSet<string> proteinsCell2)
-        {
-            return CalculatePPIBoost(proteinsCell1, proteinsCell2);
-        }
 
         #endregion
 

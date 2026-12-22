@@ -123,17 +123,7 @@ namespace TransmutationLearning
         // Delta statistics
         public double MinDelta => Classifications.Count > 0 ? Classifications.Min(c => c.DeltaNext) : 0;
         public double MaxDelta => Classifications.Count > 0 ? Classifications.Max(c => c.DeltaNext) : 0;
-        public double MedianDelta => GetMedian(Classifications.Select(c => c.DeltaNext).ToList());
-
-        private double GetMedian(List<double> values)
-        {
-            if (values.Count == 0) return 0;
-            var sorted = values.OrderBy(v => v).ToList();
-            int mid = sorted.Count / 2;
-            return sorted.Count % 2 == 0
-                ? (sorted[mid - 1] + sorted[mid]) / 2.0
-                : sorted[mid];
-        }
+        public double MedianDelta => StatisticsHelper.Median(Classifications.Select(c => c.DeltaNext));
 
         /// <summary>
         /// Splits the classified cells three ways: retained (a valid label and at least the threshold), filtered out (a
@@ -166,24 +156,6 @@ namespace TransmutationLearning
                 });
             }
             return filtered;
-        }
-
-        /// <summary>
-        /// Get cell type distribution
-        /// </summary>
-        public Dictionary<string, int> GetCellTypeCounts()
-        {
-            return Classifications
-                .GroupBy(c => c.Labels)
-                .ToDictionary(g => g.Key, g => g.Count());
-        }
-
-        /// <summary>
-        /// Get delta values for histogram
-        /// </summary>
-        public List<double> GetDeltaValues()
-        {
-            return Classifications.Select(c => c.DeltaNext).ToList();
         }
     }
 
@@ -694,31 +666,6 @@ namespace TransmutationLearning
                 .GroupBy(r => (r.OriginalLabel, r.DistilledLabel))
                 .ToDictionary(g => g.Key, g => g.Count());
         }
-
-        /// <summary>
-        /// Compute KL divergence between observed and expected distributions
-        /// </summary>
-        public double ComputeKLDivergence(Dictionary<string, double> expectedProportions)
-        {
-            var observed = GetDistilledDistribution();
-            int total = observed.Values.Sum();
-            if (total == 0) return 0;
-
-            double kl = 0;
-            foreach (var kvp in expectedProportions)
-            {
-                double p = kvp.Value; // Expected
-                double q = observed.TryGetValue(kvp.Key, out var count) ? (double)count / total : 1e-10;
-                q = Math.Max(q, 1e-10); // Avoid log(0)
-
-                if (p > 0)
-                {
-                    kl += p * Math.Log(p / q);
-                }
-            }
-
-            return kl;
-        }
     }
 
     #endregion
@@ -733,7 +680,6 @@ namespace TransmutationLearning
         public string CellType { get; set; }
         public double DetectionRate { get; set; }      // 0-1, fraction of cells where detected
         public double MedianExpression { get; set; }   // Log2 intensity when detected
-        public double MeanRank { get; set; }           // Average rank within this cell type
         public int CellCount { get; set; }             // Number of cells contributing
         public int DetectedCount { get; set; }         // Number of cells where detected
     }
@@ -861,7 +807,6 @@ namespace TransmutationLearning
             = new Dictionary<string, List<ProteinStatistics>>();
 
         // Summary stats
-        public int TotalProteinsAnalyzed => AllProteinStats.Count;
         public int TotalMarkersSelected => SelectedMarkers.Count;
         public double MedianSpecificityDelta => SelectedMarkers.Count > 0
             ? StatisticsHelper.Median(SelectedMarkers.Select(m => m.SpecificityDelta))

@@ -232,7 +232,7 @@ namespace TransmutationLearning
                     double finalSim = baseSim;
                     if (ppiService != null && ppiWeight > 0 && detectedProteinSets != null)
                     {
-                        double ppiBoost = ppiService.ComputePPIBoost(detectedProteinSets[i], detectedProteinSets[j]);
+                        double ppiBoost = ppiService.CalculatePPIBoost(detectedProteinSets[i], detectedProteinSets[j]);
                         finalSim = baseSim * (1.0 + ppiWeight * ppiBoost);
                         // Clamp to [0, 1]
                         finalSim = Math.Min(1.0, finalSim);
@@ -589,38 +589,6 @@ namespace TransmutationLearning
             record.Reason = $"kNN vote: {winnerLabel} (sim={rawWinnerVotes:F2}, qual={neighborhoodQuality:F2}, conf={confidence:F2})";
 
             return record;
-        }
-
-        /// <summary>
-        /// Preview kNN distillation without applying (for UI feedback)
-        /// </summary>
-        public (int wouldReclassify, Dictionary<string, int> newDistribution) PreviewKnnDistillation(
-            List<CellClassification> retainedCells,
-            Dictionary<string, Dictionary<string, double>> proteinMatrix,
-            ExpectedDistribution expectedDistribution,
-            int k = 10,
-            double sensitivity = 0.5,
-            double minConfidence = 0.6,
-            int protectionRank = 2,
-            HashSet<string> proteinSubset = null,
-            double detectionPatternWeight = 0.3,
-            PPIService ppiService = null,
-            double ppiWeight = 0.0)
-        {
-            var result = RunKnnDistillation(
-                retainedCells,
-                proteinMatrix,
-                expectedDistribution,
-                k,
-                sensitivity,
-                minConfidence,
-                protectionRank,
-                proteinSubset,
-                detectionPatternWeight,
-                ppiService,
-                ppiWeight);
-
-            return (result.ReclassifiedCount, result.GetDistilledDistribution());
         }
     }
 }

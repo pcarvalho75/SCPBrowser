@@ -336,7 +336,7 @@
                         <!-- Info Banner -->
                         <Border Grid.Row="0" Background="#FEF3C7" CornerRadius="4" Padding="10" Margin="0,0,0,8">
                             <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="#78350F">
-                                <Run FontWeight="SemiBold">kNN Distillation</Run><Run> refines cell type assignments using proteomic neighborhood voting. Neighbor votes can be weighted by your biological expectations (Prior Influence).</Run>
+                                <Run FontWeight="SemiBold">Distillation</Run><Run xml:space="preserve"> gives each cell the type that its nearest neighbors in the proteomic data have. The mix of types you expect can count too (Prior Influence).</Run>
                             </TextBlock>
                         </Border>
 
@@ -410,7 +410,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="Detection Pattern:" FontWeight="SemiBold" VerticalAlignment="Center"
-                                               ToolTip="Dark Matter metric - shared missing values indicate similar cell types"/>
+                                               ToolTip="How much it counts that two cells detect the same proteins and miss the same proteins,&#x0a;against how alike the intensities of the shared proteins are"/>
                                     <TextBlock x:Name="DetectionWeightValueText" Grid.Column="1" Text="0.30" FontWeight="Bold" FontSize="14"
                                                Foreground="#7C3AED" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                     <Slider x:Name="DetectionPatternSlider" Grid.Column="2" Minimum="0" Maximum="0.7" Value="0.3" Margin="8,0,8,0"
@@ -625,7 +625,7 @@
                                                      Foreground="#10B981" Background="#D1FAE5"/>
                                     </StackPanel>
 
-                                    <TextBlock Grid.Row="1" Text="Iteration History" FontWeight="SemiBold" FontSize="11" Margin="0,8,0,4"/>
+                                    <TextBlock Grid.Row="1" Text="Rounds" FontWeight="SemiBold" FontSize="11" Margin="0,8,0,4"/>
 
                                     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
                                         <ItemsControl x:Name="IterationHistoryList" FontSize="10">
@@ -637,7 +637,7 @@
                                                                 <ColumnDefinition Width="35"/>
                                                                 <ColumnDefinition Width="*"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="{Binding Iteration, StringFormat=Iter {0}}" FontWeight="SemiBold" Foreground="#065F46"/>
+                                                            <TextBlock Text="{Binding Iteration, StringFormat=Round {0}}" FontWeight="SemiBold" Foreground="#065F46"/>
                                                             <StackPanel Grid.Column="1">
                                                                 <TextBlock Foreground="#047857">
                                                                     <Run Text="{Binding ProteinsUsed, Mode=OneWay}"/><Run Text=" proteins → "/><Run Text="{Binding MarkersSelected, Mode=OneWay}"/><Run Text=" markers"/>
@@ -858,7 +858,7 @@
 
             <!-- Tab 4: Panel Report -->
             <TabItem Header="4. Panel Report">
-                <Grid Margin="10">
+                <Grid x:Name="PanelReport" Margin="10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
@@ -880,8 +880,8 @@
                             </StackPanel>
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <Button Content="Export PNG" Padding="10,5" Margin="0,0,8,0" Click="ExportPanelPng_Click"/>
-                                <Button Content="Export PDF" Padding="10,5" Click="ExportPanelPdf_Click"/>
+                                <Button Content="Save PNG" Padding="10,5" Click="ExportPanelPng_Click"
+                                        ToolTip="Saves this report as a picture, as it is shown now"/>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -901,7 +901,7 @@
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="Marker Expression DotPlot" Style="{StaticResource SectionHeader}" Margin="10,8,0,0"/>
+                                <TextBlock Grid.Row="0" Text="Marker Expression" Style="{StaticResource SectionHeader}" Margin="10,8,0,0"/>
                                 <Canvas x:Name="DotPlotCanvas" Grid.Row="1" Margin="60,10,20,40" ClipToBounds="True" SizeChanged="DotPlotCanvas_SizeChanged"/>
                                 <!-- Legend -->
                                 <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">

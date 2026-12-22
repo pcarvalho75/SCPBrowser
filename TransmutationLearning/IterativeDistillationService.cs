@@ -72,7 +72,7 @@ namespace TransmutationLearning
         // Weight for PPI boost (0 = no effect, higher = more biological gravity)
         public double PPIWeight { get; set; } = 0.0;
 
-        // Redundancy filter: removes correlated markers (GSFA-lite)
+        // Redundancy filter: removes correlated markers
         // Greedy forward selection keeps markers with correlation below threshold
         public bool UseRedundancyFilter { get; set; } = true;
         public double MaxMarkerCorrelation { get; set; } = 0.70;
@@ -167,7 +167,7 @@ namespace TransmutationLearning
             {
                 Current = 0,
                 Total = settings.MaxIterations + 1,
-                Status = $"Running bootstrap kNN with {bootstrapProteins.Count} proteins..."
+                Status = $"Comparing the cells on {bootstrapProteins.Count} proteins..."
             });
 
             var currentLabels = _knnService.RunKnnDistillation(
@@ -190,7 +190,7 @@ namespace TransmutationLearning
                 MarkersSelected = 0,
                 LabelsChanged = currentLabels.ReclassifiedCount,
                 ChangePercent = currentLabels.ReclassificationPercent,
-                Notes = "Bootstrap iteration"
+                Notes = "First round, on the most variable proteins"
             });
 
             // ═══════════════════════════════════════════════════════════════
@@ -206,7 +206,7 @@ namespace TransmutationLearning
                 {
                     Current = iter,
                     Total = settings.MaxIterations + 1,
-                    Status = $"Iteration {iter}: Selecting markers..."
+                    Status = $"Round {iter}: Selecting markers..."
                 });
 
                 // Auto-select markers based on current labels
@@ -226,7 +226,7 @@ namespace TransmutationLearning
                         Iteration = iter,
                         ProteinsUsed = 0,
                         MarkersSelected = markers.Count,
-                        Notes = $"Stopped: Only {markers.Count} markers (min {settings.MinMarkersRequired})"
+                        Notes = $"Stopped: only {markers.Count} markers, {settings.MinMarkersRequired} are needed"
                     });
                     break;
                 }
@@ -238,7 +238,7 @@ namespace TransmutationLearning
                 {
                     Current = iter,
                     Total = settings.MaxIterations + 1,
-                    Status = $"Iteration {iter}: Running kNN with {markerProteins.Count} markers..."
+                    Status = $"Round {iter}: Comparing the cells on {markerProteins.Count} markers..."
                 });
 
                 // Re-run distillation with marker subset
@@ -273,7 +273,7 @@ namespace TransmutationLearning
                     {
                         Current = iter,
                         Total = settings.MaxIterations + 1,
-                        Status = $"Iteration {iter}: Checking the labels..."
+                        Status = $"Round {iter}: Checking the labels..."
                     });
 
                     var cvResult = _validationService.RunCrossValidation(
@@ -341,7 +341,7 @@ namespace TransmutationLearning
 
             if (!result.Converged && result.IterationsRun >= settings.MaxIterations)
             {
-                result.History.Last().Notes += " (max iterations reached)";
+                result.History.Last().Notes += " (last round)";
             }
 
             progress?.Report(new IterationProgress
@@ -349,8 +349,8 @@ namespace TransmutationLearning
                 Current = settings.MaxIterations + 1,
                 Total = settings.MaxIterations + 1,
                 Status = result.Converged
-                    ? $"Converged after {result.IterationsRun} iterations"
-                    : $"Completed {result.IterationsRun} iterations (not converged)"
+                    ? $"Converged after {result.IterationsRun} rounds"
+                    : $"Ended after {result.IterationsRun} rounds without converging"
             });
 
             return result;
@@ -536,7 +536,7 @@ namespace TransmutationLearning
                 }
             }
 
-            // Apply redundancy filter if enabled (GSFA-lite: greedy forward selection)
+            // Apply redundancy filter if enabled
             if (settings.UseRedundancyFilter && selectedMarkers != null && selectedMarkers.Count > 0)
             {
                 int beforeCount = selectedMarkers.Count;
@@ -550,7 +550,7 @@ namespace TransmutationLearning
                 int filtered = beforeCount - selectedMarkers.Count;
                 if (filtered > 0)
                 {
-                    notes.Add($"Filtered {filtered} redundant (r>{settings.MaxMarkerCorrelation:F2})");
+                    notes.Add($"{filtered} redundant left out");
                 }
             }
 

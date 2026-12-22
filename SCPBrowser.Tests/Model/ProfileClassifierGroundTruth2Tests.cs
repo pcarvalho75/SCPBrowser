@@ -149,7 +149,7 @@ public class ProfileClassifierGroundTruth2Tests(ITestOutputHelper output)
         Assert.Equal(cell.RawMetrics.Count, result.Classes.Count);
         foreach (var (cls, channels) in cell.RawMetrics)
             Assert.Equal(channels[0], result.CorrelationOf(cls));
-        Assert.Equal(ClassifierBenchmark.ChannelWinner(cell, 0, ClassifierBenchmark.Scorer.QScore), result.TopClass);
+        Assert.Equal(ClassifierBenchmark.ChannelWinner(cell, 0), result.TopClass);
         Assert.Equal(cell.DetectedGenes, result.DetectedGenes);
     }
 

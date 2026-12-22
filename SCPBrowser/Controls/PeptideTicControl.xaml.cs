@@ -2646,6 +2646,7 @@ namespace SCPBrowser
             if (_hvpUnscored && options.DimRedSettings?.UseHvpFilter == true)
                 baseHeader += "  |  HVP filter inactive: too few cells to score variability, so all proteins are used";
 
+            if (ClassifierMethods.EarlierCalculationNote(_cellTypePredictions?.Values) is { Length: > 0 } earlier) baseHeader += HeaderSeparator + earlier;
             baseHeader += FailureNotes();
 
             // The data themselves were changed before any of the above: say so on every view.

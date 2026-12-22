@@ -518,7 +518,7 @@ earlier version keeps QScore or Standard; results from one method are never disp
       <td>Reproducing analyses made with it.</td></tr>
   <tr><td><b>Standard</b></td>
       <td>Four metrics (correlation, specificity, marker enrichment, marker coverage), each turned into a share
-      across the classes and averaged.</td>
+      across the classes and averaged. A class with no spread in the genes it shares with the cell is not scored.</td>
       <td>Reproducing analyses made with it.</td></tr>
 </table>
 
@@ -534,6 +534,11 @@ measurement, and the export and the hover leave it blank. Reopening the project 
 with the result. New results keep the runner-up and margin where available. The diagnostics export (the button beside
 the legend title, tooltip "Export classification diagnostics to TSV") writes one row per cell with every class's
 score.</p>
+<p>When a new version of the program changes how a method calculates its scores, the calls a project already holds are
+kept as they are. The Explorer's header and the hover then say that they were made with an earlier calculation, and the
+diagnostics export writes <code>yes</code> in its <code>EarlierCalculation</code> column. <b>Reclassify All Cells</b>
+replaces them. This applies to calls of the <b>Standard</b> method made before its enrichment p-value was corrected:
+strong enrichments, below about 1e-10, had been lost to rounding.</p>
 
 <h3>Confidence</h3>
 <ul>

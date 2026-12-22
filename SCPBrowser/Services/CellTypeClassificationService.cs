@@ -85,6 +85,7 @@ namespace SCPBrowser.Services
                         signature_rank REAL,
                         auroc REAL,
                         detection_log_likelihood REAL,
+                        minus_log10_pvalue REAL,
                         PRIMARY KEY (raw_file_id, cell_type),
                         FOREIGN KEY (raw_file_id) REFERENCES raw_files(raw_file_id) ON DELETE CASCADE
                     )";
@@ -112,13 +113,15 @@ namespace SCPBrowser.Services
                 await create.ExecuteNonQueryAsync();
             }
 
-            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            using (var info = connection.CreateCommand())
+            // The enrichment as -log10 of the p-value; the table was made without it before.
+            if (!(await ColumnsAsync(connection, ClassScoresTable)).Contains("minus_log10_pvalue"))
             {
-                info.CommandText = "PRAGMA table_info(raw_file_cell_type_classifications)";
-                using var reader = await info.ExecuteReaderAsync();
-                while (await reader.ReadAsync()) columns.Add(reader.GetString(1));
+                using var alter = connection.CreateCommand();
+                alter.CommandText = $"ALTER TABLE {ClassScoresTable} ADD COLUMN minus_log10_pvalue REAL";
+                await alter.ExecuteNonQueryAsync();
             }
+
+            var columns = await ColumnsAsync(connection, "raw_file_cell_type_classifications");
             foreach (var (name, type) in new[]
             {
                 // NULL when the method does not compute the value, and on rows saved before the columns existed.
@@ -137,6 +140,17 @@ namespace SCPBrowser.Services
                 alter.CommandText = $"ALTER TABLE raw_file_cell_type_classifications ADD COLUMN {name} {type}";
                 await alter.ExecuteNonQueryAsync();
             }
+        }
+
+        /// <summary>The column names of a table (none when there is no such table).</summary>
+        private static async Task<HashSet<string>> ColumnsAsync(SqliteConnection connection, string table)
+        {
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using var info = connection.CreateCommand();
+            info.CommandText = $"PRAGMA table_info({table})";
+            using var reader = await info.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) columns.Add(reader.GetString(1));
+            return columns;
         }
 
         private static object DbValue(double value) => double.IsNaN(value) ? DBNull.Value : value;
@@ -230,11 +244,11 @@ namespace SCPBrowser.Services
                             insertScore.CommandText = $@"
                                 INSERT INTO {ClassScoresTable}
                                 (raw_file_id, cell_type, score_rank, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue,
-                                 marker_coverage, key_marker_adjustment, prior_adjustment, signature_rank, auroc, detection_log_likelihood)
+                                 marker_coverage, key_marker_adjustment, prior_adjustment, signature_rank, auroc, detection_log_likelihood, minus_log10_pvalue)
                                 VALUES (@rawFileId, @cellType, @rank, @composite, @spearman, @specificity, @pvalue,
-                                 @coverage, @markerAdjustment, @priorAdjustment, @signatureRank, @auroc, @detection)";
+                                 @coverage, @markerAdjustment, @priorAdjustment, @signatureRank, @auroc, @detection, @minusLog10P)";
                             var scoreParameters = new[] { "@rawFileId", "@cellType", "@rank", "@composite", "@spearman", "@specificity", "@pvalue",
-                                                          "@coverage", "@markerAdjustment", "@priorAdjustment", "@signatureRank", "@auroc", "@detection" }
+                                                          "@coverage", "@markerAdjustment", "@priorAdjustment", "@signatureRank", "@auroc", "@detection", "@minusLog10P" }
                                 .ToDictionary(n => n, n => insertScore.Parameters.Add(n, SqliteType.Real));
                             scoreParameters["@rawFileId"].SqliteType = SqliteType.Integer;
                             scoreParameters["@cellType"].SqliteType = SqliteType.Text;
@@ -310,6 +324,7 @@ namespace SCPBrowser.Services
                                     scoreParameters["@spearman"].Value = Value(StoredValues.Spearman, score.SpearmanCorrelation);
                                     scoreParameters["@specificity"].Value = Value(StoredValues.Specificity, score.SpecificityScore);
                                     scoreParameters["@pvalue"].Value = Value(StoredValues.PValue, score.HypergeometricPValue);
+                                    scoreParameters["@minusLog10P"].Value = Value(StoredValues.PValue, score.MinusLog10PValue);
                                     scoreParameters["@coverage"].Value = Value(StoredValues.Coverage, score.MarkerCoverage);
                                     scoreParameters["@markerAdjustment"].Value = Value(StoredValues.MarkerAdjustment, score.KeyMarkerAdjustment);
                                     scoreParameters["@priorAdjustment"].Value = Value(StoredValues.PriorAdjustment, score.PriorAdjustment);
@@ -365,23 +380,21 @@ namespace SCPBrowser.Services
         {
             return await WithConnectionAsync(async connection =>
             {
-                var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                using (var info = connection.CreateCommand())
-                {
-                    info.CommandText = "PRAGMA table_info(raw_file_cell_type_classifications)";
-                    using var reader = await info.ExecuteReaderAsync();
-                    while (await reader.ReadAsync()) columns.Add(reader.GetString(1));
-                }
+                var columns = await ColumnsAsync(connection, "raw_file_cell_type_classifications");
                 bool hasCallValues = columns.Contains("marker_coverage") && columns.Contains("key_marker_adjustment") && columns.Contains("prior_adjustment");
                 bool hasDecisionMargin = columns.Contains("decision_margin");
                 bool hasMarginPercentile = columns.Contains("margin_percentile");
                 bool hasInputFingerprint = columns.Contains("input_fingerprint");
-                bool hasClassScores;
-                using (var exists = connection.CreateCommand())
+                bool hasParameters = columns.Contains("parameters");
+                var scoreColumns = await ColumnsAsync(connection, ClassScoresTable);
+                bool hasClassScores = scoreColumns.Count > 0;
+                // The passes of a project share a few parameter texts, so each is read once.
+                var calculations = new Dictionary<string, int>(StringComparer.Ordinal);
+                int CalculationOf(string? parameters)
                 {
-                    exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";
-                    exists.Parameters.AddWithValue("@name", ClassScoresTable);
-                    hasClassScores = Convert.ToInt64(await exists.ExecuteScalarAsync()) > 0;
+                    if (!calculations.TryGetValue(parameters ?? "", out int version))
+                        calculations[parameters ?? ""] = version = ClassificationParameters.CalculationOf(parameters);
+                    return version;
                 }
 
                 // A duplicate run name would make a bare ToDictionary throw, and this runs during project load - one
@@ -401,6 +414,7 @@ namespace SCPBrowser.Services
                             {(hasDecisionMargin ? ", c.decision_margin" : ", NULL")}
                             {(hasMarginPercentile ? ", c.margin_percentile" : ", NULL")}
                             {(hasInputFingerprint ? ", c.input_fingerprint" : ", NULL")}
+                            {(hasParameters ? ", c.parameters" : ", NULL")}
                         FROM raw_file_cell_type_classifications c
                         JOIN raw_files rf ON c.raw_file_id = rf.raw_file_id";
                     using var reader = await command.ExecuteReaderAsync();
@@ -433,6 +447,7 @@ namespace SCPBrowser.Services
                             DecisionMargin = reader.IsDBNull(12) ? double.NaN : reader.GetDouble(12),
                             MarginPercentile = reader.IsDBNull(13) ? double.NaN : reader.GetDouble(13),
                             InputFingerprint = reader.IsDBNull(14) ? null : reader.GetString(14),
+                            CalculationVersion = CalculationOf(reader.IsDBNull(15) ? null : reader.GetString(15)),
                             Scores = cellType == null ? new Dictionary<string, CellTypeScore>() : new Dictionary<string, CellTypeScore> { { cellType, topScore } }
                         };
                         runOfId[reader.GetInt64(8)] = run;
@@ -445,7 +460,8 @@ namespace SCPBrowser.Services
                 {
                     command.CommandText = $@"
                         SELECT raw_file_id, cell_type, composite_score, spearman_correlation, specificity_score, hypergeometric_pvalue,
-                               marker_coverage, key_marker_adjustment, prior_adjustment, signature_rank, auroc, detection_log_likelihood
+                               marker_coverage, key_marker_adjustment, prior_adjustment, signature_rank, auroc, detection_log_likelihood,
+                               {(scoreColumns.Contains("minus_log10_pvalue") ? "minus_log10_pvalue" : "NULL")}
                         FROM {ClassScoresTable}
                         ORDER BY raw_file_id, score_rank";
                     using var reader = await command.ExecuteReaderAsync();
@@ -461,6 +477,7 @@ namespace SCPBrowser.Services
                             SpearmanCorrelation = Value(3),
                             SpecificityScore = Value(4),
                             HypergeometricPValue = Value(5),
+                            MinusLog10PValue = Value(12),
                             MarkerCoverage = Value(6),
                             KeyMarkerAdjustment = Value(7),
                             PriorAdjustment = Value(8),

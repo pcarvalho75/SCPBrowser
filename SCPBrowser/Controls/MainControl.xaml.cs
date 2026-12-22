@@ -43,13 +43,13 @@ namespace SCPBrowser
 
         public int ProteinCutoff
         {
-            get => ProteinCutoffControl.Value;
+            get => (int)ProteinCutoffControl.Value!;
             set => ProteinCutoffControl.Value = value;
         }
 
         public int MaxProteinCutoff
         {
-            get => MaxProteinCutoffControl.Value;
+            get => (int)MaxProteinCutoffControl.Value!;
             set => MaxProteinCutoffControl.Value = value;
         }
 
@@ -89,15 +89,10 @@ namespace SCPBrowser
 
             // The lower limit goes as far as the Settings page lets it be set
             ProteinCutoffControl.Maximum = DataFilterService.NoUpperProteinCutoff;
+            ProteinCutoffControl.Value = DataFilterService.DefaultProteinCutoff;
 
-            // Configure the upper limit control
-            MaxProteinCutoffControl.Label = "Max protein groups";
             MaxProteinCutoffControl.Maximum = DataFilterService.NoUpperProteinCutoff;
             MaxProteinCutoffControl.Value = DataFilterService.NoUpperProteinCutoff;
-            MaxProteinCutoffControl.Minimum = 0;
-            MaxProteinCutoffControl.Increment = 50;
-            MaxProteinCutoffControl.ShowInfinityAtMax = true;
-            MaxProteinCutoffControl.SetColorScheme("#fee2e2", "#dc2626", "#dc2626");
 
             // StatusText now carries the "no reference imported / no GO database" guidance alongside the load
             // summary, which is longer than the row is wide - without wrapping the warning is silently clipped,
@@ -111,26 +106,26 @@ namespace SCPBrowser
         }
 
 
-        private void ProteinCutoffControl_ValueChanged(object sender, int newValue)
+        private void ProteinCutoffControl_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double?> e)
         {
             if (_currentData != null)
             {
-                ProteinHistogram.UpdateChart(_currentData, newValue, _rawFileToPlateId, _plateIdToName, MaxProteinCutoffControl.Value);
+                ProteinHistogram.UpdateChart(_currentData, ProteinCutoff, _rawFileToPlateId, _plateIdToName, MaxProteinCutoff);
             }
 
             // Bubble up to MainWindow
-            ProteinCutoffChanged?.Invoke(this, newValue);
+            ProteinCutoffChanged?.Invoke(this, ProteinCutoff);
         }
 
-        private void MaxProteinCutoffControl_ValueChanged(object sender, int newValue)
+        private void MaxProteinCutoffControl_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double?> e)
         {
             if (_currentData != null)
             {
-                ProteinHistogram.UpdateChart(_currentData, ProteinCutoffControl.Value, _rawFileToPlateId, _plateIdToName, newValue);
+                ProteinHistogram.UpdateChart(_currentData, ProteinCutoff, _rawFileToPlateId, _plateIdToName, MaxProteinCutoff);
             }
 
             // Bubble up to MainWindow
-            MaxProteinCutoffChanged?.Invoke(this, newValue);
+            MaxProteinCutoffChanged?.Invoke(this, MaxProteinCutoff);
         }
 
         /// <summary>
@@ -683,7 +678,7 @@ namespace SCPBrowser
                 MaxProteinCutoffControl.SnapDownValue = dataMax;
             }
 
-            ProteinHistogram.UpdateChart(data, ProteinCutoffControl.Value, rawFileToPlateId, plateIdToName, MaxProteinCutoffControl.Value);
+            ProteinHistogram.UpdateChart(data, ProteinCutoff, rawFileToPlateId, plateIdToName, MaxProteinCutoff);
             ProteinDistribution.UpdateChart(data, rawFileToPlateId, plateIdToName);
         }
 

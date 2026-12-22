@@ -8,39 +8,39 @@ using SCPBrowser.Tests.Load;
 namespace SCPBrowser.Tests.State;
 
 /// <summary>
-/// The protein cutoff boxes show the value in force whatever is typed, the lower cutoff can be set as high as the
+/// The protein cutoff boxes keep the value in force when a number out of range is typed, the lower cutoff can be set as high as the
 /// Settings page allows, and the analysis report prints the cutoffs that filtered its data.
 /// </summary>
 public class ProteinCutoffBoxTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 
-    private static string Type(NumericUpDownControl box, string text)
-    {
-        var typed = (TextBox)box.FindName("ValueTextBox");
-        typed.Text = text;
-        typeof(NumericUpDownControl).GetMethod("ApplyTextBoxValue", Private)!.Invoke(box, null);
-        return typed.Text;
-    }
-
     [Fact]
-    public void ATypedValueOutOfRangeShowsTheValueInForceEveryTime()
+    public void ATypedCutoffOutOfRangeIsRefused_AndNoLimitIsShownAsInfinity()
     {
-        var (first, second, value, infinity, below) = Sta.Run(() =>
+        Sta.Run(() =>
         {
-            var box = new NumericUpDownControl { Maximum = 5000 };
-            string once = Type(box, "6000"), twice = Type(box, "6000");
-            var upper = new NumericUpDownControl { Maximum = 99999, ShowInfinityAtMax = true };
-            upper.Value = 99999;
-            string unlimited = Type(upper, "100000");
-            var lower = new NumericUpDownControl { Minimum = 100 };
-            Type(lower, "50");
-            return (once, twice, box.Value, unlimited, Type(lower, "50"));
-        });
+            var main = new MainControl();
+            var upper = (NumberBox)main.FindName("MaxProteinCutoffControl");
+            var text = (TextBox)upper.FindName("ValueTextBox");
+            Assert.Equal((800, 99999, "\u221E"), (main.ProteinCutoff, main.MaxProteinCutoff, text.Text));
 
-        Assert.Equal(("5000", "5000", 5000), (first, second, value));
-        Assert.Equal("\u221E", infinity);
-        Assert.Equal("100", below);
+            upper.Value = 3000;
+            text.Text = "100000";
+            Assert.False(upper.Commit());
+            Assert.Equal((3000, "Type a whole number from 0 to 99999 (no limit). Still in use: 3000."), (main.MaxProteinCutoff, upper.Problem));
+
+            // The arrows go between no limit and the most protein groups a run has.
+            var data = new ProteomicsData();
+            data.ProteinCountPerFile["run1"] = 1234;
+            main.UpdateChart(data);
+            void Click(string arrow) => ((System.Windows.Controls.Primitives.RepeatButton)upper.FindName(arrow)).RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            upper.Value = 1200;
+            Click("UpButton");
+            Assert.Equal((99999, "\u221E"), (main.MaxProteinCutoff, text.Text));
+            Click("DownButton");
+            Assert.Equal((1234, "1234"), (main.MaxProteinCutoff, text.Text));
+        });
     }
 
     [Fact]

@@ -30,6 +30,7 @@ namespace SCPBrowser
         public SettingsControl()
         {
             InitializeComponent();
+            ProteinCutoffUpDown.Maximum = DataFilterService.NoUpperProteinCutoff;
             IsVisibleChanged += SettingsControl_IsVisibleChanged;
             LoadSettingsFromGlobal();
         }
@@ -106,24 +107,18 @@ namespace SCPBrowser
             // Everything saved here goes to the project whose values the page shows, also when another opens meanwhile.
             var database = _databaseService;
 
-            // Validate confidence threshold
-            if (!ConfidenceThresholdUpDown.Value.HasValue || ConfidenceThresholdUpDown.Value.Value < 0 || ConfidenceThresholdUpDown.Value.Value > 1)
+            // A box that cannot take what is typed in it still holds the value before; that one is not saved for it.
+            if (!ConfidenceThresholdUpDown.Commit() | !ProteinCutoffUpDown.Commit())
             {
-                MessageBox.Show("Confidence Threshold must be between 0 and 1", "Invalid Value",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            // Validate protein cutoff
-            if (!ProteinCutoffUpDown.Value.HasValue || ProteinCutoffUpDown.Value.Value < 0)
-            {
-                MessageBox.Show("Min. Proteins per Cell must be zero or greater", "Invalid Value",
+                MessageBox.Show("Nothing was saved. " + (ConfidenceThresholdUpDown.Problem != null
+                        ? "Confidence Threshold: " + ConfidenceThresholdUpDown.Problem
+                        : "Min. Proteins per Cell: " + ProteinCutoffUpDown.Problem), "Invalid Value",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             double conf = ConfidenceThresholdUpDown.Value ?? 0.5;
-            int proteinCutoff = ProteinCutoffUpDown.Value.Value;
+            int proteinCutoff = (int)(ProteinCutoffUpDown.Value ?? _loadedProteinCutoff);
 
             // Always save to global as fallback
             Settings.Default.ClassificationConfidenceThreshold = conf;

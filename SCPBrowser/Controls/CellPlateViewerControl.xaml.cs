@@ -594,8 +594,9 @@ namespace SCPBrowser.Controls
         private async Task ReanalyzeRunAsync()
         {
             if (_projectDbPath == null || _currentRun == null || _query == null) return;
+            if (!ZonesTaken("Not reanalyzed")) return;
             var run = _currentRun;
-            int? ejection = EjBoundBox.Value, sedimentation = SedBoundBox.Value;   // reanalyze with exactly the bounds shown
+            int? ejection = (int?)EjBoundBox.Value, sedimentation = (int?)SedBoundBox.Value;   // reanalyze with exactly the bounds shown
             ReanalyzeButton.IsEnabled = false;
             ReconcileButton.IsEnabled = false;
             RunCombo.IsEnabled = false;                      // another run chosen meanwhile would get this run's tiles
@@ -984,6 +985,15 @@ namespace SCPBrowser.Controls
 
         private async void SaveBounds_Click(object sender, RoutedEventArgs e) => await SaveBoundsAsync();
 
+        /// <summary>Whether both zone boxes hold what is typed in them; if not, the line above says so after <paramref name="outcome"/>.</summary>
+        private bool ZonesTaken(string outcome)
+        {
+            if (EjBoundBox.Commit() & SedBoundBox.Commit())
+                return true;
+            InfoText.Text = $"{outcome}. " + (EjBoundBox.Problem != null ? $"Ejection: {EjBoundBox.Problem}" : $"Sedimentation: {SedBoundBox.Problem}");
+            return false;
+        }
+
         /// <summary>
         /// Saves the zones in the boxes for the selected run, and only once saved makes them the run's (its stripes and
         /// its outside-the-zone counts follow them). A save that fails puts the stored zones back in the boxes.
@@ -991,8 +1001,9 @@ namespace SCPBrowser.Controls
         private async Task SaveBoundsAsync()
         {
             if (_query == null || _currentRun == null) return;
+            if (!ZonesTaken("Zones not saved")) return;
             var run = _currentRun;
-            int? ej = EjBoundBox.Value, sed = SedBoundBox.Value;
+            int? ej = (int?)EjBoundBox.Value, sed = (int?)SedBoundBox.Value;
             try
             {
                 await ProjectReadyAsync();

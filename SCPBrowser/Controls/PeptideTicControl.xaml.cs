@@ -1556,7 +1556,7 @@ namespace SCPBrowser
         /// <summary>Shows <paramref name="k"/> in the k box without asking for a clustering.</summary>
         private void ShowK(int k)
         {
-            _lastK = Math.Clamp(k, KValueBox.Minimum ?? 1, LargestStoredK);
+            _lastK = Math.Clamp(k, (int)KValueBox.Minimum, LargestStoredK);
             _settingK = true;
             try
             {
@@ -1665,7 +1665,7 @@ namespace SCPBrowser
             if (pts == null || pts.Count == 0 || !_clusteringAsked) return;
             var database = _databaseService;
 
-            int k = (KValueBox?.Value is int v && v >= 1) ? v : _lastK;
+            int k = (KValueBox?.Value is double v && v >= 1) ? (int)v : _lastK;
             _lastK = k;
 
             // Cluster on the DISPLAYED coordinates: the embedding in PCA and UMAP, and in the Peptide/TIC view the axis
@@ -1692,7 +1692,7 @@ namespace SCPBrowser
                 return;
             if (!ReferenceEquals(pts, ScatterPlot.DataPoints)) { _kmeansRerunRequested = true; return; }
             // Asked again with another k while this one ran: the rerun already requested shows that one.
-            if (KValueBox?.Value is int newest && newest >= 1 && newest != k) { _kmeansRerunRequested = true; return; }
+            if (KValueBox?.Value is double newest && newest >= 1 && newest != k) { _kmeansRerunRequested = true; return; }
             _clusteringAsked = false;
 
             var runToCluster = new Dictionary<string, int>();
@@ -1796,7 +1796,7 @@ namespace SCPBrowser
 
         private System.Windows.Threading.DispatcherTimer _kmeansDebounce;
 
-        private void KValueBox_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+        private void KValueBox_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double?> e)
         {
             if (!_isInitialized || _settingK || _currentData == null) return;
             if (CurrentColoringMode() != "KMeans") return;

@@ -4,7 +4,6 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:local="clr-namespace:SCPBrowser" xmlns:controls="clr-namespace:SCPBrowser.Controls"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
              mc:Ignorable="d"
              d:DesignHeight="600" d:DesignWidth="900" Background="WhiteSmoke">
     <Grid Margin="10">
@@ -366,9 +365,10 @@
 
             <StackPanel x:Name="KMeansPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,15,0">
                 <TextBlock Text="k:" VerticalAlignment="Center" Margin="0,0,5,0" FontWeight="SemiBold"/>
-                <xctk:IntegerUpDown x:Name="KValueBox" Minimum="1" Maximum="50" Value="5"
-                                    Width="60" VerticalAlignment="Center"
+                <controls:NumberBox x:Name="KValueBox" Minimum="1" Maximum="50" Value="5"
+                                    Width="64" VerticalAlignment="Center"
                                     ValueChanged="KValueBox_ValueChanged"
+                                    AutomationProperties.Name="Number of k-means clusters"
                                     ToolTip="Number of k-means clusters (k ≥ 1)"/>
                 <TextBlock x:Name="KMeansStatusLabel" Text="" VerticalAlignment="Center"
                            Margin="8,0,0,0" Foreground="#555"/>

@@ -216,7 +216,7 @@ public sealed class CellViewerSafetyTests : IDisposable
 
             Assert.False(whileReading, "a button acted on the new run while the old one was on screen");
             Assert.Empty(Cells(viewer));
-            Assert.Null(((Xceed.Wpf.Toolkit.IntegerUpDown)viewer.FindName("EjBoundBox")).Value);
+            Assert.Null(((NumberBox)viewer.FindName("EjBoundBox")).Value);
             Assert.All(buttons, name => Assert.False(((Button)viewer.FindName(name)).IsEnabled, name));
             Assert.Contains("\"Plate 2\" could not be read", Text(viewer, "InfoText"));
             Assert.Contains("the disk is away", Text(viewer, "InfoText"));

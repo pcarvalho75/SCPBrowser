@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using SCPBrowser.Controls;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
 
@@ -36,8 +37,8 @@ public sealed class LateSettingsTests : IDisposable
     private static void Save(SettingsControl page) =>
         typeof(SettingsControl).GetMethod("SaveSettings_Click", Private)!.Invoke(page, [page, new RoutedEventArgs()]);
 
-    private static (double?, int?) Shown(SettingsControl page) => (((Xceed.Wpf.Toolkit.DoubleUpDown)page.FindName("ConfidenceThresholdUpDown")).Value,
-        ((Xceed.Wpf.Toolkit.IntegerUpDown)page.FindName("ProteinCutoffUpDown")).Value);
+    private static (double?, int?) Shown(SettingsControl page) => (((NumberBox)page.FindName("ConfidenceThresholdUpDown")).Value,
+        (int?)((NumberBox)page.FindName("ProteinCutoffUpDown")).Value);
 
     private static async Task<(string?, string?)> StoredAsync(ProjectDatabaseService db) =>
         (await db.GetSettingAsync("ClassificationConfidenceThreshold"), await db.GetSettingAsync("ProteinCutoff"));

@@ -64,7 +64,7 @@ public sealed class ProteinCutoffHelpTests : IDisposable
                 typeof(MainWindow).GetMethod("Settings_Click", Private)!.Invoke(window, [window, new RoutedEventArgs()]);
                 var page = ProjectWindow.Field<SettingsControl>(window, "SettingsDialog");
                 await (Task)typeof(SettingsControl).GetMethod("LoadSettingsAsync", Private)!.Invoke(page, [])!;
-                var cutoff = (Xceed.Wpf.Toolkit.IntegerUpDown)page.FindName("ProteinCutoffUpDown");
+                var cutoff = (NumberBox)page.FindName("ProteinCutoffUpDown");
                 Assert.Equal(0, cutoff.Value);
 
                 cutoff.Value = 100;   // every run has 120 protein groups
@@ -90,7 +90,7 @@ public sealed class ProteinCutoffHelpTests : IDisposable
         var (status, cutoff) = Sta.Run(() =>
         {
             var page = new SettingsControl();
-            var box = (Xceed.Wpf.Toolkit.IntegerUpDown)page.FindName("ProteinCutoffUpDown");
+            var box = (NumberBox)page.FindName("ProteinCutoffUpDown");
             box.Value = 100;
             typeof(SettingsControl).GetMethod("SaveSettings_Click", Private)!.Invoke(page, [page, new RoutedEventArgs()]);
             return (((TextBlock)page.FindName("SaveStatusText")).Text, box.Value);

@@ -4,7 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:TransmutationLearning"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:controls="clr-namespace:SCPBrowser.Controls;assembly=SCPBrowser"
              mc:Ignorable="d"
              d:DesignHeight="750" d:DesignWidth="1100">
 
@@ -558,9 +558,10 @@
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="{Binding Rank}" FontWeight="Bold" Foreground="#666" VerticalAlignment="Center"/>
                                                     <TextBlock Grid.Column="1" Text="{Binding CellType}" VerticalAlignment="Center"/>
-                                                    <xctk:DecimalUpDown Grid.Column="2" Value="{Binding Weight, Mode=TwoWay}"
-                                                                        Minimum="0" Maximum="1" Increment="0.05" FormatString="F2"
+                                                    <controls:NumberBox Grid.Column="2" Value="{Binding Weight, Mode=TwoWay}"
+                                                                        Minimum="0" Maximum="1" Increment="0.05" Decimals="2"
                                                                         ValueChanged="PriorWeight_ValueChanged"
+                                                                        AutomationProperties.Name="{Binding CellType, StringFormat='Weight of {0}'}"
                                                                         Width="70" Height="22" VerticalAlignment="Center"/>
                                                 </Grid>
                                             </DataTemplate>

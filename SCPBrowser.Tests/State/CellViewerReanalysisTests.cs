@@ -96,7 +96,7 @@ public sealed class CellViewerReanalysisTests(Xunit.Abstractions.ITestOutputHelp
             selectorOnAfter = runs.IsEnabled;
             currentAfter = Current(viewer)!.CellenOneRunId;
             cellsAfter = CellsShown(viewer);
-            boundAfter = ((Xceed.Wpf.Toolkit.IntegerUpDown)viewer.FindName("EjBoundBox")).Value;
+            boundAfter = (int?)((NumberBox)viewer.FindName("EjBoundBox")).Value;
         });
         SqlitePools.Release(path);
         output.WriteLine(string.Join("; ", phases));

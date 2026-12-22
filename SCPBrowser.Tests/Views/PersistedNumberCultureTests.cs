@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Windows.Controls;
 using Microsoft.Data.Sqlite;
+using SCPBrowser.Controls;
 using SCPBrowser.Services;
 using SCPBrowser.Tests.Infrastructure;
 
@@ -179,13 +180,13 @@ public class PersistedNumberCultureTests
                 var panel = new SettingsControl();
                 panel.SetDatabaseService(new ProjectDatabaseService(project));
                 await (Task)typeof(SettingsControl).GetMethod("LoadSettingsAsync", Private)!.Invoke(panel, null)!;
-                var c = ((Xceed.Wpf.Toolkit.DoubleUpDown)panel.FindName("ConfidenceThresholdUpDown")).Value;
+                var c = ((NumberBox)panel.FindName("ConfidenceThresholdUpDown")).Value;
 
                 // An unrelated edit, then Save.
-                var cutoff = (Xceed.Wpf.Toolkit.IntegerUpDown)panel.FindName("ProteinCutoffUpDown");
+                var cutoff = (NumberBox)panel.FindName("ProteinCutoffUpDown");
                 cutoff.Value = (cutoff.Value ?? DataFilterService.DefaultProteinCutoff) + 1;
                 typeof(SettingsControl).GetMethod("SaveSettings_Click", Private)!.Invoke(panel, [panel, new System.Windows.RoutedEventArgs()]);
-                return (c, Cutoff: cutoff.Value!.Value);
+                return (c, Cutoff: (int)cutoff.Value!);
             });
 
             // The save writes the threshold, then the edited cutoff: it has run once the cutoff is the edited one.

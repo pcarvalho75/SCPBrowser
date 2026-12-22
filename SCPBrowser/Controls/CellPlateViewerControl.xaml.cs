@@ -137,8 +137,10 @@ namespace SCPBrowser.Controls
                 EjBoundBox.Value = run.EjectionBound;
                 SedBoundBox.Value = run.SedimentationBound;
                 int outOfZone = (run.EjectionBound != null || run.SedimentationBound != null) ? _cells.Count(c => !WithinBounds(c)) : 0;
+                int unchecked_ = _cells.Count(c => c.BlobCount == null);
                 InfoText.Text = $"{_cells.Count} cells · {linked} linked · plate \"{run.PlateName}\""
-                              + (outOfZone > 0 ? $" · {outOfZone} outside ejection zone" : "");
+                              + (outOfZone > 0 ? $" · {outOfZone} outside ejection zone" : "")
+                              + (unchecked_ > 0 ? $" · {unchecked_} not checked for doublets" : "");
 
                 RenderGrid();
                 RenderScatter();
@@ -351,7 +353,7 @@ namespace SCPBrowser.Controls
                 $"Circularity: {cell.Circularity:F2}\n" +
                 $"Intensity:   {cell.Intensity:F1}\n" +
                 $"Objects:     {(cell.NObjects?.ToString() ?? "?")} (instrument)\n" +
-                $"Cells (img): {(cell.BlobCount?.ToString() ?? "?")}{(DoubletCount(cell) > 1 ? "  ⚠ DOUBLET" : "")}\n" +
+                $"Cells (img): {(cell.BlobCount?.ToString() ?? "not checked")}{(DoubletCount(cell) > 1 ? "  ⚠ DOUBLET" : "")}\n" +
                 $"Isolated:    {cell.IsolatedAt}\n" +
                 $"MS run:      {link}";
 
@@ -460,7 +462,7 @@ namespace SCPBrowser.Controls
         {
             if (_projectDbPath == null || _currentRun == null || _query == null) return;
             if (MessageBox.Show(
-                    "Re-run image analysis for this run?\n\nThis clears the automatic doublet flags (image blob counts) and recomputes them, with the CellProfiler-style phenotype features, from the cell images already in the database. Your manual keep/discard decisions are kept.",
+                    "Re-run image analysis for this run?\n\nThis replaces the automatic doublet flags (image blob counts) by newly computed ones, with the CellProfiler-style phenotype features, from the cell images already in the database. Your manual keep/discard decisions are kept.",
                     "Reanalyze run", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
             await ReanalyzeRunAsync();
@@ -487,24 +489,14 @@ namespace SCPBrowser.Controls
                 run.EjectionBound = ejection;                // the run's zones once saved
                 run.SedimentationBound = sedimentation;
                 var progress = new Progress<string>(m => InfoText.Text = m);
-                int flagged = await Task.Run(async () =>
-                {
-                    await _query.ResetDoubletFlagsAsync(run.CellenOneRunId);          // reset this run's flags
-                    // The run's images, read once and decoded once for both analyses.
-                    var images = await CellImageRunInputs.LoadAsync(_projectDbPath, run.CellenOneRunId);
-                    int fl = await new CellImageAnalysisService(_projectDbPath)
-                        .AnalyzeRunAsync(run.CellenOneRunId, progress, default, images); // recompute blob_count
-                    await new CellPhenotypeService(_projectDbPath)
-                        .AnalyzeRunAsync(run.CellenOneRunId, progress, default, images); // recompute phenotype features
-                    return fl;
-                });
+                var report = await Task.Run(() => CellImageAnalysis.AnalyzeRunAsync(_projectDbPath, run.CellenOneRunId, progress));
                 if (_afterReanalysisWorkForTest != null)
                     await _afterReanalysisWorkForTest();
                 // Reload so tiles and counts reflect the new flags, when this run is still the one shown.
                 if (ReferenceEquals(run, _currentRun))
                 {
                     await LoadRunAsync(run);
-                    InfoText.Text = $"Reanalyzed plate \"{run.PlateName}\": {flagged} doublet(s) flagged; phenotype features updated.";
+                    InfoText.Text = report.Describe($"plate \"{run.PlateName}\"");
                 }
             }
             catch (Exception ex) { InfoText.Text = "Reanalyze failed: " + ex.Message; }
@@ -593,6 +585,7 @@ namespace SCPBrowser.Controls
                 for (int i = g.Children.Count - 1; i >= 0; i--)
                     if (g.Children[i] is not Image) g.Children.RemoveAt(i);
                 if (doublet) g.Children.Add(MakeDoubletBadge(dcount));
+                else if (cell.BlobCount == null) g.Children.Add(MakeNotCheckedBadge());
                 var rb = MakeReviewBadge(state);
                 if (rb != null) g.Children.Add(rb);
             }
@@ -626,6 +619,7 @@ namespace SCPBrowser.Controls
             string t = $"drop {cell.DropNo}  Ø {cell.Diameter:F1}µm";
             int dc = DoubletCount(cell);
             if (dc > 1) t += $"  ⚠ {dc} cells";
+            if (cell.BlobCount == null) t += "  (image not checked for doublets)";
             switch (StateOf(cell))
             {
                 case ReviewState.Kept: t += "  ✓ kept"; break;
@@ -912,6 +906,15 @@ namespace SCPBrowser.Controls
                 Margin = new Thickness(0, 1, 1, 0),
                 Child = new TextBlock { Text = count.ToString(), Foreground = Brushes.White, FontSize = 9, FontWeight = FontWeights.Bold }
             };
+        }
+
+        /// <summary>Where a doublet's count would stand: a grey "?" on a cell whose image was not checked, so it does not pass for a single cell.</summary>
+        private static Border MakeNotCheckedBadge()
+        {
+            var badge = MakeDoubletBadge(0);
+            badge.Background = new SolidColorBrush(Color.FromRgb(0x6b, 0x72, 0x80));
+            ((TextBlock)badge.Child).Text = "?";
+            return badge;
         }
 
         private static BitmapImage BytesToImage(byte[] bytes)

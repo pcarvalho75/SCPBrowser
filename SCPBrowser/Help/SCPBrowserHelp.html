@@ -231,6 +231,12 @@ morphology (diameter, elongation, circularity) sits comfortably inside the singl
 isolation. Such an event is invisible to the isolation-time criteria and, for the reason above, invisible to
 the downstream proteomic filters as well. Only re-segmenting the micrograph resolves it.</div>
 
+<h3>Cells that were not checked</h3>
+<p>The check needs the run's background image and the cell's own brightfield image. A cell without one, or with an
+image that cannot be read, is <b>not checked</b>: its tile carries a grey <b>?</b>, its detail reads
+<code>Cells (img): not checked</code>, and the line above the plate counts such cells. That is not the same as one
+cell found. The import and <b>Reanalyze</b> say what could not be checked and why.</p>
+
 <h3>Reviewing and excluding</h3>
 <p>Wells whose image-derived count exceeds one are flagged automatically. For each flagged well you can
 <b>Keep</b>, <b>Discard</b>, or annotate with a note. These decisions are recorded as annotations and on their

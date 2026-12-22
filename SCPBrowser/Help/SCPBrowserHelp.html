@@ -261,7 +261,9 @@ traceable to the image of the cell it came from.</p>
 <p><span class="path">Import ▸ Search Results (Orion or DIA-NN)…</span> opens the import dialog. Its Browse opens on
 Orion results (<code>*.orn</code>); DIA-NN reports (<code>*.parquet</code>) are one choice away. Select the file,
 then assign every run a plate and a biological condition. The Import button stays disabled until the dialog has
-everything it needs, and it tells you what is missing. A project holds the results of one search engine: an Orion
+everything it needs, and it tells you what is missing. DIA-NN calls every report <code>report.parquet</code>: when
+the project already has another file with the name, the dialog offers to keep both and stores the new one under a free
+name. A project holds the results of one search engine: an Orion
 result is refused in a DIA-NN project, and the other way round, because the two engines' quantities are not
 comparable. No Orion on this computer? <b>Get Orion</b> (the button at the dialog's top right, on the welcome
 screen and in <span class="path">Help</span>) opens Orion's download page; once Orion is installed the same button

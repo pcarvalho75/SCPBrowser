@@ -1061,8 +1061,15 @@ namespace SCPBrowser
             _bioTesseraNeedsUpdate = true;
         }
 
-        /// <summary>Takes the proteins out of the BioTessera tab, so that it holds no map of other data than the data shown.</summary>
-        private void ClearBioTesseraMap() => BioTesseraTab.LoadProteins(new List<Protein>());
+        /// <summary>
+        /// Takes the proteins out of the BioTessera tab and blanks the drawing. Loading an empty list does not redraw, and a
+        /// generation with nothing to map returns before it paints, so the previous tiles, legend and export would stay.
+        /// </summary>
+        private void ClearBioTesseraMap()
+        {
+            BioTesseraTab.LoadProteins(new List<Protein>());
+            BioTesseraTab.Viewer.RenderTreemap(new List<VoronoiCell>(), 0, 0);
+        }
 
         private async Task UpdateBioTesseraTabAsync()
         {
@@ -2743,7 +2750,7 @@ namespace SCPBrowser
             _dataFilterService?.ClearData();
             PeptideTicTab.UpdateChart(null);
             PeptideTicTab.ShowBioTesseraModuleScores(null, null);
-            BioTesseraTab.LoadProteins(new List<Protein>());
+            ClearBioTesseraMap();
             _bioTesseraNeedsUpdate = true;
         }
 

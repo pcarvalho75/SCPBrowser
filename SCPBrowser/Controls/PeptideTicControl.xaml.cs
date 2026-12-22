@@ -760,12 +760,16 @@ namespace SCPBrowser
                 projectDbPath);
         }
 
+        /// <summary>The one setting of the card without a box, which Reset has to change too.</summary>
+        private bool? _cardClassifiedLabelsOnly;
+
         /// <summary>
         /// Fills the boxes of the settings card, and nothing else: what they show is in force only once Apply or Refresh
         /// takes it (<see cref="TakeSettingsFromPopup"/>), the number of highly variable proteins included.
         /// </summary>
         private void FillSettingsCard(DimensionReductionSettings s)
         {
+            _cardClassifiedLabelsOnly = s.ClassifiedLabelsOnly;
             ZScaleCheckBox.IsChecked = s.ZScoreScale;
             ObservedScalingCheckBox.IsChecked = s.ScaleOnObservedValues;
             ObservedCombatCheckBox.IsChecked = s.CombatOnObservedValues;
@@ -907,6 +911,7 @@ namespace SCPBrowser
             s.ScaleOnObservedValues = ObservedScalingCheckBox.IsChecked == true;
             s.CombatOnObservedValues = ObservedCombatCheckBox.IsChecked == true;
             s.AllStepsOnMeasuredValues = MeasuredStepsCheckBox.IsChecked == true;
+            s.ClassifiedLabelsOnly = _cardClassifiedLabelsOnly ?? s.ClassifiedLabelsOnly;
             s.FastPca = FastPcaCheckBox.IsChecked == true;
             s.Normalization = (Models.CellNormalization)ReadComboTag(NormalizationComboBox, (int)s.Normalization);
             s.MissingValues = (Models.MissingValueMode)ReadComboTag(MissingValuesComboBox, (int)s.MissingValues);
@@ -1017,7 +1022,7 @@ namespace SCPBrowser
 
         private void DimRedResetButton_Click(object sender, RoutedEventArgs e)
         {
-            FillSettingsCard(DimensionReductionSettings.CreateDefaults());
+            FillSettingsCard(DimensionReductionSettings.NewProjectDefaults());
         }
 
         private async void DimRedRefreshButton_Click(object sender, RoutedEventArgs e)
@@ -2843,6 +2848,9 @@ namespace SCPBrowser
                 int rescued = ScatterPlot.MarkersRescued;
                 if (rescued > 0)
                     baseHeader += $"  |  {rescued:N0} key-marker protein group{(rescued == 1 ? "" : "s")} kept below the floor";
+                int normalizedOver = ScatterPlot.NormalizedOver;
+                if (normalizedOver > 0)
+                    baseHeader += $"  |  cells scaled to one {(options.DimRedSettings?.Normalization == Models.CellNormalization.TotalIntensity ? "total" : "median")} over {normalizedOver:N0} proteins";
                 if (ScatterPlot.DepthRegressed)
                     baseHeader += options.DimRedSettings?.AllStepsOnMeasuredValues == true ? "  |  depth regressed on measured values" : "  |  depth regressed after filling";
                 int smoothK = ScatterPlot.SmoothingApplied;

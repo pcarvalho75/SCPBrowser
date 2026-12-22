@@ -302,14 +302,14 @@ namespace SCPBrowser
                 sumAdjusted += results[ct].CompositeScore;
             }
 
-            // Re-normalize so CompositeScores sum to 1 (true probabilities)
+            // Re-normalize so CompositeScores sum to 1 as relative assignment shares, not calibrated probabilities.
             if (sumAdjusted > 1e-15)
             {
                 foreach (var ct in cellTypes)
                     results[ct].CompositeScore /= sumAdjusted;
             }
 
-            // 6. Order by probability (highest first)
+            // 6. Order by assignment share (highest first)
             var orderedResults = results
                 .OrderByDescending(kvp => kvp.Value.CompositeScore)
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
@@ -320,7 +320,8 @@ namespace SCPBrowser
                 Scores = orderedResults,
                 TopCellType = topEntry.Key,
                 TopScore = topEntry.Value,
-                Confidence = topEntry.Value.CompositeScore  // Already a probability (0–1)
+                // The share of one class alone is always 1 and says nothing: such a call has no confidence.
+                Confidence = results.Count < 2 ? double.NaN : topEntry.Value.CompositeScore
             };
         }
 

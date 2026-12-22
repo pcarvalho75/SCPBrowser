@@ -10,7 +10,7 @@ namespace SCPBrowser.Tests.Classification;
 /// <summary>
 /// Golden numbers for classification on GroundTruth2 (90 cells, 5 classes), computed by the app's own evaluation
 /// harness, so a change that moves any of them is seen at once. Each scorer is checked twice: the leave-one-out count,
-/// and a fingerprint of every cell's call and top probability in one stratified five-fold pass (seed 42), which catches
+/// and a fingerprint of every cell's call and top assignment share in one stratified five-fold pass (seed 42), which catches
 /// a change that moves scores without moving the count (the folds are drawn from the runs in name order since 2026-12-21,
 /// which changed both fingerprints and no score of a given fold). Nothing is persisted: the harness builds every reference in
 /// memory. When a fingerprint differs, the test output lists every cell so the change can be inspected.
@@ -69,7 +69,7 @@ public class GoldenNumbersTests(ITestOutputHelper output)
         output.WriteLine($"Five-fold fingerprint: {actual}");
         if (actual != expected)
         {
-            output.WriteLine("run\ttrue\tpredicted\ttop probability");
+            output.WriteLine("run\ttrue\tpredicted\ttop assignment share");
             foreach (string line in lines) output.WriteLine(line);
         }
         Assert.Equal(expected, actual);

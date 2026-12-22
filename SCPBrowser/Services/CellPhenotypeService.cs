@@ -11,6 +11,12 @@ using Microsoft.Data.Sqlite;
 namespace SCPBrowser.Services
 {
     /// <summary>
+    /// What one pass over a run's images did: how many cells got features, how many failed (their image could not be read or
+    /// measured) and why the first one did. A failed cell keeps the features it had.
+    /// </summary>
+    public sealed record PhenotypeCheck(int Profiled, int Failed, string? FirstFailure);
+
+    /// <summary>
     /// High-content phenotypic profiling of cellenONE micrographs, reimplementing the families CellProfiler is used
     /// for in the scpImaging pipeline (Loi, Holmes et al., bioRxiv 2025, doi:10.64898/2025.12.01.691577, MIT-licensed
     /// package emmottlab/scpImaging) — but natively in C# so no Python/R/CellProfiler is required.
@@ -31,12 +37,11 @@ namespace SCPBrowser.Services
         public CellPhenotypeService(string projectDbPath) : base(projectDbPath) { }
 
         /// <summary>
-        /// Computes and stores phenotype features for every cell in a run whose image can be read. Returns the number of
-        /// cells profiled, or null when the run has no background image or no cell image could be read (earlier features
-        /// stay untouched). Given <paramref name="inputs"/> (the run's images, read once for this and the doublet detector),
+        /// Computes and stores phenotype features for every cell in a run whose image can be read, in place of the features
+        /// those cells had; a cell whose image fails keeps them. Null when the run has no background image. Given <paramref name="inputs"/> (the run's images, read once for this and the doublet detector),
         /// it reads nothing else; without them it reads the run itself.
         /// </summary>
-        public async Task<int?> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
+        public async Task<PhenotypeCheck?> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
             CellImageRunInputs? inputs = null)
         {
             inputs ??= await CellImageRunInputs.LoadAsync(_projectDbPath, cellenOneRunId, ct);
@@ -49,31 +54,34 @@ namespace SCPBrowser.Services
             var items = inputs.Cells;
 
             var rows = new List<(int cellId, string feat, double val)>();
-            int decoded = 0, profiled = 0;
+            int profiled = 0;
+            var failed = new List<int>();
+            string? firstFailure = null;
             for (int i = 0; i < items.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 var it = items[i];
-                if (inputs.TryGray(i, out var image))
+                try
                 {
-                    decoded++;
-                    try
+                    var image = inputs.Gray(i);
+                    var feats = ProfileCell(image.Px, image.W, image.H, bg, bw, bh, it.ImageX, it.ImageY, it.Diameter,
+                                            DiffThreshold, CandidateFloor, MaxArea, TextureLevels, ejBound, sedBound);
+                    if (feats != null)
                     {
-                        var feats = ProfileCell(image.Px, image.W, image.H, bg, bw, bh, it.ImageX, it.ImageY, it.Diameter,
-                                                DiffThreshold, CandidateFloor, MaxArea, TextureLevels, ejBound, sedBound);
-                        if (feats != null)
-                        {
-                            foreach (var kv in feats) rows.Add((it.CellId, kv.Key, kv.Value));
-                            profiled++;
-                        }
+                        foreach (var kv in feats) rows.Add((it.CellId, kv.Key, kv.Value));
+                        profiled++;
                     }
-                    catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
-                    { /* a single bad cell must not abort the run */ }
+                }
+                catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+                {
+                    // One bad image does not stop the run.
+                    failed.Add(it.CellId);
+                    firstFailure ??= $"drop {it.DropNo}: {ex.Message}";
                 }
                 if (i % 50 == 0) progress?.Report($"Profiling cell phenotypes... {i}/{items.Count}");
             }
-            if (decoded == 0)
-                return null;
+            if (failed.Count == items.Count)
+                return new PhenotypeCheck(0, failed.Count, firstFailure);
 
             await WithConnectionAsync(async conn =>
             {
@@ -81,7 +89,8 @@ namespace SCPBrowser.Services
                 using (var del = conn.CreateCommand())
                 {
                     del.Transaction = tx;
-                    del.CommandText = "DELETE FROM cell_features WHERE cell_id IN (SELECT cell_id FROM isolated_cells WHERE cellenone_run_id=@r)";
+                    del.CommandText = "DELETE FROM cell_features WHERE cell_id IN (SELECT cell_id FROM isolated_cells WHERE cellenone_run_id=@r)" +
+                        (failed.Count == 0 ? "" : $" AND cell_id NOT IN ({string.Join(",", failed)})");
                     del.Parameters.AddWithValue("@r", cellenOneRunId);
                     await del.ExecuteNonQueryAsync();
                 }
@@ -101,7 +110,7 @@ namespace SCPBrowser.Services
             });
 
             progress?.Report($"Phenotype profiling: {profiled}/{items.Count} cells profiled ({rows.Count} feature values).");
-            return profiled;
+            return new PhenotypeCheck(profiled, failed.Count, firstFailure);
         }
 
         /// <summary>

@@ -73,8 +73,8 @@ namespace SCPBrowser.Models
         /// <summary>
         /// Let every other step of the preprocessing work on the measured values too:
         /// <list type="bullet">
-        /// <item>per-cell normalisation takes a cell's total or median over all its measured proteins, not only over those
-        /// picked for the embedding;</item>
+        /// <item>per-cell normalisation takes a cell's total or median over its measured proteins above the detection floor,
+        /// before the variable ones are picked for the embedding;</item>
         /// <item>depth regression fits and corrects each protein on the cells where it was measured, before missing values
         /// are filled;</item>
         /// <item>batch correction on measured values picks the reference condition of a protein among those that have it,

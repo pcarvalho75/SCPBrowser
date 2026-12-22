@@ -84,8 +84,9 @@ namespace SCPBrowser.Services
             foreach (var (ab, truth) in cells)
             {
                 if (ab == null || ab.Count == 0) continue;
-                n++;
                 var r = Score(ab);
+                if (r.Channels.Count == 0) continue;
+                n++;
                 for (int m = 0; m < 4; m++)
                 {
                     var best = r.Channels.OrderByDescending(kv => kv.Value[m]).First().Key;
@@ -245,8 +246,13 @@ namespace SCPBrowser.Services
                 double sigRank = SignatureRank(rank, c);
                 double auroc = Auroc(rank, c);
                 double detLL = DetectionLogLik(abundances, c);
-                result.Channels[c] = new[] { spearman, sigRank, auroc, detLL };
+                // As in the other two methods, a class whose correlation does not exist (the cell's values, or the class's
+                // over the cell's genes, are all equal) is not scored: the ranks of equal values are only their order.
+                if (!double.IsNaN(spearman))
+                    result.Channels[c] = new[] { spearman, sigRank, auroc, detLL };
             }
+            classes = classes.Where(result.Channels.ContainsKey).ToList();
+            if (classes.Count == 0) return new Result { TopClass = null! };
 
             // ---- 6/7. Standardise each channel by SPREAD, softmax, then WEIGHTED LOG-POOL ------------------------
             // Equal-weight log-pooling lets a weak channel veto a strong one (measured: AUROC at 59% dragged a 100%
@@ -329,7 +335,7 @@ namespace SCPBrowser.Services
                                 .ThenBy(c => c, StringComparer.Ordinal)
                                 .First();
             result.TopClass = top;
-            result.Confidence = probs[top];
+            result.Confidence = classes.Count < 2 ? double.NaN : probs[top];    // the share of one class alone says nothing
             return result;
         }
 

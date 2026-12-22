@@ -23,6 +23,10 @@ namespace SCPBrowser.Services
         private const double ConvergenceThreshold = 0.0001;
         private const int MaxIterations = 1000;
 
+        /// <summary>The refusal of a correction that would leave no spread to estimate, for example with one cell per plate.</summary>
+        public const string TooFewCells = "there are too few cells for the plates and conditions to estimate a correction from";
+        private const string TooFewProteins = "it needs at least two proteins";
+
         public class ComBatResult
         {
             public double[,] CorrectedData { get; set; }
@@ -86,6 +90,8 @@ namespace SCPBrowser.Services
                     NumFeatures = nFeatures
                 };
             }
+            if (nFeatures < 2)
+                return Fail(TooFewProteins);
 
             // Build batch index lookup
             var batchIndices = new List<int[]>();
@@ -113,6 +119,9 @@ namespace SCPBrowser.Services
             if (designRank < design.ColumnCount)
                 return Fail($"Batch-correction design is rank-deficient (rank {designRank} of {design.ColumnCount} columns): " +
                             "the biological covariate is confounded with batch and cannot be separated from it.");
+            // As many columns as cells: the fit passes through every value, and the "corrected" values are its means.
+            if (nSamples <= design.ColumnCount)
+                return Fail(TooFewCells);
 
             // Step 2: Standardize data
             var (sData, varPooled, standMean) = StandardizeData(
@@ -150,14 +159,15 @@ namespace SCPBrowser.Services
         /// the corrected values. Filling first and correcting after pulls every batch mean toward the global mean, so
         /// at 60% missing only about 40% of a batch offset is removed; estimated on measured entries the whole offset is.
         /// With every entry measured the result equals <see cref="Apply(double[,], List{int}, List{int})"/> to rounding.
-        /// A feature measured in fewer than two batches, or whose measured samples cannot separate the covariate from
-        /// the batches, comes back unchanged and is counted in <see cref="ComBatResult.FeaturesNotCorrected"/>.
+        /// A feature measured in fewer than two batches, or whose measured samples are too few or cannot separate the
+        /// covariate from the batches, comes back unchanged and is counted in <see cref="ComBatResult.FeaturesNotCorrected"/>.
         /// </summary>
         /// <param name="data">Data matrix [Samples x Features]; only measured entries are read. Left unchanged: the
         /// result holds a corrected copy (see <see cref="CorrectObservedInPlace"/> for the same correction without it).</param>
         /// <param name="observed">True where the entry was measured, same shape as <paramref name="data"/>.</param>
         /// <param name="referencePerFeature">Protect the covariate of a feature that the first covariate level lacks, by
-        /// taking another level as its reference. Off is the earlier rule: such a feature comes back unchanged.</param>
+        /// taking another level as its reference, and leave a feature without residual degrees of freedom alone. Off is the
+        /// earlier rule: the first comes back unchanged and the second becomes its fitted means.</param>
         public ComBatResult ApplyOnObserved(double[,] data, bool[,] observed, List<int> batchLabels, List<int> biologicalCovariates = null,
             bool referencePerFeature = false)
         {
@@ -205,6 +215,8 @@ namespace SCPBrowser.Services
                     NumFeatures = nFeatures
                 };
             }
+            if (nFeatures < 2)
+                return Fail(TooFewProteins);
 
             var batchOf = batchLabels.Select(l => Array.IndexOf(uniqueBatches, l)).ToArray();
             var nPerBatch = new int[nBatches];
@@ -215,6 +227,8 @@ namespace SCPBrowser.Services
             if (designRank < design.ColumnCount)
                 return Fail($"Batch-correction design is rank-deficient (rank {designRank} of {design.ColumnCount} columns) - " +
                             "the biological covariate is confounded with batch and cannot be separated from it.");
+            if (nSamples <= design.ColumnCount)
+                return Fail(TooFewCells);
             var x = design.ToArray();
             int p = design.ColumnCount;
 
@@ -332,6 +346,9 @@ namespace SCPBrowser.Services
             if (referencePerFeature && columns.Count > batchColumns.Count
                 && rows.All(s => columns.Any(c => c >= nBatches && x[s, c] != 0)))
                 columns.RemoveAt(batchColumns.Count);
+            // No more measured samples than columns: no spread is left to estimate. The earlier rule corrected such a feature.
+            if (referencePerFeature && rows.Count <= columns.Count)
+                return null;
 
             var xf = Matrix<double>.Build.Dense(rows.Count, columns.Count);
             var y = Vector<double>.Build.Dense(rows.Count);

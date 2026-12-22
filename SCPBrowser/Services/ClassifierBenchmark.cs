@@ -364,15 +364,15 @@ namespace SCPBrowser.Services
             if (openSet.Count > 0)
             {
                 sb.AppendLine("<h1>Each class left out of the reference</h1>");
-                bool namesMeasure = openSet.Any(o => o.Result.Measure != ConfidenceMeasure.Probability);
+                bool namesMeasure = openSet.Any(o => o.Result.Measure != ConfidenceMeasure.AssignmentShare);
                 if (namesMeasure)
                 {
-                    sb.AppendLine("<p>The cells of one class are scored against a reference of every other cell. Cells of the retained classes are scored leave-one-out among themselves. AUROC is the chance that a known cell scores above a left-out one (0.5 = no separation). A decision margin is the gap between the two highest correlations and requires two scored classes. The share above 0.9 is for probabilities. A candidate's score has no separate raw-correlation AUROC.</p>");
+                    sb.AppendLine("<p>The cells of one class are scored against a reference of every other cell. Cells of the retained classes are scored leave-one-out among themselves. AUROC is the chance that a known cell scores above a left-out one (0.5 = no separation). A decision margin is the gap between the two highest correlations and requires two scored classes. The share above 0.9 is for assignment shares, which are relative and not calibrated probabilities. A candidate's score has no separate raw-correlation AUROC.</p>");
                     sb.AppendLine("<table><tr><th>Scorer</th><th>Left out</th><th>Cells</th><th>Called as</th><th>Confidence</th><th>Median confidence</th><th>Above 0.9</th><th>AUROC by confidence</th><th>AUROC by best correlation</th></tr>");
                 }
                 else
                 {
-                    sb.AppendLine("<p>The cells of one class are scored against a reference of every other cell; the cells of the other classes are scored leave-one-out among themselves. AUROC: the chance that a known cell scores above a left-out one (0.5 = no separation), by the top probability (or score) and by the best raw correlation (first channel).</p>");
+                    sb.AppendLine("<p>The cells of one class are scored against a reference of every other cell; the cells of the other classes are scored leave-one-out among themselves. AUROC: the chance that a known cell scores above a left-out one (0.5 = no separation), by the top assignment share (or score) and by the best raw correlation (first channel). An assignment share is relative, not a calibrated probability.</p>");
                     sb.AppendLine("<table><tr><th>Scorer</th><th>Left out</th><th>Cells</th><th>Called as</th><th>Median top value</th><th>Above 0.9</th><th>AUROC by top value</th><th>AUROC by best correlation</th></tr>");
                 }
                 foreach (var o in openSet)
@@ -383,7 +383,7 @@ namespace SCPBrowser.Services
                     if (namesMeasure)
                         sb.Append("</td><td>").Append(TextEscape.Markup(ClassifierEvaluationService.Phrase(r.Measure)));
                     sb.Append("</td><td class=\"n\">").Append(Number(r.MedianConfidence, "0.00"))
-                      .Append("</td><td class=\"n\">").Append(r.Measure == ConfidenceMeasure.Probability ? Number(r.ShareAbove09 * 100, "0") + "%" : "")
+                      .Append("</td><td class=\"n\">").Append(r.Measure == ConfidenceMeasure.AssignmentShare ? Number(r.ShareAbove09 * 100, "0") + "%" : "")
                       .Append("</td><td class=\"n\">").Append(Number(r.AurocByConfidence, "0.00"))
                       .Append("</td><td class=\"n\">").Append(Number(r.AurocByBestCorrelation, "0.00")).AppendLine("</td></tr>");
                 }

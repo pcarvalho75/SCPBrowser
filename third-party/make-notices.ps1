@@ -56,10 +56,10 @@ foreach ($other in $known.others) {
 
 $line = '=' * 78
 $out = New-Object System.Collections.Generic.List[string]
-$out.Add("THIRD-PARTY NOTICES`n`nSCPBrowser ships with the components below. Each stays under its own licence and copyright; the`nlicence texts and the notices the components carry follow the list.`n")
+$out.Add("THIRD-PARTY NOTICES`n`nSCPBrowser ships with the components below. Each stays under its own license and copyright; the`nlicense texts and the notices the components carry follow the list.`n")
 $out.Add("$line`nCOMPONENTS`n$line")
 foreach ($c in ($components | Sort-Object Name)) {
-    $entry = "`n$($c.Name) $($c.Version)`n    Licence: $($c.Licence)"
+    $entry = "`n$($c.Name) $($c.Version)`n    License: $($c.Licence)"
     if ($c.Copyright) { $entry += "`n    $($c.Copyright)" }
     if ($c.Source) { $entry += "`n    $($c.Source)" }
     if ($c.Note) { $entry += "`n    $($c.Note)" }

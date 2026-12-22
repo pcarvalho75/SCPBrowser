@@ -95,6 +95,40 @@ public sealed class CellImageInputsTests : IDisposable
                 Read($"SELECT {string.Join(", ", columns)} FROM cell_features ORDER BY {string.Join(", ", columns)}"));
     }
 
+    /// <summary>
+    /// A second pass in which one image is damaged keeps that cell's features, says how many failed and why, and still
+    /// measures the others again; one in which every image is damaged keeps them all.
+    /// </summary>
+    [Fact]
+    public async Task ADamagedImageKeepsTheFeaturesItsCellHad()
+    {
+        string path = await ProjectAsync("damaged");
+        await new CellPhenotypeService(path).AnalyzeRunAsync(1);
+        string before = Stored(path).Features;
+        Execute("UPDATE cell_images SET image_blob = x'0102' WHERE cell_id = 1; UPDATE cell_features SET value = -1 WHERE cell_id = 2");
+
+        var check = await new CellPhenotypeService(path).AnalyzeRunAsync(1);
+        Assert.Equal((Cells - 1, 1), (check!.Profiled, check.Failed));
+        Assert.StartsWith("drop 1: ", check.FirstFailure);
+        Assert.Equal(before, Stored(path).Features);
+
+        Execute("UPDATE cell_images SET image_blob = x'0102'");
+        var report = await CellImageAnalysis.AnalyzeRunAsync(path, 1);
+        SqlitePools.Release(path);
+        Assert.Null(report.Profiled);
+        Assert.Contains(report.Problems, problem => problem.StartsWith($"{Cells} cell images could not be measured (drop 1: ", StringComparison.Ordinal));
+        Assert.Equal(before, Stored(path).Features);
+
+        void Execute(string sql)
+        {
+            using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+    }
+
     [Fact]
     public async Task BothAnalysesDecodeEachImageOnceAndStoreWhatTheyStoreAlone()
     {
@@ -102,7 +136,7 @@ public sealed class CellImageInputsTests : IDisposable
         string shared = await ProjectAsync("shared");
 
         int? flaggedAlone = (await new CellImageAnalysisService(alone).AnalyzeRunAsync(1))?.Flagged;
-        int? profiledAlone = await new CellPhenotypeService(alone).AnalyzeRunAsync(1);
+        int? profiledAlone = (await new CellPhenotypeService(alone).AnalyzeRunAsync(1))?.Profiled;
 
         int decoded;
         int? flagged, profiled;
@@ -110,7 +144,7 @@ public sealed class CellImageInputsTests : IDisposable
         {
             var inputs = await CellImageRunInputs.LoadAsync(shared, 1);
             flagged = (await new CellImageAnalysisService(shared).AnalyzeRunAsync(1, null, default, inputs))?.Flagged;
-            profiled = await new CellPhenotypeService(shared).AnalyzeRunAsync(1, null, default, inputs);
+            profiled = (await new CellPhenotypeService(shared).AnalyzeRunAsync(1, null, default, inputs))?.Profiled;
             decoded = count.Decoded;
         }
         SqlitePools.Release(alone, shared);

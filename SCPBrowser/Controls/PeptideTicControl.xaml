@@ -67,7 +67,7 @@
                              separate as if they were biologically different and PC1 becomes a depth axis. -->
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                             <TextBlock Text="Per-cell norm:" Foreground="#9090A0" VerticalAlignment="Center" Margin="0,0,6,0"
-                                       ToolTip="Removes per-cell differences in input amount, cell size and depth&#x0a;BEFORE batch correction and z-scoring.&#x0a;Without it, PC1 often becomes a depth axis that looks like a cell population.&#x0a;Default: Median-centre (robust to missing values)."/>
+                                       ToolTip="Removes per-cell differences in input amount, cell size and depth&#x0a;BEFORE batch correction and z-scoring.&#x0a;Without it, PC1 often becomes a depth axis that looks like a cell population.&#x0a;A cell's median or total is taken over its proteins above the detection floor, before the&#x0a;top HVPs are picked; with 'All other steps on measured values' off, over the proteins embedded.&#x0a;Default: Median-centre (robust to missing values)."/>
                             <ComboBox x:Name="NormalizationComboBox" Width="130" Height="22" FontSize="11"
                                       ToolTip="None reproduces analyses made before this option existed.">
                                 <ComboBoxItem Content="None" Tag="0"/>
@@ -142,7 +142,7 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="16,0,0,4">
                             <CheckBox x:Name="MeasuredStepsCheckBox" VerticalAlignment="Center" Margin="0,0,6,0"
-                                      ToolTip="Normalize each cell over all its measured proteins, fit depth regression where a protein was measured,&#x0a;correct plate offsets also for proteins that one condition lacks, and keep the values that smoothing&#x0a;takes from neighbouring cells. Off: the earlier rules, under which depth regression removes only&#x0a;part of the trend. Change it to compare; a project keeps the rules it was made with.&#x0a;New projects start with this on."/>
+                                      ToolTip="Normalize each cell over its proteins above the detection floor, not only the top HVPs, fit depth regression where a protein was measured,&#x0a;correct plate offsets also for proteins that one condition lacks, and keep the values that smoothing&#x0a;takes from neighbouring cells. Off: the earlier rules, under which depth regression removes only&#x0a;part of the trend. Change it to compare; a project keeps the rules it was made with.&#x0a;New projects start with this on."/>
                             <TextBlock Text="All other steps on measured values" Foreground="#C0C0D0" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
@@ -289,7 +289,7 @@
                             <Button Content="Reset" Padding="10,4" Margin="0,0,8,0"
                                             Background="#2A2A40" Foreground="#C0C0D0" BorderBrush="#4A4A60"
                                             Click="DimRedResetButton_Click"
-                                            ToolTip="Reset all settings to defaults"/>
+                                            ToolTip="Sets the defaults of a new project. Nothing changes until you apply."/>
                             <Button Content="Refresh" Padding="10,4" Margin="0,0,8,0"
                                             Background="#2A2A40" Foreground="#C0C0D0" BorderBrush="#4A4A60"
                                             Click="DimRedRefreshButton_Click"

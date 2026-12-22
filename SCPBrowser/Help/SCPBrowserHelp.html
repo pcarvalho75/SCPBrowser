@@ -136,9 +136,9 @@ retain their stored cell-type calls, k-means assignments, and run exclusions whe
       as PNGs.</li>
   <li><a href="#marker-panel">Marker panels</a> made by TransmutationLearning can be used to classify.</li>
   <li><a href="#delete-import">Delete an import</a> with its runs from the Project Browser.</li>
-  <li>New projects use a 20% minimum detection rate for proteins entering PCA or UMAP. Preprocessing uses measured
-      values before filling missing values. Plate batch correction and depth regression are optional
-      (<a href="#dimred">Dimensionality reduction</a>).</li>
+  <li>In new projects, normalization, plate correction, depth regression and smoothing all work on the measured values,
+      and missing values are filled afterwards. Plate correction now also reaches proteins that one condition lacks
+      (<a href="#dimred">Dimensionality reduction</a>). Existing projects keep their rule until you tick the box.</li>
   <li>BioTessera comparison maps show fold changes at every depth. With run-level data, proteins detected in only one
       condition that pass the detection test have their own colors and legend. Saving a figure session preserves the
       comparison and display settings. Use <b>Save chart</b> to export the current chart.</li>

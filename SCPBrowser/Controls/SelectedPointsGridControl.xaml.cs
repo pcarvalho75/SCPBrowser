@@ -30,6 +30,7 @@ namespace SCPBrowser
         {
             _isGeneMatrix = isGeneMatrix;
             PeptidesColumn.Visibility = isGeneMatrix ? Visibility.Collapsed : Visibility.Visible;
+            SignalColumn.Header = Services.SummedSignal.Name(isGeneMatrix);
         }
 
         public void UpdateGrid(List<SelectedPointData> gridData)
@@ -214,7 +215,8 @@ namespace SCPBrowser
 
             var columns = new List<string> { "Run Name", "Included", "Condition" };
             if (!isGeneMatrix) columns.Add("Peptides");
-            columns.AddRange(new[] { "Summed Precursor Quantity", "Proteins", "Contaminant Ratio (%)", "Cell Type", "Cluster", "Classification Score" });
+            columns.Add(Services.SummedSignal.Name(isGeneMatrix));
+            columns.AddRange(new[] { "Proteins", "Contaminant Ratio (%)", "Cell Type", "Cluster", "Classification Score" });
 
             var sb = new StringBuilder();
             sb.Append(string.Join("\t", columns)).Append("\r\n");

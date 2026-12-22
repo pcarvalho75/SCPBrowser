@@ -1188,7 +1188,9 @@ namespace SCPBrowser
             PeptideTicViewItem.Content = XyAxisLabel();   // the list names the view as the header does
 
             // A gene matrix has no peptide dimension — hide the redundant "Peptides" column in the selected-points grid.
-            SelectedPointsGridPanel.SetGeneMatrixMode(data?.IsGeneMatrix == true);
+            bool geneMatrix = data?.IsGeneMatrix == true;
+            SelectedPointsGridPanel.SetGeneMatrixMode(geneMatrix);
+            ExcludedSignalColumn.Header = SummedSignal.Name(geneMatrix);
 
             // Keep coverage panel in sync with current data
             ProteinCoveragePanel.UpdateProteomicsData(data);

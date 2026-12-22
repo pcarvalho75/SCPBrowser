@@ -42,7 +42,7 @@ public sealed class ProteinCutoffHelpTests : IDisposable
 
         string filters = Regex.Match(guide, "<h3>Protein-count filters</h3> <p>.*?</p>").Value;
         Assert.Contains("On the Protein Groups tab", filters);
-        Assert.Contains("Min. Proteins G.", filters);
+        Assert.Contains("Min protein groups", filters);
         Assert.DoesNotContain("Explorer", filters);
     }
 

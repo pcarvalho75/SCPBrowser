@@ -1062,6 +1062,7 @@ namespace SCPBrowser
             int processed = 0;
             int total = predictions.Count;
             var geneNames = ResolveGeneNames(proteomicsData);
+            var referenceGenes = ReferenceGenes(_database);
 
             foreach (var kvp in predictions.OrderBy(p => p.Key))
             {
@@ -1084,7 +1085,7 @@ namespace SCPBrowser
                 // a new scorer cannot silently start exporting fabricated metrics.
                 bool standard = string.Equals(result.ScorerMethod, "Standard", StringComparison.OrdinalIgnoreCase);
                 bool quant = !standard;
-                int genesMatched = CountGenesMatchingDatabase(proteinAbundances);
+                int genesMatched = proteinAbundances.Keys.Count(referenceGenes.Contains);
 
                 // Numbers go out with an invariant decimal point: this is a machine-readable export, and on a
                 // comma-decimal locale pandas/R would silently read every metric column as text or NaN.
@@ -1162,28 +1163,14 @@ namespace SCPBrowser
             progress?.ReportProgress($"Exported diagnostics to {outputPath}");
         }
 
-        private int CountGenesMatchingDatabase(Dictionary<string, double> proteinAbundances)
-        {
-            if (!IsLoaded) return 0;
-
-            var allDbGenes = new HashSet<string>(GeneNameUtility.Comparer);
-            foreach (var profile in _database.CellTypeProfiles.Values)
-            {
-                foreach (var gene in profile.MedianExpression.Keys)
-                {
-                    allDbGenes.Add(gene);
-                }
-            }
-
-            return proteinAbundances.Keys.Count(g => allDbGenes.Contains(g));
-        }
-
         /// <summary>
         /// Exports a gene-presence-by-cell-type summary for marker discovery.
         /// For each gene found in proteomics, shows:
         /// - What fraction of cells of each classified type detect it
         /// - The transcriptomic median expression per cell type (from reference DB)
-        /// This cross-references proteomics detectability with transcriptomic specificity.
+        /// This cross-references proteomics detectability with transcriptomic specificity. The expression is 0 for a gene the
+        /// reference holds and the class does not express, and blank where the reference says nothing: a gene it does not
+        /// hold, a class it has no profile of.
         /// </summary>
         /// <param name="projectDatabasePath">The project the predictions and data are of; when given, the loaded reference
         /// must be that project's.</param>
@@ -1266,6 +1253,7 @@ namespace SCPBrowser
                 if (_database.CellTypeProfiles.TryGetValue(ct, out var profile))
                     referenceMedians[ct] = GeneNameUtility.ToReferenceColumn(profile.MedianExpression);
 
+            var referenceGenes = ReferenceGenes(_database);
             var sortedGenes = allGenes.OrderBy(g => g).ToList();
             foreach (var gene in sortedGenes)
             {
@@ -1285,10 +1273,9 @@ namespace SCPBrowser
                 // Transcriptomic median expression
                 foreach (var ct in cellTypes)
                 {
-                    double expr = 0;
-                    if (referenceMedians.TryGetValue(ct, out var median) && median.TryGetValue(gene, out double val))
-                        expr = val;
-                    parts.Add(expr.ToString("F4", CultureInfo.InvariantCulture));
+                    parts.Add(referenceMedians.TryGetValue(ct, out var median) && referenceGenes.Contains(gene)
+                        ? median.GetValueOrDefault(gene).ToString("F4", CultureInfo.InvariantCulture)
+                        : "");
                 }
 
                 lines.Add(string.Join("\t", parts));

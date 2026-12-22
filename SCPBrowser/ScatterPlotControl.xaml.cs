@@ -1662,11 +1662,12 @@ namespace SCPBrowser
                         var score = kvp.Value;
                         string indicator = kvp.Key == point.PredictedCellType ? "★" : "○";
                         
-                        // Show composite score with marker and prior adjustments
-                        string markerAdj = score.KeyMarkerAdjustment != 0
+                        // Show composite score with marker and prior adjustments. NaN is a value the method does not
+                        // compute, as it is read back from the project, and is not shown.
+                        string markerAdj = score.KeyMarkerAdjustment is not (0 or double.NaN)
                             ? ClassifierMethods.DescribeMarkerAdjustment(point.FullPrediction.ScorerMethod, score.KeyMarkerAdjustment)
                             : "";
-                        string priorAdj = score.PriorAdjustment != 0
+                        string priorAdj = score.PriorAdjustment is not (0 or double.NaN)
                             ? $" (prior: {score.PriorAdjustment:+0.0;-0.0})"
                             : "";
                         tooltipText += $"\n{indicator} {kvp.Key}: {score.CompositeScore:F2}{markerAdj}{priorAdj}";
@@ -1675,7 +1676,11 @@ namespace SCPBrowser
                         // redesign has no specificity/hypergeometric/coverage analogue, so show only its Spearman
                         // rather than fake 0.00 / -0.0 for the others.
                         if (!ClassifierMethods.HasStandardMetrics(point.FullPrediction.ScorerMethod))
-                            tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
+                        {
+                            if (!double.IsNaN(score.SpearmanCorrelation)
+                                && CellTypeClassificationService.ComputedBy(point.FullPrediction.ScorerMethod).HasFlag(CellTypeClassificationService.StoredValues.Spearman))
+                                tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
+                        }
                         else
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {score.MinusLog10PValue:F1}, Cov: {score.MarkerCoverage:F3}";
                         

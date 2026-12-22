@@ -127,9 +127,8 @@ namespace TransmutationLearning
                     var classification = ClassificationMetadataParser.Parse(metadataPath);
                     var proteomicsData = await new ParquetDataService().LoadParquetFileAsync(parquetPath, ColumnMapping.CreateDiannDefault());
 
-                    // ProteinQuantMatrix is Dictionary<protein, Dictionary<run, double>>
                     return (TransmutationDataset.Join(System.IO.Path.GetFileName(parquetPath), System.IO.Path.GetFileName(metadataPath),
-                        proteomicsData.ProteinQuantMatrix, proteomicsData.RawFileNames, classification.Cells), classification.SkippedRows);
+                        proteomicsData, classification.Cells), classification.SkippedRows);
                 });
 
                 if (request == _loadRequest)

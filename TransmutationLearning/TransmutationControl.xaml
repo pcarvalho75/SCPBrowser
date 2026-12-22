@@ -794,7 +794,8 @@
                                       CanUserSortColumns="True">
                                 <DataGrid.Columns>
                                     <DataGridCheckBoxColumn Header="✓" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="30"/>
-                                    <DataGridTextColumn Header="Protein" Binding="{Binding ProteinName}" Width="120" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="Gene" Binding="{Binding ProteinName}" Width="120" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="Protein Groups" Binding="{Binding ProteinGroups}" Width="140" IsReadOnly="True"/>
                                     <DataGridTextColumn Header="Best Type" Binding="{Binding BestCellType}" Width="100" IsReadOnly="True"/>
                                     <DataGridTextColumn Header="Detect%" Binding="{Binding BestDetectionPercent, StringFormat=F0}" Width="60" IsReadOnly="True"/>
                                     <DataGridTextColumn Header="Expr" Binding="{Binding BestCellTypeExpression, StringFormat=F2}" Width="50" IsReadOnly="True"/>

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using MathNet.Numerics;
+using SCPBrowser;
+using SCPBrowser.Services;
 
 namespace TransmutationLearning
 {
@@ -76,7 +78,12 @@ namespace TransmutationLearning
 
         // Raw data
         public List<CellClassification> Classifications { get; set; } = new List<CellClassification>();
+
+        /// <summary>Gene name to run to intensity: the names, and the value for a gene with several protein groups, that SCPBrowser classifies with.</summary>
         public Dictionary<string, Dictionary<string, double>> ProteinMatrix { get; set; } = new Dictionary<string, Dictionary<string, double>>();
+
+        /// <summary>The protein groups of the search result behind each gene name.</summary>
+        public Dictionary<string, List<string>> ProteinGroups { get; init; } = new Dictionary<string, List<string>>();
 
         // Metadata
         public List<string> AllProteins { get; set; } = new List<string>();
@@ -93,11 +100,12 @@ namespace TransmutationLearning
 
         /// <summary>
         /// The two files as one data set: the classified cells that have proteomics. A cell without would count in every
-        /// detection rate as if nothing had been found in it.
+        /// detection rate as if nothing had been found in it. The proteins go by gene name, as in SCPBrowser, so that a panel
+        /// made here can classify there.
         /// </summary>
-        public static TransmutationDataset Join(string dataFile, string classificationFile,
-            Dictionary<string, Dictionary<string, double>> proteinMatrix, List<string> runs, List<CellClassification> cells)
+        public static TransmutationDataset Join(string dataFile, string classificationFile, ProteomicsData data, List<CellClassification> cells)
         {
+            var runs = data.RawFileNames;
             var known = new HashSet<string>(runs);
             var matched = cells.Where(c => known.Contains(c.Run)).ToList();
             if (matched.Count == 0)
@@ -105,11 +113,30 @@ namespace TransmutationLearning
                     $"No run of {classificationFile} is in {dataFile}. Runs there look like {Examples(runs)}; " +
                     $"runs in the classification file look like {Examples(cells.Select(c => c.Run))}.");
 
+            var proteinMatrix = new Dictionary<string, Dictionary<string, double>>(GeneNameUtility.Comparer);
+            var geneNames = CellTypeClassificationManager.ResolveGeneNames(data);
+            foreach (var (run, genes) in CellTypeClassificationManager.ExtractGeneAbundances(data, runs, geneNames: geneNames))
+                foreach (var (gene, intensity) in genes)
+                {
+                    if (!proteinMatrix.TryGetValue(gene, out var row))
+                        proteinMatrix[gene] = row = new Dictionary<string, double>();
+                    row[run] = intensity;
+                }
+            var groups = new Dictionary<string, List<string>>(GeneNameUtility.Comparer);
+            foreach (var (group, genes) in geneNames)
+                foreach (string gene in genes.Distinct(GeneNameUtility.Comparer))
+                {
+                    if (!groups.TryGetValue(gene, out var named))
+                        groups[gene] = named = new List<string>();
+                    named.Add(group);
+                }
+
             return new TransmutationDataset
             {
                 DataFile = dataFile,
                 ClassificationFile = classificationFile,
                 ProteinMatrix = proteinMatrix,
+                ProteinGroups = groups,
                 AllProteins = proteinMatrix.Keys.ToList(),
                 AllRuns = runs,
                 Classifications = matched,
@@ -689,7 +716,11 @@ namespace TransmutationLearning
     /// </summary>
     public class ProteinStatistics
     {
+        /// <summary>The gene name.</summary>
         public string ProteinName { get; set; }
+
+        /// <summary>The protein groups of the search result behind it, separated by a bar (a group itself holds semicolons).</summary>
+        public string ProteinGroups { get; set; } = "";
 
         // Per-cell-type metrics
         public Dictionary<string, ProteinCellTypeMetrics> CellTypeMetrics { get; set; }

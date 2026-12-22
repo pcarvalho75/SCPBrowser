@@ -1764,6 +1764,7 @@ namespace SCPBrowser.Services
                         if (await AnotherImportNamesFileAsync(connection, transaction, importInfo.FileName, null))
                             throw new InvalidOperationException(
                                 $"Another import in the project names the file '{importInfo.FileName}'.");
+                        await RefuseRunsAlreadyInProjectAsync(connection, transaction, rawFiles);
 
                         if (newPlate != null)
                             importInfo.PlateId = await PlateService.InsertPlateRowAsync(connection, transaction, newPlate);
@@ -1786,6 +1787,36 @@ namespace SCPBrowser.Services
                     }
                 }
             });
+        }
+
+        /// <summary>
+        /// What the user is told when <paramref name="runs"/> of a file are in the project already: how many, the first of
+        /// them, the import the first one is in, and what to do.
+        /// </summary>
+        public static string RunsAlreadyInProjectMessage(IReadOnlyList<string> runs, string? import, int shown = 1) =>
+            $"{runs.Count} run(s) in this file are already in this project (e.g. {string.Join(", ", runs.Take(shown))}" +
+            $"{(import == null ? "" : $", in {import}")}). Delete that import first: {DeleteImportPlace}.";
+
+        /// <summary>
+        /// Throws, naming them, when runs to be written are registered in the project: the database allows a run once, and its
+        /// own message about it names neither the run nor what to do.
+        /// </summary>
+        private static async Task RefuseRunsAlreadyInProjectAsync(SqliteConnection connection, SqliteTransaction transaction,
+            IEnumerable<RawFileInfo> rawFiles)
+        {
+            var importOfRun = new Dictionary<string, string>(StringComparer.Ordinal);
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = @"SELECT rf.raw_file_name, pi.file_name FROM raw_files rf
+                                        JOIN parquet_imports pi ON pi.import_id = rf.import_id";
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    importOfRun[reader.GetString(0)] = reader.GetString(1);
+            }
+            var taken = rawFiles.Select(run => run.RawFileName).Where(importOfRun.ContainsKey).ToList();
+            if (taken.Count > 0)
+                throw new InvalidOperationException(RunsAlreadyInProjectMessage(taken, importOfRun[taken[0]], shown: 10));
         }
 
         /// <summary>

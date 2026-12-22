@@ -1278,9 +1278,7 @@ namespace SCPBrowser
             else if (unassignedConditions > 0)
                 reason = $"{unassignedConditions} run(s) have no biological condition assigned.";
             else if (_conflictingRunNames.Count > 0)
-                reason = $"{_conflictingRunNames.Count} run(s) in this file are already in this project " +
-                         $"(e.g. {_conflictingRunNames[0]}{(_conflictingImport == null ? "" : $", in {_conflictingImport}")}). " +
-                         $"Delete that import first: {ParquetDataService.DeleteImportPlace}.";
+                reason = ParquetDataService.RunsAlreadyInProjectMessage(_conflictingRunNames, _conflictingImport);
 
             ImportButton.IsEnabled = reason == null;
             ImportBlockedText.Text = reason ?? string.Empty;

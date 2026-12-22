@@ -37,6 +37,7 @@ namespace SCPBrowser
         public void SetDatabaseService(ProjectDatabaseService db)
         {
             _databaseService = db;
+            _loads++;   // a read of the project before, still running, is dropped
             if (IsVisible)
                 _ = LoadSettingsAsync();
         }
@@ -51,16 +52,42 @@ namespace SCPBrowser
             ProteinCutoffUpDown.Value = _loadedProteinCutoff;
         }
 
+        /// <summary>Counts the loads of the page: only the last one started may fill it.</summary>
+        private int _loads;
+
+        /// <summary>How a project's setting is read; a test replaces it on its own page to hold a read back.</summary>
+        private Func<ProjectDatabaseService, string, System.Threading.Tasks.Task<string>> _readSetting = (db, key) => db.GetSettingAsync(key);
+
+        /// <summary>
+        /// Shows the settings of the project the page has now. Until they are read the page still shows other values, so
+        /// Save is off; a read that ends after another load started, or the project changed, is dropped.
+        /// </summary>
         private async System.Threading.Tasks.Task LoadSettingsAsync()
         {
-            if (_databaseService == null)
+            int load = ++_loads;
+            var database = _databaseService;
+            if (database == null)
             {
                 LoadSettingsFromGlobal();
+                SaveButton.IsEnabled = true;
                 return;
             }
 
-            var confidence = await _databaseService.GetSettingAsync("ClassificationConfidenceThreshold");
-            var proteinCutoff = await _databaseService.GetSettingAsync(SettingKeyProteinCutoff);
+            SaveButton.IsEnabled = false;
+            string confidence, proteinCutoff;
+            try
+            {
+                confidence = await _readSetting(database, "ClassificationConfidenceThreshold");
+                proteinCutoff = await _readSetting(database, SettingKeyProteinCutoff);
+            }
+            catch (Exception ex)
+            {
+                if (load == _loads)
+                    ShowStatusMessage("The settings of this project could not be read: " + ex.Message, false);
+                return;
+            }
+            if (load != _loads)
+                return;
 
             ConfidenceThresholdUpDown.Value = confidence != null && PersistedNumber.TryRead(confidence, out double c)
                 ? c : Settings.Default.ClassificationConfidenceThreshold;
@@ -68,11 +95,17 @@ namespace SCPBrowser
             _loadedProteinCutoff = proteinCutoff != null && PersistedNumber.TryRead(proteinCutoff, out int pc)
                 ? pc : DataFilterService.DefaultProteinCutoff;
             ProteinCutoffUpDown.Value = _loadedProteinCutoff;
+            SaveButton.IsEnabled = true;
         }
 
 
         private async void SaveSettings_Click(object sender, RoutedEventArgs e)
         {
+            if (!SaveButton.IsEnabled)
+                return;
+            // Everything saved here goes to the project whose values the page shows, also when another opens meanwhile.
+            var database = _databaseService;
+
             // Validate confidence threshold
             if (!ConfidenceThresholdUpDown.Value.HasValue || ConfidenceThresholdUpDown.Value.Value < 0 || ConfidenceThresholdUpDown.Value.Value > 1)
             {
@@ -96,12 +129,21 @@ namespace SCPBrowser
             Settings.Default.ClassificationConfidenceThreshold = conf;
             Settings.Default.Save();
 
-            // Save to project DB when a project is open, written the same on every computer (PersistedNumber).
-            if (_databaseService != null)
+            // The cutoff lives on the project. With none open, leave the box on the value the page loaded and say so.
+            // The confidence threshold above is the user setting, and that one was saved.
+            if (database == null)
             {
-                await _databaseService.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(conf));
-                await _databaseService.SetSettingAsync(SettingKeyProteinCutoff, PersistedNumber.Write(proteinCutoff));
+                ProteinCutoffUpDown.Value = _loadedProteinCutoff;
+                ShowStatusMessage("Confidence threshold saved. Min. Proteins per Cell is stored with a project, and no project is open, so that cutoff was not saved.", false);
+                SettingsSaved?.Invoke(this, EventArgs.Empty);
+                return;
             }
+
+            // Save to the project the settings were edited for, written the same on every computer (PersistedNumber).
+            await database.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(conf));
+            await database.SetSettingAsync(SettingKeyProteinCutoff, PersistedNumber.Write(proteinCutoff));
+            if (!ReferenceEquals(database, _databaseService))
+                return;
 
             ShowStatusMessage("✓ Settings saved successfully!", true);
             SettingsSaved?.Invoke(this, EventArgs.Empty);
@@ -110,7 +152,7 @@ namespace SCPBrowser
             // must take effect NOW. Previously it was only read when a project was opened, which meant the user
             // changed it, saw nothing happen, and found the cell count had moved on some later open - a silent
             // change to a reported number. Hand it to the host so the live session re-filters immediately.
-            if (_databaseService != null && proteinCutoff != _loadedProteinCutoff)
+            if (database != null && proteinCutoff != _loadedProteinCutoff)
             {
                 _loadedProteinCutoff = proteinCutoff;
                 ProteinCutoffSaved?.Invoke(this, proteinCutoff);

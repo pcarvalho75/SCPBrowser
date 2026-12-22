@@ -21,8 +21,9 @@
                 stratified cross-validation. Each fold rebuilds the reference profiles from its TRAINING cells only,
                 so held-out cells are never scored against a reference they helped define.
                 <LineBreak/>
-                <Run FontWeight="SemiBold">Nothing is saved to the project</Run>: the reference database and stored
-                classifications are left untouched. Results leave only via the CSV you export.
+                <Run FontWeight="SemiBold">Nothing is saved to the project</Run>: its reference and stored classifications
+                are left untouched. The results are kept only in what you export: the report (an HTML page, with its
+                numbers in a text file beside it) or the per-cell CSV.
             </TextBlock>
         </Border>
 

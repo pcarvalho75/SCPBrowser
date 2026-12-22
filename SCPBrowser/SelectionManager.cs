@@ -123,9 +123,12 @@ namespace SCPBrowser
             _selectionPolygon.Visibility = Visibility.Visible;
         }
 
+        /// <summary>Breaks a drawing off: its points are forgotten, so that they cannot be taken for a finished outline.</summary>
         public void CancelDrawing()
         {
             _isDrawing = false;
+            _polygonPointsScreen.Clear();
+            _drawingPolyline.Points.Clear();
             _drawingPolyline.Visibility = Visibility.Collapsed;
             _startPointIndicator.Visibility = Visibility.Collapsed;
         }

@@ -430,7 +430,10 @@ namespace SCPBrowser.Services
 
         // ---------------------------------------------------------------------------------------------------------
 
-        public static Report Run(ProteomicsData data, Options options, IProgress<string> progress = null)
+        /// <summary>
+        /// Runs the benchmark; <paramref name="cancel"/> ends it between two references (an OperationCanceledException).
+        /// </summary>
+        public static Report Run(ProteomicsData data, Options options, IProgress<string> progress = null, CancellationToken cancel = default)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
             options ??= new Options();
@@ -495,7 +498,7 @@ namespace SCPBrowser.Services
             if (options.LeaveOneClassOut)
             {
                 // ---- Each class left out of the reference in turn ---------------------------------------------
-                allPredictions = LeaveOneClassOutPredictions(cache, labelMap, byClass, report, progress, options);
+                allPredictions = LeaveOneClassOutPredictions(cache, labelMap, byClass, report, progress, options, cancel);
                 repeats = labels.Count;
             }
             else if (options.ReferenceCellsPerClass is int perClass)
@@ -508,7 +511,7 @@ namespace SCPBrowser.Services
                 for (int rep = 0; rep < Math.Max(1, options.Repeats); rep++)
                     draws.Add(DrawReference(byClass, perClass, new Random(options.Seed * 31 + perClass * 7 + rep)));
                 progress?.Report($"{draws.Count} reference draws ({perClass} cells per class)...");
-                allPredictions = Merge(report, ScoreAll(cache, labelMap,
+                allPredictions = Merge(report, ScoreAll(cache, cancel, labelMap,
                     draws.Select((d, rep) => new Job(rep, 0, d.train, d.test)).ToList(), options), report.Unclassified);
             }
             else
@@ -518,7 +521,7 @@ namespace SCPBrowser.Services
                 // repeat and fold order.
                 report.Folds = options.Folds;
                 progress?.Report($"Cross-validation: {options.Repeats} repeats x {options.Folds} folds...");
-                allPredictions = Merge(report, ScoreAll(cache, labelMap, FoldJobs(labelMap, byClass, options, report.Repeats), options), report.Unclassified);
+                allPredictions = Merge(report, ScoreAll(cache, cancel, labelMap, FoldJobs(labelMap, byClass, options, report.Repeats), options), report.Unclassified);
 
                 var judged = allPredictions.Concat(report.Unclassified).ToList();
                 var alone = judged.Where(p => !p.TrueClassInReference).ToList();
@@ -528,7 +531,7 @@ namespace SCPBrowser.Services
                 if (options.AlsoWithLearnedWeights && report.IsQuantitativeScorer)
                 {
                     progress?.Report("The first pass again, with channel weights learned from the labels...");
-                    var learned = ScoreAll(cache, labelMap, FoldJobs(labelMap, byClass, options, repeats: 1), options, learnedWeights: true)
+                    var learned = ScoreAll(cache, cancel, labelMap, FoldJobs(labelMap, byClass, options, repeats: 1), options, learnedWeights: true)
                         .SelectMany(r => r.Predictions).Where(p => p.TrueClassInReference).ToList();
                     report.LearnedWeightsTotal = learned.Count;
                     report.LearnedWeightsCorrect = learned.Count(p => p.Correct);
@@ -546,7 +549,7 @@ namespace SCPBrowser.Services
             if (options.RunLoocv && !options.LeaveOneClassOut && !options.ReferenceCellsPerClass.HasValue)
             {
                 progress?.Report("Leave-one-out cross-validation...");
-                report.LoocvPerCell.AddRange(Merge(report, ScoreAll(cache, labelMap, LeaveOneOutJobs(labelMap), options), report.LoocvUnclassified));
+                report.LoocvPerCell.AddRange(Merge(report, ScoreAll(cache, cancel, labelMap, LeaveOneOutJobs(labelMap), options), report.LoocvUnclassified));
                 report.LoocvUnclassified.RemoveAll(p => !p.TrueClassInReference);
                 int correct = report.LoocvPerCell.Count(p => p.Correct), n = report.LoocvPerCell.Count(p => p.TrueClassInReference);
                 report.LoocvCorrect = correct;
@@ -565,7 +568,7 @@ namespace SCPBrowser.Services
 
             // ---- Leave one plate out ------------------------------------------------------------------------
             if (!options.IsStressed && options.RunPlates is { Count: > 0 } runPlates)
-                LeaveOnePlateOut(cache, labelMap, byClass, runPlates, report, progress, options);
+                LeaveOnePlateOut(cache, labelMap, byClass, runPlates, report, progress, options, cancel);
 
             // ---- Learning curve ------------------------------------------------------------------------------
             // Every draw of every size is scored in parallel; the sizes are then reported in order.
@@ -579,7 +582,7 @@ namespace SCPBrowser.Services
                 }
             if (curveJobs.Count > 0)
                 progress?.Report($"Learning curve: {curveJobs.Count} reference draws...");
-            var curveResults = ScoreAll(cache, labelMap, curveJobs, options);
+            var curveResults = ScoreAll(cache, cancel, labelMap, curveJobs, options);
             foreach (int k in sizes)
             {
                 if (k < 1) continue;
@@ -606,7 +609,7 @@ namespace SCPBrowser.Services
             if (options.RunSubsetStability)
             {
                 progress?.Report($"Protein-subset resampling ({options.SubsetRepeats} x {Pct(options.SubsetFraction, 0)})...");
-                RunSubsetStability(cache, labelMap, byClass, options, report, progress);
+                RunSubsetStability(cache, labelMap, byClass, options, report, progress, cancel);
             }
 
             return report;
@@ -625,7 +628,7 @@ namespace SCPBrowser.Services
         {
             var labelMap = BuildLabelMap(data, options.IncludeConditions);
             var jobs = labelMap.Count <= LeaveOneOutCells ? LeaveOneOutJobs(labelMap) : FoldJobs(labelMap, CellsByClass(labelMap), options, repeats: 1);
-            return ScoreAll(new RunCache(data, labelMap.Keys), labelMap, jobs, options)
+            return ScoreAll(new RunCache(data, labelMap.Keys), CancellationToken.None, labelMap, jobs, options)
                 .SelectMany(r => r.Predictions.Concat(r.Unclassified ?? new List<CellPrediction>())).ToList();
         }
 
@@ -749,7 +752,7 @@ namespace SCPBrowser.Services
         /// records why it was not run.
         /// </summary>
         private static void LeaveOnePlateOut(RunCache cache, Dictionary<string, string> labelMap, Dictionary<string, List<string>> byClass,
-            IReadOnlyDictionary<string, string> runPlates, Report report, IProgress<string> progress, Options options)
+            IReadOnlyDictionary<string, string> runPlates, Report report, IProgress<string> progress, Options options, CancellationToken cancel)
         {
             string PlateOf(string run) => runPlates.TryGetValue(run, out var plate) && !string.IsNullOrWhiteSpace(plate) ? plate : null;
 
@@ -776,7 +779,7 @@ namespace SCPBrowser.Services
             }
 
             progress?.Report($"Leave one plate out: {plates.Count} plates...");
-            var results = ScoreAll(cache, labelMap, plates.Select((plate, i) =>
+            var results = ScoreAll(cache, cancel, labelMap, plates.Select((plate, i) =>
             {
                 var test = new HashSet<string>(labelMap.Keys.Where(r => PlateOf(r) == plate), RunIdentity.Comparer);
                 return new Job(-3, i, Without(labelMap, test), test);
@@ -792,10 +795,11 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>Scores independent jobs on all processors; the results keep the job order.</summary>
-        private static FoldResult[] ScoreAll(RunCache cache, Dictionary<string, string> labelMap, IReadOnlyList<Job> jobs, Options options, bool learnedWeights = false)
+        private static FoldResult[] ScoreAll(RunCache cache, CancellationToken cancel, Dictionary<string, string> labelMap, IReadOnlyList<Job> jobs, Options options,
+            bool learnedWeights = false)
         {
             var results = new FoldResult[jobs.Count];
-            Parallel.For(0, jobs.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) },
+            Parallel.For(0, jobs.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount), CancellationToken = cancel },
                 i => results[i] = ScoreCells(cache, jobs[i], labelMap, options, learnedWeights));
             return results;
         }
@@ -942,7 +946,7 @@ namespace SCPBrowser.Services
         /// class left out, in name order.
         /// </summary>
         private static List<CellPrediction> LeaveOneClassOutPredictions(RunCache cache, Dictionary<string, string> labelMap,
-            Dictionary<string, List<string>> byClass, Report report, IProgress<string> progress, Options options)
+            Dictionary<string, List<string>> byClass, Report report, IProgress<string> progress, Options options, CancellationToken cancel)
         {
             // One job for each class's own cells and one per kept cell, all run in parallel and merged in this order.
             var jobs = new List<Job>();
@@ -957,7 +961,7 @@ namespace SCPBrowser.Services
             }
 
             progress?.Report($"Leaving out each of {classes.Count} classes ({jobs.Count} references)...");
-            var results = ScoreAll(cache, labelMap, jobs, options);
+            var results = ScoreAll(cache, cancel, labelMap, jobs, options);
             foreach (var p in results.SelectMany(r => r.Predictions.Concat(r.Unclassified ?? new List<CellPrediction>())))
                 p.LeftOutClass = classes[p.Repeat];
             return Merge(report, results, report.Unclassified);
@@ -1131,7 +1135,8 @@ namespace SCPBrowser.Services
             Dictionary<string, List<string>> byClass,
             Options options,
             Report report,
-            IProgress<string> progress)
+            IProgress<string> progress,
+            CancellationToken cancel)
         {
             var rng = new Random(options.Seed + 977);
 
@@ -1152,6 +1157,7 @@ namespace SCPBrowser.Services
 
                 foreach (var run in testRuns)
                 {
+                    cancel.ThrowIfCancellationRequested();
                     if (!classes.Contains(labelMap[run])) continue;   // the only cell of its condition: no call can be right
                     // By gene name, so that the subsets do not depend on the order in which the runs were imported.
                     var full = cache.Of(run).OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();

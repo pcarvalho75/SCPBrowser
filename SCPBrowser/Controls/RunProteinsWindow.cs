@@ -89,7 +89,11 @@ namespace SCPBrowser
 
             var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             DockPanel.SetDock(bar, Dock.Top);
-            var export = new Button { Content = "Export CSV...", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 0, 0, 0) };
+            var export = new Button
+            {
+                Content = "Export shown as CSV...", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 0, 0, 0),
+                ToolTip = "Writes the proteins listed below, in this order. For every protein of the run, choose All and clear the filter."
+            };
             export.Click += (s, e) => ExportCsv();
             _export = export;
             DockPanel.SetDock(export, Dock.Right);
@@ -212,7 +216,7 @@ namespace SCPBrowser
             var dialog = new SaveFileDialog
             {
                 Filter = "CSV file|*.csv",
-                FileName = SearchEngines.SuggestedFileName($"{string.Concat(_run.Split(Path.GetInvalidFileNameChars()))}_proteins.csv", engines)
+                FileName = SearchEngines.SuggestedFileName($"{string.Concat(_run.Split(Path.GetInvalidFileNameChars()))}_proteins{ShownPart()}.csv", engines)
             };
             if (!FilePicker.Show(dialog, this))
                 return;
@@ -228,9 +232,13 @@ namespace SCPBrowser
             }
         }
 
+        /// <summary>The part of the list on screen, for the file name; empty when every protein is shown.</summary>
+        private string ShownPart() =>
+            (_removed.IsChecked == true ? "_removed" : _kept.IsChecked == true ? "_kept" : "") + (_filter.Text.Trim().Length > 0 ? "_filtered" : "");
+
         /// <summary>
-        /// Writes every row of the list to a CSV file, if what the list was made from is still in force; writes nothing
-        /// and returns false otherwise.
+        /// Writes the rows shown (the part chosen, the filter, the order of the grid) to a CSV file, if what the list was
+        /// made from is still in force; writes nothing and returns false otherwise.
         /// </summary>
         public bool WriteCsv(string path)
         {
@@ -240,7 +248,7 @@ namespace SCPBrowser
             string N(double? v) => v.HasValue ? v.Value.ToString("R", inv) : "";
             var sb = new StringBuilder();
             sb.AppendLine("run,protein,genes,removed,status,intensity,blank_level,run_to_blank,blank_detections,selected_blanks");
-            foreach (var r in _rows)
+            foreach (var r in _grid.Items.OfType<RunProteinRow>())
                 sb.AppendLine(string.Join(",", TextEscape.CsvField(_run), TextEscape.CsvField(r.Protein), TextEscape.CsvField(r.Genes), r.Removed ? "yes" : "no", TextEscape.CsvField(r.Status),
                     N(r.Intensity), N(r.BlankLevel), N(r.RunToBlank), r.BlankDetections.ToString(inv), r.SelectedBlanks.ToString(inv)));
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));

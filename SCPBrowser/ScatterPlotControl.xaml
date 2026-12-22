@@ -12,7 +12,8 @@
                 MouseMove="PlotCanvas_MouseMove"
                 MouseLeave="PlotCanvas_MouseLeave"
                 MouseLeftButtonDown="PlotCanvas_MouseLeftButtonDown"
-                MouseLeftButtonUp="PlotCanvas_MouseLeftButtonUp">
+                MouseLeftButtonUp="PlotCanvas_MouseLeftButtonUp"
+                LostMouseCapture="PlotCanvas_LostMouseCapture">
             <Canvas.ContextMenu>
                 <ContextMenu>
                     <MenuItem Header="Save Image..." Click="MenuSavePlotImage_Click"/>
@@ -22,19 +23,19 @@
             </Canvas.ContextMenu>
         </Canvas>
 
-        <Border x:Name="TooltipBorder"
-                Background="White"
-                BorderBrush="Black"
-                BorderThickness="1"
-                CornerRadius="3"
-                Padding="8"
-                Visibility="Collapsed"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Top"
-                IsHitTestVisible="False">
-            <TextBlock x:Name="TooltipText"
-                       FontSize="11"
-                       FontFamily="Segoe UI"/>
-        </Border>
+        <!-- A canvas over the plot: the tooltip is placed on it by its left and top, which a grid would ignore. -->
+        <Canvas IsHitTestVisible="False">
+            <Border x:Name="TooltipBorder"
+                    Background="White"
+                    BorderBrush="Black"
+                    BorderThickness="1"
+                    CornerRadius="3"
+                    Padding="8"
+                    Visibility="Collapsed">
+                <TextBlock x:Name="TooltipText"
+                           FontSize="11"
+                           FontFamily="Segoe UI"/>
+            </Border>
+        </Canvas>
     </Grid>
 </UserControl>

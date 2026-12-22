@@ -156,6 +156,9 @@ namespace SCPBrowser
         // Run once the backup of an import delete has ended, before the delete itself; tests only.
         private Func<Task>? _afterDeleteBackupForTest;
 
+        // The backup yields the screen while the button stays enabled, so a second click must not start another delete.
+        private int _importDeleteRunning;
+
         private async void DeleteImport_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not FrameworkElement { DataContext: ImportItem import })
@@ -176,49 +179,63 @@ namespace SCPBrowser
         /// Deletes an import with everything the project stores for its runs, and its file, after a backup of the whole
         /// project and only when <paramref name="confirm"/>, given the question, says so. As for a condition
         /// (<see cref="ConditionsBrowserControl.DeleteConditionAsync"/>), every step stays on the project the browser shows
-        /// when this starts, and the hosting window is held from before the question to the end of the delete.
+        /// when this starts, and the hosting window is held from before the question to the end of the delete. A second
+        /// call while one is running is refused before it asks or backs the project up.
         /// </summary>
         public async Task DeleteImportAsync(int importId, Func<string, bool> confirm)
         {
-            var parquet = _parquetService;
-            string? databasePath = _databasePath;
-            if (parquet == null || string.IsNullOrEmpty(databasePath))
-                return;
-            bool Shown() => string.Equals(_databasePath, databasePath, StringComparison.OrdinalIgnoreCase);
-
-            using (HoldProjectForChange?.Invoke())
+            if (Interlocked.CompareExchange(ref _importDeleteRunning, 1, 0) != 0)
             {
-                var contents = await parquet.GetImportContentsAsync(importId);
-                if (contents == null)
+                MessageBox.Show("A delete of an import is already running. Wait for it to finish.",
+                    "Delete Import", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            try
+            {
+                var parquet = _parquetService;
+                string? databasePath = _databasePath;
+                if (parquet == null || string.IsNullOrEmpty(databasePath))
+                    return;
+                bool Shown() => string.Equals(_databasePath, databasePath, StringComparison.OrdinalIgnoreCase);
+
+                using (HoldProjectForChange?.Invoke())
                 {
-                    MessageBox.Show("This import is no longer in the project: it was replaced or deleted in another window.",
-                        "Delete Import", MessageBoxButton.OK, MessageBoxImage.Information);
+                    var contents = await parquet.GetImportContentsAsync(importId);
+                    if (contents == null)
+                    {
+                        MessageBox.Show("This import is no longer in the project: it was replaced or deleted in another window.",
+                            "Delete Import", MessageBoxButton.OK, MessageBoxImage.Information);
+                        if (Shown())
+                            await ReloadKeepingSelectionAsync();
+                        return;
+                    }
+                    var backups = new ProjectBackupService();
+                    string backupPath = backups.BuildBackupPath(databasePath, $"before-delete-import-{contents.FileName}");
+                    long size = await backups.EstimateProjectSizeAsync(databasePath);
+                    if (!confirm(DeleteImportQuestion(contents, databasePath, backupPath, size)))
+                        return;
+
+                    bool fileErased = true;
+                    string imports = Path.Combine(Path.GetDirectoryName(databasePath) ?? "", "imports");
+                    string? backedUpTo = await BackedUpDelete.RunAsync(databasePath, backupPath,
+                        async () => fileErased = await parquet.DeleteImportAsync(importId, imports), _afterDeleteBackupForTest);
+                    if (backedUpTo == null)
+                        return;
                     if (Shown())
                         await ReloadKeepingSelectionAsync();
-                    return;
+                    MessageBox.Show(
+                        $"The import '{contents.FileName}' and its {contents.Runs:N0} {(contents.Runs == 1 ? "run were" : "runs were")} deleted from the project at:\n{databasePath}\n\n" +
+                        (fileErased ? "" : $"Its file could not be erased. It no longer belongs to the project and can be deleted by hand from:\n{imports}\n\n") +
+                        $"Backup saved to:\n{backedUpTo}",
+                        "Delete Complete", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
-                var backups = new ProjectBackupService();
-                string backupPath = backups.BuildBackupPath(databasePath, $"before-delete-import-{contents.FileName}");
-                long size = await backups.EstimateProjectSizeAsync(databasePath);
-                if (!confirm(DeleteImportQuestion(contents, databasePath, backupPath, size)))
-                    return;
-
-                bool fileErased = true;
-                string imports = Path.Combine(Path.GetDirectoryName(databasePath) ?? "", "imports");
-                string? backedUpTo = await BackedUpDelete.RunAsync(databasePath, backupPath,
-                    async () => fileErased = await parquet.DeleteImportAsync(importId, imports), _afterDeleteBackupForTest);
-                if (backedUpTo == null)
-                    return;
                 if (Shown())
-                    await ReloadKeepingSelectionAsync();
-                MessageBox.Show(
-                    $"The import '{contents.FileName}' and its {contents.Runs:N0} {(contents.Runs == 1 ? "run were" : "runs were")} deleted from the project at:\n{databasePath}\n\n" +
-                    (fileErased ? "" : $"Its file could not be erased. It no longer belongs to the project and can be deleted by hand from:\n{imports}\n\n") +
-                    $"Backup saved to:\n{backedUpTo}",
-                    "Delete Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+                    ImportDeleted?.Invoke(this, EventArgs.Empty);
             }
-            if (Shown())
-                ImportDeleted?.Invoke(this, EventArgs.Empty);
+            finally
+            {
+                Interlocked.Exchange(ref _importDeleteRunning, 0);
+            }
         }
 
         /// <summary>The question before an import is deleted: which one, from which project, what goes, what stays, and the backup.</summary>

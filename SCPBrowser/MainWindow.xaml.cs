@@ -4398,7 +4398,7 @@ namespace SCPBrowser
 
                 // Records the file as the project's FASTA (the coverage viewer's) with its annotations, together; a
                 // file with no protein entry is refused before anything changes.
-                int count = await fastaService.ImportFastaAsync(fileName, progress);
+                var imported = await fastaService.ImportFastaAsync(fileName, progress);
 
                 // Reload annotations into memory and refresh the matrix
                 await ProteinMatrixTab.LoadProteinAnnotationsAsync(_currentProjectPath);
@@ -4411,7 +4411,8 @@ namespace SCPBrowser
                 await UpdatePipelineStatusAsync();
 
                 MessageBox.Show(
-                    $"Successfully imported {count:N0} protein annotations from:\n\n{Path.GetFileName(fileName)}",
+                    $"Successfully imported {imported.Proteins:N0} protein annotations from:\n\n{Path.GetFileName(fileName)}" +
+                    (imported.RepeatedText.Length == 0 ? "" : $"\n\n{imported.RepeatedText}"),
                     "FASTA Import Complete",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

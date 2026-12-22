@@ -1703,7 +1703,9 @@ namespace SCPBrowser
                 var database = new ProjectDatabaseService(project);
                 await database.EnsureProteinAnnotationsTableExistsAsync();
                 await database.MigrateProteinAnnotationsAddSourceColumnAsync();
-                await new FastaParserService(project).ImportFastaAsync(fasta, progress);
+                var imported = await new FastaParserService(project).ImportFastaAsync(fasta, progress);
+                if (imported.RepeatedText.Length > 0)
+                    ShowMessage(imported.RepeatedText, "Search Database", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {

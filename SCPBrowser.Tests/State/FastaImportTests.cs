@@ -71,13 +71,33 @@ public sealed class FastaImportTests : IDisposable
         Assert.Equal(entryName ?? "", annotation.EntryName ?? "");
     }
 
+    /// <summary>Several headers of one accession are one protein: the count is of what the project holds, and the accession is named.</summary>
+    [Fact]
+    public async Task ARepeatedAccessionIsCountedOnceAndNamed()
+    {
+        string project = await ProjectAsync();
+        string file = Fasta("repeated.fasta", TwoProteins +
+            ">sp|P12345|ALBU_HUMAN Albumin, another OS=Homo sapiens OX=9606 GN=ALB2 PE=1 SV=3\nMKWV\n" +
+            ">sp|P12345|ALBU_HUMAN Albumin, the last OS=Homo sapiens OX=9606 GN=ALB3 PE=1 SV=4\nMKWV\n");
+
+        var imported = await new FastaParserService(project).ImportFastaAsync(file);
+        var annotations = await new FastaParserService(project).GetAllAnnotationsAsync();
+        SqlitePools.Release(project);
+
+        Assert.Equal(2, imported.Proteins);
+        Assert.Equal(Stored(project).Accessions.Length, imported.Proteins);
+        Assert.Equal(["P12345"], imported.Repeated);
+        Assert.Equal("1 accession has more than one entry in the file, and the last one gives the protein's name and gene: P12345.", imported.RepeatedText);
+        Assert.Equal("ALB3", annotations["P12345"].GeneName);
+    }
+
     [Fact]
     public async Task AFileWithNoProteinEntryIsRefusedAndChangesNothing()
     {
         string project = await ProjectAsync();
         string good = Fasta("good.fasta", TwoProteins);
         string wrong = Fasta("notes.txt", "these are notes, not a FASTA file\nline two\n");
-        Assert.Equal(2, await new FastaParserService(project).ImportFastaAsync(good));
+        Assert.Equal(2, (await new FastaParserService(project).ImportFastaAsync(good)).Proteins);
 
         var refused = await Assert.ThrowsAsync<InvalidDataException>(() => new FastaParserService(project).ImportFastaAsync(wrong));
         SqlitePools.Release(project);
@@ -95,7 +115,7 @@ public sealed class FastaImportTests : IDisposable
         string project = await ProjectAsync();
         string first = Fasta("first.fasta", TwoProteins);
         string second = Fasta("second.fasta", ">sp|Q99999|TEST_HUMAN Test protein OS=Homo sapiens GN=TST\nMAAA\n");
-        Assert.Equal(2, await new FastaParserService(project).ImportFastaAsync(first));
+        Assert.Equal(2, (await new FastaParserService(project).ImportFastaAsync(first)).Proteins);
         SqlitePools.Release(project);
         var afterFirst = Stored(project);
 

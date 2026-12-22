@@ -536,7 +536,7 @@ namespace SCPBrowser.Services
                         var marker = new MarkerDeclaration(reader.GetString(2), reader.GetString(1),
                             Enum.TryParse(reader.GetString(3), out MarkerDirection direction) ? direction : MarkerDirection.High,
                             Enum.TryParse(reader.GetString(4), out MarkerStrength strength) ? strength : MarkerStrength.Normal);
-                        var outcome = Enum.TryParse(reader.GetString(5), out MarkerOutcome o) ? o : MarkerOutcome.Counted;
+                        var outcome = Enum.TryParse(reader.GetString(5), out MarkerOutcome o) && Enum.IsDefined(o) ? o : MarkerOutcome.Unknown;
                         if (!terms.TryGetValue(id, out var list)) terms[id] = list = new List<MarkerTerm>();
                         list.Add(new MarkerTerm(marker, outcome, Value(6), Value(7), Value(8), Value(9), Value(10)));
                     }

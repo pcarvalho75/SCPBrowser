@@ -47,14 +47,13 @@ public class ReferenceScaleTests
         var data = TestProjects.ClassData(classes: 2, cellsPerClass: 6, genes: 80, seed: 43);
         var scale = ReferenceScale.FromRuns(data, Classes(data, data.RawFileNames), null);
         var margins = scale.Cells.Where(c => c.Class == "C0").Select(c => c.Margin).Order().ToArray();
-        var correlations = scale.Cells.Where(c => c.Class == "C0").Select(c => c.OwnCorrelation).Order().ToArray();
 
         Assert.Equal(0.0, scale.MarginPercentile("C0", margins[0] - 1));
         Assert.Equal(1.0, scale.MarginPercentile("c0", margins[^1] + 1));
         Assert.Equal(2.5 / 6, scale.MarginPercentile("C0", margins[2]));
-        Assert.Equal(3.0 / 6, scale.CorrelationPercentile("C0", (correlations[2] + correlations[3]) / 2));
+        Assert.Equal(3.0 / 6, scale.MarginPercentile("C0", (margins[2] + margins[3]) / 2));
         Assert.True(double.IsNaN(scale.MarginPercentile("Unknown", 0.1)));
-        Assert.True(double.IsNaN(scale.CorrelationPercentile("C0", double.NaN)));
+        Assert.True(double.IsNaN(scale.MarginPercentile("C0", double.NaN)));
     }
 
     [Fact]

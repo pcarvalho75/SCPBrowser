@@ -315,18 +315,10 @@ namespace SCPBrowser.Services
 
         private static double MedianAbsDev(double[] vals)
         {
-            double med = Median(vals);
+            double med = Stats.Median(vals, ofNone: 0);
             var dev = new double[vals.Length];
             for (int i = 0; i < vals.Length; i++) dev[i] = Math.Abs(vals[i] - med);
-            return Median(dev);
-        }
-
-        private static double Median(double[] xs)
-        {
-            var s = (double[])xs.Clone();
-            Array.Sort(s);
-            int n = s.Length;
-            return n == 0 ? 0 : (n % 2 == 1 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]));
+            return Stats.Median(dev, ofNone: 0);
         }
 
         /// <summary>Area of the convex hull of the blob's pixels (Andrew's monotone chain + shoelace).</summary>

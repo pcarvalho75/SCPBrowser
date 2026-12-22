@@ -143,7 +143,7 @@ namespace PCANipals
                     }
                 }
 
-                iterations[h] = converged ? Math.Min(iter + 1, maxIterations) : Math.Min(iter + 1, maxIterations);
+                iterations[h] = Math.Min(iter + 1, maxIterations);
                 if (!converged)
                 {
                     allConverged = false;

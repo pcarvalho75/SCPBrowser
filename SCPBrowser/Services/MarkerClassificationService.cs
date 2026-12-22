@@ -167,6 +167,20 @@ namespace SCPBrowser.Services
         // ------------------------------------------------------------------ scorer (pure)
 
         /// <summary>
+        /// The specificity weight of a gene over the enabled panels: log(1 + panels / panels that hold it), so a gene of
+        /// one panel weighs more than one that many share.
+        /// </summary>
+        private static Func<string, double> GeneWeights(IReadOnlyCollection<List<string>> panels)
+        {
+            int classCount = Math.Max(1, panels.Count);
+            var sharedBy = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var panel in panels)
+                foreach (var g in panel)
+                    sharedBy[g] = sharedBy.GetValueOrDefault(g) + 1;
+            return g => Math.Log(1.0 + (double)classCount / Math.Max(1, sharedBy.GetValueOrDefault(g, 1)));
+        }
+
+        /// <summary>
         /// Assigns each cell to its best marker class.
         /// Score(class) = (sum of the specificity weights of the class's markers found in the cell) x (found / panel size).
         /// The specificity weight of a gene is log(1 + #classes / #classes containing it), so markers unique to one
@@ -186,16 +200,11 @@ namespace SCPBrowser.Services
             // Disabled classes are skipped entirely; disabled markers are excluded from the panel and the shared-by
             // count, so disabling either fully removes its influence.
             var enabledClasses = classes.Where(c => c.Enabled).ToList();
-            int classCount = Math.Max(1, enabledClasses.Count);
             var panels = enabledClasses
                 .Select(c => (Cls: c, Panel: c.EnabledGenes.Distinct(StringComparer.OrdinalIgnoreCase).ToList()))
                 .ToList();
 
-            var sharedBy = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (_, panel) in panels)
-                foreach (var g in panel)
-                    sharedBy[g] = sharedBy.GetValueOrDefault(g) + 1;
-            double Weight(string g) => Math.Log(1.0 + (double)classCount / Math.Max(1, sharedBy.GetValueOrDefault(g, 1)));
+            var weight = GeneWeights(panels.Select(p => p.Panel).ToList());
 
             int floor = Math.Max(1, minMarkers);
             var result = new Dictionary<string, MarkerAssignment>(cellGenes.Count);
@@ -208,10 +217,10 @@ namespace SCPBrowser.Services
                     var detected = panel.Where(genes.Contains).ToList();
                     int k = detected.Count;
                     if (k < floor) continue;
-                    double score = detected.Sum(Weight) * ((double)k / panel.Count);
+                    double score = detected.Sum(weight) * ((double)k / panel.Count);
                     // The score against the most this panel could award (every marker found): bounded to [0,1], so
                     // panels of different lengths compare fairly, and comparable with the 0-1 threshold slider.
-                    double maxAttainable = panel.Sum(Weight);
+                    double maxAttainable = panel.Sum(weight);
                     double normalised = maxAttainable > 0 ? Math.Min(1.0, score / maxAttainable) : 0.0;
                     candidates.Add((cls, normalised, score, k));
                 }
@@ -474,10 +483,7 @@ namespace SCPBrowser.Services
             var relative = new Dictionary<string, Dictionary<string, double>>(levels.Count, RunIdentity.Comparer);
             foreach (var (cell, gl) in levels)
             {
-                var sorted = gl.Values.OrderBy(v => v).ToList();
-                double median = sorted.Count == 0 ? 0
-                    : sorted.Count % 2 == 1 ? sorted[sorted.Count / 2]
-                    : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2.0;
+                double median = Stats.Median(gl.Values, ofNone: 0);
                 double scale = median > 0 ? median : 1.0;
                 var rel = new Dictionary<string, double>(gl.Count, StringComparer.OrdinalIgnoreCase);
                 foreach (var kv in gl) rel[kv.Key] = kv.Value / scale;
@@ -532,13 +538,8 @@ namespace SCPBrowser.Services
                 .Select(kv => new ClassCount { ClassName = kv.Key, CellCount = kv.Value, Fraction = (double)kv.Value / total })
                 .ToList();
 
-            // Specificity weights over the enabled panels (same formula the scorer uses).
-            int classCount = Math.Max(1, classes.Count(c => c.Enabled));
-            var sharedBy = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var c in classes.Where(c => c.Enabled))
-                foreach (var g in c.EnabledGenes.Distinct(StringComparer.OrdinalIgnoreCase))
-                    sharedBy[g] = sharedBy.GetValueOrDefault(g) + 1;
-            double Weight(string g) => Math.Log(1.0 + (double)classCount / Math.Max(1, sharedBy.GetValueOrDefault(g, 1)));
+            var weight = GeneWeights(classes.Where(c => c.Enabled)
+                .Select(c => c.EnabledGenes.Distinct(StringComparer.OrdinalIgnoreCase).ToList()).ToList());
 
             // Detection (any intensity) from the levels; high-expression (what now drives scoring) + per-(assigned-class, gene) hits from cellGenes.
             var geneDet = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -577,7 +578,7 @@ namespace SCPBrowser.Services
                         DetectionFraction = (double)det / total,
                         HighCount = high,
                         HighFraction = (double)high / total,
-                        Weight = enabled ? Weight(gene) : 0,
+                        Weight = enabled ? weight(gene) : 0,
                         AssignedHits = hits,
                         AssignedFraction = (double)hits / total,
                         ContributionFraction = classN > 0 ? (double)hits / classN : 0

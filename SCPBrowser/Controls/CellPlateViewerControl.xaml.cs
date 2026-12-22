@@ -561,19 +561,10 @@ namespace SCPBrowser.Controls
         private static (double med, double scale) RobustStats(IEnumerable<double> values)
         {
             var a = values.ToArray();
-            if (a.Length < 8) return (a.Length > 0 ? Median(a) : double.NaN, 0); // too few to judge outliers robustly
-            double med = Median(a);
+            if (a.Length < 8) return (Services.Stats.Median(a), 0); // too few to judge outliers robustly
+            double med = Services.Stats.Median(a);
             var dev = a.Select(v => Math.Abs(v - med)).ToArray();
-            return (med, 1.4826 * Median(dev));
-        }
-
-        private static double Median(double[] xs)
-        {
-            var s = (double[])xs.Clone();
-            Array.Sort(s);
-            int n = s.Length;
-            if (n == 0) return double.NaN;
-            return n % 2 == 1 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]);
+            return (med, 1.4826 * Services.Stats.Median(dev));
         }
 
         /// <summary>Applies the non-selected appearance to a tile: border colour (doublet/link), discard dimming, and the doublet + review badges.</summary>

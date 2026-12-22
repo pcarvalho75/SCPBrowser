@@ -137,13 +137,6 @@ namespace SCPBrowser.Services
         public double MarginPercentile(string cls, double margin) =>
             cls != null && _margins.TryGetValue(cls, out var values) ? Percentile(values, margin) : double.NaN;
 
-        /// <summary>
-        /// The share of the class's held-out correlations with their own profile below <paramref name="correlation"/>,
-        /// ties counting half (0 to 1); NaN when the class has no scale.
-        /// </summary>
-        public double CorrelationPercentile(string cls, double correlation) =>
-            cls != null && _correlations.TryGetValue(cls, out var values) ? Percentile(values, correlation) : double.NaN;
-
         private static double Percentile(double[] sorted, double x)
         {
             if (sorted.Length == 0 || double.IsNaN(x)) return double.NaN;

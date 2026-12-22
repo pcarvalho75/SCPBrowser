@@ -398,7 +398,7 @@ namespace SCPBrowser.Services
 
             var labelMap = BuildLabelMap(data, options.IncludeConditions);
             if (labelMap.Count == 0)
-                throw new InvalidOperationException("No cells with a biological condition — nothing to evaluate.");
+                throw new InvalidOperationException("No cells with a biological condition: nothing to evaluate.");
 
             var labels = labelMap.Values.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(l => l, StringComparer.Ordinal).ToList();
             if (labels.Count < 2)
@@ -437,7 +437,7 @@ namespace SCPBrowser.Services
 
             int minClass = byClass.Values.Min(v => v.Count);
             if (minClass < options.Folds && !options.ReferenceCellsPerClass.HasValue && !options.LeaveOneClassOut)
-                report.Warnings.Add($"Smallest class has {minClass} cells but {options.Folds} folds requested — some folds will have no test cell for it.");
+                report.Warnings.Add($"Smallest class has {minClass} cells but {options.Folds} folds requested: some folds will have no test cell for it.");
             if (options.LeaveOneClassOut && labels.Count < 3)
                 throw new InvalidOperationException($"Leaving one class out needs at least 3 conditions; found {labels.Count}.");
             if (options.IsStressed)
@@ -661,7 +661,6 @@ namespace SCPBrowser.Services
         /// <summary>What scoring one fold gave: its predictions, its warning, if any, and the attempted cells that got no call.</summary>
         private sealed record FoldResult(List<CellPrediction> Predictions, string Warning, List<CellPrediction> Unclassified = null);
 
-        /// <summary>Runs <paramref name="count"/> independent jobs on all processors; the results keep the job order.</summary>
         /// <summary>
         /// Scores the cells of each plate against a reference built from the cells of the other plates, when every class
         /// has cells on two or more plates (otherwise leaving a plate out would take a class out of the reference); else
@@ -982,7 +981,7 @@ namespace SCPBrowser.Services
                                       .OrderBy(g => g.Key, StringComparer.Ordinal)
                                       .ToDictionary(g => g.Key, g => g.Count()),
                     Measure = measure,
-                    MedianConfidence = Median(unknownConfidence),
+                    MedianConfidence = Stats.Median(unknownConfidence),
                     // 0.9 is a probability; a margin or a score above it means nothing.
                     ShareAbove09 = measure == ConfidenceMeasure.Probability
                         ? (double)unknown.Count(p => p.Confidence > 0.9) / unknown.Count
@@ -1014,13 +1013,6 @@ namespace SCPBrowser.Services
             measure == ConfidenceMeasure.DecisionMargin && double.IsNaN(value)
                 ? "unavailable"
                 : value.ToString("F2", CultureInfo.InvariantCulture);
-
-        private static double Median(IEnumerable<double> values)
-        {
-            var s = values.OrderBy(v => v).ToList();
-            if (s.Count == 0) return double.NaN;
-            return s.Count % 2 == 1 ? s[s.Count / 2] : (s[s.Count / 2 - 1] + s[s.Count / 2]) / 2.0;
-        }
 
         private static void ComputePrimaryMetrics(Report report, List<CellPrediction> all, List<string> labels, int repeats)
         {
@@ -1247,7 +1239,7 @@ namespace SCPBrowser.Services
                 sb.AppendLine("Decision margin is the gap between the two highest correlations. Cells with no runner-up do not enter the margin summaries.");
             if (!string.IsNullOrEmpty(r.StressDescription))
                 sb.AppendLine($"Stress test     : {r.StressDescription}");
-            sb.AppendLine("                  (scored WITHOUT key markers, priors or cell-type exclusions — the live app");
+            sb.AppendLine("                  (scored WITHOUT key markers, priors or cell-type exclusions; the live app");
             sb.AppendLine("                   applies those if configured, so this measures the unaided classifier)");
             sb.AppendLine($"Cells in scope  : {r.TotalCells}   evaluated: {r.EvaluatedCells}   predictions: {r.PredictionsTotal}");
             sb.AppendLine($"Classes         : {r.Labels.Count} ({string.Join(", ", r.Labels)})");
@@ -1268,7 +1260,7 @@ namespace SCPBrowser.Services
                 sb.AppendLine($"Accuracy (pooled over {r.RepeatAccuracies.Count} repeats) : {r.Accuracy:P2}   [{r.PredictionsTotal} predictions]");
             sb.AppendLine($"Balanced accuracy                    : {r.BalancedAccuracy:P2}");
             sb.AppendLine();
-            sb.AppendLine("Uncertainty (binomial on independent cells — NOT on repeats):");
+            sb.AppendLine("Uncertainty (binomial on independent cells, NOT on repeats):");
             sb.AppendLine($"  single CV pass : {r.SinglePassAccuracy:P2}  ({r.SinglePassCorrect}/{r.SinglePassTotal})  Wilson 95% CI [{r.SinglePassCiLow:P1}, {r.SinglePassCiHigh:P1}]");
             if (r.SinglePassUnclassified > 0)
                 sb.AppendLine($"                   over every eligible cell: {r.SinglePassAccuracyOverEligible:P2}  ({r.SinglePassCorrect}/{r.SinglePassTotal + r.SinglePassUnclassified}; {r.SinglePassUnclassified} got no call)");
@@ -1289,7 +1281,7 @@ namespace SCPBrowser.Services
             else if (r.LeaveOnePlateOutNote != null)
                 sb.AppendLine($"  leave plate out: {r.LeaveOnePlateOutNote}");
             if (r.RepeatAccuracies.Count > 1)
-                sb.AppendLine($"  fold-partition SD across {r.RepeatAccuracies.Count} repeats: {r.FoldPartitionSd:P2}  (reshuffle stability — NOT a CI on accuracy)");
+                sb.AppendLine($"  fold-partition SD across {r.RepeatAccuracies.Count} repeats: {r.FoldPartitionSd:P2}  (reshuffle stability, NOT a CI on accuracy)");
             sb.AppendLine();
 
             sb.AppendLine("Confusion matrix (rows = true, cols = predicted; counts PREDICTIONS pooled over repeats):");
@@ -1363,11 +1355,11 @@ namespace SCPBrowser.Services
         /// <summary>
         /// Diagnostic: how much does each of the four metrics ACTUALLY contribute to the decision?
         ///
-        /// The engine converts each raw metric to a softmax probability across classes and then averages the four
+        /// The Standard scorer converts each raw metric to a softmax probability across classes and then averages the four
         /// equally. A channel whose softmax is (near-)uniform contributes a constant ~1/N to every class — it cannot
         /// discriminate at all, yet it still absorbs 25% of the composite and dilutes the channels that do work.
-        /// This replicates the engine's exact temperatures (CellTypePredictor.cs:205-217) over the raw metrics the
-        /// engine already exposes on CellTypeScore — no engine change, no re-scoring.
+        /// This applies the scorer's own temperatures (<see cref="CellTypePredictor.ChannelProbabilities"/>) to the raw
+        /// metrics it already exposes on CellTypeScore; nothing is scored again.
         /// </summary>
         public sealed class ChannelStat
         {
@@ -1454,13 +1446,13 @@ namespace SCPBrowser.Services
             var cache = report.PerCell.Where(HasFourChannels).ToList();   // the predictions the sweep counts
 
             var sb = new StringBuilder();
-            sb.AppendLine($"Channel-combination sweep over ALL {cache.Count} predictions (DIAGNOSTIC — post-hoc selection):");
+            sb.AppendLine($"Channel-combination sweep over ALL {cache.Count} predictions (DIAGNOSTIC: the subsets are compared after seeing the labels):");
             sb.AppendLine($"  {"channels",-46}{"accuracy",10}{"correct",10}");
             foreach (var r in rows.OrderByDescending(r => r.Accuracy))
                 sb.AppendLine($"  {string.Join("+", r.ChannelList),-46}{r.Accuracy,10:P2}{r.Correct,10}");
             sb.AppendLine();
             sb.AppendLine(report.IsQuantitativeScorer
-                ? $"  (full set = all four channels fused as {report.ScorerName} does — log-pooled — at EQUAL channel"
+                ? $"  (full set = all four channels fused as {report.ScorerName} does (log-pooled) at EQUAL channel"
                   + " weights. The headline accuracy above may use per-fold calibrated weights, so the two need not"
                   + " match exactly.)"
                 : $"  (full set = the scorer being evaluated: {report.ScorerName})");
@@ -1572,12 +1564,6 @@ namespace SCPBrowser.Services
             return w;
         }
 
-        /// <summary>
-        /// Per-channel probability vectors for one prediction, matching how the SELECTED scorer actually fuses.
-        /// The shipped engine softmaxes each raw metric with fixed temperatures (CellTypePredictor.cs:205-217) and
-        /// uses -log10(p) for enrichment; the redesign standardises each channel by its SPREAD and softmaxes at T=1.
-        /// Diagnosing one with the other's algebra would misreport every channel.
-        /// </summary>
         /// <summary>
         /// Fuses the selected channels the way the SCORER BEING EVALUATED fuses them, and returns the winning class
         /// index. The shipped engine averages the per-channel softmaxes (an arithmetic mean, so a uniform channel

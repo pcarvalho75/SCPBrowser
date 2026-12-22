@@ -1000,12 +1000,8 @@ namespace SCPBrowser
 
         private static double MedianSignal(ProteomicsData data, IEnumerable<string> runs)
         {
-            var values = runs.Select(r => data.TotalIonCurrentPerFile.TryGetValue(r, out var v) ? v : double.NaN)
-                .Where(v => v > 0).OrderBy(v => v).ToList();
-            if (values.Count == 0)
-                return 0;
-            int m = values.Count / 2;
-            return values.Count % 2 == 1 ? values[m] : (values[m - 1] + values[m]) / 2;
+            return Stats.Median(runs.Select(r => data.TotalIonCurrentPerFile.TryGetValue(r, out var v) ? v : double.NaN)
+                .Where(v => v > 0), ofNone: 0);
         }
 
         private void UpdateNegativeControlStatus(ProteomicsData? data)
@@ -1122,8 +1118,8 @@ namespace SCPBrowser
                 return;
             }
             var counts = _plan.BlankRuns.ToDictionary(r => r, r => data.ProteinCountPerFile.TryGetValue(r, out var n) ? n : 0);
-            double median = MedianOf(counts.Values.Select(v => (double)v));
-            double mad = MedianOf(counts.Values.Select(v => Math.Abs(v - median)));
+            double median = Stats.Median(counts.Values.Select(v => (double)v), ofNone: 0);
+            double mad = Stats.Median(counts.Values.Select(v => Math.Abs(v - median)), ofNone: 0);
             double bar = Math.Max(median + 3 * 1.4826 * mad, 1.5 * median);
             var outliers = counts.Where(kv => kv.Value > bar).OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
 
@@ -1134,12 +1130,6 @@ namespace SCPBrowser
                   $"(the other blanks have a median of {median:N0}). Check them in the plot before applying.";
             NcSuggestText.Visibility = Visibility.Visible;
             RefreshNegativeControls();
-
-            static double MedianOf(IEnumerable<double> values)
-            {
-                var v = values.OrderBy(x => x).ToList();
-                return v.Count == 0 ? 0 : v.Count % 2 == 1 ? v[v.Count / 2] : (v[v.Count / 2 - 1] + v[v.Count / 2]) / 2;
-            }
         }
 
         private void UseAllBlanksButton_Click(object sender, RoutedEventArgs e)

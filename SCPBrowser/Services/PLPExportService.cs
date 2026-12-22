@@ -212,10 +212,10 @@ namespace SCPBrowser.Services
             var parts = new List<string>();
 
             if (missingPrimary > 0)
-                parts.Add($"{missingPrimary} have no {DescribeLabelMode(options.PrimaryLabelMode)} label — change Primary Label, or {RemedyForLabelMode(options.PrimaryLabelMode)}");
+                parts.Add($"{missingPrimary} have no {DescribeLabelMode(options.PrimaryLabelMode)} label: change Primary Label, or {RemedyForLabelMode(options.PrimaryLabelMode)}");
 
             if (missingSecondary > 0)
-                parts.Add($"{missingSecondary} have no {DescribeLabelMode(options.SecondaryLabelMode)} label — change Secondary Label, or {RemedyForLabelMode(options.SecondaryLabelMode)}");
+                parts.Add($"{missingSecondary} have no {DescribeLabelMode(options.SecondaryLabelMode)} label: change Secondary Label, or {RemedyForLabelMode(options.SecondaryLabelMode)}");
 
             return parts.Count > 0
                 ? string.Join("; ", parts)

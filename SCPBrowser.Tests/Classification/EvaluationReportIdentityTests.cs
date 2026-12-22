@@ -36,8 +36,8 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(true, "A42CA44F40E4A7C61C30D11E4F7DA20AC97D02CFBA98D9E43BBC4613D022C943")]
-    [InlineData(false, "A2C659F8926DCE9797D3B59CC146E167285076DDD11BFD8B3FF3B6914283D4D7")]
+    [InlineData(true, "07E3C5385836155EF847B0D41DC58FBC379D4275A1DB63BFFE3F9DC7E6339958")]
+    [InlineData(false, "E8223882FE57CED3EA1691578A1D99A2B4A5FC284CD102C6C718CB3C95FF50FA")]
     public void TheReportOnASyntheticSetIsUnchanged(bool quantitative, string expected)
     {
         var data = TestProjects.ClassData(classes: 3, cellsPerClass: 12, genes: 150, seed: 10);
@@ -53,12 +53,12 @@ public class EvaluationReportIdentityTests(ITestOutputHelper output)
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void TheDialogReportOnGroundTruth2IsUnchangedForCalibratedQScore() =>
-        DialogReportOnGroundTruth2(quantitative: true, "BF2EDE84205C987A81F7CB4C83E2F1EB7B942C1CF4B21EFB297996C35184DD45");
+        DialogReportOnGroundTruth2(quantitative: true, "986A95C5B690CAE7C3B2D9FC74F93CCB533D993C638E2D5B50187C566140C7CA");
 
     [BenchmarkFact]
     [Trait(TestCategory.Name, TestCategory.Slow)]
     public void TheDialogReportOnGroundTruth2IsUnchangedForStandard() =>
-        DialogReportOnGroundTruth2(quantitative: false, "942594AD857EF2AFF069E0E66BDE3BB2A8B193F0265060022B02450E6B6708BC");
+        DialogReportOnGroundTruth2(quantitative: false, "11958809285C5984001B4649C418A1CECFD39B90BCB7ADCA6B6F4E7C46436A3B");
 
     private void DialogReportOnGroundTruth2(bool quantitative, string expected)
     {

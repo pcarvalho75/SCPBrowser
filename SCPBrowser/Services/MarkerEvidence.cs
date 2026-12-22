@@ -52,7 +52,9 @@ namespace SCPBrowser.Services
         /// or no gene detected at all), so there is no runner-up and no second look: the marker was declared and not
         /// applied, and adds nothing.
         /// </summary>
-        NotAppliedNoRunnerUp
+        NotAppliedNoRunnerUp,
+        /// <summary>A stored outcome this version does not know, written by a newer one. Never computed here.</summary>
+        Unknown
     }
 
     /// <summary>

@@ -227,14 +227,14 @@ namespace SCPBrowser.Services
             bool heldOutRan = r.Rows.Any(x => x.HeldOutEvaluated);
             string heldOutNote = heldOutRan
                 ? "The held-out marks use the classifier's live (un-calibrated) configuration, so they may differ slightly from the calibrated cross-validated benchmark."
-                : "<strong>Held-out validation could not be computed for this dataset</strong>, so no correct/wrong marks are shown — the colours reflect on-reference confidence only.";
+                : "<strong>Held-out validation could not be computed for this dataset</strong>, so no correct/wrong marks are shown: the colours reflect the confidence of cells that are in the reference themselves.";
 
             var sb = new StringBuilder();
             sb.Append($@"<!doctype html><html lang=""en""><head><meta charset=""utf-8"">
 <meta name=""viewport"" content=""width=device-width, initial-scale=1"">
-<title>Classification confidence — {TextEscape.Markup(datasetName ?? "SCPBrowser")}</title>
+<title>Classification confidence: {TextEscape.Markup(datasetName ?? "SCPBrowser")}</title>
 <style>
- /* Fixed white-background light theme — these figures are exported for white-page manuscripts. */
+ /* Fixed white-background light theme: these figures are exported for white-page manuscripts. */
  :root {{ color-scheme: light; --surface:#ffffff; --plane:#ffffff; --ink:#111111; --ink2:#444444; --muted:#6b6b6b; --rule:#dcdcdc; }}
  body {{ margin:0; background:var(--plane); color:var(--ink); font:14px/1.55 -apple-system,'Segoe UI',Roboto,Arial,sans-serif; }}
  .wrap {{ max-width:1000px; margin:0 auto; padding:28px 22px 60px; }}
@@ -255,11 +255,11 @@ Because each cell contributes to its own class's reference, confidence reads cle
 <div style=""height:14px""></div>
 
 <div class=""fig""><h2 style=""font-size:15px;margin:0 0 2px"">Per-cell confidence across candidate classes</h2>
-<p class=""cap"" style=""margin:0 0 10px"">Rows = cells grouped by assigned condition; columns = candidate classes. Colour intensity = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation, from the lowest to the highest shown")} against the full-dataset reference (Mode B display). A red tick on the right of a row flags a cell the classifier <strong>misclassifies out-of-sample</strong> (held-out cross-validation: leave-one-out for ≤150 cells, otherwise 5-fold): the honest error signal, since Mode B scores almost every cell confidently on its own reference. {heldOutNote}</p>
+<p class=""cap"" style=""margin:0 0 10px"">Rows = cells grouped by assigned condition; columns = candidate classes. Colour intensity = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation, from the lowest to the highest shown")} against a reference built from the whole dataset, the cell itself included. A red tick on the right of a row flags a cell the classifier <strong>misclassifies out-of-sample</strong> (held-out cross-validation: leave-one-out for ≤150 cells, otherwise 5-fold): the error to go by, since a cell that is part of the reference almost always fits it. {heldOutNote}</p>
 <div class=""scroll"">{svg}</div></div>
 
 <div class=""fig""><h2 style=""font-size:15px;margin:0 0 2px"">Assignment margin by condition</h2>
-<p class=""cap"" style=""margin:0 0 10px"">{(r.ScoresAreProbabilities ? "Top score minus runner-up" : "Decision margin: the call's correlation minus the runner-up's, with the key markers counted again for the two closest classes, on its own scale")}, per cell (Mode B). Large margins = confident calls. Each point is coloured by its <strong>held-out</strong> (cross-validated) outcome, blue if classified correctly out-of-sample and red if not, so a confident-looking cell that is nonetheless red is one the classifier confuses with a proteomically similar class.</p>
+<p class=""cap"" style=""margin:0 0 10px"">{(r.ScoresAreProbabilities ? "Top score minus runner-up" : "Decision margin: the call's correlation minus the runner-up's, with the key markers counted again for the two closest classes, on its own scale")}, per cell, against the same whole-dataset reference. Large margins = confident calls. Each point is coloured by its <strong>held-out</strong> (cross-validated) outcome, blue if classified correctly out-of-sample and red if not, so a confident-looking cell that is nonetheless red is one the classifier confuses with a proteomically similar class.</p>
 <div class=""scroll"">{margin}</div></div>
 
 </div></body></html>");
@@ -275,7 +275,7 @@ Because each cell contributes to its own class's reference, confidence reads cle
             // the scorer label, and the caveat + a legend as <text>/<rect> above and below the heatmap.
             int extraTop = 46, extraBottom = 30;
             string title =
-                $@"<text x=""14"" y=""20"" font-size=""14"" font-weight=""700"" fill=""#111111"">Classification confidence — {TextEscape.Markup(r.ScorerLabel)}</text>" +
+                $@"<text x=""14"" y=""20"" font-size=""14"" font-weight=""700"" fill=""#111111"">Classification confidence: {TextEscape.Markup(r.ScorerLabel)}</text>" +
                 $@"<text x=""14"" y=""37"" font-size=""11"" fill=""#444444"">Colour = {(r.ScoresAreProbabilities ? "assignment score" : "Spearman correlation (hatched: not scored)")} on the full-dataset reference (a display, NOT held-out accuracy). Red ticks = cells misclassified out-of-sample (held-out cross-validation).</text>";
             string legend =
                 $@"<rect x=""14"" y=""{h + extraTop + 6}"" width=""9"" height=""9"" fill=""#d03b3b""/>" +

@@ -465,14 +465,9 @@ namespace SCPBrowser.Services
                 $"runs={filtered.RawFileNames.Count} proteins={filtered.ProteinQuantMatrix.Count}");
             try
             {
-                var hvpService = new HighlyVariableProteinsService();
-                return hvpService.FindHighlyVariableProteins(
+                return HighlyVariableProteinsService.RankForFilter(
                     // A protein group identified without a value has no variance to rank.
-                    filtered.ProteinQuantMatrix.Where(row => row.Value.Count > 0).ToDictionary(row => row.Key, row => row.Value),
-                    nTopProteins: 2000,
-                    loessSpan: 0.3,
-                    minDetectionRate: 0.05,
-                    minAbsoluteDetections: 20);
+                    filtered.ProteinQuantMatrix.Where(row => row.Value.Count > 0).ToDictionary(row => row.Key, row => row.Value));
             }
             catch (Exception)
             {

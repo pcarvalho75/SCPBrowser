@@ -127,13 +127,15 @@ namespace SCPBrowser.Services
     /// skipped. After the last action every view is described once more, one PNG is saved per tab (beside the dump, named
     /// after it), the window is closed and the dump is written. The whole run has a time limit (60 minutes unless the
     /// script sets one); past it the dump is written as it stands and the process ends. Exit code: 0 when every action
-    /// ran, 1 when one failed or a picture could not be saved, 2 when the script could not be read, 4 when the time limit
-    /// ended the run.
+    /// ran, 1 when one failed or a picture could not be saved, 2 when the script could not be read, 3 when the run itself
+    /// broke off (the window could not be made, prepared, described or closed), 4 when the time limit ended the run. The
+    /// dump is written in each case and says where the run stood.
     /// </summary>
     public static class ScriptRunner
     {
         public const string ScriptOption = "--script";
         public const string DumpOption = "--dump";
+        public const int ExitBrokeOff = 3;
         public const int ExitTimeLimit = 4;
         public static readonly TimeSpan DefaultTimeLimit = TimeSpan.FromMinutes(60);
 
@@ -183,13 +185,32 @@ namespace SCPBrowser.Services
             return script;
         }
 
+        public const string TimingLogCaption = "SCP Browser - Timing Log";
+
+        /// <summary>
+        /// Writes the dump of a run that never began, because the window it drives could not be made, and returns
+        /// <see cref="ExitBrokeOff"/>.
+        /// </summary>
+        public static int ReportNoStart(string scriptPath, string dumpPath, Exception failure)
+        {
+            var report = new ScriptReport
+            {
+                Script = Path.GetFullPath(scriptPath),
+                Started = Now(),
+                Finished = Now(),
+                Doing = "making the window",
+                Error = $"The run broke off: {failure}",
+                ExitCode = ExitBrokeOff,
+            };
+            TryWriteReport(report, Path.GetFullPath(dumpPath));
+            return ExitBrokeOff;
+        }
+
         /// <summary>
         /// Runs the script against <paramref name="host"/> (on its thread), then closes it, and returns the exit code. When
         /// the time limit passes first, the dump is written as it stands and <paramref name="endProcess"/> is called with
         /// <see cref="ExitTimeLimit"/> (by default the process ends there).
         /// </summary>
-        public const string TimingLogCaption = "SCP Browser - Timing Log";
-
         public static async Task<int> RunAsync(IScriptHost host, string scriptPath, string dumpPath,
             Action<int>? endProcess = null, TimeSpan? timeLimit = null, string? startWarning = null)
         {
@@ -272,6 +293,7 @@ namespace SCPBrowser.Services
 
             try
             {
+                report.Doing = "preparing the window";
                 host.BeginScript();
                 for (int i = 0; i < script.Actions.Count; i++)
                 {
@@ -320,6 +342,7 @@ namespace SCPBrowser.Services
                 }
 
                 step = -1;
+                lock (report) report.Doing = "describing the views";
                 var final = host.DescribeViews().ToList();
                 lock (report) report.Final = final;
 
@@ -355,6 +378,18 @@ namespace SCPBrowser.Services
                 host.Close();
                 if (Application.Current != null)
                     await Application.Current.Dispatcher.InvokeAsync(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                lock (report) report.Doing = null;
+            }
+            catch (Exception ex)
+            {
+                // Outside any action: the dump is still written, with what the run was doing and why it ended there.
+                lock (report)
+                {
+                    report.Error = $"The run broke off: {ex}";
+                    report.ExitCode = ExitBrokeOff;
+                }
+                try { host.Close(); }
+                catch { /* the window that broke the run */ }
             }
             finally
             {
@@ -367,7 +402,6 @@ namespace SCPBrowser.Services
                 return ExitTimeLimit;   // the watchdog has already written the dump
             lock (report)
             {
-                report.Doing = null;
                 report.WindowsLeftOpen = OpenWindowCount();
                 report.Finished = Now();
                 WriteReport(report, fullDump);

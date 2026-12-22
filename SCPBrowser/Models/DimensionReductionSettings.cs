@@ -28,8 +28,8 @@ namespace SCPBrowser.Models
     public enum UmapEngineKind
     {
         /// <summary>
-        /// uwot (umappp, the C++ core behind R's uwot) via UMAPuwotSharp. Exposes min_dist and spread, and uses
-        /// exact nearest neighbours for the cohort sizes SCPBrowser handles. Default.
+        /// uwot (umappp, the C++ core behind R's uwot) via UMAPuwotSharp. Exposes min_dist and spread. Its nearest
+        /// neighbours come from an approximate search: the library's exact one collapses the layout. Default.
         /// </summary>
         Uwot = 0,
         /// <summary>

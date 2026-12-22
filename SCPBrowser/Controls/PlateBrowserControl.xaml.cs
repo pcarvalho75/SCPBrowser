@@ -72,9 +72,6 @@ namespace SCPBrowser
         /// <summary>
         /// Loads plate data from the database and populates the UI
         /// </summary>
-        /// <summary>
-        /// Loads plate data from the database and populates the UI
-        /// </summary>
         public async Task LoadDataAsync(string databasePath)
         {
             try

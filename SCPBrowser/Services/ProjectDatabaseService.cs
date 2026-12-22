@@ -161,9 +161,6 @@ namespace SCPBrowser.Services
         ";
 
         /// <summary>
-        /// Creates a new project database with all necessary tables
-        /// </summary>
-        /// <summary>
         /// Creates the schema WITHOUT inserting a project_info row.
         ///
         /// For standalone reference databases (the transcriptomic converter): they need the reference tables but
@@ -180,6 +177,10 @@ namespace SCPBrowser.Services
             }
         }
 
+        /// <summary>
+        /// Creates a new project database with all necessary tables, its project_info row and the settings a new project
+        /// starts with.
+        /// </summary>
         public async Task CreateProjectAsync(string projectName, string description)
         {
             var connectionString = ConnectionString;

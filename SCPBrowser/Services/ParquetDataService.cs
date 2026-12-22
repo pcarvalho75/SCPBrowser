@@ -495,9 +495,6 @@ namespace SCPBrowser.Services
             return list.ToDictionary(r => r.Name, r => r.Id);
         }
 
-        /// <summary>
-        /// Gets all imported parquet file names
-        /// </summary>
         /// <summary>The column mapping each import recorded, by its file name (null where none was recorded).</summary>
         public async Task<Dictionary<string, string?>> GetImportColumnMappingsAsync()
         {

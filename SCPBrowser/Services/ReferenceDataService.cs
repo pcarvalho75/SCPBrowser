@@ -231,10 +231,6 @@ namespace SCPBrowser.Services
         // ==================== TRANSCRIPTOMIC DATA (CELL TYPE PROFILES) ====================
 
         /// <summary>
-        /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
-        /// project or reference file made before it existed is read as having no stored scales.
-        /// </summary>
-        /// <summary>
         /// Deletes the stored cell-type labels (the calls, their class scores and their marker terms), on the connection's
         /// transaction. A table the file does not have is skipped.
         /// </summary>
@@ -258,6 +254,10 @@ namespace SCPBrowser.Services
             }
         }
 
+        /// <summary>
+        /// Key and value facts about the stored reference (the scales of its numbers). Created on first use, so a
+        /// project or reference file made before it existed is read as having no stored scales.
+        /// </summary>
         private const string ReferenceInfoTable =
             "CREATE TABLE IF NOT EXISTS reference_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
 

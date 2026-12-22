@@ -366,10 +366,6 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// What the export panel holds, as last initialised (it is a snapshot, filled when opened): the runs it would
-        /// export, the runs excluded by hand, the Explorer selection it was given, its data and each run's plate. Reads only.
-        /// </summary>
-        /// <summary>
         /// Forgets the open project: hides the panel and drops the snapshot it was given (data, exclusions, predictions,
         /// plate maps, annotations, the Explorer's selection and legend sets, k-means labels, the background removal)
         /// and the cell-type merge map, so an export after a switch can only start from the new project. The legend sets
@@ -402,6 +398,10 @@ namespace SCPBrowser
                 DescriptionTextBox.Text = _autoDescription = "SCPBrowser Export";
         }
 
+        /// <summary>
+        /// What the export panel holds, as last initialised (it is a snapshot, filled when opened): the runs it would
+        /// export, the runs excluded by hand, the Explorer selection it was given, its data and each run's plate. Reads only.
+        /// </summary>
         public Models.ViewState DescribeState()
         {
             var inv = CultureInfo.InvariantCulture;

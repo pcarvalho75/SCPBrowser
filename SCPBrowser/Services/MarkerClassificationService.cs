@@ -35,11 +35,18 @@ namespace SCPBrowser.Services
         public MarkerClassificationService(string projectDbPath) : base(projectDbPath) { }
 
         /// <summary>
-        /// The negative-control background removal applied to the loaded data, or null. This service reads per-cell
-        /// intensities from protein_quant_summary, not from the loaded data, so without it a protein removed from a
-        /// cell as background would still count as one of its markers, and blank runs would be classified as cells.
+        /// The negative-control background removal applied to the loaded data, or null: a protein removed from a cell as
+        /// background does not count as one of its markers, and blank runs are not classified as cells.
         /// </summary>
         public BackgroundRemovalResult? BackgroundRemoval { get; set; }
+
+        /// <summary>
+        /// The project's data as loaded, before background removal: what every other view reads. The cells it holds are
+        /// scored on it. What the import stored (protein_quant_summary) stands in only for a run it does not hold, whose
+        /// report is missing, and for all of them when no data is loaded: the stored rows of a project imported before the
+        /// 1% FDR filter also hold identifications above it, which no other view shows.
+        /// </summary>
+        public ProteomicsData? LoadedData { get; set; }
 
         // ------------------------------------------------------------------ CRUD
 
@@ -257,7 +264,7 @@ namespace SCPBrowser.Services
         // ------------------------------------------------------------------ DB-driven classify + store
 
         /// <summary>
-        /// Builds each cell's detected genes from protein_quant_summary + protein_annotations, runs the scorer, and
+        /// Builds each cell's detected genes from the data as loaded + protein_annotations, runs the scorer, and
         /// stores the assignments via the existing classification table so the scatter can colour by them. Returns a
         /// class → cell-count summary.
         /// </summary>
@@ -353,7 +360,10 @@ namespace SCPBrowser.Services
                                     && string.Equals(fingerprint, InputFingerprint(kv.Key, kv.Value, parameters), StringComparison.Ordinal));
         }
 
-        /// <summary>Builds each cell's gene → max(median_intensity) map from protein_quant_summary + protein_annotations.</summary>
+        /// <summary>
+        /// Builds each cell's gene → highest intensity map from the data as loaded (<see cref="LoadedData"/>; a run it does
+        /// not hold, from protein_quant_summary) + protein_annotations.
+        /// </summary>
         private async Task<Dictionary<string, Dictionary<string, double>>> BuildCellGeneLevelsAsync(IProgress<string>? progress)
         {
             progress?.Report("Loading protein annotations...");
@@ -376,26 +386,38 @@ namespace SCPBrowser.Services
             progress?.Report("Reading protein intensities per cell...");
             var removal = BackgroundRemoval;
             var levels = new Dictionary<string, Dictionary<string, double>>(RunIdentity.Comparer);
-            await WithConnectionAsync(async conn =>
+            void Add(string cell, string group, double v)
             {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"SELECT rf.raw_file_name, pqs.protein_id, pqs.median_intensity
-                                    FROM protein_quant_summary pqs
-                                    JOIN raw_files rf ON rf.raw_file_id = pqs.raw_file_id
-                                    WHERE pqs.median_intensity IS NOT NULL
-                                      AND pqs.raw_file_id NOT IN (SELECT raw_file_id FROM excluded_runs)";
-                using var r = await cmd.ExecuteReaderAsync();
-                while (await r.ReadAsync())
+                if (contaminants.Count > 0 && contaminants.Contains(group)) return; // excluded: user-flagged contaminant
+                if (removal != null && !removal.Keeps(cell, group)) return; // negative-control background, or a blank
+                if (!levels.TryGetValue(cell, out var gl)) { gl = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); levels[cell] = gl; }
+                foreach (var g in GenesForGroup(group, protGene))
+                    if (!gl.TryGetValue(g, out var cur) || v > cur) gl[g] = v;
+            }
+
+            // The project's runs, but the excluded ones: those the loaded data holds are read from it.
+            var loaded = LoadedData;
+            var inData = new HashSet<string>(loaded?.RawFileNames ?? new List<string>(), RunIdentity.Comparer);
+            var runs = await QueryAsync(
+                "SELECT raw_file_id, raw_file_name FROM raw_files WHERE raw_file_id NOT IN (SELECT raw_file_id FROM excluded_runs)",
+                r => (Id: r.GetInt32(0), Name: r.GetString(1)));
+            var scored = runs.Where(run => inData.Contains(run.Name)).Select(run => run.Name).ToHashSet(RunIdentity.Comparer);
+            var stored = runs.Where(run => !inData.Contains(run.Name)).ToDictionary(run => run.Id, run => run.Name);
+            if (scored.Count > 0)
+                foreach (var (group, perRun) in loaded!.ProteinQuantMatrix)
+                    foreach (var (cell, value) in perRun)
+                        if (value > 0 && scored.Contains(cell))
+                            Add(cell, group, value);
+            if (stored.Count > 0)
+                await WithConnectionAsync(async conn =>
                 {
-                    string cell = r.GetString(0), group = r.GetString(1);
-                    if (contaminants.Count > 0 && contaminants.Contains(group)) continue; // excluded: user-flagged contaminant
-                    if (removal != null && !removal.Keeps(cell, group)) continue; // negative-control background, or a blank
-                    double v = r.GetDouble(2);
-                    if (!levels.TryGetValue(cell, out var gl)) { gl = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); levels[cell] = gl; }
-                    foreach (var g in GenesForGroup(group, protGene))
-                        if (!gl.TryGetValue(g, out var cur) || v > cur) gl[g] = v;
-                }
-            });
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "SELECT raw_file_id, protein_id, median_intensity FROM protein_quant_summary WHERE median_intensity IS NOT NULL";
+                    using var r = await cmd.ExecuteReaderAsync();
+                    while (await r.ReadAsync())
+                        if (stored.TryGetValue(r.GetInt32(0), out string? cell))
+                            Add(cell, r.GetString(1), r.GetDouble(2));
+                });
             return levels;
         }
 

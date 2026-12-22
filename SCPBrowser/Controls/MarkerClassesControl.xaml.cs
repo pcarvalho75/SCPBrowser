@@ -35,6 +35,9 @@ namespace SCPBrowser.Controls
         /// <summary>The negative-control background removal applied on the last load (null when none). Set by the host.</summary>
         public Func<BackgroundRemovalResult?>? AppliedRemovalSource { get; set; }
 
+        /// <summary>The project's data as loaded, which the cells are classified on (null when none is). Set by the host.</summary>
+        public Func<ProteomicsData?>? LoadedDataSource { get; set; }
+
         public MarkerClassesControl()
         {
             InitializeComponent();
@@ -53,11 +56,13 @@ namespace SCPBrowser.Controls
 
         private int _diagVersion;
 
-        // Read at every pass: the negative controls can be re-applied while this tab stays open.
-        private void PassBackgroundRemoval()
+        // Read at every pass: the data can be loaded again and the negative controls re-applied while this tab stays open.
+        private void PassLoadedData()
         {
-            if (_service != null)
-                _service.BackgroundRemoval = AppliedRemovalSource?.Invoke();
+            if (_service == null)
+                return;
+            _service.BackgroundRemoval = AppliedRemovalSource?.Invoke();
+            _service.LoadedData = LoadedDataSource?.Invoke();
         }
 
         public async Task LoadAsync(string dbPath)
@@ -224,7 +229,7 @@ namespace SCPBrowser.Controls
             try
             {
                 var progress = new Progress<string>(m => StatusText.Text = m);
-                PassBackgroundRemoval();
+                PassLoadedData();
                 var summary = await _service.ClassifyAndStoreAsync(progress);
                 if (summary.Count == 0)
                 {
@@ -267,7 +272,7 @@ namespace SCPBrowser.Controls
             {
                 // Class/marker enable state is persisted live on the Classes tab; just re-score with the current set.
                 var progress = new Progress<string>(s => DiagStatusText.Text = s);
-                PassBackgroundRemoval();
+                PassLoadedData();
                 await _service.ClassifyAndStoreAsync(progress);
                 await RefreshDiagnosticsAsync();
                 CellsClassified?.Invoke(this, EventArgs.Empty); // recolour the main-screen scatter
@@ -283,7 +288,7 @@ namespace SCPBrowser.Controls
             try
             {
                 var progress = new Progress<string>(s => DiagStatusText.Text = s);
-                PassBackgroundRemoval();
+                PassLoadedData();
                 int version = _diagVersion;
                 var diag = await _service.ComputeDiagnosticsAsync(progress);
                 if (version == _diagVersion)

@@ -65,6 +65,9 @@ namespace SCPBrowser
         // Tests only: runs once a pick's preview is parsed, before it is published; and inside the import's write,
         // just before it commits.
         private Func<string, System.Threading.Tasks.Task> _afterPreviewParsedForTest;
+
+        // The import that holds the first run of the picked file the project already has, for the reason Import is off.
+        private string _conflictingImport;
         private Action _beforeImportCommitForTest;
 
         // The earlier import of the picked file that the user chose to replace, and its runs. Import removes it in the
@@ -389,11 +392,8 @@ namespace SCPBrowser
                 using var previewSource = await System.Threading.Tasks.Task.Run(() => File.OpenRead(filePath));
                 string fileHash = await System.Threading.Tasks.Task.Run(
                     () => _parquetService.CalculateFileHash(filePath));
-                string existingImportName = await _parquetService.GetImportedFileNameByHashAsync(fileHash);
-                if (existingImportName == null && await _parquetService.IsParquetImportedAsync(fileName))
-                {
-                    existingImportName = fileName;
-                }
+                string existingImportName = await _parquetService.GetImportedFileNameByHashAsync(fileHash)
+                    ?? await _parquetService.GetImportedFileNameAsync(fileName);
 
                 if (!IsCurrentPick(generation))
                     return;
@@ -628,7 +628,11 @@ namespace SCPBrowser
                 ProteinQ = _parquetService.ProteinQValueThreshold,
                 SearchQLimit = searchQ,
                 ExcludeParallaxAdded = excludeParallaxAdded,
-            } : new ImportOptions();
+            } : new ImportOptions
+            {
+                PrecursorQ = _parquetService.QValueThreshold,
+                ProteinQ = _parquetService.ProteinQValueThreshold,
+            };
             return SelectedProteinFilters(engine).WriteTo(options, engine);
         }
 
@@ -917,7 +921,9 @@ namespace SCPBrowser
                 ? await _parquetService.GetAllRawFileNamesAsync(exceptImportId: replacedImportId.Value)
                 : await _parquetService.GetAllRawFileNamesAsync();
 
-            return rows.Select(row => row.RawFileName).Where(otherImportsNames.Contains).ToList();
+            var conflicts = rows.Select(row => row.RawFileName).Where(otherImportsNames.Contains).ToList();
+            _conflictingImport = conflicts.Count > 0 ? await _parquetService.GetImportOfRunAsync(conflicts[0]) : null;
+            return conflicts;
         }
 
         private void FilterTextBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1204,7 +1210,8 @@ namespace SCPBrowser
                 reason = $"{unassignedConditions} run(s) have no biological condition assigned.";
             else if (_conflictingRunNames.Count > 0)
                 reason = $"{_conflictingRunNames.Count} run(s) in this file are already in this project " +
-                         $"(e.g. {_conflictingRunNames[0]}). Delete that import first.";
+                         $"(e.g. {_conflictingRunNames[0]}{(_conflictingImport == null ? "" : $", in {_conflictingImport}")}). " +
+                         $"Delete that import first: {ParquetDataService.DeleteImportPlace}.";
 
             ImportButton.IsEnabled = reason == null;
             ImportBlockedText.Text = reason ?? string.Empty;
@@ -1411,7 +1418,7 @@ namespace SCPBrowser
                     ShowMessage(
                         $"This file's contents are already in the project, imported as " +
                         $"'{alreadyImportedAs}'.\n\n" +
-                        "Delete that import first if you want to import this file again.",
+                        $"Delete that import first if you want to import this file again: {ParquetDataService.DeleteImportPlace}.",
                         "File Already Imported",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
@@ -1428,7 +1435,7 @@ namespace SCPBrowser
                         $"this project, starting with '{_conflictingRunNames[0]}'.\n\n" +
                         "Importing them again would store the same run twice, and per-run counts and " +
                         "cell-type classifications could no longer be attributed to one cell. Delete " +
-                        "the earlier import first.",
+                        $"the earlier import first: {ParquetDataService.DeleteImportPlace}.",
                         "Duplicate Run Names",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);

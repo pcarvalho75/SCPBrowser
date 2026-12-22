@@ -30,13 +30,16 @@ namespace SCPBrowser
         // Event to bubble post-delete refresh up to MainWindow
         public event EventHandler<ConditionDeletedEventArgs>? ConditionDeleted;
 
+        /// <summary>Raised once the Plate Data tab has deleted an import, so MainWindow reads the project again.</summary>
+        public event EventHandler? ImportDeleted;
+
         // Bubbled up from the Marker Classes tab after a marker-only classification, so MainWindow can unlock + colour the scatter.
         public event EventHandler? MarkerCellsClassified;
 
         /// <summary>
         /// Supplies the data as loaded for analysis to the Plate Data tab, which counts each plate's distinct proteins and
-        /// peptides from its per-run identities (the database stores only per-run counts), and to both box plots of
-        /// identifications per run (the database's per-run counts can predate the FDR filter).
+        /// peptides from its per-run identities (the database stores only per-run counts), to both box plots of
+        /// identifications per run and to the marker classes (what the database stores per run can predate the FDR filter).
         /// </summary>
         public Func<ProteomicsData?>? LoadedDataSource
         {
@@ -45,6 +48,7 @@ namespace SCPBrowser
             {
                 PlateBrowser.LoadedDataSource = value;
                 ConditionsBrowser.LoadedDataSource = value;
+                MarkerClassesBrowser.LoadedDataSource = value;
             }
         }
 
@@ -99,6 +103,7 @@ namespace SCPBrowser
 
             // Subscribe to condition delete so we can refresh sibling controls and bubble up
             ConditionsBrowser.ConditionDeleted += ConditionsBrowser_ConditionDeleted;
+            PlateBrowser.ImportDeleted += (s, e) => ImportDeleted?.Invoke(this, e);
             ConditionsBrowser.NegativeControlsApplied += (s, e) => NegativeControlsApplied?.Invoke(this, e);
 
             // Bubble the Marker Classes "classified" event up to MainWindow so it can colour the scatter.

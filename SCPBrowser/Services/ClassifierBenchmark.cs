@@ -205,7 +205,7 @@ namespace SCPBrowser.Services
             Row MakeRow(int? channel)
             {
                 Func<CellPrediction, bool> right = channel is int m
-                    ? p => string.Equals(ChannelWinner(p, m, scorer), p.TrueLabel, StringComparison.OrdinalIgnoreCase)
+                    ? p => string.Equals(ChannelWinner(p, m), p.TrueLabel, StringComparison.OrdinalIgnoreCase)
                     : p => p.Correct;
                 List<List<CellPrediction>> groups =
                     regime.ReferenceCellsPerClass.HasValue ? predictions.GroupBy(p => p.Repeat).Select(g => g.ToList()).ToList()
@@ -266,16 +266,13 @@ namespace SCPBrowser.Services
         }
 
         /// <summary>
-        /// The class with the best value of one channel for a prediction (ties go to the first class name). The
-        /// Standard enrichment channel is a p-value, so its best is the smallest.
+        /// The class with the best value of one channel for a prediction (ties go to the first class name). The largest
+        /// value is the best in every channel (the Standard enrichment is -log10 of its p-value).
         /// </summary>
-        public static string ChannelWinner(CellPrediction p, int channel, Scorer scorer)
+        public static string ChannelWinner(CellPrediction p, int channel)
         {
-            Func<double[], double> value = scorer == Scorer.Standard && channel == 2
-                ? v => -Math.Log10(Math.Max(v[2], 1e-300))
-                : v => v[channel];
             return p.RawMetrics
-                .OrderByDescending(kv => value(kv.Value))
+                .OrderByDescending(kv => kv.Value[channel])
                 .ThenBy(kv => kv.Key, StringComparer.Ordinal)
                 .Select(kv => kv.Key)
                 .FirstOrDefault();

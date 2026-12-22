@@ -1131,7 +1131,7 @@ namespace SCPBrowser
             return $"Contaminant ratio {over.ToString("F" + decimals)}% > {limit:0.########}% cutoff";
 
             // Eight decimals: past the last one a stored ratio means anything in, before the noise of a double.
-            static decimal Percent(double share) => Math.Round((decimal)Math.Clamp(share, 0, 1000) * 100, 8);
+            static decimal Percent(double share) => Math.Round((decimal)(double.IsFinite(share) ? Math.Clamp(share, 0, 1000) : 0) * 100, 8);
         }
 
         public void ClearSelection()
@@ -1665,7 +1665,7 @@ namespace SCPBrowser
                         if (!ClassifierMethods.HasStandardMetrics(point.FullPrediction.ScorerMethod))
                             tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}";
                         else
-                            tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {-Math.Log10(Math.Max(score.HypergeometricPValue, 1e-300)):F1}, Cov: {score.MarkerCoverage:F3}";
+                            tooltipText += $"\n   Spearman: {score.SpearmanCorrelation:F3}, Spec: {score.SpecificityScore:F2}, -log(p): {score.MinusLog10PValue:F1}, Cov: {score.MarkerCoverage:F3}";
                         
                         // Show markers if defined for this cell type
                         if (score.MarkersFound.Count > 0 || score.MarkersMissing.Count > 0)
@@ -1693,7 +1693,8 @@ namespace SCPBrowser
 
             if (!string.IsNullOrEmpty(point.ExclusionDetail))
             {
-                tooltipText += $"\n\n⚠ Excluded: {point.ExclusionDetail}";
+                string prefix = point.ExclusionDetail.StartsWith("Excluded", StringComparison.Ordinal) ? "" : "Excluded: ";
+                tooltipText += $"\n\n⚠ {prefix}{point.ExclusionDetail}";
             }
 
             if (_moduleScores != null && _currentOptions?.UseUmapView == true)

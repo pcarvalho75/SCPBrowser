@@ -39,6 +39,11 @@ public sealed class ProteinCutoffHelpTests : IDisposable
             Assert.DoesNotContain("next opening", text);
             Assert.DoesNotContain("on the Explorer", text);
         }
+
+        string filters = Regex.Match(guide, "<h3>Protein-count filters</h3> <p>.*?</p>").Value;
+        Assert.Contains("On the Protein Groups tab", filters);
+        Assert.Contains("Min protein groups", filters);
+        Assert.DoesNotContain("Explorer", filters);
     }
 
     [Fact]
@@ -77,5 +82,22 @@ public sealed class ProteinCutoffHelpTests : IDisposable
 
         Assert.True(filteredAgain, "The open session was not filtered again.");
         Assert.Equal((100, 100, "100"), (applied, shown, stored));
+    }
+
+    [Fact]
+    public void SavingWithNoProjectDoesNotClaimTheProteinCutoffWasStored()
+    {
+        var (status, cutoff) = Sta.Run(() =>
+        {
+            var page = new SettingsControl();
+            var box = (Xceed.Wpf.Toolkit.IntegerUpDown)page.FindName("ProteinCutoffUpDown");
+            box.Value = 100;
+            typeof(SettingsControl).GetMethod("SaveSettings_Click", Private)!.Invoke(page, [page, new RoutedEventArgs()]);
+            return (((TextBlock)page.FindName("SaveStatusText")).Text, box.Value);
+        });
+
+        Assert.DoesNotContain("successfully", status, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("no project is open", status, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(DataFilterService.DefaultProteinCutoff, cutoff);
     }
 }

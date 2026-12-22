@@ -661,7 +661,7 @@ namespace SCPBrowser.Services
                     // they are cleaned up, and the user needs to know which project is affected.
                     System.Diagnostics.Debug.WriteLine(
                         $"[Migration] raw_files contains {duplicateNames} duplicated raw_file_name value(s); " +
-                        "the uniqueness index was NOT created. Remove the duplicate import to enable it.");
+                        "the uniqueness index was NOT created. Delete the duplicate import to enable it.");
                 }
             }
         }

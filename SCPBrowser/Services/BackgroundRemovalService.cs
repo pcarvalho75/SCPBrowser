@@ -372,7 +372,7 @@ namespace SCPBrowser.Services
             }
 
             // A plate needs a minimum of its own selected blanks: with one blank, "found in X% of the blanks" means
-            // "found in that blank", so a single blank would remove everything it holds (on a collaborator's iPSC plate, all
+            // "found in that blank", so a single blank would remove everything it holds (on one real plate, all
             // 166 of its proteins, 60 of which no clean blank of the other plate has). Below the minimum the plate
             // uses all the selected blanks, as a plate with none does.
             int minBlanks = Math.Max(1, settings.MinBlanksPerScope);
@@ -546,19 +546,19 @@ namespace SCPBrowser.Services
                 bool analysed = analysedRuns.Contains(run);
                 var kept = new List<string>(proteins.Length);
                 var removed = cleaned != null && analysed ? new List<string>() : null;
-                double removedQuant = 0;
+                double removedSignal = 0;   // in the unit of the run's total, which the protein matrix may not have
                 foreach (var protein in proteins)
                 {
                     switch (Decide(data, scope, settings, run, protein))
                     {
                         case Decision.Frequency:
                             summary.RemovedByFrequency++;
-                            if (TryIntensity(data, protein, run, out var f)) removedQuant += f;
+                            if (data.TryGetProteinSignal(run, protein, out var f)) removedSignal += f;
                             removed?.Add(protein);
                             break;
                         case Decision.Intensity:
                             summary.RemovedByIntensity++;
-                            if (TryIntensity(data, protein, run, out var i)) removedQuant += i;
+                            if (data.TryGetProteinSignal(run, protein, out var i)) removedSignal += i;
                             removed?.Add(protein);
                             break;
                         default:
@@ -620,7 +620,10 @@ namespace SCPBrowser.Services
                 cleaned.ProteinCountPerFile[run] = anyRemoved ? kept.Count : summary.RawProteins;
                 cleaned.PeptideCountPerFile[run] = summary.KeptPeptides;
                 if (data.TotalIonCurrentPerFile.TryGetValue(run, out var tic))
-                    cleaned.TotalIonCurrentPerFile[run] = anyRemoved ? Math.Max(0, tic - removedQuant) : tic;
+                    cleaned.TotalIonCurrentPerFile[run] = anyRemoved ? Math.Max(0, tic - removedSignal) : tic;
+                if (data.ProteinSignalPerFile.TryGetValue(run, out var signals))
+                    cleaned.ProteinSignalPerFile[run] = !anyRemoved ? signals
+                        : signals.Where(s => keptSet!.Contains(s.Key)).ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal);
                 if (data.TargetProteinRatioPerFile.TryGetValue(run, out var ratio))
                     cleaned.TargetProteinRatioPerFile[run] = ratio;
                 if (data.BiologicalConditionPerFile.TryGetValue(run, out var condition))

@@ -53,7 +53,9 @@ internal static class Program
         {
             if (args.Contains("--ui-roundtrip")) return UiRoundTrip();
 
-            string projectDir = args.Length > 0 ? args[0] : @"C:\Users\paulo\Desktop\RealProject";
+            if (args.Length == 0)
+                throw new ArgumentException("Give the project folder as the first argument.");
+            string projectDir = args[0];
             string outCsv = args.Length > 1 ? args[1] : Path.Combine(projectDir, "embedding.csv");
             string dbPath = Path.Combine(projectDir, "project.db");
             if (!File.Exists(dbPath)) throw new FileNotFoundException("project.db not found", dbPath);

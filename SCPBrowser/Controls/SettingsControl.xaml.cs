@@ -129,12 +129,19 @@ namespace SCPBrowser
             Settings.Default.ClassificationConfidenceThreshold = conf;
             Settings.Default.Save();
 
-            // Save to project DB when a project is open, written the same on every computer (PersistedNumber).
-            if (database != null)
+            // The cutoff lives on the project. With none open, leave the box on the value the page loaded and say so.
+            // The confidence threshold above is the user setting, and that one was saved.
+            if (database == null)
             {
-                await database.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(conf));
-                await database.SetSettingAsync(SettingKeyProteinCutoff, PersistedNumber.Write(proteinCutoff));
+                ProteinCutoffUpDown.Value = _loadedProteinCutoff;
+                ShowStatusMessage("Confidence threshold saved. Min. Proteins per Cell is stored with a project, and no project is open, so that cutoff was not saved.", false);
+                SettingsSaved?.Invoke(this, EventArgs.Empty);
+                return;
             }
+
+            // Save to the project the settings were edited for, written the same on every computer (PersistedNumber).
+            await database.SetSettingAsync("ClassificationConfidenceThreshold", PersistedNumber.Write(conf));
+            await database.SetSettingAsync(SettingKeyProteinCutoff, PersistedNumber.Write(proteinCutoff));
             if (!ReferenceEquals(database, _databaseService))
                 return;
 

@@ -490,6 +490,10 @@ namespace SCPBrowser
         public PeptideTicControl()
         {
             InitializeComponent();
+            // A click outside closes this popup without Apply. Put the values in force back, so the next open
+            // does not show a number that was never applied.
+            DimRedSettingsPopup.Closed += (_, _) =>
+                ApplySettingsToUI(_dimRedSettings ?? Models.DimensionReductionSettings.CreateDefaults());
             PlotGroupBox.SizeChanged += (_, e) => PlotHeaderPanel.MaxWidth = Math.Max(120, e.NewSize.Width - 32);
 
             ScatterPlot.SelectionChanged += ScatterPlot_SelectionChanged;
@@ -658,7 +662,9 @@ namespace SCPBrowser
         /// <summary>As above, with the reason the project holds for each run, for the tooltip and the Excluded Runs tab.</summary>
         public void SetExcludedRuns(IReadOnlyDictionary<string, string> storedExclusions)
         {
-            SetExcludedRuns(new HashSet<string>(storedExclusions.Keys, StringComparer.Ordinal));
+            SetExcludedRuns(storedExclusions == null
+                ? new HashSet<string>()
+                : new HashSet<string>(storedExclusions.Keys, StringComparer.Ordinal));
             _exclusionReasons = storedExclusions;
         }
 
@@ -1093,6 +1099,9 @@ namespace SCPBrowser
             ScatterPlot.HighlightPoints(null);
             _isLassoActive = false;
             _currentSelectedPoints = null;
+            _excludedRunNames = new HashSet<string>();
+            _exclusionReasons = null;
+            _contaminantRatioExcludedRuns = new HashSet<string>();
             ProteinCoveragePanel.ResetForProjectSwitch();
             // The legend state, including an older list still waiting to be converted, belongs to the old project.
             TickAll();
@@ -2868,6 +2877,7 @@ namespace SCPBrowser
             if (_hvpUnscored && options.DimRedSettings?.UseHvpFilter == true)
                 baseHeader += "  |  HVP filter inactive: too few cells to score variability, so all proteins are used";
 
+            if (ClassifierMethods.EarlierCalculationNote(_cellTypePredictions?.Values) is { Length: > 0 } earlier) baseHeader += HeaderSeparator + earlier;
             baseHeader += FailureNotes();
 
             // The data themselves were changed before any of the above: say so on every view.
@@ -3007,6 +3017,9 @@ namespace SCPBrowser
             string viewMode = selectedItem?.Tag?.ToString() ?? "PeptideTic";
             if (_currentData == null || (viewMode != "PCA" && viewMode != "UMAP"))
                 return;
+
+            // The embedding is built again from the cells that remain, so clusters made on the previous axes are made again.
+            AskForClustersOnNewAxes();
 
             // The recompute takes seconds on a real dataset. Await it and hold the checkbox disabled meanwhile,
             // so a second toggle cannot queue an overlapping embedding computation on top of the first.

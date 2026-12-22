@@ -64,16 +64,19 @@ namespace SCPBrowser.Tests.Plot
                 _ => Runs((1200, 0.1), (1500, 0.5)),
             };
 
-            var (points, labels, svg, png) = Sta.Run(() =>
+            var (points, labels, svg, minX, maxX, minY, maxY, png) = Sta.Run(() =>
             {
                 var plot = Plot(data, new ScatterPlotOptions { UseLogLog = logLog });
                 var canvas = (Canvas)plot.FindName("PlotCanvas");
+                var renderer = (PlotRenderer)typeof(ScatterPlotControl).GetField("_plotRenderer", Private)!.GetValue(plot)!;
                 return (plot.VisiblePoints.Select(p => new Point(p.XScreen, p.YScreen)).ToList(),
                     canvas.Children.OfType<TextBlock>().Select(t => t.Text).ToList(), plot.BuildExportSvg()!,
+                    renderer.MinX, renderer.MaxX, renderer.MinY, renderer.MaxY,
                     Renders.Save(plot, $"edge_{name.Replace(' ', '_')}_{(logLog ? "log" : "linear")}", 800, 600));
             });
 
             Assert.Equal(data.RawFileNames.Count, points.Count);
+            Assert.True(minX < maxX && minY < maxY, $"axes did not rise: X=[{minX}, {maxX}], Y=[{minY}, {maxY}]");
             Assert.All(points, p => Assert.True(p.X is >= 80 and <= 780 && p.Y is >= 20 and <= 540, $"drawn at {p}"));
             Assert.DoesNotContain("NaN", svg);
             Assert.DoesNotContain("∞", svg);
@@ -227,6 +230,98 @@ namespace SCPBrowser.Tests.Plot
         public async Task TheRatioShownIsAboveTheCutoffShown(double cutoff, double ratio, string expected)
         {
             Assert.Equal(expected, (await ReasonsAsync(cutoff, ratio, []))["run05"]);
+        }
+
+        [Fact]
+        public void HoverTooltipStatesStoredExclusionReasonOnceAndHandlesNonFiniteRatio()
+        {
+            var data = SyntheticProject.Create(6, 5, seed: 737);
+            data.TargetProteinRatioPerFile["run03"] = 0.309;
+            data.TargetProteinRatioPerFile["run04"] = double.NaN;
+
+            var (qcTip, handTip, contamTip, ptBrTip, nanTip) = Sta.Run(() =>
+            {
+                var saved = System.Globalization.CultureInfo.CurrentCulture;
+                try
+                {
+                    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                    var options = new ScatterPlotOptions
+                    {
+                        ExcludedByHandRuns = ["run01", "run02"],
+                        ExclusionReasons = new Dictionary<string, string>
+                        {
+                            ["run01"] = "cellenONE QC: discarded",
+                            ["run02"] = DataFilterService.ExcludedByHandReason,
+                        },
+                        ContaminantRatioExcludedRuns = ["run03", "run04"],
+                        ContaminantRatioCutoff = 0.306,
+                    };
+                    var plot = Plot(data, options);
+                    string TooltipOf(string run)
+                    {
+                        var pt = plot.DataPoints.Single(p => p.RunName == run);
+                        Hover(plot, pt);
+                        return ((TextBlock)plot.FindName("TooltipText")).Text;
+                    }
+                    string qc = TooltipOf("run01");
+                    string hand = TooltipOf("run02");
+                    string contam = TooltipOf("run03");
+                    string nan = TooltipOf("run04");
+
+                    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+                    var ptPlot = Plot(data, options);
+                    var ptPoint = ptPlot.DataPoints.Single(p => p.RunName == "run03");
+                    Hover(ptPlot, ptPoint);
+                    string ptBr = ((TextBlock)ptPlot.FindName("TooltipText")).Text;
+                    return (qc, hand, contam, ptBr, nan);
+                }
+                finally { System.Globalization.CultureInfo.CurrentCulture = saved; }
+            });
+
+            Assert.Contains("Excluded: cellenONE QC: discarded", qcTip);
+            Assert.DoesNotContain("Excluded: Excluded", qcTip);
+            Assert.Contains("Excluded by hand", handTip);
+            Assert.DoesNotContain("Excluded: Excluded", handTip);
+            Assert.Contains("Excluded: Contaminant ratio 30.9% > 30.6% cutoff", contamTip);
+            Assert.Contains("Excluded: Contaminant ratio 30,9% > 30,6% cutoff", ptBrTip);
+            Assert.Contains("Contaminant ratio", nanTip);
+        }
+
+        [Fact]
+        public async Task ResetForNewProjectClearsStoredExclusionsAndReasons()
+        {
+            var dataA = SyntheticProject.Create(6, 5, seed: 738);
+            var dataB = SyntheticProject.Create(6, 5, seed: 739);
+            dataA.TargetProteinRatioPerFile["run05"] = 0.5;
+
+            var control = Sta.Run(() =>
+            {
+                var c = new PeptideTicControl();
+                c.Measure(new Size(1400, 900));
+                c.Arrange(new Rect(0, 0, 1400, 900));
+                c.UpdateLayout();
+                c.SetContaminantRatioExcludedRuns(["run05"]);
+                c.RestoreContaminantCutoff(0.3);
+                c.SetExcludedRuns(new Dictionary<string, string> { ["run01"] = "cellenONE QC: discarded" });
+                c.UpdateChart(dataA);
+                return c;
+            });
+            await Sta.RunAsync(() => control.WhenChartIdleAsync());
+
+            Sta.Run(() =>
+            {
+                control.ResetForNewProject();
+                control.UpdateChart(dataB);
+            });
+            await Sta.RunAsync(() => control.WhenChartIdleAsync());
+
+            var excludedAfterSwitch = Sta.Run(() =>
+            {
+                var rows = ((DataGrid)control.FindName("ExcludedRunsGrid")).Items.OfType<SelectedPointData>().ToList();
+                control.SetExcludedRuns((IReadOnlyDictionary<string, string>)null!);
+                return rows;
+            });
+            Assert.Empty(excludedAfterSwitch);
         }
 
         private static SelectionManager Selection(ScatterPlotControl plot) =>

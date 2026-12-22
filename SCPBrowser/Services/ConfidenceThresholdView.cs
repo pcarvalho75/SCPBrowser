@@ -100,6 +100,8 @@ namespace SCPBrowser.Services
             DecisionMargin = result.DecisionMargin,
             MarginPercentile = result.MarginPercentile,
             NotInReference = result.NotInReference,
+            InputFingerprint = result.InputFingerprint,
+            CalculationVersion = result.CalculationVersion,
             UnlikeReferenceRank = result.UnlikeReferenceRank,
             UnlikeReferenceOf = result.UnlikeReferenceOf,
         };

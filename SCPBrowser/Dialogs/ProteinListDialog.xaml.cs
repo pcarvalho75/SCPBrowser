@@ -33,7 +33,7 @@ namespace SCPBrowser
         private readonly IReadOnlyList<ProteinListRow> _rows;
         private readonly string _noun;
 
-        /// <param name="title">The heading line, for example "condition_1: 184 proteins lost if removed".</param>
+        /// <param name="title">The heading line, for example "Control: 184 proteins lost if removed".</param>
         /// <param name="subtitle">What the rows are, in a sentence.</param>
         /// <param name="rows">The proteins, in their initial order.</param>
         /// <param name="runsHeader">Header of the "k of n" column.</param>

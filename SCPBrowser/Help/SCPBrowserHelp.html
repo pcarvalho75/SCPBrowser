@@ -174,6 +174,13 @@ where it was when you imported it.</p>
   <li><span class="path">File ▸ Close Project</span>: clears the session; nothing is lost.</li>
 </ul>
 
+<h3 id="delete-import">Deleting an import</h3>
+<p><span class="path">Utils ▸ Project Browser ▸ Plate Data</span> lists the project's imports. <b>Delete import…</b>
+beside one removes it from the project: its runs, their stored quantities, cell-type labels and exclusions, and its
+file in <code>imports/</code>. cellenONE cells linked to those runs stay, without the link, and the plates stay. You are
+asked first, with the counts, and the whole project is copied to a backup folder beside it before anything is
+deleted. Use it for a file imported by mistake or twice, or for an import whose file is gone for good.</p>
+
 <div class="warn"><b>If files are missing</b>
 If an imported file is absent from <code>imports/</code> at open time, SCPBrowser names the missing files (up
 to 15, then how many more) and marks the window title <b>PARTIAL DATA</b>. Every count, figure and export then
@@ -230,6 +237,12 @@ A well can contain two cells while the instrument's own object counter records o
 morphology (diameter, elongation, circularity) sits comfortably inside the singlet gates used during
 isolation. Such an event is invisible to the isolation-time criteria and, for the reason above, invisible to
 the downstream proteomic filters as well. Only re-segmenting the micrograph resolves it.</div>
+
+<h3>Cells that were not checked</h3>
+<p>The check needs the run's background image and the cell's own brightfield image. A cell without one, or with an
+image that cannot be read, is <b>not checked</b>: its tile carries a grey <b>?</b>, its detail reads
+<code>Cells (img): not checked</code>, and the line above the plate counts such cells. That is not the same as one
+cell found. The import and <b>Reanalyze</b> say what could not be checked and why.</p>
 
 <h3>Reviewing and excluding</h3>
 <p>Wells whose image-derived count exceeds one are flagged automatically. For each flagged well you can
@@ -331,7 +344,9 @@ minimum. Use <b>Save PNG</b> on a histogram to export it at 300 DPI.</p>
 <p><span class="path">Import ▸ Excel Gene Matrix…</span> for a gene- or protein-group matrix. Cell type is
 auto-detected from each sample's folder path. Gene-matrix projects have no peptide dimension: each run's
 peptide count is filled with its protein count. The Selected Points grid hides its Peptides column; the other
-Peptides columns show that copied count.</p>
+Peptides columns show that copied count. A number stored as text may have a decimal point or a decimal comma. Text
+that could be two numbers ("1.234,5", or "1,234" in a file with no other decimal comma) is not guessed: the import
+counts such cells, names their samples, and reads those genes as not detected there.</p>
 
 <div class="warn"><b>Formats cannot be mixed</b>
 Search results and Excel intensities are not comparable, so a project holds one or the other. SCPBrowser refuses the
@@ -363,14 +378,18 @@ replaces them with what is on screen.</div>
 <h2 id="qc">Quality control</h2>
 
 <h3>Protein-count filters</h3>
-<p>On the Explorer tab, <b>Min protein groups</b> sets the minimum protein groups a cell must have to enter the
+<p>On the Protein Groups tab, <b>Min protein groups</b> sets the minimum protein groups a cell must have to enter the
 analysis; <b>Max protein groups</b> sets an upper bound (useful for spotting outliers). The minimum is also in
 <span class="path">Utils ▸ Settings</span> and the two stay in step: changing it in either place re-filters
 the open session immediately.</p>
 
 <h3>Contaminants</h3>
 <p>On the Protein Matrix tab, mark protein groups as contaminants and press <b>Apply Contaminants</b> to
-compute a per-cell contaminant ratio, which becomes a colouring mode and an exclusion criterion.</p>
+compute a per-cell contaminant ratio, which becomes a colouring mode and an exclusion criterion. The ratio is
+the contaminants' share of the cell's signal: their summed precursor quantity over that of the whole cell, for
+DIA-NN and Orion results alike. For an Orion result it is therefore not a ratio of the protein matrix, which holds
+Orion's own protein-group quantity, and precursors whose protein group does not count in the cell are in neither
+part.</p>
 <ul>
   <li><b>Bundled cRAP…</b> marks a conservative cRAP subset (keratins, proteases, serum and milk proteins).
       Every match is listed for confirmation first.</li>
@@ -469,8 +488,15 @@ cleaned data would switch the contaminant cutoff off).</p>
 <p>Classification compares each cell against a reference profile per candidate class.
 <span class="path">Import ▸ Omic Profile (Transcriptomic / Proteomic)…</span> accepts:</p>
 <ul>
-  <li>a transcriptomic matrix (TSV) plus metadata,</li>
-  <li>a <code>.pref</code> proteomic reference,</li>
+  <li>a transcriptomic count table plus its cell metadata, two tab-separated files. The table has one row per gene and
+    one column per cell. The metadata has one row per cell and the columns <code>CellID</code>, <code>Age</code>,
+    <code>Sex</code>, <code>Batch</code> and <code>CellType</code>, in this order (NA where unknown). Both files must
+    write each cell's name the same way: a cell the table does not hold is left out, and the import says how many were.
+    When no cell matches, nothing is imported and the old reference stays. A gene with several rows, or names that differ
+    only in case, count once, with the larger value of each cell,</li>
+  <li>a <code>.pref</code> proteomic reference. Its numbers use a decimal point; a file whose numbers were changed (a
+      spreadsheet set to decimal commas does that when it saves the file) is refused, with the first such values named.
+      The file gives the cells of the whole reference, not of each type, so each type reads "not recorded",</li>
   <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.</li>
 </ul>
 
@@ -514,7 +540,7 @@ earlier version keeps QScore or Standard; results from one method are never disp
       <td>Reproducing analyses made with it.</td></tr>
   <tr><td><b>Standard</b></td>
       <td>Four metrics (correlation, specificity, marker enrichment, marker coverage), each turned into a share
-      across the classes and averaged.</td>
+      across the classes and averaged. A class with no spread in the genes it shares with the cell is not scored.</td>
       <td>Reproducing analyses made with it.</td></tr>
 </table>
 
@@ -530,6 +556,11 @@ measurement, and the export and the hover leave it blank. Reopening the project 
 with the result. New results keep the runner-up and margin where available. The diagnostics export (the button beside
 the legend title, tooltip "Export classification diagnostics to TSV") writes one row per cell with every class's
 score.</p>
+<p>When a new version of the program changes how a method calculates its scores, the calls a project already holds are
+kept as they are. The Explorer's header and the hover then say that they were made with an earlier calculation, and the
+diagnostics export writes <code>yes</code> in its <code>EarlierCalculation</code> column. <b>Reclassify All Cells</b>
+replaces them. This applies to calls of the <b>Standard</b> method made before its enrichment p-value was corrected:
+strong enrichments, below about 1e-10, had been lost to rounding.</p>
 
 <h3>Confidence</h3>
 <ul>
@@ -819,7 +850,7 @@ clustering always records what it was computed on. Clusters are data-driven grou
 Runs excluded by hand or over the contaminant cutoff take no part in the fit; each is then given the nearest of the
 clusters fitted without it. When every run is excluded, no clusters are made and the line next to the control says so.</p>
 <p>The clusters and their k belong to the project. They are made when you choose K-means, change k, or, in K-means,
-change the axes (the view, log-log or the embedding settings). Everything else, reopening the project included, shows
+change the axes (the view, log-log, the embedding settings, or hiding grey dots on a PCA or UMAP). Everything else, reopening the project included, shows
 the clusters as they were made: after a filter or an exclusion a run that had no cluster stays uncoloured until you
 cluster again.</p>
 
@@ -893,7 +924,8 @@ omitted.</div>
 
 <h3>The Import button stays disabled</h3>
 <p>The dialog states the reason beside the button: no file chosen, no runs found in the file, no plate selected,
-runs still missing a plate or a biological condition, or runs already in this project (delete that import first).
+runs still missing a plate or a biological condition, or runs already in this project (delete that import first,
+see <a href="#delete-import">Deleting an import</a>).
 With no plate registered the dialog does not open: register one with
 <span class="path">Import ▸ Import Plate Metadata…</span> first.</p>
 
@@ -904,7 +936,9 @@ With no plate registered the dialog does not open: register one with
 <h3>The window title says PARTIAL DATA</h3>
 <p>Imported files are missing from <code>imports/</code>. Restore them and press <code>F5</code>. Do not
 re-import: an Excel matrix would be added a second time, and a search result would ask to replace its first
-import.</p>
+import. If a file is gone for good, delete its import (<a href="#delete-import">Deleting an import</a>). The title
+also says it when a file does not hold runs the project registered for it, usually because another file with the
+same name took its place in <code>imports/</code>.</p>
 
 <h3>Cell types disappeared after importing a reference</h3>
 <p>Expected: the previous assignments came from the reference you replaced and were discarded. Reclassify.</p>

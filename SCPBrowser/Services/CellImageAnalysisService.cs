@@ -11,6 +11,12 @@ using Microsoft.Data.Sqlite;
 namespace SCPBrowser.Services
 {
     /// <summary>
+    /// What one doublet check of a run's images did: how many cells it checked, how many of them hold two cells or more, and
+    /// the drops whose image could not be read (those cells are not checked).
+    /// </summary>
+    public sealed record DoubletCheck(int Checked, int Flagged, IReadOnlyList<int> UnreadableDrops);
+
+    /// <summary>
     /// Image-based doublet detection. For each isolated cell's brightfield (Trans) frame it background-subtracts
     /// the per-run background, thresholds the difference, finds connected components, and counts cell-sized blobs.
     /// The cell-size threshold is SELF-CALIBRATED per run (a fraction of the median single-cell blob area) so it
@@ -35,15 +41,17 @@ namespace SCPBrowser.Services
         public CellImageAnalysisService(string projectDbPath) : base(projectDbPath) { }
 
         /// <summary>
-        /// Computes and stores blob_count for every cell in a run. Returns the number flagged as doublets. Given
-        /// <paramref name="inputs"/> (the run's images, read once for this and the phenotype profile), it reads nothing
-        /// else; without them it reads the run itself.
+        /// Computes and stores blob_count for every cell in a run whose image can be read; every other cell of the run has
+        /// none after it (null: not checked, never one cell found). Null when the run has no background image, so nothing
+        /// can be checked. The flags of an earlier check go in the transaction that writes the new ones: a run that cannot
+        /// be checked, or none of whose images can be read, keeps them. Given <paramref name="inputs"/> (the run's images,
+        /// read once for this and the phenotype profile), it reads nothing else; without them it reads the run itself.
         /// </summary>
-        public async Task<int> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
+        public async Task<DoubletCheck?> AnalyzeRunAsync(int cellenOneRunId, IProgress<string>? progress = null, CancellationToken ct = default,
             CellImageRunInputs? inputs = null)
         {
             inputs ??= await CellImageRunInputs.LoadAsync(_projectDbPath, cellenOneRunId, ct);
-            if (inputs == null) return 0; // no background → can't analyze
+            if (inputs == null) return null; // no background: can't analyze
 
             var (bg, bw, bh) = inputs.Background;
 
@@ -56,13 +64,19 @@ namespace SCPBrowser.Services
 
             // Pass 1: candidate blobs per cell.
             var perCell = new List<(int cellId, List<int> areas)>(items.Count);
+            var unreadable = new List<int>();
             for (int i = 0; i < items.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                var (g, w, h) = inputs.Gray(i);
-                perCell.Add((items[i].CellId, CandidateAreas(g, w, h, bg, bw, bh, ejBound, sedBound)));
+                // A single image that cannot be decoded (cut short, damaged) must not leave the whole run unchecked.
+                if (inputs.TryGray(i, out var image))
+                    perCell.Add((items[i].CellId, CandidateAreas(image.Px, image.W, image.H, bg, bw, bh, ejBound, sedBound)));
+                else
+                    unreadable.Add(items[i].DropNo);
                 if (i % 50 == 0) progress?.Report($"Analyzing images for doublets... {i}/{items.Count}");
             }
+            if (perCell.Count == 0)
+                return new DoubletCheck(0, 0, unreadable);
 
             // Self-calibrate the typical cell size, then the co-cell threshold.
             var tops = perCell.Where(p => p.areas.Count > 0).Select(p => p.areas[0]).OrderBy(a => a).ToList();
@@ -74,6 +88,13 @@ namespace SCPBrowser.Services
             await WithConnectionAsync(async conn =>
             {
                 using var tx = conn.BeginTransaction();
+                using (var clear = conn.CreateCommand())
+                {
+                    clear.Transaction = tx;
+                    clear.CommandText = "UPDATE isolated_cells SET blob_count = NULL WHERE cellenone_run_id = @r";
+                    clear.Parameters.AddWithValue("@r", cellenOneRunId);
+                    await clear.ExecuteNonQueryAsync();
+                }
                 using var cmd = conn.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = "UPDATE isolated_cells SET blob_count = @n WHERE cell_id = @c";
@@ -92,7 +113,7 @@ namespace SCPBrowser.Services
             int? cut = ejBound.HasValue && sedBound.HasValue ? Math.Max(ejBound.Value, sedBound.Value) : (ejBound ?? sedBound);
             string roi = cut.HasValue ? $", ROI x≤{cut}px (ejection line)" : ", whole frame (no bounds)";
             progress?.Report($"Doublet analysis: {flagged}/{perCell.Count} flagged (cell≈{median}px, threshold {eff}px{roi}).");
-            return flagged;
+            return new DoubletCheck(perCell.Count, flagged, unreadable);
         }
 
         private List<int> CandidateAreas(byte[] fr, int w, int h, byte[] bg, int bw, int bh, int? ejBound, int? sedBound)

@@ -14,10 +14,9 @@ namespace SCPBrowser.Tests.Filters;
 /// <summary>
 /// One count everywhere (opt-in, <see cref="OrionDataFactAttribute"/>): the 30-cell Orion project imported with every
 /// filter off, at the defaults (q 0.01, 3 fragments) and at the defaults with 2 peptides, opened in a hidden main window.
-/// Among the protein groups the reader keeps, those with a quantity in the runs analysed are the filter pass's groups, the
-/// Protein Matrix's rows, the CSV's rows, the classification input's groups with a value, the PLP export's groups and the
-/// analysis report's count; the classification input also carries the groups listed with no quantity cell, as the reader
-/// gives them. No view counts a group the filters removed.
+/// The filter pass and the classification input hold every protein group the reader keeps, also those Orion lists with no
+/// quantity cell; of these, the groups with a quantity in the runs analysed are the Protein Matrix's rows, the CSV's rows,
+/// the PLP export's groups and the analysis report's count. No view counts a group the filters removed.
 /// </summary>
 [Collection(TimingLogCollection.Name)] // serial with the other tests that open the main window
 public sealed class OneCountTests(ITestOutputHelper output) : IDisposable
@@ -126,11 +125,12 @@ public sealed class OneCountTests(ITestOutputHelper output) : IDisposable
                 $"{label}: reader {counts.Reader}, filter pass {counts.Filtered} ({counts.WithValues} with a value in its runs), Protein Matrix {counts.Matrix}, CSV {counts.Csv}, " +
                 $"classification input {counts.Classification} ({counts.ClassificationWithValues} with a value), PLP {counts.Plp}, analysis report {counts.Report}; contaminants marked {counts.Contaminants}");
 
-            // One count: the groups with a quantity in the runs analysed. The classification input also carries the groups
-            // the reader lists with no quantity cell in any run (Orion lists them; they hold no value to classify by).
+            // One count: the groups with a quantity in the runs analysed. The filter pass and the classification input also
+            // carry the groups the reader lists with no quantity cell in any run (Orion lists them; they hold no value to
+            // classify by).
             Assert.Equal(0, counts.Contaminants);
             Assert.Equal(counts.Reader, counts.Classification);
-            Assert.Equal(counts.Filtered, counts.WithValues);
+            Assert.Equal(counts.Reader, counts.Filtered);
             Assert.Equal(counts.WithValues, counts.Matrix);
             Assert.Equal(counts.Matrix, counts.Csv);
             Assert.Equal(counts.Matrix, counts.ClassificationWithValues);

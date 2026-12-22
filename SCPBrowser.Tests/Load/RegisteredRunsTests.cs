@@ -75,6 +75,48 @@ public sealed class RegisteredRunsTests : IDisposable
         Assert.Equal(proteins.ToString(), proteinsCard);
     }
 
+    /// <summary>
+    /// A project whose import file was replaced by another of the same name (what importing "report.parquet" over
+    /// "Report.parquet" did): the open says which registered runs the file does not hold, and the title keeps saying the
+    /// data are partial.
+    /// </summary>
+    [Fact]
+    public async Task RunsTheirImportFileDoesNotHoldAreReported()
+    {
+        string project = await LoadProject.CreateTwoPlateProjectAsync(_folder);
+        var service = new ParquetDataService(project);
+        int import = (await service.GetMostRecentImportIdAsync())!.Value;
+        int plate = (await new PlateService(project).GetPlatesAsync())[0].PlateId;
+        await service.InsertRawFilesAsync(import, [new() { RawFileName = "lost_1", PlateId = plate }, new() { RawFileName = "lost_2", PlateId = plate }]);
+        SqlitePools.Release(project);
+
+        using var messages = TestMessages.Start();
+        string? note = null;
+        int loaded = 0;
+        await Sta.RunAsync(async () =>
+        {
+            MainWindow window = ProjectWindow.Create();
+            try
+            {
+                await ProjectWindow.OpenAsync(window, project);
+                note = (string?)typeof(MainWindow).GetField("_partialDataNote", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window);
+                loaded = ProjectWindow.Field<MainControl>(window, "MainControlTab").LoadedData!.RawFileNames.Count;
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+        SqlitePools.Release(project);
+
+        Assert.Equal(LoadProject.Runs, loaded);
+        var message = Assert.Single(messages, m => m.IsProblem);
+        Assert.Equal("Partial Data - Runs Not Found", message.Caption);
+        Assert.Contains("lost_1  (import report.parquet)", message.Text);
+        Assert.Contains("lost_2", message.Text);
+        Assert.Equal("PARTIAL DATA (2 registered runs are not in the import files)", note);
+    }
+
     /// <summary>Three runs: r1 and r2 see P1 and P2, r3 alone sees P3; peptides by run.</summary>
     private static ProteomicsData ThreeRuns() => new()
     {
@@ -135,5 +177,48 @@ public sealed class RegisteredRunsTests : IDisposable
         RegisteredRuns.KeepOnly(data, new HashSet<string>(["r2"], StringComparer.Ordinal));
         Assert.Equal(["P1", "P2"], data.ProteinQuantMatrix.Keys.Order());
         Assert.Equal((1, 2, 1), (data.TotalRawFiles, data.TotalProteinGroups, data.TotalPeptides));
+    }
+
+    /// <summary>
+    /// The three runs with two groups Orion identifies without a protein quantity: P4 in r2 and r3, P5 in r1 alone. The
+    /// reader counts both, each with an empty row.
+    /// </summary>
+    private static ProteomicsData ThreeRunsWithUnquantifiedGroups()
+    {
+        var data = ThreeRuns();
+        data.ProteinQuantMatrix["P4"] = new();
+        data.ProteinQuantMatrix["P5"] = new();
+        data.ProteinsPerFile = new() { ["r1"] = ["P1", "P2", "P5"], ["r2"] = ["P1", "P2", "P4"], ["r3"] = ["P3", "P4"] };
+        data.ProteinCountPerFile = new() { ["r1"] = 3, ["r2"] = 3, ["r3"] = 2 };
+        data.TotalProteinGroups = 5;
+        return data;
+    }
+
+    [Fact]
+    public void ARemovedRunTakesOnlyTheProteinsNoRunLeftHolds()
+    {
+        var data = ThreeRunsWithUnquantifiedGroups();
+
+        RegisteredRuns.KeepOnly(data, new HashSet<string>(["r2", "r3"], StringComparer.Ordinal));
+
+        Assert.Equal(["P1", "P2", "P3", "P4"], data.ProteinQuantMatrix.Keys);   // P5 was r1's alone; P4 has no value anywhere
+        Assert.Equal(4, data.TotalProteinGroups);
+        Assert.Equal(data.CountDistinctAcrossRuns(data.RawFileNames).Proteins, data.TotalProteinGroups);
+    }
+
+    [Fact]
+    public void AFilteredCopyHoldsTheProteinsItsRunsHoldWithAValueOrWithout()
+    {
+        var data = ThreeRunsWithUnquantifiedGroups();
+
+        var copy = new DataFilterService().SubsetRuns(data, ["r2", "r3"]);
+
+        Assert.Equal(["P1", "P2", "P3", "P4"], copy.ProteinQuantMatrix.Keys);
+        Assert.Equal(4, copy.TotalProteinGroups);
+        Assert.Empty(copy.ProteinQuantMatrix["P4"]);
+        // A run that holds neither P3 nor P4 leaves both, and P1's value of the run left out is not in the copy.
+        var one = new DataFilterService().SubsetRuns(data, ["r1"]);
+        Assert.Equal(["P1", "P2", "P5"], one.ProteinQuantMatrix.Keys);
+        Assert.Equal(["r1"], one.ProteinQuantMatrix["P1"].Keys);
     }
 }

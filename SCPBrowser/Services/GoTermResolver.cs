@@ -1,162 +1,68 @@
-﻿using BioTessera.Core.Models;
-using BioTessera.GO;
-using BioTessera.Utilities;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using BioTessera.Core.Models;
+using BioTessera.GO;
+using BioTessera.Utilities;
 
 namespace SCPBrowser.Services
 {
     /// <summary>
-    /// Resolves GO terms for proteins using the central GO database.
-    /// Caches gene annotations for fast repeated lookups.
+    /// Gives proteins the GO terms of their gene in one species, from the central GO database. BioTessera reads them for
+    /// every protein whose UniProt accession the database does not know (all of a gene matrix, for one), so the species
+    /// must be the one BioTessera is set to. The annotations of the last species are kept until another is asked for or
+    /// the database file changes.
     /// </summary>
-    public class GoTermResolver
+    public sealed class GoTermResolver
     {
-        private readonly int _taxonId;
-        private Dictionary<string, List<int>> _geneAnnotations;
-        private bool _isLoaded;
+        private Dictionary<string, List<int>>? _annotations;
+        private int _taxonId;
+        private string _stamp = "";
 
-        public int TaxonId => _taxonId;
-        public bool IsReady => _isLoaded && _geneAnnotations != null && _geneAnnotations.Count > 0;
-        public int GeneCount => _geneAnnotations?.Count ?? 0;
-        public int ResolvedCount { get; private set; }
-        public int UnresolvedCount { get; private set; }
-
-        public GoTermResolver(int taxonId = 9606)
+        /// <summary>The GO database file as it is now (path, size and write time); a new import changes it.</summary>
+        public static string DatabaseStamp()
         {
-            _taxonId = taxonId;
-            _isLoaded = false;
+            var file = new FileInfo(PatternLabPaths.GoDatabasePath);
+            return file.Exists
+                ? string.Format(CultureInfo.InvariantCulture, "{0}|{1}|{2}", file.FullName, file.Length, file.LastWriteTimeUtc.Ticks)
+                : file.FullName + "|missing";
         }
 
-
+        /// <summary>True when the terms given last were those of this species, from the database as it is now.</summary>
+        public bool IsCurrentFor(int taxonId) => _annotations != null && _taxonId == taxonId && _stamp == DatabaseStamp();
 
         /// <summary>
-        /// Loads gene annotations from the central GO database.
-        /// Call this before ResolveGoTerms, or it will be called automatically.
+        /// Gives each protein the terms of its gene in <paramref name="taxonId"/>, none when the species has no such gene.
+        /// Each protein gets a new list, so a map being built from the earlier terms keeps reading those. A database that
+        /// cannot be read throws, and the proteins keep the terms they had.
         /// </summary>
-        public void LoadAnnotations()
+        public void ResolveGoTerms(IReadOnlyList<Protein> proteins, int taxonId)
         {
-            if (_isLoaded)
-                return;
-
-            try
+            if (!IsCurrentFor(taxonId))
             {
-                var dbPath = PatternLabPaths.GoDatabasePath;
-                if (!System.IO.File.Exists(dbPath))
-                {
-
-                    _geneAnnotations = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
-                    _isLoaded = true;
-                    return;
-                }
-
-                using var db = new GoDatabase(dbPath);
-                _geneAnnotations = db.GetAllGeneAnnotations(_taxonId);
-                _isLoaded = true;
-
-
+                string stamp = DatabaseStamp();
+                _annotations = ReadAnnotations(taxonId);
+                (_taxonId, _stamp) = (taxonId, stamp);
             }
-            catch (Exception)
-            {
-
-                _geneAnnotations = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
-                _isLoaded = true;
-            }
-        }
-
-
-
-        public void ResolveGoTerms(List<Protein> proteins)
-        {
-            if (proteins == null || proteins.Count == 0)
-                return;
-
-            // Ensure annotations are loaded
-            if (!_isLoaded)
-                LoadAnnotations();
-
-
-
-
-            ResolvedCount = 0;
-            UnresolvedCount = 0;
-            int noGeneNameCount = 0;
-
-            // Sample some gene names for debugging
-            var sampleGeneNames = new List<string>();
-            var sampleDbGenes = _geneAnnotations?.Keys.Take(5).ToList() ?? new List<string>();
 
             foreach (var protein in proteins)
             {
-                // Clear existing GO terms
-                protein.GoTerms.Clear();
-
-                // Skip if no gene name
-                if (string.IsNullOrWhiteSpace(protein.GeneName))
-                {
-                    noGeneNameCount++;
-                    continue;
-                }
-
-                // Collect sample gene names for debugging
-                if (sampleGeneNames.Count < 10)
-                    sampleGeneNames.Add(protein.GeneName);
-
-                // Look up gene in annotations
-                if (_geneAnnotations.TryGetValue(protein.GeneName, out var termIds))
-                {
-                    // Convert term IDs to GO:XXXXXXX format
-                    foreach (var termId in termIds)
-                    {
-                        protein.GoTerms.Add($"GO:{termId:D7}");
-                    }
-                    ResolvedCount++;
-                }
-                else
-                {
-                    UnresolvedCount++;
-                }
+                var terms = new List<string>();
+                if (!string.IsNullOrWhiteSpace(protein.GeneName) && _annotations!.TryGetValue(protein.GeneName, out var ids))
+                    foreach (int id in ids)
+                        terms.Add(string.Format(CultureInfo.InvariantCulture, "GO:{0:D7}", id));
+                protein.GoTerms = terms;
             }
-
-
-
-
         }
 
-        /// <summary>
-        /// Clears the cached annotations. Call this if the GO database is updated.
-        /// </summary>
-        public void ClearCache()
+        private static Dictionary<string, List<int>> ReadAnnotations(int taxonId)
         {
-            _geneAnnotations = null;
-            _isLoaded = false;
-            ResolvedCount = 0;
-            UnresolvedCount = 0;
-        }
-
-        /// <summary>
-        /// Gets GO term IDs for a single gene name.
-        /// Returns empty list if gene not found.
-        /// </summary>
-        public List<string> GetGoTermsForGene(string geneName)
-        {
-            if (!_isLoaded)
-                LoadAnnotations();
-
-            var result = new List<string>();
-
-            if (string.IsNullOrWhiteSpace(geneName))
-                return result;
-
-            if (_geneAnnotations.TryGetValue(geneName, out var termIds))
-            {
-                foreach (var termId in termIds)
-                {
-                    result.Add($"GO:{termId:D7}");
-                }
-            }
-
-            return result;
+            string path = PatternLabPaths.GoDatabasePath;
+            if (!File.Exists(path))
+                return new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            using var database = new GoDatabase(path);
+            return database.GetAllGeneAnnotations(taxonId);
         }
     }
 }

@@ -173,7 +173,7 @@ public sealed class ProjectClustersTests : IDisposable
     }
 
     /// <summary>An Explorer in K-means with clusters of its project on screen, stored in an order no fit gives.</summary>
-    private async Task<(PeptideTicControl Control, ProteomicsData Data, string Project)> ExplorerAsync()
+    private async Task<(PeptideTicControl Control, ProteomicsData Data, string Project)> ExplorerAsync(string view = "PeptideTic")
     {
         string project = Path.Combine(_folder, "project.db");
         var db = new ProjectDatabaseService(project);
@@ -190,7 +190,7 @@ public sealed class ProjectClustersTests : IDisposable
             c.UpdateLayout();
             c.EnableBioConditionClassification(true);
             await c.SetDatabaseService(db);
-            c.RestoreViewState("PeptideTic", "KMeans");
+            c.RestoreViewState(view, "KMeans");
             c.UpdateChart(data);
             await c.WhenChartIdleAsync();
             return c;
@@ -227,6 +227,27 @@ public sealed class ProjectClustersTests : IDisposable
         Assert.Equal(expected, Sta.Run(() => Drawn(control)));
 
         Assert.Equal(before, Stored(project));
+    }
+
+    /// <summary>
+    /// Hiding grey dots rebuilds a PCA or UMAP from the cells that remain. The clusters were made on the axes before
+    /// that, so they are made again; leaving the stored ones would paint another embedding's clusters on these axes.
+    /// </summary>
+    [Fact]
+    public async Task HidingGreyDotsOnAnEmbeddingMakesTheClustersAgain()
+    {
+        var (control, _, project) = await ExplorerAsync("UMAP");
+        var before = Stored(project);
+        Assert.Equal(LoadProject.Runs, before.Count);
+        Assert.Contains("Cluster 1", before[0]);
+
+        Sta.Run(() => ((CheckBox)control.FindName("HideGreyDotsCheckBox")).IsChecked = true);
+        await IdleAsync(control);
+
+        var after = Stored(project);
+        Assert.Equal(LoadProject.Runs, after.Count);
+        Assert.All(after, row => Assert.EndsWith("UMAP axes, k=4", row));
+        Assert.NotEqual(before, after);
     }
 
     [Theory]

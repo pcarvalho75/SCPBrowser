@@ -25,7 +25,7 @@
                     ToolTip="Match these cells to their MS runs"/>
             <Button x:Name="ReanalyzeButton" Content="↻ Reanalyze" Margin="6,0,0,0" Padding="10,4"
                     Click="ReanalyzeButton_Click"
-                    ToolTip="Reset this run's automatic doublet flags and re-run image-based doublet detection (your keep/discard decisions are kept)"/>
+                    ToolTip="Check this run's images for doublets again and replace its automatic flags (your keep/discard decisions are kept)"/>
             <TextBlock Text="Size:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#334155" Margin="16,0,4,0"/>
             <Slider x:Name="ZoomSlider" Width="120" Minimum="0.4" Maximum="3.0" Value="1.0" SmallChange="0.1" LargeChange="0.5"
                     VerticalAlignment="Center" ValueChanged="ZoomSlider_ValueChanged" ToolTip="Cell image size (the grid also rescales as you resize the window)"/>
@@ -42,7 +42,6 @@
             <Button x:Name="ApplyDiscardsButton" Content="Apply discards ▸ exclusions" Margin="10,0,0,0" Padding="8,2" IsEnabled="False"
                     Click="ApplyDiscardsButton_Click"
                     ToolTip="Keep/discard is recorded as an annotation only. This turns the discarded cells that are linked to an MS run into run exclusions, the mechanism that actually removes them from the UMAP, the classification and the PLP export. Undoable from the excluded-runs grid."/>
-            <TextBlock x:Name="InfoText" VerticalAlignment="Center" Margin="16,0,0,0" Foreground="#64748b"/>
         </DockPanel>
 
         <!-- Ejection / sedimentation zone boundaries (run-level, camera px): display, edit, save, filter, draw. -->
@@ -61,6 +60,8 @@
                       Foreground="#334155" Checked="ZoneFilter_Changed" Unchecked="ZoneFilter_Changed"
                       ToolTip="Show only cells detected at or before the farther of the two zone lines (the one farther to the right in the image).&#x0a;Cells detected before the nearer line are kept, as real cells sit there too, and so are cells whose position is not known.&#x0a;A run with one line is cut at that line, a run without lines not at all."/>
         </DockPanel>
+        <!-- What the run holds and what the last action did or could not do: on a line of its own, so no width hides it. -->
+        <TextBlock x:Name="InfoText" Margin="0,0,0,6" Foreground="#64748b" TextWrapping="Wrap"/>
         </StackPanel>
 
         <Grid Grid.Row="1">

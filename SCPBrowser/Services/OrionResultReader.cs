@@ -349,6 +349,7 @@ namespace SCPBrowser.Services
             private readonly Dictionary<string, double> _totals = new(StringComparer.Ordinal);
             private readonly HashSet<string> _allPeptides = new(StringComparer.Ordinal);
             private readonly Dictionary<string, Dictionary<string, double>> _matrix = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, Dictionary<string, double>> _signals = new(StringComparer.Ordinal);
             private readonly Dictionary<string, string> _genes = new(StringComparer.Ordinal);
             private readonly Dictionary<string, string[]> _peptideGroups = new(StringComparer.Ordinal);
             private readonly Dictionary<string, Dictionary<string, string[]>> _ownPeptideGroups = new(StringComparer.Ordinal);
@@ -358,6 +359,7 @@ namespace SCPBrowser.Services
                 _proteins.TryAdd(run, new HashSet<string>(StringComparer.Ordinal));
                 _peptides.TryAdd(run, new HashSet<string>(StringComparer.Ordinal));
                 _totals.TryAdd(run, 0);
+                _signals.TryAdd(run, new Dictionary<string, double>(StringComparer.Ordinal));
             }
 
             public void Row(CountedRow counted)
@@ -375,6 +377,9 @@ namespace SCPBrowser.Services
                         _matrix[protein] = row = new Dictionary<string, double>(StringComparer.Ordinal);
                     if (double.IsFinite(counted.ProteinAmount))
                         row.TryAdd(run, counted.ProteinAmount);
+                    // The group's part of the run's signal, in the unit of the run's total.
+                    if (hasAmount)
+                        CollectionsMarshal.GetValueRefOrAddDefault(_signals[run], protein, out _) += amount;
                 }
                 if (peptide.Length > 0)
                 {
@@ -423,6 +428,7 @@ namespace SCPBrowser.Services
                     data.ProteinsPerFile[run] = _proteins[run].ToArray();
                     data.PeptidesPerFile[run] = _peptides[run].ToArray();
                     data.TotalIonCurrentPerFile[run] = _totals[run];
+                    data.ProteinSignalPerFile[run] = _signals[run];
                     data.PeptideProteinGroupsPerFile[run] = _ownPeptideGroups.TryGetValue(run, out var own)
                         ? new RunPeptideGroups(_peptideGroups, own)
                         : reportGroups;

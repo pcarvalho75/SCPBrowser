@@ -303,8 +303,8 @@ namespace SCPBrowser
 
                 // What deleting the condition takes out of the project's distinct proteins, from the data as loaded (the
                 // database's per-run rows can predate the FDR filter). Distinct counts, never sums: the tile once showed
-                // protein-quant rows, one per protein per run (95,988 for 2,744 proteins in condition_1 of
-                // RealProject); that row count stays in the delete dialog.
+                // protein-quant rows, one per protein per run (95,988 for 2,744 proteins in one condition of
+                // a large project); that row count stays in the delete dialog.
                 ConditionProteinOverlap? overlap = null;
                 var overlapTask = GetOverlapTask();
                 var overlapData = _overlapData;   // the data that task counts (genes for the protein lists)
@@ -1104,7 +1104,7 @@ namespace SCPBrowser
 
         /// <summary>
         /// Leaves out the blanks with far more protein groups than the others: above the median plus 3 robust standard
-        /// deviations (1.4826 x MAD) and above 1.5 times the median. On a collaborator's project this picks the three blanks at
+        /// deviations (1.4826 x MAD) and above 1.5 times the median. On a real project this picks the three blanks at
         /// 466 to 667 protein groups against a median of 166.
         /// </summary>
         private void SuggestOutliersButton_Click(object sender, RoutedEventArgs e)
@@ -1371,36 +1371,13 @@ namespace SCPBrowser
             if (!confirm(condition, databasePath, stats, backupPath, projectSize))
                 return;
 
-            // 1. Backup first. Abort the whole flow if backup fails.
+            // 1 and 2. The backup, then the cascade delete in a transaction, in the project that was backed up.
             DeleteConditionButton.IsEnabled = false;
-            var backupResult = await backupService.CreateProjectBackupAsync(databasePath, backupPath);
-            if (!backupResult.Success)
+            DeleteConditionResult deleteResult = new();
+            string? backedUpTo = await BackedUpDelete.RunAsync(databasePath, backupPath,
+                async () => deleteResult = await parquet.DeleteConditionCascadeAsync(condition), _afterDeleteBackupForTest);
+            if (backedUpTo == null)
             {
-                MessageBox.Show(
-                    $"Backup failed; the delete was NOT performed.\n\n{backupResult.ErrorMessage}",
-                    "Backup Failed",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
-                DeleteConditionButton.IsEnabled = true;
-                return;
-            }
-            if (_afterDeleteBackupForTest != null)
-                await _afterDeleteBackupForTest();
-
-            // 2. Cascade delete in a transaction, in the project that was backed up.
-            DeleteConditionResult deleteResult;
-            try
-            {
-                deleteResult = await parquet.DeleteConditionCascadeAsync(condition);
-            }
-            catch (Exception delEx)
-            {
-                MessageBox.Show(
-                    $"Backup succeeded at:\n{backupResult.BackupPath}\n\n" +
-                    $"But the cascade delete failed and was rolled back:\n{delEx.Message}",
-                    "Delete Failed (Backup OK)",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
                 DeleteConditionButton.IsEnabled = true;
                 return;
             }
@@ -1434,7 +1411,7 @@ namespace SCPBrowser
                 $"  Cell type classifications: {deleteResult.DeletedClassifications:N0}\n" +
                 $"  Run exclusions: {deleteResult.DeletedExclusions:N0}\n" +
                 $"  Orphan imports: {deleteResult.DeletedOrphanImports:N0}\n\n" +
-                $"Backup saved to:\n{backupResult.BackupPath}",
+                $"Backup saved to:\n{backedUpTo}",
                 "Delete Complete",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -1446,7 +1423,7 @@ namespace SCPBrowser
                 {
                     Condition = condition,
                     DeleteResult = deleteResult,
-                    BackupPath = backupResult.BackupPath
+                    BackupPath = backedUpTo
                 });
         }
 

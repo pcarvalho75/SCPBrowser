@@ -79,9 +79,10 @@ public sealed class CellenOneImagePathTests : IDisposable
         // Only the PNG image inside the run folder is in the project.
         Assert.Equal([3L], imagesByDrop);
         Assert.False(background);
-        // One warning per file not read, each naming it.
+        // One warning per file not read, each naming it, and one for the check that was not made without a background.
         var warnings = (IReadOnlyList<string>?)typeof(CellenOneImportService).GetProperty("Warnings")?.GetValue(importer) ?? [];
-        Assert.Equal(5, warnings.Count);
+        Assert.Equal(6, warnings.Count);
+        Assert.Contains("no background image", warnings[^1]);
         foreach (string file in new[] { @"..\outside.png", @"..\background.png", absolute, "fake.png", "huge.png" })
             Assert.Single(warnings, w => w.Contains($"'{file}'"));
     }

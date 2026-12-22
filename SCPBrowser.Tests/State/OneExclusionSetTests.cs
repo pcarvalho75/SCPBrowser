@@ -250,6 +250,7 @@ public sealed class OneExclusionSetTests : IDisposable
     {
         string project = ProjectWindow.CopyGroundTruth2(_folder);
         await ProjectWindow.WriteGroundTruth2ReferenceAsync(_folder, project);
+        await LoadProject.ClassifyAsImportedAsync(project, Classification.GroundTruth2.Data);
         var seen = new List<(int Cells, bool InUmap, int Labels, bool Grey)>();
 
         await Sta.RunAsync(async () =>

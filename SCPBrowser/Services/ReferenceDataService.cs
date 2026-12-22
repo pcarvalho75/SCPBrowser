@@ -175,7 +175,7 @@ namespace SCPBrowser.Services
                 {
                     CellType = cellType,
                     CellCount = CellTypeMetadata.CellsNotRecorded,
-                    GenesExpressed = profile.MedianExpression.Count
+                    GenesExpressed = profile.TotalGenesExpressed   // the file writes 0 for a protein without a value here
                 };
             }
 

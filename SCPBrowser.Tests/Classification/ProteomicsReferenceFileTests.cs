@@ -43,6 +43,29 @@ public sealed class ProteomicsReferenceFileTests : IDisposable
         Assert.Contains("Nothing was imported", refused.Message);
     }
 
+    /// <summary>
+    /// The exporter writes 0.0000 where a protein has no value in a cell type: such a protein is not expressed there, in the
+    /// panel and in the project as in the profile's own count.
+    /// </summary>
+    [Fact]
+    public async Task AZeroIsNotAnExpressedGene()
+    {
+        string path = Write("ACTB\t12.53\t11.02\nGAPDH\t9.5\t0.0000\nVIM\t0.0000\t0.0000", "ACTB\t0.95\t0.5\nGAPDH\t0.4\t0\nVIM\t0\t0");
+        string project = await TestProjects.CreateWithReferenceAsync(TestProjects.Reference(["G1", "G2"]));
+
+        var read = await LoadAsync(path);
+        await new ReferenceDataService().WriteProteomicsReferenceAsync(project, path);
+        var stored = await new ReferenceDataService().LoadTranscriptomicDataAsync(project);
+        SqlitePools.Release(project);
+
+        foreach (var reference in new[] { read, stored! })
+        {
+            Assert.Equal((2, 1), (reference.CellTypeMetadata["A"].GenesExpressed, reference.CellTypeMetadata["B"].GenesExpressed));
+            Assert.All(reference.CellTypeProfiles, type => Assert.Equal(type.Value.TotalGenesExpressed, reference.CellTypeMetadata[type.Key].GenesExpressed));
+        }
+        Assert.Equal(0, read.CellTypeProfiles["B"].MedianExpression["VIM"]);   // the values themselves stay as the file has them
+    }
+
     [Fact]
     public async Task ARefusedFileLeavesTheProjectsReference()
     {

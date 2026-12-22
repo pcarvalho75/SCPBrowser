@@ -71,6 +71,22 @@ namespace SCPBrowser.Models
         public bool CombatOnObservedValues { get; set; } = false;
 
         /// <summary>
+        /// Let every other step of the preprocessing work on the measured values too:
+        /// <list type="bullet">
+        /// <item>per-cell normalisation takes a cell's total or median over all its measured proteins, not only over those
+        /// picked for the embedding;</item>
+        /// <item>depth regression fits and corrects each protein on the cells where it was measured, before missing values
+        /// are filled;</item>
+        /// <item>batch correction on measured values picks the reference condition of a protein among those that have it,
+        /// so a protein that one condition lacks is corrected too;</item>
+        /// <item>after kNN smoothing a value that came from measured neighbours counts as measured in the z-scores.</item>
+        /// </list>
+        /// Off is the rule of projects made before this option, whose embeddings stay as they were. Off for a project saved
+        /// without this key; new projects start with it on (<see cref="NewProjectDefaults"/>).
+        /// </summary>
+        public bool AllStepsOnMeasuredValues { get; set; } = false;
+
+        /// <summary>
         /// Read only classified labels where the embedding reads cell-type labels, the guided embedding's class columns
         /// and the label purity: a cell called Undetermined (below the confidence threshold) or Unassigned (no class
         /// claims it) is left unlabelled there, not taken as a class of its own that pulls those cells together. Off
@@ -180,7 +196,7 @@ namespace SCPBrowser.Models
         public static DimensionReductionSettings CreateDefaults() => new DimensionReductionSettings();
 
         /// <summary>
-        /// The settings a new project is created with: the factory defaults, with z-scores and batch correction on
+        /// The settings a new project is created with: the factory defaults, with every correction on
         /// measured values, a detection floor of 20% and only classified labels read by the embedding. Saved into the
         /// project when it is created, so a project made before them, which has none of these keys, keeps the factory
         /// defaults.
@@ -190,6 +206,7 @@ namespace SCPBrowser.Models
             var s = CreateDefaults();
             s.ScaleOnObservedValues = true;
             s.CombatOnObservedValues = true;
+            s.AllStepsOnMeasuredValues = true;
             s.ClassifiedLabelsOnly = true;
             s.FastPca = true;
             s.MinDetectionRate = 0.2;
@@ -208,6 +225,7 @@ namespace SCPBrowser.Models
             s.ClipMaxValue = await ReadDoubleAsync(db, "ClipMaxValue", s.ClipMaxValue);
             s.ScaleOnObservedValues = await ReadBoolAsync(db, "ScaleOnObservedValues", s.ScaleOnObservedValues);
             s.CombatOnObservedValues = await ReadBoolAsync(db, "CombatOnObservedValues", s.CombatOnObservedValues);
+            s.AllStepsOnMeasuredValues = await ReadBoolAsync(db, "AllStepsOnMeasuredValues", s.AllStepsOnMeasuredValues);
             s.ClassifiedLabelsOnly = await ReadBoolAsync(db, "ClassifiedLabelsOnly", s.ClassifiedLabelsOnly);
             s.FastPca = await ReadBoolAsync(db, "FastPca", s.FastPca);
             s.NumPcaComponents = await ReadIntAsync(db, "NumPcaComponents", s.NumPcaComponents);
@@ -251,6 +269,7 @@ namespace SCPBrowser.Models
             Set("ClipMaxValue", ClipMaxValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             Set("ScaleOnObservedValues", ScaleOnObservedValues.ToString());
             Set("CombatOnObservedValues", CombatOnObservedValues.ToString());
+            Set("AllStepsOnMeasuredValues", AllStepsOnMeasuredValues.ToString());
             Set("ClassifiedLabelsOnly", ClassifiedLabelsOnly.ToString());
             Set("FastPca", FastPca.ToString());
             Set("NumPcaComponents", NumPcaComponents.ToString());
@@ -287,6 +306,7 @@ namespace SCPBrowser.Models
                 || Math.Abs(ClipMaxValue - other.ClipMaxValue) > 1e-9
                 || ScaleOnObservedValues != other.ScaleOnObservedValues
                 || CombatOnObservedValues != other.CombatOnObservedValues
+                || AllStepsOnMeasuredValues != other.AllStepsOnMeasuredValues
                 || ClassifiedLabelsOnly != other.ClassifiedLabelsOnly
                 || FastPca != other.FastPca
                 || NumPcaComponents != other.NumPcaComponents
@@ -320,6 +340,7 @@ namespace SCPBrowser.Models
                 ClipMaxValue = ClipMaxValue,
                 ScaleOnObservedValues = ScaleOnObservedValues,
                 CombatOnObservedValues = CombatOnObservedValues,
+                AllStepsOnMeasuredValues = AllStepsOnMeasuredValues,
                 ClassifiedLabelsOnly = ClassifiedLabelsOnly,
                 FastPca = FastPca,
                 NumPcaComponents = NumPcaComponents,

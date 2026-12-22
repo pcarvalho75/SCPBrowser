@@ -141,6 +141,11 @@
                                       ToolTip="With Batch Correction on, estimate and remove each plate's offset from the measured values only,&#x0a;and fill the missing values afterwards from the corrected ones. Off: missing values are filled first,&#x0a;which pulls each plate's mean toward the overall mean, so part of the offset stays&#x0a;(about 60% of it at 60% missing). New projects start with this on."/>
                             <TextBlock Text="Batch-correct measured values only" Foreground="#C0C0D0" VerticalAlignment="Center"/>
                         </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="16,0,0,4">
+                            <CheckBox x:Name="MeasuredStepsCheckBox" VerticalAlignment="Center" Margin="0,0,6,0"
+                                      ToolTip="Normalize each cell over all its measured proteins, fit depth regression where a protein was measured,&#x0a;correct plate offsets also for proteins that one condition lacks, and keep the values that smoothing&#x0a;takes from neighbouring cells. Off: the earlier rules, under which depth regression removes only&#x0a;part of the trend. Change it to compare; a project keeps the rules it was made with.&#x0a;New projects start with this on."/>
+                            <TextBlock Text="All other steps on measured values" Foreground="#C0C0D0" VerticalAlignment="Center"/>
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <TextBlock Text="Clip max:" Foreground="#9090A0" VerticalAlignment="Center" Margin="16,0,6,0"
                                        ToolTip="After z-score, values beyond ±clip are clamped.&#x0a;Reduces influence of extreme outliers.&#x0a;Default: 10 (very permissive). Use 3 to 5 for stricter clipping."/>

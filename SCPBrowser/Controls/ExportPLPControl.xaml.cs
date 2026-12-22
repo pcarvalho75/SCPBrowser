@@ -1193,6 +1193,7 @@ namespace SCPBrowser
                 // is incomplete without it.
                 sb.AppendLine(ReportLine("Scale on measured values", dimRed.ScaleOnObservedValues.ToString()));
                 sb.AppendLine(ReportLine("ComBat on measured values", dimRed.CombatOnObservedValues.ToString()));
+                sb.AppendLine(ReportLine("Other steps on measured values", dimRed.AllStepsOnMeasuredValues.ToString()));
                 sb.AppendLine(ReportLine("Fast PCA", dimRed.FastPca.ToString()));
                 sb.AppendLine(ReportLine("Classified labels only", dimRed.ClassifiedLabelsOnly.ToString()));
                 sb.AppendLine(ReportLine("Per-cell normalisation", dimRed.Normalization.ToString()));

@@ -127,7 +127,7 @@ internal static class Program
                               $"pca={settings.NumPcaComponents}/{settings.NumPcsForUmap} floor={settings.MinDetectionRate.ToString("P0", Inv)} " +
                               $"norm={settings.Normalization} missing={settings.MissingValues} depth={settings.RegressDepth} " +
                               $"smooth={settings.SmoothingNeighbors}x{settings.SmoothingSteps} combat={settings.ApplyBatchCorrection} " +
-                              $"hvp={settings.UseHvpFilter} observedScaling={settings.ScaleOnObservedValues} observedCombat={settings.CombatOnObservedValues}");
+                              $"hvp={settings.UseHvpFilter} observedScaling={settings.ScaleOnObservedValues} observedCombat={settings.CombatOnObservedValues} measuredSteps={settings.AllStepsOnMeasuredValues}");
             // ---- the application: open, show the Explorer, UMAP view, as a user (or a script) does -----------------
             window = MainWindow.CreateHidden();
             var host = (IScriptHost)window;

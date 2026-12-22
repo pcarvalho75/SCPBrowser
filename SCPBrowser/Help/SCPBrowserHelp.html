@@ -332,11 +332,17 @@ the two group filters, so only surviving identifications contribute to the pepti
 Identification q-values stay as reported. The reported identification FDR is a nominal bound for the retained
 list. Kept protein groups retain Orion's original quantities.</p>
 
+<div class="note"><b>What a run's protein count includes</b>
+The fragment minimum removes a protein group only when no run keeps an identification of it. A group that stays is
+counted, with Orion's quantity, in every run where Orion lists it, also in a run where none of its identifications has
+the minimum. The run's peptides and total signal do leave those identifications out. The Methods text says so.</div>
+
 <p>DIA-NN reports a correlation score in Evidence. The fragment minimum needs a measured fragment count, so
 the control reads <b>Orion files only</b> for DIA-NN. An Orion file without counts shows
 <b>No co-eluting fragment counts in this input.</b></p>
 
-<p>The counts update as you adjust the settings. Individual removal counts can overlap. The combined total
+<p>The counts update as you adjust the settings. In <b>Detected Runs</b> the protein groups of each run follow at
+once; its peptides and signal are dimmed until the file has been read with the new values, a moment later. Individual removal counts can overlap. The combined total
 shows how many groups are removed, and the run count shows how many runs the filters push below the project
 minimum. Use <b>Save PNG</b> on a histogram to export it at 300 DPI.</p>
 
@@ -497,7 +503,9 @@ cleaned data would switch the contaminant cutoff off).</p>
   <li>a <code>.pref</code> proteomic reference. Its numbers use a decimal point; a file whose numbers were changed (a
       spreadsheet set to decimal commas does that when it saves the file) is refused, with the first such values named.
       The file gives the cells of the whole reference, not of each type, so each type reads "not recorded",</li>
-  <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.</li>
+  <li>search results you label yourself (an Orion result or a DIA-NN report), from which a proteomic reference is built.
+      A file this project has imported is read with the filters of that import, so the reference holds only proteins the
+      cells can have; any other file is read without protein filters.</li>
 </ul>
 
 <div class="warn"><b>Importing a reference replaces the previous one</b>

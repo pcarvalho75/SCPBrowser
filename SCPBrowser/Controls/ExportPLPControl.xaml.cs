@@ -48,7 +48,15 @@ namespace SCPBrowser
         BackgroundRemovalResult BackgroundRemoval,
         Models.AnalysisCohort? Cohort,
         ConfidenceThresholds? Thresholds = null,
-        AnalysisOutcome? Outcome = null);
+        AnalysisOutcome? Outcome = null,
+        ProteinCutoffs? Cutoffs = null);
+
+    /// <summary>The protein-count cutoffs the filter pass used: the fewest and the most protein groups a run may have.</summary>
+    public sealed record ProteinCutoffs(int Minimum, int Maximum)
+    {
+        /// <summary>The upper cutoff as the report writes it: the number, or that there is none.</summary>
+        public string MaximumText => Maximum >= DataFilterService.NoUpperProteinCutoff ? "none" : Maximum.ToString(CultureInfo.InvariantCulture);
+    }
 
     /// <summary>
     /// What actually ran, beside what is set: the imports the project records that the last load did not find (none of
@@ -77,6 +85,9 @@ namespace SCPBrowser
         /// acted on them. Null when the caller gave none: the report then prints the saved share threshold, as before.
         /// </summary>
         internal ConfidenceThresholds? Thresholds { get; set; }
+
+        /// <summary>The protein cutoffs that made the panel's data. Null when the caller gave none: the report then prints the saved ones.</summary>
+        internal ProteinCutoffs? Cutoffs { get; set; }
 
         /// <summary>What the last load and the last UMAP layout actually did; the report states it. Null: not known.</summary>
         internal AnalysisOutcome? Outcome { get; set; }
@@ -261,6 +272,7 @@ namespace SCPBrowser
                 content.PlateIdToName, content.FastaAnnotations, content.CheckedBioConditions, content.CheckedCellTypes,
                 content.CheckedPlates, content.SelectedRunNames, content.KMeansLabels, content.BackgroundRemoval);
             Cohort = content.Cohort;
+            Cutoffs = content.Cutoffs;
             Thresholds = content.Thresholds;
             Outcome = content.Outcome;
         }
@@ -309,6 +321,7 @@ namespace SCPBrowser
 
             _isInitialized = true;
 
+            DropMergesIntoMissingTypes();
             UpdateLabelModeAvailability();
             UpdateMergePanelVisibility();
             UpdateSummary();
@@ -395,6 +408,7 @@ namespace SCPBrowser
             _kmeansLabels = null;
             _backgroundRemoval = null;
             _cellTypeMergeMap.Clear();
+            _droppedMerges = "";
             MergeCellTypesPanel.Children.Clear();
             MergeCellTypesExpander.Visibility = Visibility.Collapsed;
             UpdateProteinValuesText(null);
@@ -440,9 +454,10 @@ namespace SCPBrowser
             if (SecondaryLabelComboBox.SelectedItem is ComboBoxItem secondaryItem)
                 options.SecondaryLabelMode = ParseLabelMode(secondaryItem.Tag?.ToString());
 
-            // Only include actual merges (where source != target)
+            // Only include actual merges (where source != target) of cell types the cells have now
+            var types = CurrentCellTypes();
             var activeMerges = _cellTypeMergeMap
-                .Where(kvp => kvp.Key != kvp.Value)
+                .Where(kvp => kvp.Key != kvp.Value && types.Contains(kvp.Key))
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
 
             if (activeMerges.Count > 0)
@@ -595,6 +610,8 @@ namespace SCPBrowser
                 StatusText.Text = $"⚠ {summary.SkipReason}";
             else
                 StatusText.Text = $"Ready to export {summary.TotalRuns} runs across {summary.ClassBreakdown.Count} classes.";
+            if (_droppedMerges.Length > 0)
+                StatusText.Text += "\n⚠ " + _droppedMerges;
         }
 
         private void LabelMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -628,21 +645,42 @@ namespace SCPBrowser
             }
         }
 
-        private void PopulateMergeCellTypes()
-        {
-            MergeCellTypesPanel.Children.Clear();
-
-            if (_cellTypePredictions == null || _cellTypePredictions.Count == 0)
-                return;
-
-            // Get distinct cell types from predictions
-            var cellTypes = _cellTypePredictions.Values
-                .Where(p => !string.IsNullOrEmpty(p.TopCellType))
+        /// <summary>The cell types the labels hold, in the order the merge rows list them; empty without labels.</summary>
+        private List<string> CurrentCellTypes() =>
+            (_cellTypePredictions?.Values ?? Enumerable.Empty<CellTypePredictionResult>())
+                .Where(p => !string.IsNullOrEmpty(p?.TopCellType))
                 .Select(p => p.TopCellType)
                 .Distinct()
                 .OrderBy(ct => ct, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+        // Said in the status line until the user changes a merge: merges undone because their target has no cell left.
+        private string _droppedMerges = "";
+
+        /// <summary>
+        /// Undoes a merge whose target is no cell type any more (after another classification): it would name classes after
+        /// a type no cell has, while its row shows an empty box. Labels cleared for a while change nothing: the merges are
+        /// checked when there are labels again.
+        /// </summary>
+        private void DropMergesIntoMissingTypes()
+        {
+            var types = CurrentCellTypes();
+            if (types.Count == 0)
+                return;
+            var gone = _cellTypeMergeMap.Where(merge => merge.Key != merge.Value && !types.Contains(merge.Value)).ToList();
+            if (gone.Count == 0)
+                return;
+            foreach (var merge in gone)
+                _cellTypeMergeMap[merge.Key] = merge.Key;
+            _droppedMerges = string.Join(" ", gone.OrderBy(merge => merge.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(merge => $"The merge of {merge.Key} into {merge.Value} was undone: no cell is {merge.Value} any more."));
+        }
+
+        private void PopulateMergeCellTypes()
+        {
+            MergeCellTypesPanel.Children.Clear();
+
+            var cellTypes = CurrentCellTypes();
             if (cellTypes.Count == 0)
                 return;
 
@@ -707,6 +745,7 @@ namespace SCPBrowser
             if (sender is ComboBox combo && combo.Tag is string sourceCellType && combo.SelectedItem is string targetCellType)
             {
                 _cellTypeMergeMap[sourceCellType] = targetCellType;
+                _droppedMerges = "";
                 UpdateSummary();
             }
         }
@@ -1145,7 +1184,12 @@ namespace SCPBrowser
                     sb.AppendLine(ReportLine("Protein filters", method));
             }
 
-            if (db != null)
+            if (Cutoffs is { } cutoffs)
+            {
+                sb.AppendLine(ReportLine("Min. proteins per cell", cutoffs.Minimum.ToString(inv)));
+                sb.AppendLine(ReportLine("Max. proteins per cell", cutoffs.MaximumText));
+            }
+            else if (db != null)
             {
                 sb.AppendLine(ReportLine("Min. proteins per cell", await ReadSettingAsync(db, "ProteinCutoff")));
                 sb.AppendLine(ReportLine("Max. proteins per cell", await ReadSettingAsync(db, "UpperProteinCutoff")));

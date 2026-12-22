@@ -30,6 +30,13 @@ namespace SCPBrowser
         public event EventHandler<string> RunExcludeRequested;
         public event EventHandler<string> RunRestoreRequested;
         public event EventHandler ClearExclusionsRequested;
+
+        /// <summary>The project's excluded runs with the reason recorded for each, for the question Clear Exclusions asks. Set by the host.</summary>
+        public Func<IReadOnlyDictionary<string, string>?>? ExclusionReasons
+        {
+            get => ProteinHistogram.ExclusionReasons;
+            set => ProteinHistogram.ExclusionReasons = value;
+        }
         private Dictionary<string, int> _rawFileToPlateId;
         private Dictionary<int, string> _plateIdToName;
 
@@ -77,6 +84,9 @@ namespace SCPBrowser
             InitializeComponent();
             _dataService = new ParquetDataService();
             _cellTypeClassificationManager = new CellTypeClassificationManager();
+
+            // The lower limit goes as far as the Settings page lets it be set
+            ProteinCutoffControl.Maximum = DataFilterService.NoUpperProteinCutoff;
 
             // Configure the upper limit control
             MaxProteinCutoffControl.Label = "Max protein groups";

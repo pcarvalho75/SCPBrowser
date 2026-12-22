@@ -539,8 +539,8 @@ namespace SCPBrowser
             int excluded = _plottedRuns.Count(r => r.IsExcluded);
             if (excluded > 0)
                 parts.Add(points == PlotPoints.All
-                    ? $"{Plural(excluded, "manually excluded " + unit)} {(excluded == 1 ? "is" : "are")} drawn as {(excluded == 1 ? "a ring" : "rings")} and left out of the boxes and n."
-                    : $"{Plural(excluded, "manually excluded " + unit)} {(excluded == 1 ? "is" : "are")} left out of the boxes and n.");
+                    ? $"{Plural(excluded, "excluded " + unit)} {(excluded == 1 ? "is" : "are")} drawn as {(excluded == 1 ? "a ring" : "rings")} and left out of the boxes and n."
+                    : $"{Plural(excluded, "excluded " + unit)} {(excluded == 1 ? "is" : "are")} left out of the boxes and n.");
             int blanksOutOfBoxes = _grouping == IdentificationGrouping.Plate ? _plottedRuns.Count(r => r.IsBlank) : 0;
             if (blanksOutOfBoxes > 0)
                 parts.Add($"{Plural(blanksOutOfBoxes, "blank " + unit)} of the negative controls {(blanksOutOfBoxes == 1 ? "is" : "are")} "

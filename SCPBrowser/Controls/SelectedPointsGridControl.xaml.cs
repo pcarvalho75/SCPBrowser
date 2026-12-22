@@ -155,30 +155,21 @@ namespace SCPBrowser
 
         private void ClearExclusionsButton_Click(object sender, RoutedEventArgs e)
         {
+            // The handler behind this button clears the exclusions of the whole project, not just of the runs in the
+            // current selection, so the question says so: excluding cells is the QC step and can take an hour to redo.
             int excludedHere = _currentGridData?.Count(d => !d.IsIncluded) ?? 0;
-
-            // The handler behind this button deletes every row of excluded_runs, not just the ones in the current
-            // selection, so the prompt has to say that outright - manually excluding cells is the QC step and can
-            // take an hour to redo.
-            var confirm = MessageBox.Show(
-                "Restore every manually excluded run in this project?\n\n" +
-                $"{excludedHere} excluded run(s) are visible in the current selection, but this clears the " +
-                "exclusions for all runs in the project, including ones not shown here.\n\n" +
-                "This cannot be undone - each cell would have to be excluded again by hand.",
-                "Clear All Exclusions",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
-
-            if (confirm != MessageBoxResult.Yes)
+            if (Services.ClearExclusionsEventArgs.Ask(ExclusionReasons?.Invoke(), excludedHere, listed: excludedHere) is not { } answer)
                 return;
 
             // Ask the host to perform the delete. The grid is NOT updated here: the handler is async, so ordering
             // the raise first only means the delete was STARTED, not that it succeeded. If it failed, flipping the
             // rows to "included" would show a state the database does not have. The host calls
             // ConfirmExclusionsCleared() once the delete has actually completed.
-            ClearAllExclusionsRequested?.Invoke(this, EventArgs.Empty);
+            ClearAllExclusionsRequested?.Invoke(this, answer);
         }
+
+        /// <summary>The project's excluded runs with the reason recorded for each. Set by the host.</summary>
+        public Func<IReadOnlyDictionary<string, string>?>? ExclusionReasons { get; set; }
 
         /// <summary>
         /// Marks every row included and hides the clear button. Called by the host AFTER the exclusions have really

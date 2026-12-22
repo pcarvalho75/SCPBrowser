@@ -33,6 +33,28 @@ namespace SCPBrowser
         private HashSet<string> _draftContaminantIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private string _projectDbPath;
 
+        // Why the contaminants saved in the open project could not be read (null: they were read). While it is set the
+        // set in use is empty for want of a read, not because the project marks none.
+        private string? _contaminantsNotRead;
+
+        // Why the protein annotations could not be read (null: they were read, including a project that has none).
+        // A failed read leaves the gene and description columns blank, which otherwise looks like a FASTA with no names.
+        private string? _annotationsNotRead;
+
+        /// <summary>
+        /// Says that the contaminants saved in the open project could not be read, so that none is left out of the
+        /// analyses; null when they were read.
+        /// </summary>
+        public string? ContaminantsNotReadNote => _contaminantsNotRead == null ? null
+            : "The contaminants saved in this project could not be read, so none is left out of the analyses";
+
+        /// <summary>
+        /// Says that the protein annotations could not be read, so the gene and description columns are blank; null when
+        /// they were read.
+        /// </summary>
+        public string? AnnotationsNotReadNote => _annotationsNotRead == null ? null
+            : "The protein annotations of this project could not be read, so gene and description columns are blank";
+
         /// <summary>
         /// Raised when contaminant IDs are applied and ratios recalculated.
         /// </summary>
@@ -240,6 +262,8 @@ namespace SCPBrowser
             _proteinAnnotations = null;
             _contaminantIds.Clear();
             _draftContaminantIds.Clear();
+            _contaminantsNotRead = null;
+            _annotationsNotRead = null;
             _projectDbPath = null;
             ProteinMatrixGrid.ItemsSource = null;
             ProteinMatrixGrid.Columns.Clear();
@@ -272,7 +296,9 @@ namespace SCPBrowser
         }
 
         /// <summary>
-        /// Loads protein annotations from the database for tooltip display.
+        /// Loads the protein annotations of the project and the contaminants saved in it. Contaminants that cannot be read
+        /// are never taken for "none marked": the user is told, the status line keeps saying it, and Apply Contaminants
+        /// reads them first (<see cref="ReadSavedContaminantsFirstAsync"/>), so it cannot replace a list it has not seen.
         /// </summary>
         public async Task LoadProteinAnnotationsAsync(string projectDbPath)
         {
@@ -283,30 +309,89 @@ namespace SCPBrowser
             {
                 var fastaService = new FastaParserService(projectDbPath);
                 _proteinAnnotations = await fastaService.GetAllAnnotationsAsync();
-
+                _annotationsNotRead = null;
             }
             catch (Exception ex)
             {
+                // Soft, as a missing name must not stop the matrix, but the blank columns have to say why.
                 System.Diagnostics.Debug.WriteLine($"[ProteinMatrixControl load annotations] {ex}");
                 _proteinAnnotations = new Dictionary<string, FastaParserService.ProteinAnnotation>();
+                _annotationsNotRead = ex.Message;
             }
 
+            if (!sameProject)
+            {
+                _contaminantIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                _contaminantsNotRead = null;
+            }
+            bool readBefore = sameProject && _contaminantsNotRead == null;
             try
             {
-                var dbService = new ProjectDatabaseService(projectDbPath);
-                await dbService.EnsureProteinContaminantsTableExistsAsync();
-                _contaminantIds = await dbService.LoadContaminantsAsync();
-
+                _contaminantIds = await ReadSavedContaminantsAsync(projectDbPath);
+                _contaminantsNotRead = null;
+                if (sameProject && !readBefore)
+                    _draftContaminantIds.UnionWith(_contaminantIds);   // read at last: ticked beside the ticks made since
+            }
+            catch (Exception ex) when (readBefore)
+            {
+                // Read again for the same project: the set read before is still the one the project holds.
+                System.Diagnostics.Debug.WriteLine($"[ProteinMatrixControl load contaminants again] {ex}");
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[ProteinMatrixControl load contaminants] {ex}");
+                _contaminantsNotRead = ex.Message;
+                MessageBox.Show(
+                    $"The contaminants saved in this project could not be read:\n\n{ex.Message}\n\n" +
+                    "Until they are read, no contaminant is left out of the analyses and the contaminant ratio of every run is 0. " +
+                    "Close any other program that uses the project, then choose File, Reload Project Data.",
+                    "Contaminants Not Read", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
 
             // A project opened starts from its saved set; read again for the same project (after a FASTA import), the
             // ticks not applied yet stay.
             if (!sameProject)
                 _draftContaminantIds = new HashSet<string>(_contaminantIds, StringComparer.OrdinalIgnoreCase);
+            if (_fullDataTable != null)
+                UpdateContaminantStatusText();
+        }
+
+        private static async Task<HashSet<string>> ReadSavedContaminantsAsync(string projectDbPath)
+        {
+            var database = new ProjectDatabaseService(projectDbPath);
+            await database.EnsureProteinContaminantsTableExistsAsync();
+            return await database.LoadContaminantsAsync();
+        }
+
+        /// <summary>
+        /// Before an Apply, when the saved contaminants could not be read at open: reads them now, puts them in use and
+        /// ticks them beside the ticks made since. False, with a message, when they still cannot be read: a save would
+        /// replace a list nobody has seen.
+        /// </summary>
+        private async Task<bool> ReadSavedContaminantsFirstAsync()
+        {
+            if (_contaminantsNotRead == null || string.IsNullOrEmpty(_projectDbPath))
+                return true;
+            try
+            {
+                _contaminantIds = await ReadSavedContaminantsAsync(_projectDbPath);
+                _contaminantsNotRead = null;
+            }
+            catch (Exception ex)
+            {
+                _contaminantsNotRead = ex.Message;
+                UpdateContaminantStatusText();
+                MessageBox.Show(
+                    $"The contaminants saved in this project still cannot be read:\n\n{ex.Message}\n\n" +
+                    "Nothing was applied: applying now would replace the saved list. Your changes are kept in the matrix, to apply again.",
+                    "Apply Contaminants", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+            _draftContaminantIds.UnionWith(_contaminantIds);
+            if (_fullDataTable != null)
+                foreach (DataRow row in _fullDataTable.Rows)
+                    if (_contaminantIds.Contains(row["Protein Group"].ToString()))
+                        row["Contaminant"] = true;
+            return true;
         }
 
         /// <summary>Condition colours by name, from the Explorer's condition legend; header backgrounds are these colours lightened, so header text stays readable.</summary>
@@ -770,6 +855,9 @@ namespace SCPBrowser
         /// </summary>
         public async Task ApplyContaminantsAsync()
         {
+            if (!await ReadSavedContaminantsFirstAsync())
+                return;
+
             // The set to apply is the draft: the contaminants in use with the ticks made since. A ticked row adds its
             // protein, an unticked row takes it out, and a contaminant with no row in the matrix stays. Building the set
             // from the rows alone lost every saved contaminant without a row.
@@ -1088,12 +1176,16 @@ namespace SCPBrowser
             // Zero marked contaminants is not a clean result: the contaminant ratio is then 0 for every run and
             // the ratio cutoff can never exclude anything. Say so, rather than letting an inactive QC step look
             // like a passed one.
-            string contaminantInfo = contaminantCount > 0
+            string contaminantInfo = ContaminantsNotReadNote is string notRead
+                ? $" | {notRead} (File, Reload Project Data reads them again)"
+                : contaminantCount > 0
                 ? $" | {contaminantCount} contaminants marked"
                 : " | no contaminants marked - contaminant-ratio QC inactive (right-click a row to mark a list)";
             int pending = PendingContaminantChanges();
             if (pending > 0)
                 contaminantInfo += $" | {pending} contaminant change{(pending == 1 ? "" : "s")} not applied (Apply Contaminants)";
+            if (AnnotationsNotReadNote is string annotationsNotRead)
+                contaminantInfo += $" | {annotationsNotRead}";
             // What the values are, when the reader says so (an Orion result); a DIA-NN report's line is as before.
             string values = ProteinValues.Caption(_currentData);
             string valuesInfo = values.Length > 0 ? $" | {values}" : "";

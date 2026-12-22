@@ -200,7 +200,7 @@ Location: SCPBrowser/Controls/OmicBrowserControl.xaml
                                         
                                         <!-- Prior weight (display only) -->
                                         <TextBlock Grid.Column="2" Grid.RowSpan="2"
-                                                   Text="{Binding PriorWeight, StringFormat='{}{0:F2}'}"
+                                                   Text="{Binding PriorWeight, StringFormat='{}{0:0.######}'}"
                                                    VerticalAlignment="Center"
                                                    FontSize="11"
                                                    Foreground="#94a3b8"

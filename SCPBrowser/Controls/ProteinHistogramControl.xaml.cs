@@ -233,19 +233,12 @@ namespace SCPBrowser.Controls
         {
             // Excluding bad cells one at a time from this histogram is the QC step, so a mis-click here can cost an
             // hour of work. Nothing restores the individual exclusions afterwards.
-            var confirm = MessageBox.Show(
-                $"Restore all {_excludedRuns.Count} manually excluded run(s)?\n\n" +
-                "This cannot be undone - each run would have to be excluded again by hand.",
-                "Clear Exclusions",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
-
-            if (confirm != MessageBoxResult.Yes)
-                return;
-
-            ClearExclusionsRequested?.Invoke(this, EventArgs.Empty);
+            if (ClearExclusionsEventArgs.Ask(ExclusionReasons?.Invoke(), _excludedRuns.Count) is { } answer)
+                ClearExclusionsRequested?.Invoke(this, answer);
         }
+
+        /// <summary>The project's excluded runs with the reason recorded for each. Set by the host.</summary>
+        public Func<IReadOnlyDictionary<string, string>?>? ExclusionReasons { get; set; }
 
         /// <summary>
         /// Bars up to this many get their run name as a tick label. Past it the rotated names overlap into a band no one

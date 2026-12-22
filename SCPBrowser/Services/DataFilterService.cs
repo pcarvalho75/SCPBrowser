@@ -115,11 +115,14 @@ namespace SCPBrowser.Services
             await LoadStoredExclusionsAsync(database);
         }
 
-        /// <summary>Takes every excluded run back into the analyses, whatever it was excluded for.</summary>
-        public async Task ClearExclusionsAsync(ProjectDatabaseService database)
+        /// <summary>
+        /// Takes excluded runs back into the analyses: every one, whatever it was excluded for, or with
+        /// <paramref name="onlyReason"/> those excluded for that reason alone.
+        /// </summary>
+        public async Task ClearExclusionsAsync(ProjectDatabaseService database, string? onlyReason = null)
         {
             ArgumentNullException.ThrowIfNull(database);
-            await database.ClearExcludedRunsAsync();
+            await database.ClearExcludedRunsAsync(onlyReason);
             await LoadStoredExclusionsAsync(database);
         }
 

@@ -65,6 +65,17 @@ namespace SCPBrowser.Controls
             _service.LoadedData = LoadedDataSource?.Invoke();
         }
 
+        /// <summary>Forgets the open project: its classes, the text in the editor, and the results and diagnostics on screen.</summary>
+        public void ResetForProjectSwitch()
+        {
+            _dbPath = null;
+            _service = null;
+            InvalidateDiagnostics();
+            ClassList.ItemsSource = null;
+            NameBox.Text = MarkersBox.Text = StatusText.Text = SummaryText.Text = DiagStatusText.Text = "";
+            ClassBars.ItemsSource = PrevalenceBars.ItemsSource = ContributionBars.ItemsSource = MarkerGrid.ItemsSource = null;
+        }
+
         public async Task LoadAsync(string dbPath)
         {
             _dbPath = dbPath;

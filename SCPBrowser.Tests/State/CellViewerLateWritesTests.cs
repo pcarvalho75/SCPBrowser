@@ -89,7 +89,7 @@ public sealed class CellViewerLateWritesTests : IDisposable
     {
         var apply = (Button)viewer.FindName("ApplyDiscardsButton");
         return new Shown(((TextBlock)viewer.FindName("InfoText")).Text, ((TextBlock)viewer.FindName("ReviewCountText")).Text,
-            ((Xceed.Wpf.Toolkit.IntegerUpDown)viewer.FindName("EjBoundBox")).Value, apply.Content, apply.IsEnabled);
+            (int?)((NumberBox)viewer.FindName("EjBoundBox")).Value, apply.Content, apply.IsEnabled);
     }
 
     private string Read(string sql)
@@ -108,7 +108,7 @@ public sealed class CellViewerLateWritesTests : IDisposable
         await Sta.RunAsync(async () =>
         {
             var viewer = await ViewerOnRun1Async();
-            ((Xceed.Wpf.Toolkit.IntegerUpDown)viewer.FindName("EjBoundBox")).Value = 150;
+            ((NumberBox)viewer.FindName("EjBoundBox")).Value = 150;
             var (reached, release) = Hold(viewer, 1);
             var saving = (Task)typeof(CellPlateViewerControl).GetMethod("SaveBoundsAsync", Private)!.Invoke(viewer, null)!;
             await reached;

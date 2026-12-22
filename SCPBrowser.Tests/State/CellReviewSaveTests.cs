@@ -137,12 +137,12 @@ public sealed class CellReviewSaveTests : IDisposable
         await Sta.RunAsync(async () =>
         {
             var (viewer, _) = await ViewerAsync();
-            var box = (Xceed.Wpf.Toolkit.IntegerUpDown)viewer.FindName("EjBoundBox");
+            var box = (NumberBox)viewer.FindName("EjBoundBox");
             box.Value = 250;
             await (Task)typeof(CellPlateViewerControl).GetMethod("SaveBoundsAsync", Private)!.Invoke(viewer, [])!;
             var run = (CellRunSummary)typeof(CellPlateViewerControl).GetField("_currentRun", Private)!.GetValue(viewer)!;
             runEjection = run.EjectionBound;
-            boxEjection = box.Value;
+            boxEjection = (int?)box.Value;
         });
         SqlitePools.Release(ProjectPath);
 

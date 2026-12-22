@@ -1,0 +1,57 @@
+<UserControl x:Class="SCPBrowser.Controls.NumberBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style x:Key="StepButton" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RepeatButton">
+                        <Border x:Name="Face" Background="Transparent" CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="#2664748b"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="#5964748b"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Arrow" TargetType="Path">
+            <Setter Property="Stroke" Value="{Binding Foreground, ElementName=ValueTextBox}"/>
+            <Setter Property="StrokeThickness" Value="1.5"/>
+            <Setter Property="Opacity" Value="0.7"/>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="LabelText" Visibility="Collapsed" Margin="0,0,0,2"
+                   FontSize="11" FontWeight="SemiBold" Foreground="#64748b"/>
+        <!-- An ordinary text box, so that it has the height, edge and font of the text boxes around it. -->
+        <TextBox x:Name="ValueTextBox" Grid.Row="1"
+                 VerticalContentAlignment="Center"
+                 AutomationProperties.Name="{Binding (AutomationProperties.Name), RelativeSource={RelativeSource AncestorType=UserControl}}"
+                 PreviewMouseLeftButtonDown="ValueTextBox_PreviewMouseLeftButtonDown"
+                 GotKeyboardFocus="ValueTextBox_GotKeyboardFocus"
+                 LostKeyboardFocus="ValueTextBox_LostKeyboardFocus"
+                 PreviewKeyDown="ValueTextBox_PreviewKeyDown"
+                 TextChanged="ValueTextBox_TextChanged"/>
+        <UniformGrid x:Name="StepButtons" Grid.Row="1" Rows="2" Width="18" Margin="0,2,2,2" HorizontalAlignment="Right">
+            <RepeatButton x:Name="UpButton" Style="{StaticResource StepButton}" Click="UpButton_Click" AutomationProperties.Name="Increase">
+                <Path Style="{StaticResource Arrow}" Data="M 0,4 L 4,0 L 8,4"/>
+            </RepeatButton>
+            <RepeatButton x:Name="DownButton" Style="{StaticResource StepButton}" Click="DownButton_Click" AutomationProperties.Name="Decrease">
+                <Path Style="{StaticResource Arrow}" Data="M 0,0 L 4,4 L 8,0"/>
+            </RepeatButton>
+        </UniformGrid>
+        <Border x:Name="ProblemEdge" Grid.Row="1" BorderBrush="#dc2626" BorderThickness="2" IsHitTestVisible="False" Visibility="Collapsed"/>
+    </Grid>
+</UserControl>

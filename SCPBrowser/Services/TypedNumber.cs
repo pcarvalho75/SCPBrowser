@@ -12,7 +12,8 @@ namespace SCPBrowser.Services
     /// <item>No separator: the digits as they are.</item>
     /// <item>One separator, point or comma: the decimal separator, in any culture ("0,5" and "0.5" are both 0.5),
     /// unless it is followed by exactly three digits after a whole part other than 0 ("1,000", "1.000"): that could be
-    /// a thousand or one, so it is refused with a message asking for the number without a thousands separator.</item>
+    /// a thousand or one, so it is refused with a message asking for the number without a thousands separator.
+    /// The decimal it offers is a text this rule accepts ("12.125" is offered as "12.1250"; "1.000" is offered as "1").</item>
     /// <item>Several separators: read in the user's culture, thousands groups and then one decimal separator
     /// ("1,000.5" under en-US, "1.000,5" under pt-BR); anything else is refused with a message.</item>
     /// </list>
@@ -48,7 +49,7 @@ namespace SCPBrowser.Services
                     string asThousands = (t.Substring(0, at) + after);
                     string asDecimal = t.Substring(0, at) + "." + after;
                     problem = $"\"{t}\" could be read as {Show(asThousands)} or as {Show(asDecimal)}. "
-                            + $"Type it without a thousands separator: {Show(asThousands)} or {Show(asDecimal)}.";
+                            + $"Type it without a thousands separator: {Show(asThousands)} or {DecimalToType(asDecimal)}.";
                     return false;
                 }
                 return TryInvariant(t.Replace(',', '.'), out value);
@@ -73,5 +74,18 @@ namespace SCPBrowser.Services
             double.TryParse(invariantText, NumberStyles.Float, CultureInfo.InvariantCulture, out double v)
                 ? v.ToString("R", CultureInfo.InvariantCulture)
                 : invariantText;
+
+        /// <summary>
+        /// The decimal reading as text this rule accepts. "12.125" has three digits after the point, so it is written
+        /// "12.1250". A reading such as "1" (from "1.000") is already accepted and is left as it is.
+        /// </summary>
+        private static string DecimalToType(string invariantText)
+        {
+            string shown = Show(invariantText);
+            int point = shown.LastIndexOf('.');
+            if (point > 0 && shown.Length == point + 4 && shown.Substring(point + 1).All(char.IsDigit))
+                shown += "0";
+            return shown;
+        }
     }
 }

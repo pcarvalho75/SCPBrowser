@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using SCPBrowser.Controls;
 using SCPBrowser.Tests.Infrastructure;
 
 namespace SCPBrowser.Tests.Plot
@@ -33,7 +34,7 @@ namespace SCPBrowser.Tests.Plot
         [Fact]
         public void EveryClusterTheBoxOffersIsToldApart()
         {
-            int offered = Sta.Run(() => ((Xceed.Wpf.Toolkit.IntegerUpDown)new PeptideTicControl().FindName("KValueBox")).Maximum!.Value);
+            int offered = Sta.Run(() => (int)((NumberBox)new PeptideTicControl().FindName("KValueBox")).Maximum);
             var colours = Colours(offered);
 
             Assert.Equal(offered, colours.Count);
@@ -61,12 +62,12 @@ namespace SCPBrowser.Tests.Plot
             var (stored, next, limit) = Sta.Run(() =>
             {
                 var control = new PeptideTicControl();
-                var box = (Xceed.Wpf.Toolkit.IntegerUpDown)control.FindName("KValueBox");
+                var box = (NumberBox)control.FindName("KValueBox");
                 void Show(int k) => typeof(PeptideTicControl).GetMethod("ShowK", Private)!.Invoke(control, [k]);
                 Show(44);
-                int? first = box.Value;
+                int? first = (int?)box.Value;
                 Show(5);
-                return (first, box.Value, box.Maximum);
+                return (first, (int?)box.Value, (int)box.Maximum);
             });
             Assert.Equal((44, 5, 30), (stored, next, limit));
         }

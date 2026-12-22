@@ -7,6 +7,17 @@
              xmlns:scottPlot="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF" xmlns:controls="clr-namespace:SCPBrowser.Controls"
              mc:Ignorable="d" 
              d:DesignHeight="600" d:DesignWidth="900" Background="WhiteSmoke">
+    <UserControl.Resources>
+        <!-- The large number of a protein cutoff card, in the color of its box. -->
+        <Style x:Key="CutoffText" TargetType="TextBox" BasedOn="{StaticResource ModernTextBox}">
+            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=controls:NumberBox}}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0,5"/>
+        </Style>
+    </UserControl.Resources>
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -105,13 +116,24 @@
                 </StackPanel>
             </Border>
 
-            <controls:NumericUpDownControl x:Name="ProteinCutoffControl"
-                                   Margin="10,0,0,0"
-                                   ValueChanged="ProteinCutoffControl_ValueChanged"/>
+            <Border Background="#fef3c7" BorderBrush="#d97706" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="10,0,0,0">
+                <controls:NumberBox x:Name="ProteinCutoffControl"
+                                    Label="Min protein groups"
+                                    Increment="50"
+                                    Foreground="#d97706"
+                                    InputStyle="{StaticResource CutoffText}"
+                                    ValueChanged="ProteinCutoffControl_ValueChanged"/>
+            </Border>
 
-            <controls:NumericUpDownControl x:Name="MaxProteinCutoffControl"
-                                   Margin="10,0,0,0"
-                                   ValueChanged="MaxProteinCutoffControl_ValueChanged"/>
+            <Border Background="#fee2e2" BorderBrush="#dc2626" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="10,0,0,0">
+                <controls:NumberBox x:Name="MaxProteinCutoffControl"
+                                    Label="Max protein groups"
+                                    Increment="50"
+                                    ShowInfinityAtMax="True"
+                                    Foreground="#dc2626"
+                                    InputStyle="{StaticResource CutoffText}"
+                                    ValueChanged="MaxProteinCutoffControl_ValueChanged"/>
+            </Border>
         </StackPanel>
 
         <GroupBox Grid.Row="3" Margin="0,10,0,0">

@@ -56,7 +56,7 @@ public sealed class ProjectClustersTests : IDisposable
 
     private static PeptideTicControl Explorer(MainWindow window) => ProjectWindow.Field<PeptideTicControl>(window, "PeptideTicTab");
 
-    private static Xceed.Wpf.Toolkit.IntegerUpDown KBox(PeptideTicControl explorer) => (Xceed.Wpf.Toolkit.IntegerUpDown)explorer.FindName("KValueBox");
+    private static NumberBox KBox(PeptideTicControl explorer) => (NumberBox)explorer.FindName("KValueBox");
 
     private static string Tag(PeptideTicControl explorer, string combo) => (string)((ComboBoxItem)((ComboBox)explorer.FindName(combo)).SelectedItem).Tag;
 
@@ -110,7 +110,7 @@ public sealed class ProjectClustersTests : IDisposable
             await OnWindowAsync(async window =>
             {
                 await OpenAsync(window, project);
-                (k, colour, drawn) = (KBox(Explorer(window)).Value, Tag(Explorer(window), "ColorModeComboBox"), Drawn(Explorer(window)).Select(p => $"{p.Run} {p.Cluster}").ToList());
+                (k, colour, drawn) = ((int?)KBox(Explorer(window)).Value, Tag(Explorer(window), "ColorModeComboBox"), Drawn(Explorer(window)).Select(p => $"{p.Run} {p.Cluster}").ToList());
             });
             Assert.Equal((8, "KMeans"), (k, colour));
             Assert.Equal(drawnThen, drawn);
@@ -141,7 +141,7 @@ public sealed class ProjectClustersTests : IDisposable
             await explorer.WhenChartIdleAsync();
 
             await OpenAsync(window, b);
-            shown = (KBox(explorer).Value, Tag(explorer, "ViewModeComboBox"), Tag(explorer, "ColorModeComboBox"),
+            shown = ((int?)KBox(explorer).Value, Tag(explorer, "ViewModeComboBox"), Tag(explorer, "ColorModeComboBox"),
                 ((CheckBox)explorer.FindName("HideGreyDotsCheckBox")).IsChecked, ((CheckBox)explorer.FindName("LogLogCheckBox")).IsChecked);
         });
 
@@ -163,7 +163,7 @@ public sealed class ProjectClustersTests : IDisposable
         await OnWindowAsync(async window =>
         {
             await OpenAsync(window, project);
-            (k, label, drawn) = (KBox(Explorer(window)).Value, ((TextBlock)Explorer(window).FindName("KMeansStatusLabel")).Text, Drawn(Explorer(window)));
+            (k, label, drawn) = ((int?)KBox(Explorer(window)).Value, ((TextBlock)Explorer(window).FindName("KMeansStatusLabel")).Text, Drawn(Explorer(window)));
         });
 
         Assert.Equal(before, Stored(project));
@@ -337,7 +337,7 @@ public sealed class ProjectClustersTests : IDisposable
 
         Assert.Equal(redraws, Sta.Run(() => plot.RedrawCount));
         Assert.Equal(("PeptideTic", "BioCondition", 5, false, true), Sta.Run(() => (Tag(control, "ViewModeComboBox"), Tag(control, "ColorModeComboBox"),
-            KBox(control).Value, ((CheckBox)control.FindName("HideGreyDotsCheckBox")).IsChecked, ((CheckBox)control.FindName("LogLogCheckBox")).IsChecked)));
+            (int?)KBox(control).Value, ((CheckBox)control.FindName("HideGreyDotsCheckBox")).IsChecked, ((CheckBox)control.FindName("LogLogCheckBox")).IsChecked)));
     }
 
     [Theory]

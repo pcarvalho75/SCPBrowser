@@ -214,22 +214,22 @@ namespace SCPBrowser.Controls
             await ReloadClassesAsync();
         }
 
-        private async void MinMarkers_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+        private async void MinMarkers_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double?> e)
         {
-            if (!_showingStored && MinMarkersBox.Value is int v)
-                await ChangeAsync("the minimum number of markers", service => service.SetMinMarkersAsync(v));
+            if (!_showingStored && MinMarkersBox.Value is double v)
+                await ChangeAsync("the minimum number of markers", service => service.SetMinMarkersAsync((int)v));
         }
 
-        private async void ExprTopPct_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+        private async void ExprTopPct_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double?> e)
         {
-            if (!_showingStored && ExprTopPctBox.Value is int v)
-                await ChangeAsync("the high-expression share", service => service.SetExprTopPctAsync(v));
+            if (!_showingStored && ExprTopPctBox.Value is double v)
+                await ChangeAsync("the high-expression share", service => service.SetExprTopPctAsync((int)v));
         }
 
-        private async void ExprGatePct_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+        private async void ExprGatePct_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double?> e)
         {
-            if (!_showingStored && ExprGatePctBox.Value is int v)
-                await ChangeAsync("the share of cells the cut applies from", service => service.SetExprGatePctAsync(v));
+            if (!_showingStored && ExprGatePctBox.Value is double v)
+                await ChangeAsync("the share of cells the cut applies from", service => service.SetExprGatePctAsync((int)v));
         }
 
         private async void Classify_Click(object sender, RoutedEventArgs e)

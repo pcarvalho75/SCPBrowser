@@ -164,8 +164,8 @@ public class MarkerClassEditingTests
                     await CallAsync(tab, change);
                     break;
                 default:
-                    var box = (Xceed.Wpf.Toolkit.IntegerUpDown)tab.FindName(change);
-                    int? stored = box.Value;
+                    var box = (NumberBox)tab.FindName(change);
+                    double? stored = box.Value;
                     box.Value = 33;
                     await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                     Assert.Equal(stored, box.Value);

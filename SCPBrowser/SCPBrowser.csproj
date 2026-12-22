@@ -29,7 +29,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Extended.Wpf.Toolkit" Version="5.1.2" />
     <PackageReference Include="MathNet.Numerics" Version="5.0.0" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.12" />
     <!-- Parquet.Net 6: columns are read through Services/ParquetColumnReader, which returns the 5.x array shapes.

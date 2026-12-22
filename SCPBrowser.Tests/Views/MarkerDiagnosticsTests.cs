@@ -67,7 +67,7 @@ public class MarkerDiagnosticsTests
             tab.UpdateLayout();
             string Shown() => ScreenText.Of(list).First(t => t.StartsWith(first.Name, StringComparison.Ordinal));
             captionBefore = Shown();
-            void Box(string name, int value) => ((Xceed.Wpf.Toolkit.IntegerUpDown)tab.FindName(name)).Value = value;
+            void Box(string name, int value) => ((NumberBox)tab.FindName(name)).Value = value;
             object Row(object dataContext) => new CheckBox { DataContext = dataContext, IsChecked = false };
             void Call(string handler, object sender) => typeof(MarkerClassesControl).GetMethod(handler, Private)!.Invoke(tab, [sender, new RoutedEventArgs()]);
             switch (change)

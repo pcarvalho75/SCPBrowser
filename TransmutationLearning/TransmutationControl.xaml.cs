@@ -1543,7 +1543,7 @@ namespace TransmutationLearning
             SaveExpectedOrder();
         }
 
-        private void PriorWeight_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+        private void PriorWeight_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double?> e)
         {
             if (_expectedDistributionItems == null || _expectedDistributionItems.Count == 0) return;
             if (e.OldValue == null) return; // the box is being filled as the list appears; nobody typed

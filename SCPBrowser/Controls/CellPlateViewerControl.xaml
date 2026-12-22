@@ -4,7 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:scottPlot="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:controls="clr-namespace:SCPBrowser.Controls"
              mc:Ignorable="d"
              d:DesignHeight="700" d:DesignWidth="1100"
              Background="#f8fafc">
@@ -57,9 +57,11 @@
                       Checked="ZoneDisplay_Changed" Unchecked="ZoneDisplay_Changed"
                       ToolTip="Draw the ejection (red) and sedimentation (green) boundary lines on the cell image"/>
             <TextBlock Text="Ejection:" VerticalAlignment="Center" Margin="16,0,4,0" Foreground="#334155" FontWeight="SemiBold"/>
-            <xctk:IntegerUpDown x:Name="EjBoundBox" Width="66" Minimum="0" Maximum="100000" VerticalAlignment="Center"/>
+            <controls:NumberBox x:Name="EjBoundBox" Width="84" Maximum="100000" AllowEmpty="True" VerticalAlignment="Center"
+                                AutomationProperties.Name="Ejection zone line, in pixels"/>
             <TextBlock Text="Sedimentation:" VerticalAlignment="Center" Margin="12,0,4,0" Foreground="#334155" FontWeight="SemiBold"/>
-            <xctk:IntegerUpDown x:Name="SedBoundBox" Width="66" Minimum="0" Maximum="100000" VerticalAlignment="Center"/>
+            <controls:NumberBox x:Name="SedBoundBox" Width="84" Maximum="100000" AllowEmpty="True" VerticalAlignment="Center"
+                                AutomationProperties.Name="Sedimentation zone line, in pixels"/>
             <TextBlock Text="px" VerticalAlignment="Center" Margin="4,0,0,0" Foreground="#94a3b8"/>
             <Button x:Name="SaveBoundsButton" Content="Save zones" Margin="10,0,0,0" Padding="10,2" Click="SaveBounds_Click"
                     ToolTip="Save these boundaries to the database for this run (initially parsed from the logfile)"/>
